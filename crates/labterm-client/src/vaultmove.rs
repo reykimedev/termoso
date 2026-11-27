@@ -541,6 +541,13 @@ impl<'a> Transfer<'a> {
             }
         }
         let source = store.vault(src)?;
+        // Team policy `export = deny`: its data doesn't leave the team's
+        // vaults this way either (a personal vault can be backed up freely).
+        if source.team_id != target.team_id && labterm_core::policy::export_denied(store, src) {
+            return Err(ClientError::invalid(
+                labterm_core::policy::Denied::Export.message(),
+            ));
+        }
         if self.req.mode == TransferMode::Move && !source.role.can_write() {
             self.block(None, &source.name, Blocker::SourceReadOnly);
         }
@@ -1366,6 +1373,35 @@ mod tests {
         assert!(s.list::<Identity>(Some(team)).unwrap().is_empty());
         // Copy keeps the original.
         assert!(s.get::<Host>(web).unwrap().is_some());
+    }
+
+    #[test]
+    fn export_deny_keeps_team_data_in_the_team() {
+        let (s, personal, team) = setup();
+        let h = host(&s, team, "db", None, "pw");
+        let team_id = s.vault(team).unwrap().team_id.unwrap();
+        let policies = serde_json::from_value(serde_json::json!({
+            "mfa": "off", "local_keys": "allow", "session_ttl_hours": null, "sso_only": false,
+            "sso_provider": null, "sso_domains": [], "device_approval": false, "export": "deny",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let cached = vec![labterm_core::policy::CachedPolicies {
+            team_id,
+            policies,
+            fetched_at: time::OffsetDateTime::now_utc(),
+        }];
+        s.set_secret_meta("team_policies", &serde_json::to_string(&cached).unwrap())
+            .unwrap();
+        for mode in [TransferMode::Copy, TransferMode::Move] {
+            let r = req(vec![], vec![h], personal, mode);
+            assert!(plan(&s, &r).is_err());
+            assert!(apply(&s, &r).is_err());
+        }
+        assert!(s.list::<Host>(Some(personal)).unwrap().is_empty());
+        // Into the team's vault is not an export.
+        let web = host(&s, personal, "web", None, "pw");
+        apply(&s, &req(vec![], vec![web], team, TransferMode::Copy)).unwrap();
     }
 
     #[test]
