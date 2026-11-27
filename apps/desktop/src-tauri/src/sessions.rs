@@ -1620,7 +1620,8 @@ async fn ssh_connect<R: Runtime>(
         via = Some(client);
     }
 
-    let known_hosts = KnownHosts::new(state.store()?.clone(), state.store()?.local_vault()?.id);
+    let known_hosts = KnownHosts::new(state.store()?.clone(), state.store()?.local_vault()?.id)
+        .with_host_vault(resolved.map(|r| r.host.vault_id));
     let mut display = target.display();
     let ssh_cfg = resolved.map(|r| r.ssh.clone()).unwrap_or_default();
     let mut identity = resolved.and_then(|r| r.identity.clone());
@@ -1638,15 +1639,17 @@ async fn ssh_connect<R: Runtime>(
         .and_then(|k| k.data.passphrase.clone())
         .filter(|p| !p.is_empty())
         .map(Zeroizing::new);
-    if let Some(p) = &password
+    if let (Some(p), Some(i)) = (&password, &identity)
         && labterm_core::extsecret::is_reference(p)
     {
-        password = Some(labterm_core::extsecret::resolve(p).await?);
+        password =
+            Some(labterm_core::extsecret::resolve_from(&*state.store()?, i.vault_id, p).await?);
     }
-    if let Some(p) = &passphrase
+    if let (Some(p), Some(k)) = (&passphrase, &key)
         && labterm_core::extsecret::is_reference(p)
     {
-        passphrase = Some(labterm_core::extsecret::resolve(p).await?);
+        passphrase =
+            Some(labterm_core::extsecret::resolve_from(&*state.store()?, k.vault_id, p).await?);
     }
     let mut totp = identity
         .as_ref()
@@ -2048,12 +2051,15 @@ async fn identity_login(state: &AppState, id: Uuid) -> Result<IdentityLogin> {
     if let Some(p) = &password
         && labterm_core::extsecret::is_reference(p)
     {
-        password = Some(labterm_core::extsecret::resolve(p).await?);
+        password = Some(
+            labterm_core::extsecret::resolve_from(&*state.store()?, identity.vault_id, p).await?,
+        );
     }
-    if let Some(p) = &passphrase
+    if let (Some(p), Some(k)) = (&passphrase, &key)
         && labterm_core::extsecret::is_reference(p)
     {
-        passphrase = Some(labterm_core::extsecret::resolve(p).await?);
+        passphrase =
+            Some(labterm_core::extsecret::resolve_from(&*state.store()?, k.vault_id, p).await?);
     }
     Ok(IdentityLogin {
         identity,

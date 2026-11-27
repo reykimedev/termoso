@@ -63,7 +63,8 @@ impl Reference {
                 Some((i, f)) if !i.is_empty() && !f.is_empty() => (i, f),
                 _ => (rest, "password"),
             };
-            if item.is_empty() {
+            // A leading `-` would reach the `bw` CLI as an option.
+            if item.is_empty() || item.starts_with('-') || field.starts_with('-') {
                 return None;
             }
             return Some(Reference::Bitwarden {
@@ -132,6 +133,27 @@ pub async fn resolve(s: &str) -> Result<Zeroizing<String>> {
         .unwrap()
         .insert(s.trim().to_string(), (Instant::now(), value.clone()));
     Ok(value)
+}
+
+/// Resolve a secret stored in `vault_id`. References are only followed for
+/// vaults this person alone writes (local, personal): in a team vault any
+/// editor could point a reference at this device's password manager or
+/// environment and have the value sent to a host they chose.
+pub async fn resolve_from(
+    store: &crate::store::Store,
+    vault_id: uuid::Uuid,
+    s: &str,
+) -> Result<Zeroizing<String>> {
+    if let Some(r) = Reference::parse(s)
+        && store.vault(vault_id)?.kind == crate::store::LocalVaultKind::Team
+    {
+        return Err(Error::Invalid(format!(
+            "this team vault entry points at {} on your device; secret references are only \
+             followed from your own vaults. Use your own credentials for this host instead.",
+            r.manager()
+        )));
+    }
+    resolve(s).await
 }
 
 async fn fetch(r: &Reference) -> Result<Zeroizing<String>> {
@@ -232,6 +254,45 @@ async fn run(program: &str, args: &[&str]) -> Result<Zeroizing<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitwarden_items_cannot_be_options() {
+        assert_eq!(Reference::parse("bw://--session"), None);
+        assert_eq!(Reference::parse("bw://item/--raw"), None);
+    }
+
+    #[tokio::test]
+    async fn team_vault_references_are_not_followed() {
+        use crate::store::{LocalVaultKind, Store};
+        use labterm_crypto::keys::SymmetricKey;
+        use labterm_proto::vault::VaultRole;
+
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let team = uuid::Uuid::new_v4();
+        store
+            .upsert_vault(
+                team,
+                LocalVaultKind::Team,
+                "Team",
+                Some(uuid::Uuid::new_v4()),
+                VaultRole::Manager,
+                Some(&SymmetricKey::generate()),
+                1,
+            )
+            .unwrap();
+        let local = store.local_vault().unwrap().id;
+        // PATH is set wherever tests run.
+        assert!(resolve_from(&store, team, "env://PATH").await.is_err());
+        assert!(resolve_from(&store, local, "env://PATH").await.is_ok());
+        // Literal secrets pass through for every vault.
+        assert_eq!(
+            resolve_from(&store, team, "hunter2")
+                .await
+                .unwrap()
+                .as_str(),
+            "hunter2"
+        );
+    }
 
     #[test]
     fn parses_references() {

@@ -18,11 +18,12 @@ export async function openMyVaultKey(vault: Vault): Promise<string> {
   await loadCrypto();
   const vaultKey = openVaultKey(privateKey, vault.sealed_key);
   if (vault.kind === "personal" && !sealedKeyIsSelf(privateKey, vault.sealed_key)) {
-    // Legacy anonymous envelope: replace the server copy with one only we
-    // could have produced. Best effort; native clients do the same on sync.
-    void vaultsApi
-      .resealMyKey(vault.id, vault.key_version, sealVaultKeySelf(privateKey, vaultKey))
-      .catch(() => undefined);
+    // An anonymous envelope needs only our public key, which the server holds,
+    // so this tab cannot tell it from a key the server made up. Native clients
+    // that already hold the key re-seal it on their next sync.
+    throw new Error(
+      "Your personal vault key is still in the old format. Open Labterm on a device that already has this vault to upgrade it, then try again.",
+    );
   }
   return vaultKey;
 }

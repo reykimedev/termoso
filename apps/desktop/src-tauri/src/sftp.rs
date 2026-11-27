@@ -899,6 +899,12 @@ async fn plan_download(sftp: &dyn RemoteFs, remote: String, local: PathBuf) -> R
     let mut stack = vec![(remote, local)];
     while let Some((rdir, ldir)) = stack.pop() {
         for e in sftp.list(&rdir).await? {
+            // Names come from the server (and from WebDAV/S3 listings): never
+            // let one climb out of the folder the user picked.
+            if !labterm_core::sftp::is_safe_entry_name(&e.name) {
+                tracing::warn!(dir = %rdir, "skipping entry with an unsafe name");
+                continue;
+            }
             let lpath = ldir.join(&e.name);
             match e.kind {
                 EntryKind::Dir => {
@@ -954,6 +960,10 @@ async fn plan_relay(from: &dyn RemoteFs, src: String, dest: String) -> Result<Pl
     let mut stack = vec![(src, dest)];
     while let Some((sdir, ddir)) = stack.pop() {
         for e in from.list(&sdir).await? {
+            if !labterm_core::sftp::is_safe_entry_name(&e.name) {
+                tracing::warn!(dir = %sdir, "skipping entry with an unsafe name");
+                continue;
+            }
             let dpath = remote_join(&ddir, &e.name);
             match e.kind {
                 EntryKind::Dir => {
@@ -1523,7 +1533,11 @@ pub async fn drop_begin() -> Result<String> {
 
 fn staged_path(dir: &str, rel: &str) -> Result<PathBuf> {
     let root = PathBuf::from(dir);
-    if !root.starts_with(drop_root()) || rel.is_empty() {
+    // `starts_with` compares components, so `<root>/../x` would pass it.
+    let climbs = root
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    if !root.starts_with(drop_root()) || climbs || rel.is_empty() {
         return Err(DesktopError::invalid("invalid drop target"));
     }
     let mut out = root;
@@ -1800,6 +1814,8 @@ mod tests {
         assert!(staged_path(&dir_s, "a/../../escape").is_err());
         assert!(staged_path(&dir_s, "").is_err());
         assert!(staged_path("/tmp/elsewhere", "a").is_err());
+        let climbing = dir.join("..").join("..").join("elsewhere");
+        assert!(staged_path(&climbing.to_string_lossy(), "a").is_err());
     }
 
     #[test]

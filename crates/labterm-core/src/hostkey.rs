@@ -155,12 +155,60 @@ fn key_from_b64(s: &str) -> Result<PublicKey> {
 pub struct KnownHosts {
     store: Arc<Store>,
     vault_id: Uuid,
+    /// Team vault whose pins count for this connection (the vault the host
+    /// entry lives in). Pins in other team vaults are ignored, so a writer of
+    /// one team vault cannot vouch for hosts that belong elsewhere.
+    host_vault: Option<Uuid>,
 }
 
 impl KnownHosts {
     /// Known hosts saved into `vault_id` (usually the local or personal vault).
     pub fn new(store: Arc<Store>, vault_id: Uuid) -> Self {
-        Self { store, vault_id }
+        Self {
+            store,
+            vault_id,
+            host_vault: None,
+        }
+    }
+
+    /// Also trust pins from the vault that holds the host being connected
+    /// to. Local and personal pins are always trusted; team pins only from
+    /// this vault.
+    pub fn with_host_vault(mut self, vault: Option<Uuid>) -> Self {
+        self.host_vault = vault;
+        self
+    }
+
+    /// Pins for a host that count for this connection: local and personal
+    /// vaults, plus the host's own vault.
+    pub fn trusted_for_host(&self, host: &str, port: u16) -> Result<Vec<Entity<KnownHost>>> {
+        let team_vaults: Vec<Uuid> = self
+            .store
+            .vaults()?
+            .into_iter()
+            .filter(|v| v.kind == crate::store::LocalVaultKind::Team)
+            .map(|v| v.id)
+            .collect();
+        Ok(self
+            .for_host(host, port)?
+            .into_iter()
+            .filter(|p| {
+                !team_vaults.contains(&p.vault_id)
+                    || Some(p.vault_id) == self.host_vault
+                    || p.vault_id == self.vault_id
+            })
+            .collect())
+    }
+
+    /// Key types pinned for a host, so the handshake can ask for them first.
+    pub fn pinned_types(&self, host: &str, port: u16) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in self.trusted_for_host(host, port).unwrap_or_default() {
+            if !out.contains(&p.data.key_type) {
+                out.push(p.data.key_type);
+            }
+        }
+        out
     }
 
     /// All pinned keys across unlocked vaults.
@@ -178,26 +226,26 @@ impl KnownHosts {
             .collect())
     }
 
-    /// Compare the presented key with the pins. A pin of the same type in any
-    /// vault that holds a different key wins over a matching one elsewhere:
-    /// a team pin cannot be overridden by accepting a key locally.
+    /// Compare the presented key with the trusted pins (see
+    /// [`KnownHosts::trusted_for_host`]). A pin of the same type that holds a
+    /// different key wins over a matching one elsewhere: a team pin cannot be
+    /// overridden by accepting a key locally. A key of a type nobody pinned,
+    /// for a host that is pinned, is reported as changed too: a
+    /// man-in-the-middle can pick the host-key algorithm.
     pub fn check(&self, host: &str, port: u16, key: &PublicKey) -> Result<HostKeyVerdict> {
         let presented = info(host, port, key);
         let mut known = false;
-        for p in self.for_host(host, port)? {
+        let mut other_type: Option<Entity<KnownHost>> = None;
+        for p in self.trusted_for_host(host, port)? {
             if p.data.key_type != presented.key_type {
+                other_type.get_or_insert(p);
                 continue;
             }
             if p.data.public_key.trim() == presented.public_key {
                 known = true;
             } else {
                 return Ok(HostKeyVerdict::Changed {
-                    old: HostKeyInfo {
-                        host: p.data.hostname,
-                        key_type: p.data.key_type,
-                        fingerprint: p.data.fingerprint,
-                        public_key: p.data.public_key,
-                    },
+                    old: pin_info(p),
                     new: presented,
                 });
             }
@@ -205,8 +253,12 @@ impl KnownHosts {
         if known {
             return Ok(HostKeyVerdict::Known);
         }
-        // No pin, or pinned with another algorithm only (server added a key
-        // type): unknown for this algorithm.
+        if let Some(p) = other_type {
+            return Ok(HostKeyVerdict::Changed {
+                old: pin_info(p),
+                new: presented,
+            });
+        }
         Ok(HostKeyVerdict::Unknown { key: presented })
     }
 
@@ -292,6 +344,15 @@ impl KnownHosts {
             ));
         }
         Ok(out)
+    }
+}
+
+fn pin_info(p: Entity<KnownHost>) -> HostKeyInfo {
+    HostKeyInfo {
+        host: p.data.hostname,
+        key_type: p.data.key_type,
+        fingerprint: p.data.fingerprint,
+        public_key: p.data.public_key,
     }
 }
 
@@ -405,7 +466,7 @@ mod tests {
             )
             .unwrap();
         let admin = KnownHosts::new(store.clone(), team);
-        let member = KnownHosts::new(store.clone(), local);
+        let member = KnownHosts::new(store.clone(), local).with_host_vault(Some(team));
         let (k1, k2) = (key(), key());
 
         // Admin pins in the team vault: members trust it without a prompt.
@@ -427,6 +488,84 @@ mod tests {
         assert_eq!(
             member.check("db.internal", 22, &k1).unwrap(),
             HostKeyVerdict::Known
+        );
+    }
+
+    fn ecdsa_key() -> PublicKey {
+        PrivateKey::random(
+            &mut rand::rng(),
+            ssh_key::Algorithm::Ecdsa {
+                curve: ssh_key::EcdsaCurve::NistP256,
+            },
+        )
+        .unwrap()
+        .public_key()
+        .clone()
+    }
+
+    fn with_team_vault() -> (Arc<Store>, Uuid, Uuid) {
+        let store = Arc::new(Store::open_in_memory(SymmetricKey::generate()).unwrap());
+        let local = store.local_vault().unwrap().id;
+        let team = Uuid::new_v4();
+        store
+            .upsert_vault(
+                team,
+                LocalVaultKind::Team,
+                "Team",
+                Some(Uuid::new_v4()),
+                VaultRole::Editor,
+                Some(&SymmetricKey::generate()),
+                1,
+            )
+            .unwrap();
+        (store, local, team)
+    }
+
+    #[test]
+    fn team_pin_does_not_vouch_for_hosts_of_other_vaults() {
+        let (store, local, team) = with_team_vault();
+        let victim = KnownHosts::new(store.clone(), local);
+        let writer = KnownHosts::new(store.clone(), team);
+        let evil = key();
+        writer.trust("prod.example.com", 22, &evil).unwrap();
+        assert!(matches!(
+            victim.check("prod.example.com", 22, &evil).unwrap(),
+            HostKeyVerdict::Unknown { .. }
+        ));
+        // Connecting to a host of that team vault does use its pins.
+        let team_host = KnownHosts::new(store, local).with_host_vault(Some(team));
+        assert_eq!(
+            team_host.check("prod.example.com", 22, &evil).unwrap(),
+            HostKeyVerdict::Known
+        );
+    }
+
+    #[test]
+    fn key_of_another_type_for_a_pinned_host_is_changed() {
+        let (store, local, team) = with_team_vault();
+        let victim = KnownHosts::new(store.clone(), local);
+        let real = key();
+        victim.trust("prod.example.com", 22, &real).unwrap();
+        let evil = ecdsa_key();
+        match victim.check("prod.example.com", 22, &evil).unwrap() {
+            HostKeyVerdict::Changed { old, new } => {
+                assert_eq!(old.key_type, "ssh-ed25519");
+                assert_eq!(new.key_type, "ecdsa-sha2-nistp256");
+            }
+            other => panic!("{other:?}"),
+        }
+        // A team pin of the other type, for a host outside that team vault,
+        // changes nothing.
+        KnownHosts::new(store.clone(), team)
+            .trust("prod.example.com", 22, &evil)
+            .unwrap();
+        assert!(matches!(
+            victim.check("prod.example.com", 22, &evil).unwrap(),
+            HostKeyVerdict::Changed { .. }
+        ));
+        assert_eq!(
+            victim.pinned_types("prod.example.com", 22),
+            vec!["ssh-ed25519"]
         );
     }
 

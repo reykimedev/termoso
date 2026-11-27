@@ -199,12 +199,12 @@ commands on them. Nothing new is stored server-side: it is the same bridge
 credentials file, the same sealed vault keys and the same zero-knowledge sync.
 
 ```
-labterm-bridge mcp [--credentials bridge.json] [--allow-write] [--allow-exec] [--strict-host-key]
+labterm-bridge mcp [--credentials bridge.json] [--allow-write] [--allow-exec] [--accept-new-host-keys]
 ```
 
 Everything is read-only unless you pass a flag (or set the env equivalent
 `LABTERM_BRIDGE_MCP_WRITE` / `LABTERM_BRIDGE_MCP_EXEC` /
-`LABTERM_BRIDGE_MCP_STRICT_HOST_KEY` to `true`); the client cannot ask for
+`LABTERM_BRIDGE_MCP_ACCEPT_NEW_HOST_KEYS` to `true`); the client cannot ask for
 more permissions at runtime.
 
 | Tool | Needs | What it does |
@@ -222,8 +222,11 @@ authenticate and are not part of any tool result. `ssh_exec` has no PTY, so
 anything that prompts (`sudo` without `NOPASSWD`, interactive editors) fails
 instead of hanging; jump-host chains, proxies and FIDO2 keys are not supported
 by it yet. Host keys are checked against the `known_host` pins synced in the
-vault: a changed key is always rejected; an unknown host is accepted on first
-use unless `--strict-host-key` is set.
+vault: a changed key is always rejected, and so is a host with no pin.
+`--accept-new-host-keys` lets `ssh_exec` connect to unpinned hosts; the bridge
+keeps no pins between calls, so this accepts an unknown key every time, and
+the vault credentials go to whoever answers. Pin hosts in the vault instead.
+(`--strict-host-key` is still accepted and is now the default.)
 
 Claude Desktop (`claude_desktop_config.json`) / Cursor (`.cursor/mcp.json`):
 

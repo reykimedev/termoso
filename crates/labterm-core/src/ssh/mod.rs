@@ -276,15 +276,22 @@ impl std::fmt::Debug for SshClient {
 }
 
 fn config(opts: &ConnectOptions) -> Arc<Config> {
-    base_config(opts.post_quantum_kex, opts.keepalive)
+    let pinned = opts
+        .known_hosts
+        .pinned_types(&opts.target.host, opts.target.port);
+    base_config(opts.post_quantum_kex, opts.keepalive, &pinned)
 }
 
 /// [`config`] without keepalives, for a handshake that only reads the host key.
-fn probe_config(post_quantum_kex: bool) -> Arc<Config> {
-    base_config(post_quantum_kex, None)
+fn probe_config(post_quantum_kex: bool, pinned: &[String]) -> Arc<Config> {
+    base_config(post_quantum_kex, None, pinned)
 }
 
-fn base_config(post_quantum_kex: bool, keepalive: Option<Duration>) -> Arc<Config> {
+fn base_config(
+    post_quantum_kex: bool,
+    keepalive: Option<Duration>,
+    pinned: &[String],
+) -> Arc<Config> {
     let mut preferred = Preferred::default();
     if !post_quantum_kex {
         preferred.kex = Cow::Owned(
@@ -295,6 +302,24 @@ fn base_config(post_quantum_kex: bool, keepalive: Option<Duration>) -> Arc<Confi
                 .cloned()
                 .collect(),
         );
+    }
+    // Ask for the key types already pinned for this host first, as OpenSSH
+    // does: a server that has them presents a pinned key, and a
+    // man-in-the-middle cannot steer the handshake to an unpinned type
+    // without the client reporting a changed key.
+    if !pinned.is_empty() {
+        let family = |name: &str| -> String {
+            let n = name.trim_end_matches("-cert-v01@openssh.com");
+            if n == "ssh-rsa" || n.starts_with("rsa-sha2-") {
+                "ssh-rsa".to_string()
+            } else {
+                n.to_string()
+            }
+        };
+        let wanted: Vec<String> = pinned.iter().map(|t| family(t)).collect();
+        let mut keys: Vec<_> = preferred.key.iter().cloned().collect();
+        keys.sort_by_key(|a| !wanted.contains(&family(a.as_str())));
+        preferred.key = Cow::Owned(keys);
     }
     Arc::new(Config {
         client_id: russh::SshId::Standard(

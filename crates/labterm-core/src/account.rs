@@ -602,8 +602,24 @@ fn apply_vault_list(
         };
         let personal = v.kind == labterm_proto::vault::VaultKind::Personal;
         let offered_origin = offered.as_ref().map(|(_, o)| *o);
+        // Only a key this device already held may be re-sealed as
+        // self-authenticated (the re-seal uses the local copy): re-sealing a
+        // key first seen in an anonymous envelope would vouch for whatever
+        // the server sent.
+        let held_at_version = held.as_ref().is_some_and(|(_, hv)| *hv == v.key_version);
         // (key to install, key to re-encrypt from, key_version to record)
         let (install, rotated_from, key_version) = match (held, offered) {
+            // A personal vault key is only taken from an envelope produced
+            // with the account private key, even on first use: an anonymous
+            // box needs only our public key, which the server holds. Accounts
+            // still on a legacy anonymous envelope are upgraded by a device
+            // that already holds the key (see `reseal` below).
+            (None, Some((_, origin)))
+                if personal && origin != sealed::SealedKeyOrigin::SelfAuthenticated =>
+            {
+                tracing::warn!(vault = %v.id, "refusing personal vault key from an anonymous envelope on first use");
+                (None, None, v.key_version)
+            }
             (None, Some((k, _))) => (Some(k), None, v.key_version),
             (None, None) => (None, None, v.key_version),
             (Some((h, hv)), Some((k, _))) if hv == v.key_version => {
@@ -645,7 +661,7 @@ fn apply_vault_list(
             unlocked.push(v.id);
         }
         if personal
-            && now_unlocked
+            && held_at_version
             && key_version == v.key_version
             && offered_origin == Some(sealed::SealedKeyOrigin::Anonymous)
         {
@@ -796,9 +812,27 @@ mod tests {
             vault(pending, VaultKind::Team, None, 1),
         ];
         let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        // Anonymous personal envelope on first use: refused (the server could
+        // have made it); the vault stays locked until it is self-sealed.
+        assert_eq!(applied.unlocked, vec![team]);
+        assert!(applied.reseal.is_empty());
+        assert!(matches!(
+            store.vault_key(personal),
+            Err(CoreError::VaultLocked(_))
+        ));
+        let remote = vec![
+            remote[0].clone(),
+            vault(
+                personal,
+                VaultKind::Personal,
+                Some(sealed::seal_vault_key_self(&me, &personal_key).unwrap()),
+                1,
+            ),
+            remote[2].clone(),
+        ];
+        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        assert!(applied.reseal.is_empty());
         assert_eq!(applied.unlocked, vec![personal, team]);
-        // Legacy anonymous personal envelope: accepted on first use, queued for upgrade.
-        assert_eq!(applied.reseal, vec![(personal, 1)]);
         assert_eq!(
             store.vault_key(personal).unwrap().as_bytes(),
             personal_key.as_bytes()

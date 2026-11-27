@@ -91,6 +91,7 @@ pub fn webauthn_assert(
     options: &super::webauthn::RequestOptions,
     origin: &str,
 ) -> std::result::Result<serde_json::Value, Fido2Error> {
+    super::webauthn::check_rp_id(options.rp_id(), origin)?;
     let (client_data_json, _) =
         super::webauthn::client_data("webauthn.get", options.challenge(), origin);
     let a = wh::webauthn_get(
@@ -116,6 +117,7 @@ pub fn webauthn_register(
     origin: &str,
 ) -> std::result::Result<serde_json::Value, Fido2Error> {
     let rp_id = options.rp_id(origin)?;
+    super::webauthn::check_rp_id(&rp_id, origin)?;
     let (client_data_json, _) =
         super::webauthn::client_data("webauthn.create", options.challenge(), origin);
     let algorithms = options.algorithms();
