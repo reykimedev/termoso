@@ -94,7 +94,7 @@ export const sizes = {
   tile: 40,
   tileSmall: 32,
   sidebar: 216,
-  panel: 360,
+  panel: 440,
   topbar: 44,
 } as const;
 
