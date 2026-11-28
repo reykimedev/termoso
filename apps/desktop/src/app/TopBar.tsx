@@ -51,11 +51,14 @@ import { MIME as HOST_MIME, droppedHostIds, isHostDrag, parseDragData } from "@/
 import { ActionMenu, InlineName, type MenuAction } from "@/components/ui";
 import { NameDialog } from "@/sftp/dialogs";
 import { liveGroups } from "@/terminal/commandTargets";
+import { CommandWindowButton, TileButton } from "@/terminal/TileTools";
 import {
   ensureTabGroup,
   setCommandTarget,
   setCommandWindowOpen,
   setTabInGroup,
+  tileTab,
+  tileTarget,
 } from "@/terminal/store";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import WorkspacesRoundedIcon from "@mui/icons-material/WorkspacesRounded";
@@ -300,6 +303,8 @@ function PaneTools({ tab }: { tab: TerminalTab }) {
           </Box>
         </Tooltip>
       )}
+      <TileButton tab={tab} />
+      <CommandWindowButton />
       <Tooltip
         title={withHint(tr("Side panel: snippets, history, themes, info"), "term.sidePanel")}
       >
@@ -393,6 +398,12 @@ function TerminalTopTab({
       onClick: () => toggleTabViewMode(tab.id),
     },
     {
+      label: tr("Arrange as grid"),
+      icon: <GridViewRoundedIcon fontSize="small" />,
+      disabled: tab.paneIds.length < 2,
+      onClick: () => tileTab(tab.id),
+    },
+    {
       label: tab.broadcast ? tr("Broadcast input: on") : tr("Broadcast input to all panes"),
       icon: <CampaignRoundedIcon fontSize="small" />,
       disabled: tab.paneIds.length < 2,
@@ -420,6 +431,10 @@ function TerminalTopTab({
           divider: groups.length > 0,
           onClick: () => setNewGroup(true),
         },
+        ...myGroups.map((g) => ({
+          label: tr("Tile “{name}” in one tab", { name: g.name }),
+          onClick: () => tileTarget({ kind: "group", id: g.id }),
+        })),
         ...myGroups.map((g) => ({
           label: tr("Send commands to “{name}”", { name: g.name }),
           onClick: () => {

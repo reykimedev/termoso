@@ -58,8 +58,9 @@ fun ComposeSheet(
             OutlinedTextField(
                 value = text,
                 onValueChange = onTextChange,
-                minLines = 3,
-                maxLines = 8,
+                // Long pastes (configs) scroll inside the field; there is no length limit.
+                minLines = 4,
+                maxLines = 14,
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 trailingIcon = {
