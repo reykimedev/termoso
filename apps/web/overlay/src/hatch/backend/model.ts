@@ -836,7 +836,14 @@ export function groupDuplicate(id: Uuid) {
   return groupNode(copyGroupTree(id, src.data.parent_id ?? null, `${src.data.label} copy`));
 }
 
-function copyGroupTree(id: Uuid, parentId: Uuid | null, label?: string): Uuid {
+// `seen` ends the walk on a parent cycle from a sync conflict.
+function copyGroupTree(
+  id: Uuid,
+  parentId: Uuid | null,
+  label?: string,
+  seen = new Set<Uuid>(),
+): Uuid {
+  seen.add(id);
   const src = require<Group>(id, "group");
   // Read the children first: the copy must not pick up what it creates itself.
   const hosts = list<Host>("host", src.vaultId).filter((h) => h.data.group_id === id);
@@ -852,11 +859,13 @@ function copyGroupTree(id: Uuid, parentId: Uuid | null, label?: string): Uuid {
     totpSecret: null,
   } as unknown as Parameters<typeof groupSaveForm>[0]);
   for (const h of hosts) copyHost(h.id, node.id);
-  for (const g of groups) copyGroupTree(g.id, node.id);
+  for (const g of groups) if (!seen.has(g.id)) copyGroupTree(g.id, node.id, undefined, seen);
   return node.id;
 }
 
-export function groupDelete(id: Uuid, recursive: boolean) {
+// `seen` ends a recursive delete on a parent cycle from a sync conflict.
+export function groupDelete(id: Uuid, recursive: boolean, seen = new Set<Uuid>()) {
+  seen.add(id);
   const g = get<Group>(id, "group");
   if (!g) return null;
   const parent = g.data.parent_id ?? null;
@@ -865,8 +874,8 @@ export function groupDelete(id: Uuid, recursive: boolean) {
     else put<Host>("host", h.vaultId, h.id, { ...h.data, group_id: parent });
   }
   for (const c of list<Group>("group", g.vaultId).filter((x) => x.data.parent_id === id)) {
-    if (recursive) groupDelete(c.id, true);
-    else put<Group>("group", c.vaultId, c.id, { ...c.data, parent_id: parent });
+    if (!recursive) put<Group>("group", c.vaultId, c.id, { ...c.data, parent_id: parent });
+    else if (!seen.has(c.id)) groupDelete(c.id, true, seen);
   }
   deleteDefaults(g.data.ssh_config_id);
   remove(id);
