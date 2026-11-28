@@ -49,6 +49,9 @@ pub struct SshIdView {
     /// Where a handle would be published (`<base>/<handle>`), known before
     /// the account has one.
     pub base_url: Option<String>,
+    /// Handle to prefill before one is claimed, from the account's display
+    /// name or email; `None` once the profile exists.
+    pub suggested_handle: Option<String>,
 }
 
 /// Form for attaching a FIDO2 key to the SSH ID: a fresh credential is
@@ -87,6 +90,10 @@ fn view_of(store: &Store, profile: Option<SshIdProfile>) -> Result<SshIdView> {
             .as_ref()
             .and_then(|p| p.url.rsplit_once('/'))
             .map(|(base, _)| base.to_string()),
+        suggested_handle: match profile {
+            Some(_) => None,
+            None => core::suggested_handle(store)?,
+        },
         profile,
         device_keys,
     })

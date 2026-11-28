@@ -45,6 +45,63 @@ pub fn normalize_handle(input: &str) -> Option<String> {
     Some(h)
 }
 
+/// A handle to offer on the setup screen, derived from the account: the
+/// display name first (people chose it to be shown), else the email's local
+/// part. Only a suggestion; the user can still edit it and the server still
+/// decides whether it is free. `None` when neither gives a valid handle.
+pub fn suggest_handle(display_name: Option<&str>, email: &str) -> Option<String> {
+    let local = email.split('@').next().unwrap_or_default();
+    display_name
+        .and_then(slugify_handle)
+        .or_else(|| slugify_handle(local))
+}
+
+/// Turn free text into a handle: lowercase ASCII, common accents folded,
+/// runs of anything else collapsed into one `-`, cut to [`HANDLE_MAX`].
+fn slugify_handle(input: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut sep = false;
+    for c in input.chars().flat_map(char::to_lowercase) {
+        let folded: &str = match c {
+            'a'..='z' | '0'..='9' | '_' => {
+                if sep && !out.is_empty() {
+                    out.push('-');
+                }
+                sep = false;
+                out.push(c);
+                continue;
+            }
+            'ä' | 'æ' => "ae",
+            'ö' | 'ø' | 'œ' => "oe",
+            'ü' => "ue",
+            'ß' => "ss",
+            'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' => "a",
+            'ç' | 'č' | 'ć' => "c",
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' => "e",
+            'ì' | 'í' | 'î' | 'ï' => "i",
+            'ñ' | 'ń' => "n",
+            'ò' | 'ó' | 'ô' | 'õ' => "o",
+            'ù' | 'ú' | 'û' => "u",
+            'ý' | 'ÿ' => "y",
+            'š' | 'ś' => "s",
+            'ž' | 'ź' | 'ż' => "z",
+            'ł' => "l",
+            _ => {
+                sep = true;
+                continue;
+            }
+        };
+        if sep && !out.is_empty() {
+            out.push('-');
+        }
+        sep = false;
+        out.push_str(folded);
+    }
+    let cut: String = out.chars().take(HANDLE_MAX).collect();
+    let trimmed = cut.trim_matches(|c| c == '-' || c == '_');
+    normalize_handle(trimmed)
+}
+
 schema! {
     /// Passkey types an SSH ID can hold.
     #[derive(Copy, PartialEq, Eq, Hash)]
@@ -222,6 +279,34 @@ mod tests {
         assert_eq!(normalize_handle("-abc"), None);
         assert_eq!(normalize_handle("a.b.c"), None);
         assert_eq!(normalize_handle(&"x".repeat(33)), None);
+    }
+
+    #[test]
+    fn suggested_handles() {
+        let s = |n: Option<&str>, e: &str| suggest_handle(n, e);
+        assert_eq!(s(Some("Mike"), "m@example.com").as_deref(), Some("mike"));
+        assert_eq!(
+            s(Some("  Jürg Müller-Huber "), "x@example.com").as_deref(),
+            Some("juerg-mueller-huber")
+        );
+        assert_eq!(
+            s(Some("Zoë O'Brien"), "x@example.com").as_deref(),
+            Some("zoe-o-brien")
+        );
+        // Too short or nothing usable: fall back to the email's local part.
+        assert_eq!(
+            s(Some("Al"), "al.smith@example.com").as_deref(),
+            Some("al-smith")
+        );
+        assert_eq!(
+            s(Some("李雷"), "li.lei+ssh@example.com").as_deref(),
+            Some("li-lei-ssh")
+        );
+        assert_eq!(s(None, "_ops_@example.com").as_deref(), Some("ops"));
+        assert_eq!(s(None, "ab@example.com"), None);
+        let long = s(Some(&"a ".repeat(40)), "x@example.com").unwrap();
+        assert!(long.len() <= HANDLE_MAX && !long.ends_with('-'));
+        assert_eq!(normalize_handle(&long).as_deref(), Some(long.as_str()));
     }
 
     #[test]

@@ -147,7 +147,8 @@ function SignedOut() {
 }
 
 function Setup({ view }: { view: SshIdView }) {
-  const [handle, setHandle] = useState("");
+  // Start from the account's name so most people just press Create; still editable.
+  const [handle, setHandle] = useState(view.suggestedHandle ?? "");
   const create = useSshIdMutation(ipc.sshidCreate);
   const normalized = handle.trim().replace(/^@/, "").toLowerCase();
   const valid = /^[a-z0-9][a-z0-9_-]{2,31}$/.test(normalized);
@@ -180,7 +181,14 @@ function Setup({ view }: { view: SshIdView }) {
             e.preventDefault();
             if (valid && !create.isPending) create.mutate(normalized);
           }}
-          sx={{ display: "flex", gap: 1, width: "100%", maxWidth: 460, mt: 1.5 }}
+          sx={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 1,
+            width: "100%",
+            maxWidth: 460,
+            mt: 1.5,
+          }}
         >
           <TextField
             fullWidth
@@ -190,6 +198,11 @@ function Setup({ view }: { view: SshIdView }) {
             placeholder="your_handle"
             autoComplete="off"
             error={handle.length > 0 && !valid}
+            helperText={
+              view.suggestedHandle && normalized === view.suggestedHandle
+                ? tr("Suggested from your account. Handles are public, change it if you like.")
+                : undefined
+            }
             slotProps={{
               htmlInput: { "aria-label": tr("SSH ID handle"), spellCheck: false },
               input: { startAdornment: <InputAdornment position="start">@</InputAdornment> },
