@@ -203,7 +203,10 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
                     secondary={h.address}
                     slotProps={{ secondary: { sx: mono } }}
                   />
-                  {reach?.[h.id] && <ReachBadge reach={reach[h.id]} />}
+                  {(() => {
+                    const r = reach?.[h.id];
+                    return r && <ReachBadge reach={r} />;
+                  })()}
                 </ListItemButton>
               </ListItem>
             ))}
