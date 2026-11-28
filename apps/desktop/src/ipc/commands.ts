@@ -84,6 +84,7 @@ import type {
   VpnActivity,
   VpnDetails,
   VpnHostTest,
+  HostReach,
   VpnNetwork,
   VpnNetworkForm,
   VpnState,
@@ -531,6 +532,8 @@ export const vpnStates = (ids: Uuid[]) => invoke<Record<Uuid, VpnState>>("vpn_st
 export const vpnDetails = (id: Uuid) => invoke<VpnDetails>("vpn_details", { id });
 /** Connection test for a host that uses a VPN network: join, look up, dial, read the SSH banner. */
 export const vpnActivity = (since: number | null) => invoke<VpnActivity>("vpn_activity", { since });
+export const hostReach = (ids: Uuid[]) => invoke<HostReach[]>("host_reach", { ids });
+export const hostReachRecheck = (hostId: Uuid) => invoke<null>("host_reach_recheck", { hostId });
 export const vpnTestHost = (hostId: Uuid) => invoke<VpnHostTest>("vpn_test_host", { hostId });
 /** Leave a network now; the next connection joins again. */
 export const vpnDisconnect = (id: Uuid) => invoke<null>("vpn_disconnect", { id });

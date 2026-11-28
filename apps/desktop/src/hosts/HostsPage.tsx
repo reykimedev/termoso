@@ -90,6 +90,7 @@ import {
   useTags,
   useSshKeys,
   useVpnStates,
+  useHostReach,
 } from "@/ipc/hooks";
 import { useActiveVault, vaultIcon, ViewOnlyChip } from "@/app/vault";
 import type { CloudProvider, GroupNode, HostCard, HostsView, Uuid } from "@/ipc/types";
@@ -930,6 +931,11 @@ export function HostsPage() {
     [visibleHosts],
   );
   const vpnStates = useVpnStates(vpnIds).data;
+  const reachIds = useMemo(
+    () => visibleHosts.flatMap((h) => (h.vpn ? [h.id] : [])),
+    [visibleHosts],
+  );
+  const reach = useHostReach(reachIds).data;
 
   const selectedId = panel.mode === "edit" ? panel.id : null;
   const loading = vault.isPending || hosts.isPending || groups.isPending;
@@ -955,6 +961,7 @@ export function HostsPage() {
     presence,
     cloudSynced,
     vpnStates,
+    reach,
   };
 
   const crumbSx = (active: boolean) => ({

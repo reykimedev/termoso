@@ -676,6 +676,39 @@ impl Netbird {
         }
     }
 
+    /// The reachability badge's check: dial `host:port` through `network`
+    /// and read the SSH banner, but only when its peer already runs. It
+    /// never starts the network and doesn't restart its idle timer, so a
+    /// list that keeps checking can't keep the network up. `None` when the
+    /// peer isn't running; otherwise the connect time or the error.
+    pub async fn probe_running(
+        self: &Arc<Self>,
+        network: Uuid,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> Option<std::result::Result<u64, String>> {
+        let node = self.nodes.lock().await.get(&network).cloned()?;
+        let _guard = ProbeGuard::new(self, node.clone());
+        let path = self.library_path.clone();
+        let handle = node.handle;
+        let host_owned = host.to_string();
+        let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        let probe = tokio::task::spawn_blocking(move || {
+            let lib = ffi::library(path.as_deref())?;
+            lib.probe(handle, &host_owned, port, ms)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+        .and_then(|json| serde_json::from_str::<ProbeJson>(&json).map_err(|e| e.to_string()));
+        Some(match probe {
+            Ok(p) if p.error.is_empty() => Ok(p.connect_ms),
+            Ok(p) => Err(p.error),
+            Err(e) => Err(e),
+        })
+    }
+
     /// Whether a peer for `network` is running.
     pub async fn is_running(&self, network: Uuid) -> bool {
         self.nodes.lock().await.contains_key(&network)
@@ -1205,6 +1238,42 @@ impl Drop for StreamGuard {
         if self.node.streams.fetch_sub(1, Ordering::SeqCst) == 1
             && let Some(n) = self.netbird.upgrade()
         {
+            n.released(self.node.clone());
+        }
+    }
+}
+
+/// Keeps the idle timer from stopping a peer in the middle of a
+/// [`Netbird::probe_running`] without counting as use: the epoch stays, so
+/// a pending idle stop still fires on time. When that stop came due during
+/// the probe, it was skipped, so the timer is started again.
+struct ProbeGuard {
+    netbird: Weak<Netbird>,
+    node: Arc<Node>,
+}
+
+impl ProbeGuard {
+    fn new(netbird: &Arc<Netbird>, node: Arc<Node>) -> Self {
+        node.streams.fetch_add(1, Ordering::SeqCst);
+        Self {
+            netbird: Arc::downgrade(netbird),
+            node,
+        }
+    }
+}
+
+impl Drop for ProbeGuard {
+    fn drop(&mut self) {
+        if self.node.streams.fetch_sub(1, Ordering::SeqCst) != 1 {
+            return;
+        }
+        let overdue = self
+            .node
+            .stops_at
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|t| t <= Instant::now());
+        if overdue && let Some(n) = self.netbird.upgrade() {
             n.released(self.node.clone());
         }
     }

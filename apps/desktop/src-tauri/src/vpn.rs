@@ -648,6 +648,60 @@ pub async fn vpn_test_host(state: State<'_, AppState>, host_id: Uuid) -> Result<
     }
 }
 
+/// One host's reachability badge (`labterm_client::reach::HostReach`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostReachDto {
+    pub host_id: Uuid,
+    /// `checking`, `lan`, `vpn`, `vpn_off` or `unreachable`.
+    pub state: &'static str,
+    pub lan_address: Option<String>,
+    pub lan_untrusted: bool,
+    pub vpn_ms: Option<u64>,
+    pub error: Option<String>,
+    pub checked_secs_ago: Option<u64>,
+}
+
+/// Reachability badges for hosts whose network connects directly on the
+/// host's LAN (see `labterm_client::reach`): from a cache, checking stale
+/// ones in the background, so lists can call it every few seconds. Hosts
+/// without a badge are left out.
+#[tauri::command]
+pub async fn host_reach(state: State<'_, AppState>, ids: Vec<Uuid>) -> Result<Vec<HostReachDto>> {
+    #[cfg(unix)]
+    {
+        let store = state.store()?;
+        let pq = state.settings().map(|s| s.post_quantum_kex).unwrap_or(true);
+        let rt = tokio::runtime::Handle::current();
+        Ok(labterm_client::reach::states(&store, &ids, pq, &rt)
+            .into_iter()
+            .map(|r| HostReachDto {
+                host_id: r.host_id,
+                state: r.state.name(),
+                lan_address: r.lan_address,
+                lan_untrusted: r.lan_untrusted,
+                vpn_ms: r.vpn_ms,
+                error: r.error,
+                checked_secs_ago: r.checked_secs_ago,
+            })
+            .collect())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, ids);
+        Ok(Vec::new())
+    }
+}
+
+/// Forget a host's reachability so the next `host_reach` checks it again.
+#[tauri::command]
+pub fn host_reach_recheck(host_id: Uuid) {
+    #[cfg(unix)]
+    labterm_client::reach::recheck(host_id);
+    #[cfg(not(unix))]
+    let _ = host_id;
+}
+
 /// Leave a network now; the next connection through it joins again.
 #[tauri::command]
 pub async fn vpn_disconnect(id: Uuid) {

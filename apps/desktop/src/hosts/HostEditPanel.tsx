@@ -38,6 +38,7 @@ import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
+import { ReachLine } from "@/vpn/ReachBadge";
 import {
   Field,
   Loading,
@@ -48,6 +49,7 @@ import {
 } from "@/components/ui";
 import {
   useDeleteHost,
+  useHostReach,
   useGateways,
   useGroups,
   useHostChains,
@@ -274,6 +276,9 @@ function HostEditor({
   const snippets = useSnippets(vaultId);
   const proxies = useProxies(vaultId);
   const gateways = useGateways();
+  // The saved host's reachability; hosts without a network that connects
+  // directly on the LAN get none.
+  const hostReach = useHostReach(hostId ? [hostId] : []).data?.[hostId ?? ""];
   const wake = async () => {
     const mac = (form.macAddress ?? "").trim();
     if (!mac) return;
@@ -912,6 +917,7 @@ function HostEditor({
                     inheritedId={inh?.transportId}
                     onChange={(id) => set("transportId", id)}
                   />
+                  {hostReach && <ReachLine reach={hostReach} />}
                   <Field
                     label={tr("Environment Variables")}
                     hint={

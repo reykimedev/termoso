@@ -83,6 +83,8 @@ fun VpnNetworkScreen(
     var testing by remember { mutableStateOf<TransportHost?>(null) }
     // Bumped after an action, so the next read happens right away.
     var poke by remember { mutableIntStateOf(0) }
+    val hostIds = details?.hosts?.map { it.id }.orEmpty()
+    val reach by remember(hostIds) { HostReach.observe(shell.repo, hostIds) }.collectAsStateWithLifecycle(emptyMap())
 
     LaunchedEffect(networkId, revision, poke) {
         while (true) {
@@ -221,6 +223,7 @@ fun VpnNetworkScreen(
                         leading = { IconTile(Icons.Filled.Dns) },
                         modifier = Modifier.clickable { onOpenHost(h.id) },
                     ) {
+                        reach[h.id]?.let { ReachBadge(it) }
                         if (state !is TransportState.Unavailable) {
                             TextButton(onClick = { testing = h }) { Text(stringResource(R.string.vpn_test)) }
                         }

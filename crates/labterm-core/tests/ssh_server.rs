@@ -1167,6 +1167,38 @@ async fn direct_first_uses_the_lan_only_with_the_trusted_key() {
     assert_eq!(transport.dialled.lock().unwrap().len(), 2);
 }
 
+/// The reachability badge's LAN check gives the same answer the connect
+/// path acts on: untrusted key, trusted key, nothing listening, not a LAN name.
+#[tokio::test]
+async fn lan_check_reports_what_direct_at_home_would_do() {
+    use labterm_core::ssh::{IpVersion, LanCheck, LanTarget, lan_check};
+    let h = start().await;
+    let t = |host: &str, port: u16| LanTarget {
+        host: host.into(),
+        port,
+        ip_version: IpVersion::Auto,
+        known_hosts: h.kh.clone(),
+        post_quantum_kex: true,
+    };
+    assert_eq!(
+        lan_check(&t("127.0.0.1", h.port)).await,
+        LanCheck::Untrusted
+    );
+    h.kh.trust("127.0.0.1", h.port, &h.host_key).unwrap();
+    assert!(matches!(
+        lan_check(&t("127.0.0.1", h.port)).await,
+        LanCheck::Trusted(a) if a.port() == h.port
+    ));
+    // A free port on loopback: nothing answers.
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert_eq!(lan_check(&t("127.0.0.1", free)).await, LanCheck::NoAnswer);
+    assert_eq!(lan_check(&t("192.0.2.10", 22)).await, LanCheck::NotLan);
+}
+
 /// Prompt standing in for the UI's changed-key dialog: records what it was
 /// shown and answers with a fixed decision even for a changed key.
 struct RecordingPrompt {

@@ -19,6 +19,8 @@ pub mod oidc;
 pub mod overlays;
 pub mod pins;
 pub mod policy_view;
+#[cfg(feature = "vpn")]
+pub mod reach;
 pub mod snippets;
 pub mod transports;
 pub mod trust;

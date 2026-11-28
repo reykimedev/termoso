@@ -134,7 +134,11 @@ export function HostList(p: HostCollectionProps) {
                   {p.presence?.has(h.id) && (
                     <PresenceStack viewers={p.presence.get(h.id) ?? []} size={18} />
                   )}
-                  <HostBadges host={h} vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined} />
+                  <HostBadges
+                    host={h}
+                    vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined}
+                    reach={p.reach?.[h.id]}
+                  />
                 </Box>
                 {p.showPath && h.groupPath.length > 0 && (
                   <Typography
