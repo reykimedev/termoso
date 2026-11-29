@@ -22,6 +22,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { ImageAddon } from "@xterm/addon-image";
 import * as triggers from "./triggers";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { readText as readNativeClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import * as ipc from "@/ipc/commands";
@@ -1575,30 +1576,35 @@ const utf8 = new TextDecoder();
 /** Called whenever Settings change: the trigger list the panes watch. */
 export const applyTriggers = triggers.setTriggers;
 
+/** What a pane does with its session's output bytes. */
+function paneOutput(paneId: Uuid) {
+  return (bytes: Uint8Array) => {
+    const r = runtimes.get(paneId);
+    if (!r) return;
+    const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
+    const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
+    const hits = triggers.scan(paneId, text);
+    r.term.write(data, () => {
+      onOutput(paneId);
+      for (const h of hits) {
+        if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
+        if (h.trigger.notify) {
+          const pane = terminalStore.get().panes[paneId];
+          void triggers.notifyHit(pane?.title ?? "", h);
+        }
+        if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
+      }
+    });
+  };
+}
+
 function startSession(paneId: Uuid, target: OpenTarget) {
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
   const rows = rt?.term.rows ?? 24;
   ipc
-    .terminalOpen(paneId, target, cols, rows, (bytes) => {
-      const r = runtimes.get(paneId);
-      if (!r) return;
-      const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
-      const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
-      const hits = triggers.scan(paneId, text);
-      r.term.write(data, () => {
-        onOutput(paneId);
-        for (const h of hits) {
-          if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
-          if (h.trigger.notify) {
-            const pane = terminalStore.get().panes[paneId];
-            void triggers.notifyHit(pane?.title ?? "", h);
-          }
-          if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
-        }
-      });
-    })
+    .terminalOpen(paneId, target, cols, rows, paneOutput(paneId))
     .then((info) => {
       patchPane(paneId, {
         title: sessionTitle(info),
@@ -2173,6 +2179,102 @@ export function openTiled(targets: readonly OpenTarget[], opts: { tabGroupId?: s
   if (tabId) tileTab(tabId);
 }
 
+// ───────────────────────────── moving tabs between windows ─────────────────────────────
+
+/** Rows of scrollback carried to the other window with a moved pane. */
+const HANDOFF_SCROLLBACK = 5_000;
+
+/** One tab on its way to another window: the tab, its panes and their screens. */
+export interface TabHandoff {
+  tab: TerminalTab;
+  panes: { pane: Pane; screen: string }[];
+  /** Tab groups the tab is in, matched by name in the receiving window. */
+  groups: TabGroup[];
+}
+
+function serializeScreen(paneId: Uuid): string {
+  const rt = runtimes.get(paneId);
+  if (!rt) return "";
+  const ser = new SerializeAddon();
+  try {
+    rt.term.loadAddon(ser);
+    return ser.serialize({ scrollback: HANDOFF_SCROLLBACK });
+  } catch {
+    return "";
+  } finally {
+    ser.dispose();
+  }
+}
+
+/** Everything another window needs to show `tabId` with its running sessions. */
+export function exportTab(tabId: string): TabHandoff | null {
+  const s = terminalStore.get();
+  const tab = s.tabs.find((t) => t.id === tabId);
+  if (!tab) return null;
+  const panes = tab.paneIds.flatMap((id) => {
+    const pane = s.panes[id];
+    return pane ? [{ pane, screen: serializeScreen(id) }] : [];
+  });
+  const groups = tab.groupIds.flatMap((g) => (s.tabGroups[g] ? [s.tabGroups[g]] : []));
+  return { tab, panes, groups };
+}
+
+/** Drop a tab from this window without closing its sessions (they moved). */
+export function releaseTab(tabId: string) {
+  const tab = terminalStore.get().tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  for (const id of tab.paneIds) {
+    pendingInput.delete(id);
+    removePane(id);
+  }
+}
+
+/** Show a tab that another window handed over, and take over its sessions' output. */
+export function adoptTab(h: TabHandoff, opts: { background?: boolean } = {}) {
+  const ids = h.panes.map((p) => p.pane.id).filter((id) => !terminalStore.get().panes[id]);
+  if (ids.length === 0) return;
+  const groupIds = h.groups.map((g) => ensureTabGroup(g.name, g.color));
+  let layout: SplitNode | null = h.tab.layout;
+  for (const id of h.tab.paneIds) if (!ids.includes(id)) layout = layout && removeLeaf(layout, id);
+  layout ??= gridLayout(ids, uuid);
+  if (!layout) return;
+  const tab: TerminalTab = {
+    ...withLayout(h.tab, layout),
+    activePaneId: ids.includes(h.tab.activePaneId) ? h.tab.activePaneId : (ids[0] ?? ""),
+    groupIds,
+  };
+  for (const { pane, screen } of h.panes) {
+    if (!ids.includes(pane.id)) continue;
+    const rt = createRuntime(pane.id);
+    // The shell already has (or refused) the integration script; never type it twice.
+    rt.integration = pane.integration || pane.shell ? "sent" : "none";
+    if (screen) rt.term.write(screen);
+    runtimes.set(pane.id, rt);
+  }
+  update((s) => {
+    const panes = { ...s.panes };
+    for (const { pane } of h.panes) if (ids.includes(pane.id)) panes[pane.id] = pane;
+    return {
+      ...s,
+      panes,
+      tabs: [...s.tabs, tab],
+      activeTabId: opts.background ? s.activeTabId : tab.id,
+    };
+  });
+  for (const id of ids) {
+    applyPaneLook(id);
+    const pane = terminalStore.get().panes[id];
+    if (pane?.status !== "connected") continue;
+    ipc
+      .terminalAttach(id, paneOutput(id))
+      .then(() => {
+        const t = runtimes.get(id)?.term;
+        if (t) ipc.terminalResize(id, t.cols, t.rows).catch(() => undefined);
+      })
+      .catch(() => patchPane(id, { status: "closed", message: tr("The session ended") }));
+  }
+}
+
 // ───────────────────────────── reconnect ─────────────────────────────
 
 /** Attempts already made for a pane whose session dropped; absent = not auto-reconnecting. */
@@ -2485,14 +2587,14 @@ function pruneGroups(
  * The tab group called `name`, created (with the next free colour) when there
  * is none. Connect all on a host group uses it, so reconnecting a group reuses it.
  */
-export function ensureTabGroup(name: string): string {
+export function ensureTabGroup(name: string, color?: string): string {
   const s = terminalStore.get();
   const found = Object.values(s.tabGroups).find((g) => g.name === name);
   if (found) return found.id;
   const group: TabGroup = {
     id: uuid(),
     name,
-    color: nextTabGroupColor(Object.values(s.tabGroups).map((g) => g.color)),
+    color: color ?? nextTabGroupColor(Object.values(s.tabGroups).map((g) => g.color)),
   };
   update((st) => ({ ...st, tabGroups: { ...st.tabGroups, [group.id]: group } }));
   return group.id;

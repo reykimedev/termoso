@@ -37,6 +37,7 @@ import {
   zoomTab,
 } from "@/terminal/store";
 import { saveTabAsTemplate } from "@/terminal/workspaces";
+import { openTabInNewWindow } from "@/terminal/tabWindows";
 import { toast } from "@/components/Snackbar";
 import {
   goHome,
@@ -354,6 +355,15 @@ export const COMMANDS: Command[] = [
     keys: [],
     enabled: hasPanes,
     run: onActivePane(movePaneToNewTab),
+  },
+  {
+    id: "term.newWindow",
+    title: msg("Open tab in new window"),
+    group: "Panes",
+    keywords: "window detach pop out move",
+    keys: [],
+    enabled: hasTab,
+    run: onActiveTab((id) => void openTabInNewWindow(id)),
   },
   {
     id: "pane.tile",
