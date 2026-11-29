@@ -51,8 +51,7 @@ export function reachLook(r: HostReach): {
         outlined: true,
         icon: VpnLockRoundedIcon,
         detail:
-          tr("Not on this LAN. Connecting starts the VPN network; it isn't checked before.") +
-          why,
+          tr("Not on this LAN. Connecting starts the VPN network; it isn't checked before.") + why,
       };
     case "unreachable":
       return {
