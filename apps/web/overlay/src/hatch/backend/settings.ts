@@ -14,7 +14,7 @@ export function defaultSettings(): Record<string, unknown> {
     cursorBlink: true,
     cursorStyle: "block",
     scrollback: 10000,
-    copyOnSelect: false,
+    copyOnSelect: true,
     pasteOnRightClick: false,
     confirmCloseTab: true,
     confirmPasteMultiline: true,
