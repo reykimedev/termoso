@@ -402,6 +402,7 @@ pub fn run() {
             commands_tools::account_mfa,
             commands_tools::account_mfa_email_send,
             commands_tools::account_webauthn_challenge,
+            commands_tools::account_security_key_assert,
             commands_tools::account_reauth_start,
             commands_tools::account_reauth_mfa,
             commands_tools::account_reauth_email_code,

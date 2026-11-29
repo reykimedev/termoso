@@ -276,6 +276,14 @@ export async function mfa(credential: unknown): Promise<LoginOutcome> {
   return finish(resp);
 }
 
+/** WebAuthn request options for the pending sign-in (`{ publicKey: … }`, base64url fields). */
+export async function webauthnChallenge(): Promise<unknown> {
+  if (!pending?.mfaToken) fail("invalid", "No second factor pending");
+  return call<unknown>(pending.server, "POST", "auth/mfa/webauthn/challenge", {
+    mfa_token: pending.mfaToken,
+  }).catch(apiFail);
+}
+
 export async function mfaEmailSend(): Promise<null> {
   if (!pending?.mfaToken) fail("invalid", "No second factor pending");
   await call(pending.server, "POST", "auth/mfa/email/send", { mfa_token: pending.mfaToken }).catch(

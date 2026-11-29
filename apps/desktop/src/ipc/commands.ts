@@ -786,6 +786,9 @@ export const accountMfa = (credential: MfaCredential) =>
   invoke<LoginOutcome>("account_mfa", { credential });
 export const accountMfaEmailSend = () => invoke<null>("account_mfa_email_send");
 export const accountWebauthnChallenge = () => invoke<unknown>("account_webauthn_challenge");
+/** Has a security key answer the server's WebAuthn `options`; resolves with the credential JSON. */
+export const accountSecurityKeyAssert = (options: unknown, pin: string | null) =>
+  invoke<unknown>("account_security_key_assert", { options, pin });
 export const accountDeviceApprove = (code: string) =>
   invoke<LoginOutcome>("account_device_approve", { code });
 export const accountDeviceResend = () => invoke<null>("account_device_resend");

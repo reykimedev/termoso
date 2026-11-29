@@ -58,6 +58,20 @@ pub struct Assertion {
     pub signature: Vec<u8>,
 }
 
+/// A WebAuthn assertion for a relying party (account sign-in), from
+/// whichever of the allowed credentials the chosen key holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebAuthnAssertion {
+    /// The credential that answered.
+    pub credential_id: Vec<u8>,
+    /// Authenticator data as signed.
+    pub auth_data: Vec<u8>,
+    /// Signature over `authData ‖ SHA-256(client_data)`.
+    pub signature: Vec<u8>,
+    /// User handle, when the key returned one.
+    pub user_id: Option<Vec<u8>>,
+}
+
 /// `authenticatorMakeCredential` input.
 #[derive(Debug, Clone)]
 pub struct MakeCredential<'a> {
@@ -99,6 +113,19 @@ pub fn get_assertion(req: &GetAssertion<'_>) -> Result<Assertion, Error> {
     imp::get_assertion(req)
 }
 
+/// Answer a relying party's challenge: Windows hashes `client_data` (the
+/// `clientDataJSON` we built) into `clientDataHash`. Any of `credentials`
+/// may answer; an empty list lets the key pick a discoverable one. Blocks
+/// while the dialog is up.
+pub fn webauthn_get(
+    rp_id: &str,
+    client_data: &[u8],
+    credentials: &[&[u8]],
+    user_verification: UserVerification,
+) -> Result<WebAuthnAssertion, Error> {
+    imp::webauthn_get(rp_id, client_data, credentials, user_verification)
+}
+
 /// `hmac-secret` from whichever of `credentials` (id, raw CTAP salt) the
 /// chosen key holds, without user verification: that credential's id and
 /// the 32-byte output. Needs API version 4 (Windows 11). Blocks while the
@@ -132,6 +159,15 @@ mod imp {
     }
 
     pub fn hmac_secret(_: &str, _: &[(&[u8], &[u8; 32])]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        Err(Error::Unavailable)
+    }
+
+    pub fn webauthn_get(
+        _: &str,
+        _: &[u8],
+        _: &[&[u8]],
+        _: UserVerification,
+    ) -> Result<WebAuthnAssertion, Error> {
         Err(Error::Unavailable)
     }
 }
@@ -315,6 +351,73 @@ mod imp {
             };
             (api.free_assertion)(out);
             Ok(result)
+        }
+    }
+
+    pub fn webauthn_get(
+        rp_id: &str,
+        client_data_json: &[u8],
+        credentials: &[&[u8]],
+        user_verification: UserVerification,
+    ) -> Result<WebAuthnAssertion, Error> {
+        let api = api().ok_or(Error::Unavailable)?;
+        let rp = wide(rp_id);
+        let cd = client_data(client_data_json);
+        // Owned copies: Windows takes mutable pointers.
+        let mut ids: Vec<Vec<u8>> = credentials.iter().map(|id| id.to_vec()).collect();
+        let mut creds: Vec<WEBAUTHN_CREDENTIAL> = ids
+            .iter_mut()
+            .map(|id| WEBAUTHN_CREDENTIAL {
+                dwVersion: WEBAUTHN_CREDENTIAL_CURRENT_VERSION,
+                cbId: id.len() as u32,
+                pbId: id.as_mut_ptr(),
+                pwszCredentialType: WEBAUTHN_CREDENTIAL_TYPE_PUBLIC_KEY,
+            })
+            .collect();
+        let opts = WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS {
+            dwVersion: 1,
+            dwTimeoutMilliseconds: TIMEOUT_MS,
+            CredentialList: WEBAUTHN_CREDENTIALS {
+                cCredentials: creds.len() as u32,
+                pCredentials: if creds.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    creds.as_mut_ptr()
+                },
+            },
+            dwAuthenticatorAttachment: WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM,
+            dwUserVerificationRequirement: uv(user_verification),
+            ..Default::default()
+        };
+        let mut out: *mut WEBAUTHN_ASSERTION = std::ptr::null_mut();
+        // SAFETY: every pointer refers to a local that outlives the call;
+        // `out` is freed with the matching free function below.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            let hr = (api.get_assertion)(hwnd, PCWSTR(rp.as_ptr()), &cd, &opts, &mut out);
+            if hr.is_err() || out.is_null() {
+                return Err(error(api, hr));
+            }
+            let a = &*out;
+            let id = bytes(a.Credential.pbId, a.Credential.cbId);
+            let user = bytes(a.pbUserId, a.cbUserId);
+            let result = WebAuthnAssertion {
+                credential_id: id,
+                auth_data: bytes(a.pbAuthenticatorData, a.cbAuthenticatorData),
+                signature: bytes(a.pbSignature, a.cbSignature),
+                user_id: (!user.is_empty()).then_some(user),
+            };
+            (api.free_assertion)(out);
+            match (result.credential_id.is_empty(), credentials) {
+                (false, _) => Ok(result),
+                (true, [only]) => Ok(WebAuthnAssertion {
+                    credential_id: only.to_vec(),
+                    ..result
+                }),
+                (true, _) => Err(Error::Other(
+                    "Windows did not say which key answered".into(),
+                )),
+            }
         }
     }
 
