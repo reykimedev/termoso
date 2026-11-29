@@ -87,9 +87,10 @@ interface DragPayload {
   entries: FsEntry[];
 }
 
-export type PaneKey = "left" | "right";
-const otherKey = (k: PaneKey): PaneKey => (k === "left" ? "right" : "left");
-const mimeFor = (key: PaneKey) => `${PANE_MIME}-${key}`;
+/** `session`: the single pane in a terminal's Files panel, which takes drags from nowhere else. */
+export type PaneKey = "left" | "right" | "session";
+const otherKey = (k: PaneKey): string => (k === "left" ? "right" : k === "right" ? "left" : "none");
+const mimeFor = (key: string) => `${PANE_MIME}-${key}`;
 
 interface Props {
   side: Side;
@@ -123,6 +124,10 @@ interface Props {
   /** Actions → Close; closes the connection behind a remote pane. */
   onClose?: () => void;
   disabled?: boolean;
+  /** Narrow pane: only the name and size columns. */
+  compact?: boolean;
+  /** Label of the "copy to the other side" action. */
+  transferLabel?: string;
 }
 
 interface FsApi {
@@ -211,7 +216,10 @@ export function FilePane(props: Props) {
     editing,
     onClose,
     disabled = false,
+    compact = false,
+    transferLabel,
   } = props;
+  const columns = compact ? COLUMNS.filter((c) => c.key === "name" || c.key === "size") : COLUMNS;
   const api = useMemo(() => apiFor(side, sftpId, capabilities), [side, sftpId, capabilities]);
   const [path, setPath] = useState<string | null>(initialPath);
   /** Text of the path field while it is being edited; `null` = breadcrumbs. */
@@ -686,7 +694,7 @@ export function FilePane(props: Props) {
               <TransferIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>
-              {tr("Copy to target directory")}
+              {transferLabel ?? tr("Copy to target directory")}
               {selectedEntries.length > 1 ? ` (${selectedEntries.length})` : ""}
             </ListItemText>
           </MenuItem>
@@ -809,7 +817,7 @@ export function FilePane(props: Props) {
                   },
                 }}
               >
-                {COLUMNS.map((c) => (
+                {columns.map((c) => (
                   <TableCell
                     key={c.key}
                     align={c.align}
@@ -913,25 +921,29 @@ export function FilePane(props: Props) {
                         )}
                       </Stack>
                     </TableCell>
-                    <TableCell sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
-                      {formatMtime(e.mtime)}
-                    </TableCell>
+                    {!compact && (
+                      <TableCell sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
+                        {formatMtime(e.mtime)}
+                      </TableCell>
+                    )}
                     <TableCell
                       align="right"
                       sx={{ color: "text.secondary", fontVariantNumeric: "tabular-nums" }}
                     >
                       {dir ? "" : formatSize(e.size)}
                     </TableCell>
-                    <TableCell sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
-                      {kindLabel(e)}
-                    </TableCell>
+                    {!compact && (
+                      <TableCell sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>
+                        {kindLabel(e)}
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}
               {entries.length === 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={4}
+                    colSpan={columns.length}
                     sx={{ color: "text.disabled", textAlign: "center", py: 4 }}
                   >
                     {filter
@@ -994,7 +1006,7 @@ export function FilePane(props: Props) {
               <TransferIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>
-              {tr("Copy to target directory")}
+              {transferLabel ?? tr("Copy to target directory")}
               {menuTargets.length > 1 ? ` (${menuTargets.length})` : ""}
             </ListItemText>
           </MenuItem>

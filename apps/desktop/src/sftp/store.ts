@@ -138,11 +138,13 @@ function connect(id: Uuid, target: SftpTarget) {
 
 export type PaneSide = "left" | "right";
 
+/** Opens (or, for a session, reuses) a connection and shows it in the SFTP tab's `side` pane;
+ *  `null` opens it without touching the SFTP tab (the terminal's Files panel). */
 export function openSftp(
   target: SftpTarget,
   title: string,
   hostId: Uuid | null,
-  side: PaneSide = "right",
+  side: PaneSide | null = "right",
 ): Uuid {
   const s = sftpStore.get();
   if (target.kind === "session") {
@@ -155,7 +157,7 @@ export function openSftp(
     );
     if (existing) {
       if (side === "left") setLeftSource(existing.id);
-      else setActiveSftp(existing.id);
+      else if (side === "right") setActiveSftp(existing.id);
       return existing.id;
     }
   }
@@ -173,7 +175,11 @@ export function openSftp(
     ...st,
     conns: { ...st.conns, [id]: conn },
     order: [...st.order, id],
-    ...(side === "left" ? { leftId: id, leftPicking: false } : { activeId: id }),
+    ...(side === "left"
+      ? { leftId: id, leftPicking: false }
+      : side === "right"
+        ? { activeId: id }
+        : {}),
   }));
   connect(id, target);
   return id;
@@ -210,7 +216,7 @@ export const openSftpForSession = (
   sessionId: Uuid,
   title: string,
   hostId: Uuid | null,
-  side: PaneSide = "right",
+  side: PaneSide | null = "right",
 ) => openSftp({ kind: "session", session_id: sessionId }, title, hostId, side);
 
 export const openWebDavForHost = (

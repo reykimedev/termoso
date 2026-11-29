@@ -137,6 +137,13 @@ export async function stageDrop(dt: DataTransfer): Promise<Staged | null> {
     .map((i) => i.webkitGetAsEntry())
     .filter((e): e is FileSystemEntry => e !== null);
   const flat = tree.length === 0 ? Array.from(dt.files) : [];
+  return stage(tree, flat);
+}
+
+/** Files picked with a file input: copied into a staging directory like a drop without paths. */
+export const stageFiles = (files: File[]) => stage([], files);
+
+async function stage(tree: FileSystemEntry[], flat: File[]): Promise<Staged | null> {
   if (tree.length === 0 && flat.length === 0) return null;
 
   const dir = await ipc.dropBegin();
