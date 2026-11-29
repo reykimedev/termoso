@@ -715,11 +715,15 @@ function createRuntime(paneId: Uuid): Runtime {
       term.clearSelection();
       return false;
     }
+    // Returning false only stops xterm; without preventDefault the webview still runs its own
+    // Shift+Insert paste into xterm's textarea, and the text arrived twice.
     if (ev.shiftKey && !ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       void readClipboard().then((t) => pasteInto(paneId, t));
       return false;
     }
     if (ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       if (term.hasSelection()) void copyText(term.getSelection());
       return false;
     }
