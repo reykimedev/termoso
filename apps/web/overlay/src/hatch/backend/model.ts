@@ -957,8 +957,9 @@ export function tagSaveForm(f: ReturnType<typeof tagForm> & DefaultsIn) {
 // ── identities ────────────────────────────────────────────────────────────
 
 export function identityCards(vaultId: Uuid | null) {
+  const rules = new Map<Uuid, Map<Uuid, acl.Access>>();
   return list<Identity>("identity", vaultId)
-    .filter((i) => i.data.is_visible)
+    .filter((i) => i.data.is_visible && acl.itemAccess(rules, i.vaultId, i.id) !== undefined)
     .map((i) => {
       const k = get<SshKey>(i.data.ssh_key_id, "ssh_key");
       return {
@@ -974,6 +975,7 @@ export function identityCards(vaultId: Uuid | null) {
         hasCertificate: !!i.data.ssh_certificate_id,
         sshId: !!i.data.ssh_id,
         sshIdKeyType: i.data.ssh_id_key_type ?? null,
+        access: acl.itemAccess(rules, i.vaultId, i.id) ?? null,
         updatedAt: i.updatedAt,
       };
     })
@@ -982,6 +984,7 @@ export function identityCards(vaultId: Uuid | null) {
 
 export function identitySave(f: LoginFields & { id: Uuid | null; vaultId: Uuid; label: string }) {
   const prev = f.id ? require<Identity>(f.id, "identity") : null;
+  if (prev) acl.checkItem(prev.vaultId, prev.id, "edit");
   const data: Identity = {
     ...(prev?.data ?? {}),
     label: f.label.trim() || f.username.trim(),
@@ -1054,7 +1057,7 @@ export function certificateInspect(text: string): CertInfo {
   }
 }
 
-export function keyCard(id: Uuid) {
+export function keyCard(id: Uuid, rules = new Map<Uuid, Map<Uuid, acl.Access>>()) {
   const k = require<SshKey>(id, "ssh_key");
   const info = keyInfo(k);
   const cert =
@@ -1089,14 +1092,17 @@ export function keyCard(id: Uuid) {
     certificate,
     certificateUnreadable,
     securityKey: info?.securityKey ?? null,
+    access: acl.itemAccess(rules, k.vaultId, k.id) ?? null,
     updatedAt: k.updatedAt,
     dirty: k.dirty,
   };
 }
 
 export function keyCards(vaultId: Uuid | null) {
+  const rules = new Map<Uuid, Map<Uuid, acl.Access>>();
   return list<SshKey>("ssh_key", vaultId)
-    .map((k) => keyCard(k.id))
+    .filter((k) => acl.itemAccess(rules, k.vaultId, k.id) !== undefined)
+    .map((k) => keyCard(k.id, rules))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -1189,6 +1195,7 @@ export function keyImport(f: {
 
 export function keyRename(id: Uuid, label: string) {
   const k = require<SshKey>(id, "ssh_key");
+  acl.checkItem(k.vaultId, id, "edit");
   put<SshKey>("ssh_key", k.vaultId, id, { ...k.data, label: label.trim() || k.data.label });
   return keyCard(id);
 }
@@ -1196,6 +1203,7 @@ export function keyRename(id: Uuid, label: string) {
 export function keyDelete(id: Uuid) {
   const k = get<SshKey>(id, "ssh_key");
   if (!k) return null;
+  acl.checkItem(k.vaultId, id, "edit");
   for (const c of list<SshCertificate>("ssh_certificate", k.vaultId))
     if (c.data.ssh_key_id === id) remove(c.id);
   for (const i of list<Identity>("identity", k.vaultId)) {
@@ -1223,12 +1231,14 @@ export function keyCertificate(id: Uuid): string | null {
 }
 
 export function keySetCertificate(id: Uuid, certificate: string | null) {
+  acl.checkItem(require<SshKey>(id, "ssh_key").vaultId, id, "edit");
   setCertificate(id, certificate);
   return keyCard(id);
 }
 
 export function keyRememberPassphrase(id: Uuid, passphrase: string | null) {
   const k = require<SshKey>(id, "ssh_key");
+  acl.checkItem(k.vaultId, id, "edit");
   put<SshKey>("ssh_key", k.vaultId, id, { ...k.data, passphrase });
   return keyCard(id);
 }

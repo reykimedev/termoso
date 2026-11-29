@@ -1,4 +1,4 @@
-//! Access rules on groups/hosts inside team vaults (`entity_acl`).
+//! Access rules on groups, hosts, keys and credentials inside team vaults (`entity_acl`).
 //!
 //! Entities are client-encrypted, so the server only resolves *who* a rule
 //! applies to and hands the result to clients, which apply group → host
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::error::ApiResult;
 
 pub const MODES: &[&str] = &["none", "connect", "read", "edit"];
-pub const ENTITY_KINDS: &[&str] = &["group", "host"];
+pub const ENTITY_KINDS: &[&str] = &["group", "host", "ssh_key", "identity"];
 pub const PRINCIPAL_KINDS: &[&str] = &["role", "member", "group"];
 
 pub fn mode_rank(mode: &str) -> u8 {

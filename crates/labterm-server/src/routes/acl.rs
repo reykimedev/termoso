@@ -1,4 +1,4 @@
-//! Group/host access rules of team vaults (`/teams/{id}/vaults/{vault_id}/acl`)
+//! Group, host, key and credential access rules of team vaults (`/teams/{id}/vaults/{vault_id}/acl`)
 //! and the caller's resolved rules (`/acl/me`).
 
 use crate::acl::{self, ENTITY_KINDS, MODES, PRINCIPAL_KINDS};
@@ -140,7 +140,9 @@ pub async fn upsert(
     team_vault(&state, id, vault_id).await?;
     let entity_kind = req.entity_kind.trim().to_lowercase();
     if !ENTITY_KINDS.contains(&entity_kind.as_str()) {
-        return Err(Error::bad_request("entity_kind must be group or host"));
+        return Err(Error::bad_request(
+            "entity_kind must be group, host, ssh_key or identity",
+        ));
     }
     let mode = req.mode.trim().to_lowercase();
     if !MODES.contains(&mode.as_str()) {

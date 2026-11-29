@@ -74,7 +74,9 @@ data class IdentityEditorState(
     val done: Boolean = false,
     val error: String? = null,
 ) {
-    val canSave get() = !working && vaultId != null && (label.isNotBlank() || username.isNotBlank() || sshId)
+    /** A team access rule limits this credential (`connect` or `read`): no changes. */
+    val limited get() = existing?.access != null
+    val canSave get() = !working && !limited && vaultId != null && (label.isNotBlank() || username.isNotBlank() || sshId)
 }
 
 class IdentityEditorViewModel(
@@ -190,6 +192,14 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            s.existing?.access?.let { access ->
+                SectionCard {
+                    ListRow(
+                        title = stringResource(if (access == "connect") R.string.item_access_connect else R.string.item_access_read),
+                        subtitle = stringResource(if (access == "connect") R.string.item_access_connect_hint else R.string.item_access_read_hint),
+                    )
+                }
+            }
             if (s.existing == null && s.vaults.size > 1) {
                 PickerRow(
                     label = stringResource(R.string.vault),
@@ -257,7 +267,7 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
                 }
             }
 
-            if (s.existing != null) {
+            if (s.existing != null && !s.limited) {
                 Spacer(Modifier.height(4.dp))
                 DeleteCard(stringResource(R.string.delete_identity), { confirmDelete = true })
             }

@@ -379,6 +379,8 @@ const commands: Record<string, Handler> = {
   identity_save: (a) => m.identitySave(a.form),
   identity_copy_to_vault: (a) => copy.identityCopyToVault(a.id, a.vaultId, !!a.moveIdentity),
   identity_delete: (a) => {
+    const e = st.get(a.id, "identity");
+    if (e) acl.checkItem(e.vaultId, a.id, "edit");
     st.remove(a.id);
     return null;
   },

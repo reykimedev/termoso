@@ -26,7 +26,7 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tr } from "@/i18n";
 import * as ipc from "@/ipc/commands";
-import { useGroups, useHosts, useVaultMembers } from "@/ipc/hooks";
+import { useGroups, useHosts, useIdentities, useSshKeys, useVaultMembers } from "@/ipc/hooks";
 import { errorMessage, type Team, type LocalVault } from "@/ipc/types";
 import type { AclEntityKind, AclMode, AclPrincipalKind, EntityAclRule } from "@/ipc/types";
 import { Loading } from "@/components/ui";
@@ -43,24 +43,46 @@ const MODES: { value: AclMode; label: () => string; hint: () => string }[] = [
     hint: () => tr("Can connect, secrets stay hidden"),
   },
   { value: "read", label: () => tr("Read"), hint: () => tr("Sees everything, cannot change") },
-  { value: "edit", label: () => tr("Edit"), hint: () => tr("Full access to the host or group") },
+  { value: "edit", label: () => tr("Edit"), hint: () => tr("Full access to the item") },
 ];
 
-/** Group/host access rules of a team vault, picked by name (the desktop holds the vault key). */
+const KIND_LABEL: Record<AclEntityKind, () => string> = {
+  group: () => tr("Group"),
+  host: () => tr("Host"),
+  ssh_key: () => tr("Key"),
+  identity: () => tr("Credential"),
+};
+
+/** Labels of the items rules can target, by kind. */
+function useRuleTargets(vaultId: string | null) {
+  const hosts = useHosts(vaultId);
+  const groups = useGroups(vaultId);
+  const keys = useSshKeys(vaultId);
+  const identities = useIdentities(vaultId);
+  const of = (kind: AclEntityKind): { id: string; label: string }[] =>
+    (kind === "host"
+      ? hosts.data
+      : kind === "group"
+        ? groups.data
+        : kind === "ssh_key"
+          ? keys.data
+          : identities.data
+    )?.map((x) => ({ id: x.id, label: x.label })) ?? [];
+  return of;
+}
+
+/** Access rules on groups, hosts, keys and credentials of a team vault, picked by name (the desktop holds the vault key). */
 export function AclSection({ vault, team }: { vault: LocalVault; team: Team }) {
   const qc = useQueryClient();
   const snack = useSnackbar();
   const manage = can(team, "acl.manage");
   const key = ["team", team.id, "acl", vault.id];
   const q = useQuery({ queryKey: key, queryFn: () => ipc.teamAcl(team.id, vault.id) });
-  const hosts = useHosts(vault.id);
-  const groups = useGroups(vault.id);
+  const targets = useRuleTargets(vault.id);
   const [adding, setAdding] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
   const entityName = (r: EntityAclRule) =>
-    r.entity_kind === "host"
-      ? (hosts.data?.find((h) => h.id === r.entity_id)?.label ?? r.entity_id.slice(0, 8))
-      : (groups.data?.find((g) => g.id === r.entity_id)?.label ?? r.entity_id.slice(0, 8));
+    targets(r.entity_kind).find((x) => x.id === r.entity_id)?.label ?? r.entity_id.slice(0, 8);
   const setMode = useMutation({
     mutationFn: ({ r, mode }: { r: EntityAclRule; mode: AclMode }) =>
       ipc.teamUpsertAcl(team.id, vault.id, {
@@ -95,9 +117,9 @@ export function AclSection({ vault, team }: { vault: LocalVault; team: Team }) {
         : tr("IdP group");
   return (
     <Section
-      title={tr("Group and host access")}
+      title={tr("Access rules")}
       description={tr(
-        "Rules narrow what a role, a member or an IdP group sees inside this vault: a group or host can be hidden, connect-only (no secrets), read-only or editable. Most specific rule wins (member › IdP group › role); a group rule covers the hosts inside it. Owners and admins are not limited.",
+        "Rules narrow what a role, a member or an IdP group sees inside this vault: a group, host, key or credential can be hidden, connect-only (no secrets), read-only or editable. Most specific rule wins (member › IdP group › role); a group rule covers the hosts inside it. A key or credential is never more open than the strictest host or group that uses it. Owners and admins are not limited.",
       )}
       actions={
         manage && (
@@ -144,7 +166,7 @@ export function AclSection({ vault, team }: { vault: LocalVault; team: Team }) {
                   <TableCell>
                     <Typography variant="body2">{entityName(r)}</Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {r.entity_kind === "group" ? tr("Group") : tr("Host")}
+                      {KIND_LABEL[r.entity_kind]()}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -222,8 +244,7 @@ function AddRuleDialog({
     enabled: open,
   });
   const members = useVaultMembers(open ? vault.id : null);
-  const hosts = useHosts(open ? vault.id : null);
-  const groups = useGroups(open ? vault.id : null);
+  const targets = useRuleTargets(open ? vault.id : null);
   const [principalKind, setPrincipalKind] = useState<AclPrincipalKind>("role");
   const [roleId, setRoleId] = useState("");
   const [userId, setUserId] = useState("");
@@ -257,10 +278,7 @@ function AddRuleDialog({
     onError: (e) => snack.error(errorMessage(e)),
   });
   const roleList = (roles.data?.roles ?? []).filter((r) => r.slug !== "owner");
-  const entities =
-    entityKind === "host"
-      ? (hosts.data ?? []).map((h) => ({ id: h.id, label: h.label }))
-      : (groups.data ?? []).map((g) => ({ id: g.id, label: g.label }));
+  const entities = targets(entityKind);
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>{tr("Add access rule")}</DialogTitle>
@@ -328,11 +346,13 @@ function AddRuleDialog({
           >
             <MenuItem value="group">{tr("Group (and the hosts inside)")}</MenuItem>
             <MenuItem value="host">{tr("Host")}</MenuItem>
+            <MenuItem value="ssh_key">{tr("Key")}</MenuItem>
+            <MenuItem value="identity">{tr("Credential")}</MenuItem>
           </TextField>
           <TextField
             select
             size="small"
-            label={entityKind === "host" ? tr("Host") : tr("Group")}
+            label={KIND_LABEL[entityKind]()}
             value={entityId}
             onChange={(e) => setEntityId(e.target.value)}
           >

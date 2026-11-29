@@ -248,8 +248,11 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
       forward_x11: !!o.data.forward_x11,
     };
     r.overlayId = o.id;
+    acl.checkCredentials([r.identity, r.key]);
     return r;
   }
+  // After the overlays: the member's own credentials replace hidden ones.
+  acl.checkCredentials([r.identity, r.key]);
   return r;
 }
 

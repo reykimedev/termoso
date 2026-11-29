@@ -3,9 +3,11 @@
 // an item, `connect` connects without opening its settings, `read` and `edit` show everything
 // (the server refuses changes below edit). Order inside a vault, not secrecy: every member holds
 // the vault key. A host rule beats the nearest group rule; no rule keeps vault access.
+// Keys and credentials take the strictest of their own rule and the hosts and groups that use
+// them (`itemRules`).
 import { fail } from "./errors";
 import type { Group, Host } from "./model";
-import { type Ent, type Uuid, changed, get, s } from "./state";
+import { type Ent, type Uuid, changed, get, list, s } from "./state";
 
 export type Access = "none" | "connect" | "read" | "edit";
 
@@ -85,5 +87,152 @@ export function visibleGroups(groups: Ent<Group>[], visibleHosts: Ent<Host>[]): 
     }
   }
   for (const g of groups) if (groupAccess(g.vaultId, g.id) !== "none") out.add(g.id);
+  return out;
+}
+
+const RANK: Access[] = ["none", "connect", "read", "edit"];
+const min = (a: Access, b: Access): Access => (RANK.indexOf(a) <= RANK.indexOf(b) ? a : b);
+
+interface Uses {
+  strictest: Access;
+  anyVisible: boolean;
+}
+
+function note(map: Map<Uuid, Uses>, id: Uuid | null | undefined, a: Access) {
+  if (!id) return;
+  const u = map.get(id) ?? { strictest: "edit", anyVisible: false };
+  u.strictest = min(u.strictest, a);
+  u.anyVisible ||= a !== "none";
+  map.set(id, u);
+}
+
+// The strictest use, but an item a visible host uses stays listed as connect-only.
+const usesAccess = (u: Uses | undefined): Access =>
+  !u ? "edit" : u.strictest === "none" && u.anyVisible ? "connect" : u.strictest;
+
+type Rec = Record<string, Uuid | null | undefined>;
+
+/**
+ * Effective access to the keys and credentials of `vaultId` (labterm-core `ItemRules`): only
+ * items below `edit` are in the map. Using an item never widens it, so pointing a new host at a
+ * connect-only key doesn't open the key.
+ */
+export function itemRules(vaultId: Uuid): Map<Uuid, Access> {
+  const out = new Map<Uuid, Access>();
+  const rules = (s().aclRules ?? []).filter((r) => r.vault_id === vaultId);
+  if (!isTeam(vaultId) || rules.length === 0) return out;
+  const own = new Map(
+    rules
+      .filter((r) => r.entity_kind === "ssh_key" || r.entity_kind === "identity")
+      .map((r) => [r.entity_id, parse(r.mode)]),
+  );
+  const configs = new Map<Uuid, Uses>();
+  for (const h of list<Host>("host", vaultId)) {
+    const a = hostAccess(h) ?? "edit";
+    const d = h.data as unknown as Rec;
+    for (const f of ["ssh_config_id", "telnet_config_id", "webdav_config_id", "s3_config_id"])
+      note(configs, d[f], a);
+  }
+  for (const g of list<Group>("group", vaultId)) {
+    const a = groupAccess(vaultId, g.id) ?? "edit";
+    const d = g.data as unknown as Rec;
+    note(configs, d.ssh_config_id, a);
+    note(configs, d.telnet_config_id, a);
+  }
+  const used = new Map<Uuid, Uses>();
+  for (const kind of ["ssh_config", "telnet_config", "webdav_config", "s3_config"])
+    for (const c of list<Rec>(kind, vaultId)) {
+      const a = usesAccess(configs.get(c.id));
+      note(used, c.data.identity_id, a);
+      if (kind === "ssh_config") note(used, c.data.oidc_key_id, a);
+    }
+  const effective = (id: Uuid) => min(own.get(id) ?? "edit", usesAccess(used.get(id)));
+  for (const i of list<Rec>("identity", vaultId)) {
+    const a = effective(i.id);
+    note(used, i.data.ssh_key_id, a);
+    if (a !== "edit") out.set(i.id, a);
+  }
+  for (const k of list<Rec>("ssh_key", vaultId)) {
+    const a = effective(k.id);
+    if (a !== "edit") out.set(k.id, a);
+  }
+  return out;
+}
+
+/** An item's limit: `undefined` = hidden, `null` = vault access. */
+export function itemAccess(
+  rules: Map<Uuid, Map<Uuid, Access>>,
+  vaultId: Uuid,
+  id: Uuid,
+): "connect" | "read" | null | undefined {
+  let r = rules.get(vaultId);
+  if (!r) rules.set(vaultId, (r = itemRules(vaultId)));
+  const a = r.get(id);
+  return a === "none" ? undefined : a === "connect" || a === "read" ? a : null;
+}
+
+/** Refuse reading the secrets of (`read`) or changing (`edit`) a limited key or credential. */
+export function checkItem(vaultId: Uuid, id: Uuid, need: "read" | "edit") {
+  const a = itemRules(vaultId).get(id);
+  if (!a) return;
+  if (a === "none") fail("invalid", "Your team's access rules hide this item from you.");
+  if (need === "read" && a === "connect")
+    fail("invalid", "Your access to this item lets you connect with it, not read or export it.");
+  if (need === "edit") fail("invalid", "Your access to this item doesn't let you change it.");
+}
+
+/** Refuse connecting with team credentials a rule of their own hides. */
+export function checkCredentials(items: (Ent<unknown> | null | undefined)[]) {
+  for (const e of items) {
+    if (!e) continue;
+    const r = (s().aclRules ?? []).find(
+      (x) => x.vault_id === e.vaultId && x.entity_id === e.id && isTeam(e.vaultId),
+    );
+    if (r && parse(r.mode) === "none")
+      fail("invalid", "Your team's access rules hide the credentials this host uses.");
+  }
+}
+
+/** Ids a backup of `vaultId` leaves out (labterm-client `backup_excluded`). */
+export function backupExcluded(vaultId: Uuid): Set<Uuid> {
+  const out = new Set<Uuid>();
+  if (!isTeam(vaultId) || !(s().aclRules ?? []).some((r) => r.vault_id === vaultId)) return out;
+  const hosts = list<Host>("host", vaultId);
+  const visible: Ent<Host>[] = [];
+  for (const h of hosts) {
+    if (hostVisible(h)) visible.push(h);
+    if (closed(hostAccess(h))) {
+      out.add(h.id);
+      const d = h.data as unknown as Rec;
+      for (const f of [
+        "ssh_config_id",
+        "telnet_config_id",
+        "webdav_config_id",
+        "s3_config_id",
+        "serial_config_id",
+      ]) {
+        const id = d[f];
+        if (id) out.add(id);
+      }
+    }
+  }
+  const groups = list<Group>("group", vaultId);
+  const shown = visibleGroups(groups, visible);
+  for (const g of groups)
+    if (!shown.has(g.id)) {
+      out.add(g.id);
+      const d = g.data as unknown as Rec;
+      if (d.ssh_config_id) out.add(d.ssh_config_id);
+      if (d.telnet_config_id) out.add(d.telnet_config_id);
+    }
+  for (const kind of ["pf_rule", "host_snippet", "tag_host"])
+    for (const l of list<Rec>(kind, vaultId)) {
+      const host = l.data.host_id;
+      if (host && out.has(host)) out.add(l.id);
+    }
+  const items = itemRules(vaultId);
+  for (const [id, a] of items) if (closed(a)) out.add(id);
+  for (const c of list<Rec>("ssh_certificate", vaultId))
+    if (c.data.ssh_key_id && out.has(c.data.ssh_key_id)) out.add(c.id);
   return out;
 }

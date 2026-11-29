@@ -122,6 +122,8 @@ fn dump_vault(store: &Store, vault_id: Uuid) -> Result<VaultDump> {
             v.name
         )));
     }
+    // Only what the member's team access rules let them read leaves.
+    let excluded = crate::access::backup_excluded(store, vault_id)?;
     let mut entities = Vec::new();
     for kind in KINDS {
         let filter = EntityFilter {
@@ -130,6 +132,9 @@ fn dump_vault(store: &Store, vault_id: Uuid) -> Result<VaultDump> {
             include_deleted: false,
         };
         for e in store.list_any(&filter)? {
+            if excluded.contains(&e.id) {
+                continue;
+            }
             let collection_id = store.row(e.id)?.and_then(|r| r.collection_id);
             entities.push(EntityDump {
                 id: e.id,
@@ -525,6 +530,121 @@ mod tests {
         )
         .unwrap();
         (s, vault)
+    }
+
+    #[test]
+    fn access_rules_limit_keychain_pages_exports_and_backups() {
+        use labterm_core::model::SshKey;
+        use labterm_proto::team::MyAclRule;
+        let (s, v) = team_store();
+        let rule = |id: Uuid, kind: &str, mode: &str| MyAclRule {
+            vault_id: v,
+            entity_id: id,
+            entity_kind: kind.into(),
+            mode: mode.into(),
+        };
+        let key = crate::keychain::generate(
+            &s,
+            &crate::keychain::GenerateForm {
+                vault_id: v,
+                label: "db".into(),
+                algorithm: labterm_core::keys::KeyAlgorithm::Ed25519,
+                comment: String::new(),
+                passphrase: None,
+                remember_passphrase: false,
+            },
+        )
+        .unwrap()
+        .id;
+        let login = s
+            .insert(
+                v,
+                &Identity {
+                    label: "db login".into(),
+                    username: "admin".into(),
+                    password: Some("example-password".into()),
+                    ssh_key_id: Some(key),
+                    is_visible: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ssh = s
+            .insert(
+                v,
+                &SshConfig {
+                    identity_id: Some(login),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let db = s
+            .insert(
+                v,
+                &Host {
+                    label: "db".into(),
+                    address: "db.example.com".into(),
+                    ssh_config_id: Some(ssh),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let spare = s
+            .insert(
+                v,
+                &SshKey {
+                    label: "spare".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let personal = Uuid::new_v4();
+        s.upsert_vault(
+            personal,
+            labterm_core::store::LocalVaultKind::Personal,
+            "Mine",
+            None,
+            labterm_proto::vault::VaultRole::Manager,
+            Some(&SymmetricKey::generate()),
+            1,
+        )
+        .unwrap();
+
+        // db is connect-only and the spare key hidden by its own rule.
+        labterm_core::acl::remember(
+            &s,
+            &[rule(db, "host", "connect"), rule(spare, "ssh_key", "none")],
+        )
+        .unwrap();
+        let keys = crate::keychain::keys_list(&s, Some(v)).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].access.as_deref(), Some("connect"));
+        let logins = crate::keychain::identities(&s, None).unwrap();
+        assert_eq!(logins[0].access.as_deref(), Some("connect"));
+        assert!(crate::keychain::export(&s, key, None, None).is_err());
+        assert!(crate::keychain::copy_to_vault(&s, key, personal, false).is_err());
+        assert!(crate::keychain::copy_identity_to_vault(&s, login, personal, false).is_err());
+        assert!(crate::keychain::rename(&s, key, "mine").is_err());
+        assert!(crate::keychain::delete_identity(&s, login).is_err());
+        // Connecting still works.
+        assert!(s.resolve_host_to_connect(db, None).is_ok());
+
+        // The backup leaves out what the member can't read.
+        let dumped: Vec<Uuid> = collect(&s, &[v]).unwrap().vaults[0]
+            .entities
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        for id in [db, ssh, login, key, spare] {
+            assert!(!dumped.contains(&id));
+        }
+
+        // Without rules everything is back.
+        labterm_core::acl::remember(&s, &[]).unwrap();
+        assert_eq!(crate::keychain::keys_list(&s, Some(v)).unwrap().len(), 2);
+        assert!(crate::keychain::export(&s, key, None, None).is_ok());
+        let dumped = collect(&s, &[v]).unwrap().vaults[0].entities.len();
+        assert!(dumped >= 5);
     }
 
     #[test]
