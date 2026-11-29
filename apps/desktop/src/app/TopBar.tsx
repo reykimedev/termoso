@@ -53,6 +53,15 @@ import { NameDialog } from "@/sftp/dialogs";
 import { liveGroups } from "@/terminal/commandTargets";
 import { CommandWindowButton, TileButton } from "@/terminal/TileTools";
 import {
+  IS_TAB_WINDOW,
+  canMoveTab,
+  newWindowLabel,
+  openTabInNewWindow,
+  sendTabsToWindow,
+} from "@/terminal/tabWindows";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import MoveDownRoundedIcon from "@mui/icons-material/MoveDownRounded";
+import {
   ensureTabGroup,
   setCommandTarget,
   setCommandWindowOpen,
@@ -276,7 +285,7 @@ export function TopBar() {
   );
 }
 
-function PaneTools({ tab }: { tab: TerminalTab }) {
+export function PaneTools({ tab }: { tab: TerminalTab }) {
   const sidePanel = useTerminal((s) => s.sidePanel);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1 }}>
@@ -336,7 +345,7 @@ const hostTargets = (ids: Uuid[], hosts: readonly HostCard[] | undefined) =>
     .filter((h): h is HostCard => h !== undefined && h.protocol !== "webdav")
     .map((h) => ({ kind: "host" as const, host_id: h.id, vault_id: h.vaultId }));
 
-function TerminalTopTab({
+export function TerminalTopTab({
   tab,
   active,
   dragging,
@@ -450,6 +459,22 @@ function TerminalTopTab({
       onClick: () => openTerminal(pane.target),
     },
     {
+      label: newWindowLabel(),
+      icon: <OpenInNewRoundedIcon fontSize="small" />,
+      disabled: !canMoveTab(tab) || (IS_TAB_WINDOW && tabs.length < 2),
+      onClick: () => void openTabInNewWindow(tab.id),
+    },
+    ...(IS_TAB_WINDOW
+      ? [
+          {
+            label: tr("Move to main window"),
+            icon: <MoveDownRoundedIcon fontSize="small" />,
+            disabled: !canMoveTab(tab),
+            onClick: () => void sendTabsToWindow([tab.id]),
+          },
+        ]
+      : []),
+    {
       label: tr("Rename"),
       icon: <DriveFileRenameOutlineRoundedIcon fontSize="small" />,
       onClick: () => setRenaming(true),
@@ -457,7 +482,8 @@ function TerminalTopTab({
     {
       label: tr("Open SFTP for this connection"),
       icon: <FolderCopyRoundedIcon fontSize="small" />,
-      disabled: !canSftp,
+      // The SFTP browser lives in the main window.
+      disabled: !canSftp || IS_TAB_WINDOW,
       onClick: () => {
         openSftpForSession(pane.id, pane.title, pane.hostId);
         goToSftp();
