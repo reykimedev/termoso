@@ -12,6 +12,8 @@ import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
 import ViewSidebarRoundedIcon from "@mui/icons-material/ViewSidebarRounded";
+import ZoomInRoundedIcon from "@mui/icons-material/ZoomInRounded";
+import ZoomOutRoundedIcon from "@mui/icons-material/ZoomOutRounded";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import DriveFileRenameOutlineRoundedIcon from "@mui/icons-material/DriveFileRenameOutlineRounded";
@@ -34,6 +36,8 @@ import {
   openTerminal,
   renameTab,
   resetZoom,
+  zoomTab,
+  ZOOM_STEPS,
   setActiveTab,
   closeOtherTabs,
   setSearchOpen,
@@ -289,29 +293,52 @@ export function PaneTools({ tab }: { tab: TerminalTab }) {
   const sidePanel = useTerminal((s) => s.sidePanel);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1 }}>
-      {tab.zoom !== 1 && (
-        <Tooltip title={withHint(tr("Reset zoom"), "term.zoomReset")}>
-          <Box
-            component="button"
-            onClick={() => resetZoom(tab.id)}
-            sx={{
-              all: "unset",
-              cursor: "pointer",
-              px: 0.75,
-              height: 20,
-              mr: 0.5,
-              borderRadius: 1,
-              fontSize: 11,
-              fontWeight: 600,
-              color: "text.secondary",
-              bgcolor: "action.selected",
-              "&:hover": { color: "text.primary" },
-            }}
+      <Tooltip title={withHint(tr("Zoom out"), "term.zoomOut")}>
+        <span>
+          <IconButton
+            onClick={() => zoomTab(tab.id, -1)}
+            disabled={tab.zoom <= Math.min(...ZOOM_STEPS)}
+            aria-label={tr("Zoom out")}
           >
-            {Math.round(tab.zoom * 100)}%
-          </Box>
-        </Tooltip>
-      )}
+            <ZoomOutRoundedIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title={withHint(tr("Reset zoom"), "term.zoomReset")}>
+        <Box
+          component="button"
+          onClick={() => resetZoom(tab.id)}
+          aria-label={tr("Reset zoom")}
+          sx={{
+            all: "unset",
+            cursor: "pointer",
+            px: 0.5,
+            height: 20,
+            minWidth: 34,
+            textAlign: "center",
+            borderRadius: 1,
+            fontSize: 11,
+            fontWeight: 600,
+            color: tab.zoom === 1 ? "text.disabled" : "text.secondary",
+            bgcolor: tab.zoom === 1 ? undefined : "action.selected",
+            "&:hover": { color: "text.primary" },
+          }}
+        >
+          {Math.round(tab.zoom * 100)}%
+        </Box>
+      </Tooltip>
+      <Tooltip title={withHint(tr("Zoom in"), "term.zoomIn")}>
+        <span>
+          <IconButton
+            onClick={() => zoomTab(tab.id, 1)}
+            disabled={tab.zoom >= Math.max(...ZOOM_STEPS)}
+            aria-label={tr("Zoom in")}
+            sx={{ mr: 0.5 }}
+          >
+            <ZoomInRoundedIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
       <TileButton tab={tab} />
       <CommandWindowButton />
       <Tooltip

@@ -457,7 +457,9 @@ export const COMMANDS: Command[] = [
     id: "term.paste",
     title: msg("Paste"),
     group: "Terminal",
-    keys: [IS_MAC ? "ctrl+v" : "ctrl+shift+v"],
+    // Plain Ctrl+V pastes too, as in Windows Terminal. Someone who needs a literal ^V
+    // (Vim block select) rebinds Paste to Ctrl+Shift+V alone in Settings → Shortcuts.
+    keys: IS_MAC ? ["ctrl+v"] : ["ctrl+shift+v", "ctrl+v"],
     enabled: hasTab,
     run: onActivePane(pasteClipboard),
   },

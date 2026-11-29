@@ -715,11 +715,15 @@ function createRuntime(paneId: Uuid): Runtime {
       term.clearSelection();
       return false;
     }
+    // Returning false only stops xterm; without preventDefault the webview still runs its own
+    // Shift+Insert paste into xterm's textarea, and the text arrived twice.
     if (ev.shiftKey && !ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       void readClipboard().then((t) => pasteInto(paneId, t));
       return false;
     }
     if (ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       if (term.hasSelection()) void copyText(term.getSelection());
       return false;
     }
@@ -748,6 +752,24 @@ function createRuntime(paneId: Uuid): Runtime {
       void readClipboard().then((t) => pasteInto(paneId, t));
     }
   });
+  // Ctrl (or ⌘) + wheel zooms the tab, like Ctrl+= / Ctrl+-. Capture phase so xterm doesn't
+  // scroll and the webview doesn't zoom the whole page. Deltas are summed so a trackpad pinch,
+  // which sends many small events, moves one step at a time.
+  let wheelZoom = 0;
+  container.addEventListener(
+    "wheel",
+    (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      wheelZoom += ev.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? ev.deltaY : ev.deltaY * 40;
+      if (Math.abs(wheelZoom) < 50) return;
+      const tab = tabOf(terminalStore.get(), paneId);
+      if (tab) zoomTab(tab.id, wheelZoom < 0 ? 1 : -1);
+      wheelZoom = 0;
+    },
+    { capture: true, passive: false },
+  );
   container.addEventListener("mousedown", () => {
     setActivePane(paneId);
     hideSuggest(paneId);
