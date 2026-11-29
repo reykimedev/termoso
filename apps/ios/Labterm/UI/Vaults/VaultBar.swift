@@ -97,7 +97,7 @@ struct VaultTile: View {
 }
 
 /// Full-width vault bar: pinned vaults first as filled tiles, a divider, the
-/// rest outlined. Tap switches the vault; long-press pins or unpins.
+/// rest outlined. Tap switches the vault; long-press opens its settings or pins it.
 struct VaultBar: View {
     @Bindable var model: VaultsModel
 
@@ -136,6 +136,9 @@ struct VaultBar: View {
         .buttonStyle(.plain)
         .disabled(vault.locked)
         .contextMenu {
+            Button("Vault settings", systemImage: "gearshape") {
+                model.settingsVaultId = vault.id
+            }
             Button(pinned ? "Unpin vault" : "Pin vault", systemImage: pinned ? "pin.slash" : "pin") {
                 model.togglePin(vault.id)
             }

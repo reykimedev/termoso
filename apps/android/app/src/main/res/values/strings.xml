@@ -2149,4 +2149,13 @@
     <string name="plug_in_or_hold_the_new_key_touch_twice">Plug in or hold the new key; touch it when it blinks (twice)</string>
     <string name="unlock_with_security_key">Unlock with security key</string>
     <string name="use_your_security_key_to_open_labterm">Plug in your security key or hold it to the back of the phone.</string>
+    <string name="vault_settings">Vault settings</string>
+    <string name="pinned_to_vault_bar">Pinned</string>
+    <string name="pinned_to_vault_bar_hint">Show it in the vault bar on Hosts, Connections and Tools</string>
+    <string name="team_settings_for">Team settings: %1$s</string>
+    <string name="team_settings_hint">Members, roles, policies and the team\'s other vaults</string>
+    <string name="personal_vault_settings_hint">Encrypted with a key only your devices hold. Copy items to a team vault to share them.</string>
+    <string name="local_vault_settings_hint">Stored on this phone only. Sign in to sync a Personal vault or share with a team.</string>
+    <string name="icon_and_colour">Icon and colour</string>
+    <string name="icon_and_colour_hint">Shown on this vault\'s tile in every app</string>
 </resources>

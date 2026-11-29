@@ -250,11 +250,11 @@ fun HostsScreen(
                     )
                     groupId == null -> Column {
                         CenterAlignedTopAppBar(
-                            title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin) },
+                            title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin, shell::openVaultSettings) },
                             navigationIcon = navigationIcon,
                             actions = actions,
                         )
-                        VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin)
+                        VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin, onEdit = shell::openVaultSettings)
                     }
                     else -> TopAppBar(
                         title = {

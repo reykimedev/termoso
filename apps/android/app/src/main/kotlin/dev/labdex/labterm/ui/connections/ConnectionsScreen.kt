@@ -226,6 +226,7 @@ fun ConnectionsScreen(
                 onPick = { vaultFilter = if (vaultFilter == it) null else it },
                 onTogglePin = shell::toggleVaultPin,
                 onAll = { vaultFilter = null },
+                onEdit = shell::openVaultSettings,
             )
             }
         },
