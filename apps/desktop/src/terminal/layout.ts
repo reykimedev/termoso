@@ -188,3 +188,37 @@ export function neighbor(from: Rect, others: Map<Uuid, Rect>, side: Side): Uuid 
   }
   return best?.id ?? null;
 }
+
+/** Columns and rows of the most even grid for `n` panes; wide screens get the extra column. */
+export function gridShape(n: number): { cols: number; rows: number } {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
+}
+
+/**
+ * Arrange `paneIds` (in this order, row by row) as an even grid: rows stacked,
+ * panes side by side in each row, every cell the same size. A short last row
+ * spreads its panes over the full width. `null` for no panes.
+ */
+export function gridLayout(paneIds: readonly Uuid[], newId: () => string): SplitNode | null {
+  if (paneIds.length === 0) return null;
+  const { cols } = gridShape(paneIds.length);
+  // A chain of k nodes gets equal shares when each split gives its first child 1/k.
+  const even = ([head, ...rest]: SplitNode[], direction: SplitDirection): SplitNode => {
+    if (!head) throw new Error("empty grid row");
+    if (rest.length === 0) return head;
+    return {
+      kind: "split",
+      id: newId(),
+      direction,
+      ratio: 1 / (rest.length + 1),
+      first: head,
+      second: even(rest, direction),
+    };
+  };
+  const rows: SplitNode[] = [];
+  for (let i = 0; i < paneIds.length; i += cols) {
+    rows.push(even(paneIds.slice(i, i + cols).map(leaf), "row"));
+  }
+  return even(rows, "column");
+}

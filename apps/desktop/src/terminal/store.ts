@@ -69,6 +69,7 @@ import {
 } from "./shellIntegration";
 import {
   MAX_PANES,
+  gridLayout,
   insertBeside,
   leaf,
   leaves,
@@ -2048,6 +2049,128 @@ export function movePaneToNewTab(paneId: Uuid, beforeId?: string | null): string
   if (created && beforeId !== undefined) moveTab(created, beforeId);
   requestAnimationFrame(() => fitPane(paneId));
   return created;
+}
+
+// ───────────────────────────── tiling ─────────────────────────────
+
+/**
+ * Gather `paneIds` (from any tabs) into one tab as an even grid, in the given
+ * order. They land in the tab of the first pane; other tabs lose those panes
+ * and close once empty, and their tab groups carry over. Panes past
+ * `MAX_PANES` stay where they are. Returns the tab's id, or `null` for no panes.
+ */
+export function tilePanes(paneIds: readonly Uuid[]): string | null {
+  const s = terminalStore.get();
+  const ids = [...new Set(paneIds)].filter((id) => tabOf(s, id)).slice(0, MAX_PANES);
+  const first = ids[0];
+  const dst = first ? tabOf(s, first) : undefined;
+  const layout = gridLayout(ids, uuid);
+  if (!first || !dst || !layout) return null;
+  const moving = new Set(ids);
+  update((st) => {
+    const groupIds = new Set(dst.groupIds);
+    const tabs: TerminalTab[] = [];
+    for (const t of st.tabs) {
+      if (t.id === dst.id) {
+        tabs.push(t);
+        continue;
+      }
+      const gone = t.paneIds.filter((id) => moving.has(id));
+      if (gone.length === 0) {
+        tabs.push(t);
+        continue;
+      }
+      let rest: SplitNode | null = t.layout;
+      for (const id of gone) rest = rest && removeLeaf(rest, id);
+      if (!rest) {
+        t.groupIds.forEach((g) => groupIds.add(g));
+        continue;
+      }
+      const kept = withLayout(t, rest);
+      tabs.push({
+        ...kept,
+        activePaneId: kept.paneIds.includes(t.activePaneId)
+          ? t.activePaneId
+          : (kept.paneIds[0] ?? t.activePaneId),
+        broadcast: kept.paneIds.length > 1 && t.broadcast,
+      });
+    }
+    // Panes of the target tab that were not asked for keep their own tab.
+    const left = dst.paneIds.filter((id) => !moving.has(id));
+    const out = tabs.flatMap((t) => {
+      if (t.id !== dst.id) return [t];
+      const tiled: TerminalTab = {
+        ...withLayout(t, layout),
+        viewMode: "split",
+        focused: false,
+        activePaneId: moving.has(t.activePaneId) ? t.activePaneId : first,
+        groupIds: [...groupIds],
+      };
+      const restLayout = left.length ? gridLayout(left, uuid) : null;
+      return restLayout ? [tiled, newTab(restLayout, { groupIds: t.groupIds })] : [tiled];
+    });
+    return { ...st, tabs: out, activeTabId: dst.id, ...pruneGroups(st, out) };
+  });
+  requestAnimationFrame(() => {
+    ids.forEach(fitPane);
+    focusPane(terminalStore.get().tabs.find((t) => t.id === dst.id)?.activePaneId ?? first);
+  });
+  return dst.id;
+}
+
+/** Re-arrange the panes of one tab as an even grid. */
+export function tileTab(tabId: string) {
+  const tab = terminalStore.get().tabs.find((t) => t.id === tabId);
+  if (tab && tab.paneIds.length > 1) tilePanes(tab.paneIds);
+}
+
+/** Every session that `target` reaches, connected or not, gathered into one grid tab. */
+export function tileTarget(target: CommandTarget): string | null {
+  const s = terminalStore.get();
+  const ids = resolveTargets(
+    s.tabs,
+    s.activeTabId,
+    () => true,
+    target,
+    (id) => paneHostInfo(id, s),
+  );
+  return tilePanes(ids);
+}
+
+/**
+ * Fill the tab with `count` panes: new sessions to the active pane's host are
+ * added, then all of them are laid out as a grid. Never removes panes.
+ */
+export function splitIntoGrid(tabId: string, count: number) {
+  const s = terminalStore.get();
+  const tab = s.tabs.find((t) => t.id === tabId);
+  const pane = tab ? s.panes[tab.activePaneId] : undefined;
+  if (!tab || !pane) return;
+  const want = Math.min(MAX_PANES, count);
+  for (let i = tab.paneIds.length; i < want; i++) {
+    if (!openTerminal(pane.target, { intoTab: tabId })) break;
+  }
+  tileTab(tabId);
+}
+
+/**
+ * Open several targets as one tab of tiles (Connect all, tiled). Targets past
+ * `MAX_PANES` open as tabs of their own, so nothing is dropped.
+ */
+export function openTiled(targets: readonly OpenTarget[], opts: { tabGroupId?: string } = {}) {
+  let tabId: string | null = null;
+  for (const target of targets) {
+    const tab: TerminalTab | undefined = tabId
+      ? terminalStore.get().tabs.find((t) => t.id === tabId)
+      : undefined;
+    if (tab && tab.paneIds.length < MAX_PANES) {
+      openTerminal(target, { intoTab: tab.id, background: true });
+      continue;
+    }
+    const paneId = openTerminal(target, { tabGroupId: opts.tabGroupId, background: !!tabId });
+    if (paneId && !tabId) tabId = tabOf(terminalStore.get(), paneId)?.id ?? null;
+  }
+  if (tabId) tileTab(tabId);
 }
 
 // ───────────────────────────── reconnect ─────────────────────────────

@@ -13,6 +13,8 @@ import {
 } from "@mui/material";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
+import OpenInFullRoundedIcon from "@mui/icons-material/OpenInFullRounded";
+import CloseFullscreenRoundedIcon from "@mui/icons-material/CloseFullscreenRounded";
 import { useHosts } from "@/ipc/hooks";
 import { monoFontFamily } from "@/theme/theme";
 import { tr } from "@/i18n";
@@ -34,7 +36,27 @@ import {
 } from "./store";
 
 const HISTORY_KEY = "labterm.commandWindow.history";
+const LARGE_KEY = "labterm.commandWindow.large";
+
+/** Whether the input was left large last time; a per-device convenience. */
+function loadLarge(): boolean {
+  try {
+    return localStorage.getItem(LARGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveLarge(large: boolean) {
+  try {
+    localStorage.setItem(LARGE_KEY, large ? "1" : "0");
+  } catch {
+    // Storage blocked: the size just isn't remembered.
+  }
+}
 const HISTORY_MAX = 100;
+/** Pasted configs can be long; only shorter blocks go into the history so storage stays small. */
+const HISTORY_ENTRY_MAX = 16 * 1024;
 
 function loadHistory(): string[] {
   try {
@@ -119,6 +141,7 @@ export function CommandWindow() {
   const hosts = useHosts(null);
   const [text, setText] = useState("");
   const [live, setLive] = useState(false);
+  const [large, setLarge] = useState(loadLarge);
   const [history, setHistory] = useState<string[]>(loadHistory);
   const [cursor, setCursor] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -156,9 +179,11 @@ export function CommandWindow() {
   const send = () => {
     if (!text.trim()) return;
     sendToTarget(target, commandInput(text));
-    const next = [...history.filter((h) => h !== text), text].slice(-HISTORY_MAX);
-    setHistory(next);
-    saveHistory(next);
+    if (text.length <= HISTORY_ENTRY_MAX) {
+      const next = [...history.filter((h) => h !== text), text].slice(-HISTORY_MAX);
+      setHistory(next);
+      saveHistory(next);
+    }
     setText("");
     setCursor(null);
   };
@@ -248,19 +273,22 @@ export function CommandWindow() {
       <InputBase
         inputRef={inputRef}
         multiline
-        maxRows={6}
+        // No length limit, so a whole config can be pasted. It starts at 3 lines and grows to
+        // 12 (the large size shows 12 to 30); past that the box scrolls.
+        minRows={live ? 1 : large ? 12 : 3}
+        maxRows={large ? 30 : 12}
         value={live ? "" : text}
         placeholder={
           live
             ? tr("Keys go straight to {count} sessions", { count })
-            : tr("Type a command, Enter sends it, Shift+Enter adds a line")
+            : tr("Type or paste commands. Enter sends, Shift+Enter adds a line")
         }
         onChange={(e) => {
           if (!live) setText(e.target.value);
         }}
         onKeyDown={onKeyDown}
         sx={{
-          flex: "1 1 240px",
+          flex: "1 1 360px",
           minWidth: 0,
           fontFamily: monoFontFamily,
           fontSize: 13,
@@ -287,6 +315,24 @@ export function CommandWindow() {
         slotProps={{ typography: { variant: "body2" } }}
         sx={{ mr: 0 }}
       />
+      <Tooltip title={large ? tr("Smaller input") : tr("Larger input")}>
+        <IconButton
+          size="small"
+          aria-label={large ? tr("Smaller input") : tr("Larger input")}
+          aria-pressed={large}
+          onClick={() => {
+            setLarge(!large);
+            saveLarge(!large);
+            inputRef.current?.focus();
+          }}
+        >
+          {large ? (
+            <CloseFullscreenRoundedIcon fontSize="small" />
+          ) : (
+            <OpenInFullRoundedIcon fontSize="small" />
+          )}
+        </IconButton>
+      </Tooltip>
       <Tooltip title={tr("Close")}>
         <IconButton
           size="small"
