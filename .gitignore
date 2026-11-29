@@ -13,4 +13,5 @@ node_modules
 /apps/web/.build
 /apps/web/dist
 /apps/desktop/src-tauri/vpn/liblabterm_netbird.*
+/apps/desktop/src-tauri/vpn/labterm_netbird.*
 deploy/prebuilt/

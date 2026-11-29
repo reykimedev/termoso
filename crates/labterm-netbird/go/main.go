@@ -2,9 +2,10 @@
 // Tailscale through tsnet in tailscale.go), built
 // as a C shared library (`-buildmode=c-shared`) and loaded by the
 // labterm-netbird crate. It runs NetBird in userspace (netstack): no TUN
-// device, no VpnService and no other app. Each dial hands back one end of a
-// Unix socket pair, so the Rust side sees a plain stream and the SSH session
-// stays end-to-end on top of it.
+// device, no VpnService and no other app. A dial hands back one end of a
+// Unix socket pair (dial_unix.go) or, on Windows, a connection handle the
+// Rust side reads and writes (conn.go). Either way the Rust side sees a plain
+// stream and the SSH session stays end-to-end on top of it.
 package main
 
 /*
@@ -17,14 +18,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net"
 	"os"
 	"runtime/cgo"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 
@@ -206,67 +204,26 @@ func lookup(h C.uintptr_t) (*node, bool) {
 	return n, ok
 }
 
-// tnb_dial opens a TCP connection to host:port inside the NetBird network
-// and returns a file descriptor (one end of a Unix socket pair) that carries
-// its bytes, or -1 with the error in *errOut (free with tnb_free).
-//
-//export tnb_dial
-func tnb_dial(h C.uintptr_t, host *C.char, port C.int, timeoutMs C.int, errOut **C.char) C.int {
-	*errOut = nil
-	n, ok := lookup(h)
-	if !ok {
-		*errOut = cstr("node is not running")
-		return -1
-	}
+// dialRemote opens host:port inside the node's network and tracks the
+// connection, so tnb_stop closes it.
+func dialRemote(n *node, host string, port int, timeoutMs int) (net.Conn, error) {
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	addr := net.JoinHostPort(C.GoString(host), strconv.Itoa(int(port)))
-	remote, err := n.client.Dial(ctx, "tcp", addr)
+	remote, err := n.client.Dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		*errOut = cstr(err.Error())
-		return -1
-	}
-	fds, err := socketpair()
-	if err != nil {
-		remote.Close()
-		*errOut = cstr(fmt.Sprintf("socketpair: %v", err))
-		return -1
-	}
-	f := os.NewFile(uintptr(fds[0]), "netbird-conn")
-	local, err := net.FileConn(f)
-	f.Close()
-	if err != nil {
-		syscall.Close(fds[1])
-		remote.Close()
-		*errOut = cstr(fmt.Sprintf("fileconn: %v", err))
-		return -1
+		return nil, err
 	}
 	n.mu.Lock()
 	n.conns[remote] = struct{}{}
 	n.mu.Unlock()
-	go pipe(n, local, remote)
-	return C.int(fds[1])
+	return remote, nil
 }
 
-func pipe(n *node, local, remote net.Conn) {
-	done := make(chan struct{}, 2)
-	cp := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
-		done <- struct{}{}
-	}
-	go cp(remote, local)
-	go cp(local, remote)
-	<-done
-	<-done
-	local.Close()
-	remote.Close()
+func untrack(n *node, remote net.Conn) {
 	n.mu.Lock()
 	delete(n.conns, remote)
 	n.mu.Unlock()
@@ -303,18 +260,3 @@ func tnb_free(s *C.char) {
 }
 
 func main() {}
-
-// socketpair returns a connected Unix stream pair, both ends close-on-exec.
-// SOCK_CLOEXEC is Linux/BSD only (macOS lacks it), so the flag is set after
-// the call, holding ForkLock as the standard library does.
-func socketpair() ([2]int, error) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
-	if err != nil {
-		return fds, err
-	}
-	syscall.CloseOnExec(fds[0])
-	syscall.CloseOnExec(fds[1])
-	return fds, nil
-}

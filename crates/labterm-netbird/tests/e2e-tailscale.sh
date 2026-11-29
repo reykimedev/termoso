@@ -99,7 +99,10 @@ for _ in $(seq 60); do [ "$(wc -l < "$work/peer.out")" -ge 2 ] && break; sleep 1
 cd "$here"
 # The browser step of a sign-in is Headscale's CLI: it registers the node
 # the sign-in page names, as an admin would.
-TS_E2E_LIB="$work/liblabterm_netbird.so" TS_E2E_CONTROL="$control" TS_E2E_AUTH_KEY="$key" \
+export TS_E2E_LIB="$work/liblabterm_netbird.so" TS_E2E_CONTROL="$control" TS_E2E_AUTH_KEY="$key" \
   TS_E2E_TARGET="$(sed -n 1p "$work/peer.out")" TS_E2E_TARGET_NAME="$(sed -n 2p "$work/peer.out")" \
-  TS_E2E_HEADSCALE="$work/headscale" TS_E2E_HEADSCALE_CONFIG="$work/config.yaml" \
-  cargo test -p labterm-netbird --test e2e_tailscale -- --ignored --test-threads=1 ${TS_E2E_FILTER:-}
+  TS_E2E_HEADSCALE="$work/headscale" TS_E2E_HEADSCALE_CONFIG="$work/config.yaml"
+cargo test -p labterm-netbird --test e2e_tailscale -- --ignored --test-threads=1 ${TS_E2E_FILTER:-}
+# The dial again through the connection API that Windows uses (no socket pair).
+LABTERM_VPN_CONN=1 cargo test -p labterm-netbird --test e2e_tailscale -- --ignored --test-threads=1 \
+  dial_through_embedded_tailscale
