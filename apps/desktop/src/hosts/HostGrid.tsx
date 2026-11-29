@@ -11,6 +11,7 @@ import {
   type GroupNode,
   type HostCard,
   type VpnState,
+  type HostReach,
 } from "@/ipc/types";
 import { CardGrid, CheckTile, EntityCard, IconTile, SectionTitle } from "@/components/ui";
 import { DistroGlyph, CustomIconGlyph, HostAvatar } from "./HostAvatar";
@@ -47,6 +48,8 @@ export interface HostCollectionProps {
   cloudSynced?: ReadonlySet<string>;
   /** Tunnel state of each VPN network the hosts use, by network id. */
   vpnStates?: Readonly<Record<string, VpnState>>;
+  /** Reachability of hosts whose network connects directly on the LAN, by host id. */
+  reach?: Readonly<Record<string, HostReach>>;
 }
 
 const CLOUD_SHORT: Record<string, string> = {
@@ -223,7 +226,11 @@ export function HostGrid(p: HostCollectionProps) {
                   }
                   meta={
                     (h.vpn != null || hostFacts(h).length > 0) && (
-                      <HostBadges host={h} vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined} />
+                      <HostBadges
+                        host={h}
+                        vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined}
+                        reach={p.reach?.[h.id]}
+                      />
                     )
                   }
                   selected={isChecked || h.id === p.selectedId}

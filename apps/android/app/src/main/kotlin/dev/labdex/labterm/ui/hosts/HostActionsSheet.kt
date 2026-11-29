@@ -145,7 +145,13 @@ fun HostActionsSheet(
         ) {
             ItemSheetHeader(host.label.ifBlank { host.address }, hostSubtitle(host)) { HostAvatar(host.osName, icon = host.icon, color = host.color) }
             val vpn = host.vpn
-            HostFactChips(vpn, vpn?.let { badges.vpn(it) }, badges.facts(host), onVpn = vpn?.let { v -> then { onOpenVpn(v.id) } })
+            HostFactChips(
+                vpn,
+                vpn?.let { badges.vpn(it) },
+                badges.facts(host),
+                onVpn = vpn?.let { v -> then { onOpenVpn(v.id) } },
+                reach = badges.reach(host),
+            )
 
             if (open > 0) {
                 SectionLabel(if (open == 1) stringResource(R.string.active_connection) else stringResource(R.string.active_connections, open))

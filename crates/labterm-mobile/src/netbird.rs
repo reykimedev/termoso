@@ -367,6 +367,71 @@ pub(crate) fn idle_stops_since(seq: u64) -> Vec<TransportIdleStop> {
         .collect()
 }
 
+/// Whether a host whose VPN network connects directly on the host's LAN
+/// answers right now (see `labterm_client::reach::Reach`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum HostReachState {
+    /// First check still running.
+    Checking,
+    /// On this LAN with its trusted host key: connects directly.
+    Lan,
+    /// Not on this LAN; answers through the running network.
+    Vpn,
+    /// Not on this LAN, and the network isn't running here (connecting starts it).
+    VpnOff,
+    /// Not on this LAN, and no answer through the running network.
+    Unreachable,
+}
+
+/// One host's reachability badge.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostReachItem {
+    pub host_id: String,
+    pub state: HostReachState,
+    /// The LAN address that answered (`192.0.2.10:22`).
+    pub lan_address: Option<String>,
+    /// A LAN address answered with another server key, so it isn't used.
+    pub lan_untrusted: bool,
+    pub vpn_ms: Option<u64>,
+    pub error: Option<String>,
+    pub checked_secs_ago: Option<u64>,
+}
+
+/// Badges for `host_ids` from the cache; stale ones are checked in the
+/// background, so this returns at once. Hosts without one are left out.
+pub(crate) fn host_reach(
+    store: &Arc<Store>,
+    host_ids: &[String],
+    post_quantum_kex: bool,
+) -> Vec<HostReachItem> {
+    use labterm_client::reach::{self, Reach};
+    let ids: Vec<_> = host_ids.iter().filter_map(|h| parse_id(h).ok()).collect();
+    reach::states(store, &ids, post_quantum_kex, crate::app::RUNTIME.handle())
+        .into_iter()
+        .map(|r| HostReachItem {
+            host_id: r.host_id.to_string(),
+            state: match r.state {
+                Reach::Checking => HostReachState::Checking,
+                Reach::Lan => HostReachState::Lan,
+                Reach::Vpn => HostReachState::Vpn,
+                Reach::VpnOff => HostReachState::VpnOff,
+                Reach::Unreachable => HostReachState::Unreachable,
+            },
+            lan_address: r.lan_address,
+            lan_untrusted: r.lan_untrusted,
+            vpn_ms: r.vpn_ms,
+            error: r.error,
+            checked_secs_ago: r.checked_secs_ago,
+        })
+        .collect()
+}
+
+/// Check `host_id` again on the next [`host_reach`].
+pub(crate) fn host_reach_recheck(host_id: &str) -> Result<()> {
+    labterm_client::reach::recheck(parse_id(host_id)?);
+    Ok(())
+}
+
 pub(crate) fn state(store: &Arc<Store>, network_id: &str) -> Result<TransportState> {
     Ok(vpn::state(store, parse_id(network_id)?).into())
 }

@@ -2,6 +2,8 @@ package dev.labdex.labterm.ui.hosts
 
 import dev.labdex.labterm.ui.keychain.AddKeyToHostFlow
 import dev.labdex.labterm.ui.keychain.HostOidcKeyDialog
+import dev.labdex.labterm.ui.netbird.ReachBadge
+import dev.labdex.labterm.ui.netbird.rememberHostReach
 import dev.labdex.labterm.ui.netbird.TunnelDialog
 import dev.labdex.labterm.ui.keychain.SetupOpksshForHostFlow
 import dev.labdex.labterm.plural
@@ -157,7 +159,8 @@ fun HostsScreen(
     val vpnStates = rememberVpnStates(shell.repo, state.hosts)
     val teamVault = vault?.kind == VaultKind.TEAM
     val forwardsByHost = rememberActiveForwards(shell, selectedVaultId)
-    val badges = HostRowBadges(vpnStates, teamVault, forwardsByHost)
+    val reach = rememberHostReach(shell.repo, state.hosts)
+    val badges = HostRowBadges(vpnStates, teamVault, forwardsByHost, reach)
 
     LaunchedEffect(state.error) {
         state.error?.let { shell.notify(it); vm.errorShown() }
@@ -625,6 +628,7 @@ private fun HostList(
                             }
                             HostFactIcons(badges.facts(h))
                             h.vpn?.let { VpnBadge(it, badges.vpn(it), onClick = { onOpenVpn(it.id) }) }
+                            badges.reach(h)?.let { ReachBadge(it) }
                             viewersByHost[h.id]?.let { PresenceStack(repo, it) }
                             openByHost[h.id]?.let { OpenSessionsBadge(it, onClick = { onHostMenu(h) }) }
                             if (!state.selecting) {

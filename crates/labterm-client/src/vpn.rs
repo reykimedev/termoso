@@ -493,6 +493,18 @@ pub async fn test_host(store: &Arc<Store>, host_id: Uuid) -> Result<labterm_netb
         .await)
 }
 
+/// Dial `host:port` through `network_id` and read the SSH banner, only
+/// when the network already runs here (see [`crate::reach`]): never starts
+/// it and doesn't keep it up. `None` when it isn't running.
+pub async fn probe_running(
+    network_id: Uuid,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> Option<std::result::Result<u64, String>> {
+    NETBIRD.probe_running(network_id, host, port, timeout).await
+}
+
 /// Whether this app has joined the network right now.
 pub async fn is_running(network_id: Uuid) -> bool {
     NETBIRD.is_running(network_id).await

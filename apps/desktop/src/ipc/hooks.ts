@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ipc from "./commands";
 import type {
   CloudSyncConfig,
+  HostReach,
   CloudSyncSecret,
   GroupForm,
   TagForm,
@@ -672,6 +673,26 @@ export const useServerInfo = () => {
     staleTime: 60_000,
   });
 };
+
+/** Reachability of hosts whose VPN network connects directly on the
+ *  host's LAN, by host id. Polled every 5 s; the backend answers from a
+ *  cache and checks each host at most every 30 s, so this stays cheap.
+ *  Hosts without such a network are left out. */
+export function useHostReach(ids: Uuid[]) {
+  const sorted = [...new Set(ids)].sort();
+  return useQuery({
+    queryKey: ["hostReach", sorted.join(",")],
+    queryFn: async () => {
+      const list = await ipc.hostReach(sorted);
+      const byId: Record<Uuid, HostReach> = Object.fromEntries(list.map((r) => [r.hostId, r]));
+      return byId;
+    },
+    enabled: sorted.length > 0,
+    // Faster while a first check runs, so the badge appears soon.
+    refetchInterval: (q) =>
+      Object.values(q.state.data ?? {}).some((r) => r.state === "checking") ? 1_000 : 5_000,
+  });
+}
 
 /** Each network's state on this device (for host badges and the networks
  *  page), polled every 3 s while mounted. Empty `ids` asks nothing. */

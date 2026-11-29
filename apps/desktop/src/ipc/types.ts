@@ -3180,6 +3180,23 @@ export interface VpnPeer {
 }
 
 /** A host that connects through a network. */
+/** Whether a host whose VPN network connects directly on the host's LAN
+ *  answers right now, and which way (`host_reach`). */
+export interface HostReach {
+  hostId: Uuid;
+  /** `lan`: on this LAN with its trusted key, connects directly. `vpn`:
+   *  answers through the running network. `vpn_off`: not on this LAN, the
+   *  network isn't running (connecting starts it). `unreachable`: no
+   *  answer through the running network. */
+  state: "checking" | "lan" | "vpn" | "vpn_off" | "unreachable";
+  lanAddress: string | null;
+  /** A LAN address answered with another server key, so it isn't used. */
+  lanUntrusted: boolean;
+  vpnMs: number | null;
+  error: string | null;
+  checkedSecsAgo: number | null;
+}
+
 export interface VpnHost {
   id: Uuid;
   label: string;

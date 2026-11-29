@@ -290,6 +290,8 @@ pub fn run() {
             vpn::vpn_sign_in_cancel,
             vpn::vpn_connect,
             vpn::vpn_running,
+            vpn::host_reach,
+            vpn::host_reach_recheck,
             vpn::vpn_states,
             vpn::vpn_details,
             vpn::vpn_test_host,
