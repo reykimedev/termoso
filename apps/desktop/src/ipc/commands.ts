@@ -510,7 +510,7 @@ export const oidcProviderSave = (vaultId: Uuid, id: Uuid | null, provider: OidcP
 export const oidcProviderDelete = (id: Uuid) => invoke<null>("oidc_provider_delete", { id });
 
 // VPN networks (NetBird), joined by the app itself; see src-tauri/src/vpn.rs.
-/** Whether this build can join VPN networks (not on Windows yet). */
+/** Whether this build ships the VPN client (not on Windows on Arm yet). */
 export const vpnAvailable = () => invoke<boolean>("vpn_available");
 export const vpnNetworks = (vaultId: Uuid | null) =>
   invoke<VpnNetwork[]>("vpn_networks", { vaultId });

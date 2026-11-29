@@ -16,7 +16,7 @@ use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
 use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED, SignIn};
 
-pub use labterm_netbird::{Details, DnsGroup, HostTest, PeerDetails};
+pub use labterm_netbird::{Details, DnsGroup, HostTest, LIBRARY, PeerDetails};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -172,7 +172,7 @@ fn remember_account(store: &Store, network: Uuid, account: Option<&str>) {
 
 /// A network's state on this device: one model for the networks page, the
 /// details page and the host badges of every client. Shells without an
-/// embedded client (Windows, the web) show "unavailable" instead.
+/// embedded client (the web, Windows on Arm) show "unavailable" instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VpnState {
     /// Not joined right now; connecting to a host joins.

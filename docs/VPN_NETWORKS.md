@@ -2,7 +2,7 @@
 
 A host or group can be set to be reached through a [NetBird](https://netbird.io)
 or [Tailscale](https://tailscale.com) network (Tailscale's own service or a
-self-hosted [Headscale](https://headscale.net)). The Android app and the desktop app on Linux and macOS then join that
+self-hosted [Headscale](https://headscale.net)). The Android app and the desktop app (Linux, macOS and Windows) then join that
 network by themselves, in userspace, for the connection: no system VPN, no
 `VpnService`, no TUN device and no NetBird or Tailscale app. Hosts that are not set to use a
 network connect directly as before.
@@ -10,8 +10,8 @@ network connect directly as before.
 | Client | Joins networks itself | Edits networks |
 |---|---|---|
 | Android | yes | yes |
-| Desktop, Linux and macOS | yes | yes |
-| Desktop, Windows | not yet: hosts are dialled directly, which works while the NetBird or Tailscale app runs | yes |
+| Desktop, Linux, macOS and Windows (x64) | yes | yes |
+| Desktop, Windows on Arm | not yet: the page says networks are not available in this build | yes |
 | Labterm Web | not yet: such hosts refuse to connect | yes |
 | iOS | not yet | no |
 
@@ -164,7 +164,7 @@ clicking) one opens its details:
 - **State:** *Off* (not joined right now; connecting to a host joins),
   *Connecting*, *Connected*, *Sign-in needed* (never joined, or the server
   refused the saved peer), *Error* (with the reason) or *Not available here*
-  (Windows and Labterm Web for now). Host badges use the same states and
+  (Windows on Arm and Labterm Web for now). Host badges use the same states and
   colours.
 - **This device:** its address and DNS name in the network, the account it
   signs in as, and whether the management and signal servers are reachable.
@@ -244,16 +244,23 @@ Authentik guide; nothing app specific is needed.
 - Inside the app there is no access to Android's interface list, so NetBird
   connects through its relay rather than peer to peer. That is fine for SSH.
 - On desktop the library ships with the app: `Contents/Frameworks` on macOS,
-  a resource on Linux (`apps/desktop/src-tauri/vpn/build.sh` builds it). For
-  `npm run tauri dev`, run that script once or set `LABTERM_VPN_LIBRARY`.
+  a resource on Linux and Windows (`apps/desktop/src-tauri/vpn/build.sh`
+  builds it). For `npm run tauri dev`, run that script once or set
+  `LABTERM_VPN_LIBRARY`.
+- Windows has no socket pair to hand a connection over, so there the bytes of
+  each connection cross from the library to the app through a small read and
+  write API (`go/conn.go`, `src/pump.rs`). The first time a network is joined,
+  Windows Firewall may ask whether Labterm may use networks: that is the
+  peer's WireGuard port. Without that permission direct peer-to-peer paths
+  may fail and the connection goes through the relay.
 - Mosh is not used through a network (it needs UDP straight to the host).
 
 ## Not yet
 
 - Team policy: an allowlist of networks and audit entries for connections
   through them.
-- Windows (the client uses a Unix socket pair and `dlopen`), iOS, and the
-  browser (NetBird's wasm client over its WebSocket relay).
+- Windows on Arm (cgo needs an aarch64 MinGW on the release runner), iOS,
+  and the browser (NetBird's wasm client over its WebSocket relay).
 - Tailscale exit nodes: the app accepts subnet routes but doesn't pick an
   exit node yet.
 
