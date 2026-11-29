@@ -68,3 +68,15 @@ if (typeof window !== "undefined") {
   window.addEventListener("dragend", end);
   window.addEventListener("drop", end);
 }
+
+/**
+ * Where a session dropped on a tab in the tab bar goes, from the pointer's
+ * offset `x` inside a tab `width` wide: the outer quarters reorder, the
+ * middle tiles it into that tab.
+ */
+export function tabDropZone(x: number, width: number): "before" | "after" | "into" {
+  const edge = width / 4;
+  if (x < edge) return "before";
+  if (x > width - edge) return "after";
+  return "into";
+}
