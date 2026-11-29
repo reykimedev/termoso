@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
@@ -9,7 +9,8 @@ import { PaneSlot } from "./PaneHost";
 import { TerminalSidePanel } from "./TerminalSidePanel";
 import { closePane, focusPane, setActivePane, useTerminal } from "./store";
 import { HostAvatar } from "@/hosts/HostAvatar";
-import { IconTile } from "@/components/ui";
+import { ActionMenu, IconTile } from "@/components/ui";
+import { usePaneMoveActions } from "./paneMoveMenu";
 import { useHosts } from "@/ipc/hooks";
 import type { Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
@@ -88,6 +89,8 @@ function SessionList({ paneIds, activePaneId }: { paneIds: Uuid[]; activePaneId:
 function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
   const pane = useTerminal((s) => s.panes[paneId]);
   const hosts = useHosts(null);
+  const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
+  const move = usePaneMoveActions(paneId);
   if (!pane) return null;
   const host = pane.hostId ? hosts.data?.find((h) => h.id === pane.hostId) : undefined;
   const subtitle =
@@ -99,6 +102,10 @@ function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
       role="button"
       tabIndex={0}
       onClick={() => setActivePane(paneId)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu({ left: e.clientX, top: e.clientY });
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") setActivePane(paneId);
       }}
@@ -148,6 +155,21 @@ function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
           <CloseRoundedIcon sx={{ fontSize: 14 }} />
         </IconButton>
       </Tooltip>
+      <ActionMenu
+        anchor={null}
+        position={menu}
+        onClose={() => setMenu(null)}
+        items={[
+          ...move.items,
+          {
+            label: tr("Close session"),
+            icon: <CloseRoundedIcon fontSize="small" />,
+            danger: true,
+            onClick: () => void closePane(paneId),
+          },
+        ]}
+      />
+      {move.dialog}
     </Box>
   );
 }

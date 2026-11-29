@@ -44,6 +44,7 @@ import {
   useSessionDrag,
 } from "./dragState";
 import { TypingBadge } from "./TypingBadge";
+import { usePaneMoveActions } from "./paneMoveMenu";
 import { ZmodemBar } from "./ZmodemBar";
 
 interface Props {
@@ -302,6 +303,8 @@ function PaneHeader({
   const hosts = useHosts(null);
   const tab = useTerminal((s) => s.tabs.find((t) => t.paneIds.includes(pane.id)));
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [menuAt, setMenuAt] = useState<{ left: number; top: number } | null>(null);
+  const move = usePaneMoveActions(pane.id);
   const host = pane.hostId ? hosts.data?.find((h) => h.id === pane.hostId) : undefined;
   if (!tab) return null;
   const split = (direction: "row" | "column") => {
@@ -326,6 +329,7 @@ function PaneHeader({
       divider: true,
       onClick: () => openTerminal(pane.target),
     },
+    ...move.items,
     {
       label: tr("Close"),
       icon: <CloseRoundedIcon fontSize="small" />,
@@ -346,6 +350,10 @@ function PaneHeader({
       direction="row"
       spacing={0.75}
       draggable
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuAt({ left: e.clientX, top: e.clientY });
+      }}
       onDragStart={(e) => {
         e.dataTransfer.setData(PANE_MIME, pane.id);
         e.dataTransfer.setData("text/plain", pane.title);
@@ -414,7 +422,16 @@ function PaneHeader({
           <CloseRoundedIcon />
         </IconButton>
       </Stack>
-      <ActionMenu anchor={menu} onClose={() => setMenu(null)} items={items} />
+      <ActionMenu
+        anchor={menu}
+        position={menuAt}
+        onClose={() => {
+          setMenu(null);
+          setMenuAt(null);
+        }}
+        items={items}
+      />
+      {move.dialog}
     </Stack>
   );
 }
