@@ -78,6 +78,11 @@ the key, not just a local setting.
 
 ## Without an app lock
 
+Decided (Mike, 2026-11-29): **the app lock is on by default on every client** (first start asks
+for a password, Windows Hello, a security key or the device unlock) and **can be turned off only
+while every vault is locked**. Until vault locks ship that means it can't be turned off; existing
+profiles without a lock are asked to set one up on their next start.
+
 With vault locks the app lock becomes optional: turning it off while vaults are locked is
 allowed. The app then opens without a prompt and shows locked vaults as locked tiles. What stays
 protected only by the OS account (keychain) in that mode: settings, connection history, session
