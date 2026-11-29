@@ -228,7 +228,7 @@ async fn hosts_and_groups_round_trip_encrypted() {
             Some(serde_json::json!({
                 "group": "prod",
                 "address": "10.0.0.5",
-                "label": "db-1",
+                "label": "db-primary",
                 "tags": ["db", "eu-west-1", "db"],
                 "os": "Ubuntu 24.04",
                 "ssh": {
@@ -259,7 +259,7 @@ async fn hosts_and_groups_round_trip_encrypted() {
     // The owner decrypts the full graph the bridge wrote.
     let snap = r.snapshot(s).await;
     let host: Host = of(&snap, host_id, "host");
-    assert_eq!(host.label, "db-1");
+    assert_eq!(host.label, "db-primary");
     assert_eq!(host.address, "10.0.0.5");
     assert_eq!(host.external_id.as_deref(), Some("i-0123"));
     assert_eq!(host.os_name.as_deref(), Some("Ubuntu 24.04"));
@@ -303,12 +303,13 @@ async fn hosts_and_groups_round_trip_encrypted() {
             }),
         )
         .await;
+    // No hex-only or short names here: "db-1" once matched inside a UUID ("…db-1…").
     let wire = serde_json::to_string(&raw).unwrap();
     for secret in [
         PASSWORD,
         "10.0.0.5",
         "ubuntu",
-        "db-1",
+        "db-primary",
         "AAAAC3",
         "Production",
         "i-0123",

@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Sign in to the Labterm account with a security key (for example a YubiKey) as the second factor, through the browser's own dialog. It works when the server's WebAuthn rp id is this web host or a parent domain of it and the web origin is in `LABTERM_WEBAUTHN__ORIGINS`.
 - Duplicate in new window: a tab's menu opens its saved host in a new browser window, which connects on its own once unlocked (the desktop app moves the running session instead).
 - Access rules on keys and credentials: a team can hide a key or credential, or make it connect-only or read-only. A key or credential is never more open than the strictest host or group that uses it, so the Keys and Credentials pages, private key export, copy to another vault and backups follow the host rules too.
 - Tiles: a Tiles button in the tab bar arranges sessions as an even grid (2, 4, 6, 9 or all tabs), gathers a tab group, host group or tag into one tab, and host groups can "Connect all as tiles". The command window has its own button and a larger input for pasting configs.

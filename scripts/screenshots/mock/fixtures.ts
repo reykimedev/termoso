@@ -23,7 +23,7 @@ export const settings = {
   cursorBlink: false,
   cursorStyle: "block",
   scrollback: 10000,
-  copyOnSelect: false,
+  copyOnSelect: true,
   pasteOnRightClick: false,
   confirmCloseTab: true,
   confirmPasteMultiline: true,
