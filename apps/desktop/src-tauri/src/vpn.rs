@@ -152,101 +152,28 @@ pub struct VpnNetworkForm {
     pub idle_secs: Option<u32>,
 }
 
-#[cfg(unix)]
 mod client {
     pub use labterm_client::vpn::*;
 }
 
-/// Stand-in where no client library is built (Windows): editing works,
-/// joining says why it cannot.
-#[cfg(not(unix))]
-mod client {
-    use std::sync::Arc;
-
-    use labterm_core::model::{Entity, ResolvedHost, Transport};
-    use labterm_core::store::Store;
-    use labterm_core::transport::TransportDial;
-    use uuid::Uuid;
-
-    use crate::error::{DesktopError, Result};
-
-    #[derive(Default)]
-    pub struct Status {
-        pub team: bool,
-        pub signed_in: bool,
-        pub account: Option<String>,
-    }
-
-    fn unavailable() -> DesktopError {
-        DesktopError::invalid("VPN networks are not available on Windows yet")
-    }
-
-    pub fn status(store: &Arc<Store>, e: &Entity<Transport>) -> Status {
-        Status {
-            team: !labterm_client::transports::setup_key_allowed(store, e.vault_id)
-                .unwrap_or(false),
-            ..Default::default()
-        }
-    }
-    pub async fn delete(store: &Store, id: Uuid) -> Result<()> {
-        labterm_client::transports::delete(store, id)
-    }
-    pub fn needs_sign_in(_: &Arc<Store>, _: &ResolvedHost) -> Option<Entity<Transport>> {
-        None
-    }
-    pub fn account(_: &Store, _: Uuid) -> Option<String> {
-        None
-    }
-    pub async fn sign_in_begin(
-        _: &Arc<Store>,
-        _: Uuid,
-        _: Option<String>,
-        _: Option<&str>,
-    ) -> Result<String> {
-        Err(unavailable())
-    }
-    pub async fn sign_in_finish(_: &Arc<Store>, _: Uuid) -> Result<Option<String>> {
-        Err(unavailable())
-    }
-    pub fn sign_in_cancel(_: Uuid) {}
-    pub async fn connect(_: &Arc<Store>, _: Uuid) -> Result<()> {
-        Err(unavailable())
-    }
-    pub async fn is_running(_: Uuid) -> bool {
-        false
-    }
-    pub fn dialer(_: &Arc<Store>, _: Option<&ResolvedHost>) -> Option<Arc<dyn TransportDial>> {
-        None
-    }
-    pub async fn forget(_: &Store) {}
-    pub async fn stop_all() {}
-    pub async fn disconnect(_: Uuid) {}
-    pub async fn sign_out(_: &Arc<Store>, _: Uuid) -> Result<()> {
-        Err(unavailable())
-    }
-}
-
-/// Whether this build can join networks.
-pub const AVAILABLE: bool = cfg!(unix);
+/// Whether this build ships the VPN client library (Windows on Arm does
+/// not yet), set by [`init`].
+static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Point the client at the bundled library and name this device in the
 /// networks. Runs once at startup, before any network is used.
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
-    #[cfg(unix)]
-    {
-        if let Some(path) = library_path(app) {
-            labterm_client::vpn::set_library_path(path.to_string_lossy().into_owned());
-        }
-        labterm_client::vpn::set_device_name(&crate::account::device_name());
-        if let Ok(dir) = tauri::Manager::path(app).app_cache_dir() {
-            labterm_client::vpn::set_data_dir(&dir.join("vpn").to_string_lossy());
-        }
+    let path = library_path(app);
+    let _ = AVAILABLE.set(path.as_ref().is_some_and(|p| p.is_file()));
+    if let Some(path) = path {
+        labterm_client::vpn::set_library_path(path.to_string_lossy().into_owned());
     }
-    #[cfg(not(unix))]
-    let _ = app;
+    labterm_client::vpn::set_device_name(&crate::account::device_name());
+    if let Ok(dir) = tauri::Manager::path(app).app_cache_dir() {
+        labterm_client::vpn::set_data_dir(&dir.join("vpn").to_string_lossy());
+    }
 }
 
-#[cfg(unix)]
 fn library_path<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
     // A development build may point elsewhere (vpn/build.sh prints the
     // path). Release builds only load the library shipped with the app.
@@ -261,12 +188,13 @@ fn library_path<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
         let exe = std::env::current_exe().ok()?;
         Some(exe.parent()?.join("../Frameworks/liblabterm_netbird.dylib"))
     }
-    // Linux: a resource next to the app (tauri.linux.conf.json).
+    // Linux and Windows: a resource next to the app (tauri.linux.conf.json,
+    // tauri.windows.conf.json).
     #[cfg(not(target_os = "macos"))]
     {
         use tauri::Manager;
         let dir = app.path().resource_dir().ok()?;
-        Some(dir.join("vpn").join("liblabterm_netbird.so"))
+        Some(dir.join("vpn").join(labterm_client::vpn::LIBRARY))
     }
 }
 
@@ -318,22 +246,21 @@ async fn sign_in(store: &Arc<Store>, id: Uuid, account: Option<String>) -> Resul
 }
 
 fn state_dto(store: &Arc<Store>, id: Uuid) -> VpnStateDto {
-    #[cfg(unix)]
-    {
-        let s = client::state(store, id);
-        VpnStateDto {
-            state: s.name(),
-            error: s.error().map(str::to_owned),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (store, id);
-        VpnStateDto {
+    if !available() {
+        return VpnStateDto {
             state: "unavailable",
             error: None,
-        }
+        };
     }
+    let s = client::state(store, id);
+    VpnStateDto {
+        state: s.name(),
+        error: s.error().map(str::to_owned),
+    }
+}
+
+fn available() -> bool {
+    AVAILABLE.get().copied().unwrap_or(false)
 }
 
 async fn details(store: &Arc<Store>, id: Uuid) -> Result<VpnDetails> {
@@ -360,7 +287,6 @@ async fn details(store: &Arc<Store>, id: Uuid) -> Result<VpnDetails> {
         hosts,
         dns: Vec::new(),
     };
-    #[cfg(unix)]
     {
         let d = client::details(store, id).await?;
         out.live_error = d.live_error;
@@ -384,7 +310,6 @@ async fn details(store: &Arc<Store>, id: Uuid) -> Result<VpnDetails> {
     Ok(out)
 }
 
-#[cfg(unix)]
 fn peer_dto(p: client::PeerDetails) -> VpnPeer {
     VpnPeer {
         fqdn: p.fqdn,
@@ -413,7 +338,7 @@ pub async fn forget(store: &Store) {
 /// Whether this build can join networks (`false` on Windows for now).
 #[tauri::command]
 pub async fn vpn_available() -> bool {
-    AVAILABLE
+    available()
 }
 
 /// VPN networks of a vault (all vaults with `None`).
@@ -423,7 +348,6 @@ pub async fn vpn_networks(
     vault_id: Option<Uuid>,
 ) -> Result<Vec<VpnNetwork>> {
     let store = state.store()?;
-    #[cfg(unix)]
     labterm_client::vpn::forget_orphans(&store);
     Ok(transports::list(&store, vault_id)?
         .into_iter()
@@ -549,7 +473,6 @@ pub struct VpnActivity {
 #[tauri::command]
 pub async fn vpn_activity(state: State<'_, AppState>, since: Option<u64>) -> Result<VpnActivity> {
     let store = state.store()?;
-    #[cfg(unix)]
     {
         let mut seq = client::idle_stop_seq();
         let stops = match since {
@@ -584,11 +507,6 @@ pub async fn vpn_activity(state: State<'_, AppState>, since: Option<u64>) -> Res
             seq,
         })
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (store, since);
-        Ok(VpnActivity::default())
-    }
 }
 
 /// Each network's state on this device, for badges and the networks page.
@@ -616,7 +534,6 @@ pub async fn vpn_details(state: State<'_, AppState>, id: Uuid) -> Result<VpnDeta
 #[tauri::command]
 pub async fn vpn_test_host(state: State<'_, AppState>, host_id: Uuid) -> Result<VpnHostTest> {
     let store = state.store()?;
-    #[cfg(unix)]
     {
         let label = store
             .resolve_host(host_id)?
@@ -638,13 +555,6 @@ pub async fn vpn_test_host(state: State<'_, AppState>, host_id: Uuid) -> Result<
             peer: t.peer.map(peer_dto),
             route: t.route,
         })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (store, host_id);
-        Err(crate::error::DesktopError::invalid(
-            "VPN networks are not available on Windows yet",
-        ))
     }
 }
 
@@ -668,7 +578,6 @@ pub struct HostReachDto {
 /// without a badge are left out.
 #[tauri::command]
 pub async fn host_reach(state: State<'_, AppState>, ids: Vec<Uuid>) -> Result<Vec<HostReachDto>> {
-    #[cfg(unix)]
     {
         let store = state.store()?;
         let pq = state.settings().map(|s| s.post_quantum_kex).unwrap_or(true);
@@ -686,20 +595,12 @@ pub async fn host_reach(state: State<'_, AppState>, ids: Vec<Uuid>) -> Result<Ve
             })
             .collect())
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (state, ids);
-        Ok(Vec::new())
-    }
 }
 
 /// Forget a host's reachability so the next `host_reach` checks it again.
 #[tauri::command]
 pub fn host_reach_recheck(host_id: Uuid) {
-    #[cfg(unix)]
     labterm_client::reach::recheck(host_id);
-    #[cfg(not(unix))]
-    let _ = host_id;
 }
 
 /// Leave a network now; the next connection through it joins again.

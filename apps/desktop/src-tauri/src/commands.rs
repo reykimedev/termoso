@@ -10,7 +10,7 @@ use labterm_core::terminal::TermSize;
 use labterm_proto::entities::is_known_kind;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 use uuid::Uuid;
 
@@ -22,6 +22,7 @@ use crate::prompts::PromptAnswer;
 use crate::sessions::{self, OpenTarget, SessionInfo};
 use crate::sftp::{self, Conflict, Direction, Listing, SftpInfo, SftpTarget, TransferInfo};
 use crate::state::{AppState, Settings};
+use crate::tab_windows::Windows;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -567,12 +568,16 @@ pub fn sessions_list(state: State<'_, AppState>) -> Vec<SessionInfo> {
 #[tauri::command]
 pub async fn terminal_open<R: Runtime>(
     app: AppHandle<R>,
+    window: tauri::Window<R>,
     id: Option<Uuid>,
     target: OpenTarget,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<SessionInfo> {
+    if let Some(id) = id {
+        app.state::<Windows>().own(window.label(), [id]);
+    }
     let size = TermSize {
         cols: cols.max(2),
         rows: rows.max(1),
@@ -580,14 +585,18 @@ pub async fn terminal_open<R: Runtime>(
     sessions::open(app, id, target, size, output).await
 }
 
-/// Re-attach an output channel (after the webview reloaded).
+/// Attach a new output channel: after the webview reloaded, or in the window a tab moved to.
 #[tauri::command]
 pub fn terminal_attach(
+    window: tauri::Window,
     state: State<'_, AppState>,
+    windows: State<'_, Windows>,
     id: Uuid,
     output: Channel<InvokeResponseBody>,
 ) -> Result<()> {
-    state.sessions.attach(id, output)
+    state.sessions.attach(id, output)?;
+    windows.own(window.label(), [id]);
+    Ok(())
 }
 
 #[tauri::command]

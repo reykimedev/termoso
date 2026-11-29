@@ -60,8 +60,8 @@
     <string name="last_error">Last error</string>
     <string name="end_to_end_encrypted">End-to-end encrypted</string>
     <string name="the_server_stores_only_ciphertext_keys_stay_on">The server stores only ciphertext; keys stay on your devices</string>
-    <string name="sync_keys_and_identities">Sync keys and identities</string>
-    <string name="identities_keys_and_certificates_of_your_personal_vault">Identities, keys and certificates of your Personal vault sync encrypted like everything else</string>
+    <string name="sync_keys_and_identities">Sync keys and credentials</string>
+    <string name="identities_keys_and_certificates_of_your_personal_vault">Credentials, keys and certificates of your Personal vault sync encrypted like everything else</string>
     <string name="keys_of_your_personal_vault_stay_on_this">Keys of your Personal vault stay on this phone</string>
     <string name="here">" (%1$s here)"</string>
     <string name="hosts_and_snippets_still_sync_they_are_deleted">; hosts and snippets still sync. They are deleted when you sign out</string>
@@ -100,15 +100,15 @@
     <string name="synced_vaults_are_removed_from_this_device_local">Synced vaults are removed from this device; local vault stays</string>
     <string name="sign_out_2">Sign out?</string>
     <string name="this_device_is_removed_from_your_account_and">This device is removed from your account and the synced vaults are deleted from this phone. Your local vault and its hosts stay. You can sign in again any time.</string>
-    <string name="sync_of_keys_and_identities_is_off_of">Sync of keys and identities is off: %1$s of them exist only on this phone and will be deleted with the account. Export them or turn the sync on first to keep them.</string>
+    <string name="sync_of_keys_and_identities_is_off_of">Sync of keys and credentials is off: %1$s of them exist only on this phone and will be deleted with the account. Export them or turn the sync on first to keep them.</string>
     <string name="signed_out">Signed out</string>
     <string name="cancel">Cancel</string>
-    <string name="sync_keys_and_identities_2">Sync keys and identities?</string>
-    <string name="keep_keys_and_identities_on_this_phone">Keep keys and identities on this phone?</string>
-    <string name="identities_keys_and_certificates_of_your_personal_vault_2">Identities, keys and certificates of your Personal vault are uploaded encrypted with your vault key and pulled from your other devices. The server never sees them in the clear.</string>
-    <string name="identities_keys_and_certificates_of_your_personal_vault_3">Identities, keys and certificates of your Personal vault are deleted from the server and your other devices; the copies on this phone stay and keep working. Hosts, groups, snippets and settings continue to sync. Keys added later stay here too, and everything local is deleted when you sign out.</string>
-    <string name="keys_and_identities_are_synced_again">Keys and identities are synced again</string>
-    <string name="keys_and_identities_now_stay_on_this_phone">Keys and identities now stay on this phone</string>
+    <string name="sync_keys_and_identities_2">Sync keys and credentials?</string>
+    <string name="keep_keys_and_identities_on_this_phone">Keep keys and credentials on this phone?</string>
+    <string name="identities_keys_and_certificates_of_your_personal_vault_2">Credentials, keys and certificates of your Personal vault are uploaded encrypted with your vault key and pulled from your other devices. The server never sees them in the clear.</string>
+    <string name="identities_keys_and_certificates_of_your_personal_vault_3">Credentials, keys and certificates of your Personal vault are deleted from the server and your other devices; the copies on this phone stay and keep working. Hosts, groups, snippets and settings continue to sync. Keys added later stay here too, and everything local is deleted when you sign out.</string>
+    <string name="keys_and_identities_are_synced_again">Keys and credentials are synced again</string>
+    <string name="keys_and_identities_now_stay_on_this_phone">Keys and credentials now stay on this phone</string>
     <string name="keep_local">Keep local</string>
     <string name="sign_out_3">Sign out %1$s?</string>
     <string name="that_device_loses_access_to_your_account_immediately">That device loses access to your account immediately and has to sign in again.</string>
@@ -231,7 +231,7 @@
     <string name="keys_rotated_and_published">Keys rotated and published</string>
     <string name="rotate">Rotate</string>
     <string name="delete_ssh_id_2">Delete SSH ID?</string>
-    <string name="identities_that_log_in_with_ssh_id_fall">Identities that log in with SSH ID fall back to their other credentials.</string>
+    <string name="identities_that_log_in_with_ssh_id_fall">Credentials that log in with SSH ID fall back to their password or key.</string>
     <string name="ssh_id_deleted">SSH ID deleted</string>
     <string name="delete">Delete</string>
     <string name="published_under">“%1$s” published under @%2$s</string>
@@ -429,8 +429,8 @@
     <string name="add_variable">Add variable</string>
     <string name="notes">Notes</string>
     <string name="ssh_id_handle">SSH ID handle</string>
-    <string name="username_password_key_and_ssh_id_come_from">Username, password, key and SSH ID come from the identity “%1$s”.</string>
-    <string name="username_password_and_key_come_from_the_identity">Username, password and key come from the identity “%1$s”.</string>
+    <string name="username_password_key_and_ssh_id_come_from">Username, password, key and SSH ID come from the credential “%1$s”.</string>
+    <string name="username_password_and_key_come_from_the_identity">Username, password and key come from the credential “%1$s”.</string>
     <string name="agent_forwarding">Agent forwarding</string>
     <string name="forward_x11">X11 forwarding</string>
     <string name="forward_x11_mobile_hint">Used by the desktop app; this device has no X server.</string>
@@ -447,7 +447,7 @@
     <string name="key">Key</string>
     <string name="inherited">%1$s (inherited)</string>
     <string name="no_keys_in_this_vault_yet_add_one">No keys in this vault yet — add one in Keychain.</string>
-    <string name="identity">Identity</string>
+    <string name="identity">Credential</string>
     <string name="auto">Auto</string>
     <string name="ipv4_only">IPv4 only</string>
     <string name="ipv6_only">IPv6 only</string>
@@ -529,8 +529,8 @@
     <string name="no_pin">no PIN</string>
     <string name="resident_keys">resident keys</string>
     <string name="ecdsa_only">ECDSA only</string>
-    <string name="new_identity">New identity</string>
-    <string name="edit_identity">Edit identity</string>
+    <string name="new_identity">New credential</string>
+    <string name="edit_identity">Edit credential</string>
     <string name="work_account">Work account</string>
     <string name="credentials">Credentials</string>
     <string name="saved">•••••••• (saved)</string>
@@ -538,8 +538,8 @@
     <string name="no_keys_in_this_vault_yet">No keys in this vault yet</string>
     <string name="certificate">Certificate</string>
     <string name="attached_on_desktop_kept_as_is">Attached on desktop; kept as is</string>
-    <string name="delete_identity">Delete identity</string>
-    <string name="delete_identity_2">Delete identity?</string>
+    <string name="delete_identity">Delete credential</string>
+    <string name="delete_identity_2">Delete credential?</string>
     <string name="hosts_using_will_lose_these_credentials">Hosts using \"%1$s\" will lose these credentials.</string>
     <string name="fingerprint">Fingerprint</string>
     <string name="cannot_read_this_key">Cannot read this key</string>
@@ -606,9 +606,9 @@
     <string name="generate_key">Generate key</string>
     <string name="paste_or_import_key">Paste or import key</string>
     <string name="add_credentials">Add credentials</string>
-    <string name="generate_an_ssh_key_or_paste_one_from">Generate an SSH key or paste one from another machine, then reuse it across hosts. Identities bundle a username with a password or key.</string>
+    <string name="generate_an_ssh_key_or_paste_one_from">Generate an SSH key or paste one from another machine, then reuse it across hosts. Credentials bundle a username with a password or key.</string>
     <string name="keys">Keys</string>
-    <string name="identities">Identities</string>
+    <string name="identities">Credentials</string>
     <string name="unreadable">unreadable</string>
     <string name="passphrase_saved">passphrase saved</string>
     <string name="passphrase">passphrase</string>
@@ -1288,7 +1288,7 @@
         <item quantity="other">" · used by %d hosts"</item>
     </plurals>
     <string name="key_not_found">Key not found</string>
-    <string name="identity_not_found">Identity not found</string>
+    <string name="identity_not_found">Credential not found</string>
     <string name="type_key">%1$s key</string>
     <plurals name="n_items">
         <item quantity="one">%d item</item>
@@ -1319,8 +1319,8 @@
         <item quantity="other">%d keys</item>
     </plurals>
     <plurals name="n_identities">
-        <item quantity="one">%d identity</item>
-        <item quantity="other">%d identities</item>
+        <item quantity="one">%d credential</item>
+        <item quantity="other">%d credentials</item>
     </plurals>
     <plurals name="n_active_connections">
         <item quantity="one">Connections, %d active</item>
@@ -1833,7 +1833,7 @@
     <string name="priority">Priority</string>
     <string name="group_settings_hint">Hosts in this group use these when their own settings are left empty. Groups win over tags.</string>
     <string name="tag_settings_hint">Hosts with this tag use these when neither the host nor its groups set them. When several tags set the same thing, the higher priority wins, then the name in A to Z order.</string>
-    <string name="defaults_use_shared_identity">Credentials come from a shared identity. Change it on the desktop app.</string>
+    <string name="defaults_use_shared_identity">Credentials come from a shared credential. Change it on the desktop app.</string>
     <string name="inherited_value">Inherited: %1$s</string>
     <string name="inherited_nothing">Inherited (nothing set)</string>
     <string name="settings_saved">Settings saved</string>
@@ -2153,4 +2153,12 @@
     <string name="plug_in_or_hold_the_new_key_touch_twice">Plug in or hold the new key; touch it when it blinks (twice)</string>
     <string name="unlock_with_security_key">Unlock with security key</string>
     <string name="use_your_security_key_to_open_labterm">Plug in your security key or hold it to the back of the phone.</string>
+    <string name="vault_settings">Vault settings</string>
+    <string name="pinned_to_vault_bar">Pinned</string>
+    <string name="pinned_to_vault_bar_hint">Show it in the vault bar on Hosts, Connections and Tools</string>
+    <string name="team_settings_for">Team settings: %1$s</string>
+    <string name="team_settings_hint">Members, roles, policies and the team\'s other vaults</string>
+    <string name="personal_vault_settings_hint">Encrypted with a key only your devices hold. Copy items to a team vault to share them.</string>
+    <string name="local_vault_settings_hint">Stored on this phone only. Sign in to sync a Personal vault or share with a team.</string>
+    <string name="icon_and_colour_hint">Shown on this vault\'s tile in every app</string>
 </resources>

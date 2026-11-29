@@ -163,7 +163,7 @@ describe("search", () => {
     expect(filterKeys(keys, "nothing")).toHaveLength(0);
   });
 
-  it("matches identities by label, username and key", () => {
+  it("matches credentials by label, username and key", () => {
     const ids = [
       identity(),
       identity({ id: "i2", label: "dev", username: "me", sshKeyLabel: "laptop" }),

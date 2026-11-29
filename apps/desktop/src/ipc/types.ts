@@ -2418,7 +2418,13 @@ export type PromptRequest =
   /** Labterm Web: the browser needs a click before it asks for the security key. */
   | { kind: "security_key"; key_label: string };
 
-export type PromptEvent = { id: Uuid; session_id: Uuid; target: string } & PromptRequest;
+export type PromptEvent = {
+  id: Uuid;
+  session_id: Uuid;
+  target: string;
+  /** Label of the window that shows the session (desktop); absent means the main window. */
+  window?: string;
+} & PromptRequest;
 
 export interface PromptClosedEvent {
   id: Uuid;

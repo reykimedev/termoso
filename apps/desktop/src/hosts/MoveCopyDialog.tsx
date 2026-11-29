@@ -267,7 +267,7 @@ function Body({
             sx={{ display: "block", px: 1.5, pt: 1 }}
           >
             {tr(
-              "Inline credentials, keys, tags and group defaults travel with the hosts. Shared identities, proxies and jump hosts from this vault are copied as inline settings or dropped when they cannot be shared.",
+              "Inline credentials, keys, tags and group defaults travel with the hosts. Shared credentials, proxies and jump hosts from this vault are copied as inline settings or dropped when they cannot be shared.",
             )}
           </Typography>
         )}

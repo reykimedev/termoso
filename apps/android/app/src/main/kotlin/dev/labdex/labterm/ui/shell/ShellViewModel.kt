@@ -26,7 +26,10 @@ import dev.labdex.labterm.core.VaultInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import dev.labdex.labterm.core.VaultKind
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -65,6 +68,14 @@ class ShellViewModel(
 
     private val _selectedVaultId = MutableStateFlow(repo.settings.value.selectedVaultId)
     val selectedVaultId: StateFlow<String?> = _selectedVaultId.asStateFlow()
+
+    private val _vaultSettings = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Vault ids whose settings page should open (from the switcher sheet or a long-pressed tile). */
+    val vaultSettingsRequests: SharedFlow<String> = _vaultSettings.asSharedFlow()
+
+    fun openVaultSettings(id: String) {
+        _vaultSettings.tryEmit(id)
+    }
 
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()

@@ -60,8 +60,8 @@
         <item quantity="other">%d groups</item>
     </plurals>
     <plurals name="backup_identities">
-        <item quantity="one">%d identity</item>
-        <item quantity="other">%d identities</item>
+        <item quantity="one">%d credential</item>
+        <item quantity="other">%d credentials</item>
     </plurals>
     <plurals name="backup_keys">
         <item quantity="one">%d key</item>

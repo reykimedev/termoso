@@ -41,7 +41,7 @@ export const EXT = "labterm";
 const KIND_LABEL: Record<string, [string, string]> = {
   host: [msg("{count} host"), msg("{count} hosts")],
   group: [msg("{count} group"), msg("{count} groups")],
-  identity: [msg("{count} identity"), msg("{count} identities")],
+  identity: [msg("{count} credential"), msg("{count} credentials")],
   ssh_key: [msg("{count} key"), msg("{count} keys")],
   ssh_certificate: [msg("{count} certificate"), msg("{count} certificates")],
   snippet: [msg("{count} snippet"), msg("{count} snippets")],
@@ -241,7 +241,7 @@ function ExportBody({ onClose }: { onClose: () => void }) {
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <Typography variant="body2" color="text.secondary">
           {trx(
-            "Everything in the chosen vaults — hosts, groups, identities, keys, certificates, snippets, forwarding rules, known hosts — is written to one {ext} file encrypted with a password of your choice (Argon2id + XChaCha20-Poly1305). The file works offline and without an account.",
+            "Everything in the chosen vaults — hosts, groups, credentials, keys, certificates, snippets, forwarding rules, known hosts — is written to one {ext} file encrypted with a password of your choice (Argon2id + XChaCha20-Poly1305). The file works offline and without an account.",
             { ext: <Mono>.{EXT}</Mono> },
           )}
         </Typography>

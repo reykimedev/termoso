@@ -17,7 +17,7 @@ tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
 labterm-core = { path = "../../../crates/labterm-core" }
-labterm-client = { workspace = true, features = ["fido2", "oidc-cert"] }
+labterm-client = { workspace = true, features = ["fido2", "oidc-cert", "vpn"] }
 labterm-crypto = { workspace = true }
 labterm-proto = { workspace = true }
 
@@ -54,11 +54,6 @@ zmodem2 = "0.7"
 [dev-dependencies]
 tempfile = "3"
 axum = { workspace = true }
-
-# The embedded VPN client (a Go library, see crates/labterm-netbird) has no
-# Windows build yet.
-[target.'cfg(unix)'.dependencies]
-labterm-client = { workspace = true, features = ["fido2", "oidc-cert", "vpn"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

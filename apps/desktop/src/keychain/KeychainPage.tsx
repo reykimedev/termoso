@@ -519,7 +519,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       divider: true,
     },
     {
-      label: tr("New identity"),
+      label: tr("New credential"),
       icon: <BadgeOutlinedIcon fontSize="small" />,
       onClick: () => openPanel({ kind: "identity", id: null }),
     },
@@ -538,7 +538,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                   autoFocus
                   value={query}
                   onChange={setQuery}
-                  placeholder={tr("Search keys and identities")}
+                  placeholder={tr("Search keys and credentials")}
                 />
               ) : null}
               <ToolIconButton
@@ -606,7 +606,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               }
             >
               {tr(
-                "Keys and identities in this vault stay on this device: sync of keys and identities is off, so they are not uploaded and are deleted when you sign out.",
+                "Keys and credentials in this vault stay on this device: sync of keys and credentials is off, so they are not uploaded and are deleted when you sign out.",
               )}
             </Alert>
           )}
@@ -654,18 +654,18 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               )}
               {(shownIds.length > 0 || !query) && (
                 <Box>
-                  <SectionTitle>{tr("Identities")}</SectionTitle>
+                  <SectionTitle>{tr("Credentials")}</SectionTitle>
                   {shownIds.length === 0 ? (
                     <Typography variant="body2" color="text.secondary">
                       {tr(
-                        "An identity bundles a username with a password, key or certificate so several hosts can share it.",
+                        "A credential bundles a username with a password, key or certificate so several hosts can share it.",
                       )}{" "}
                       <Button
                         size="small"
                         variant="text"
                         onClick={() => openPanel({ kind: "identity", id: null })}
                       >
-                        {tr("New identity")}
+                        {tr("New credential")}
                       </Button>
                     </Typography>
                   ) : (
@@ -678,7 +678,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 <EmptyState
                   compact
                   title={tr("Nothing matches")}
-                  description={tr("No key or identity matches “{query}”.", { query })}
+                  description={tr("No key or credential matches “{query}”.", { query })}
                 />
               )}
             </Stack>
@@ -876,7 +876,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             runPanel(async () => {
               const saved = await ipc.identitySave(form);
               return {
-                msg: form.id ? null : tr("Identity {label} created", { label: saved.label }),
+                msg: form.id ? null : tr("Credential {label} created", { label: saved.label }),
                 next: { kind: "identity", id: saved.id },
               };
             })
@@ -1054,8 +1054,8 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             " " +
               trn(
                 dialog.card.usedBy,
-                "and detached from {count} host / identity",
-                "and detached from {count} hosts / identities",
+                "and detached from {count} host / credential",
+                "and detached from {count} hosts / credentials",
               )}
           . {tr("This cannot be undone.")}
         </ConfirmDialog>
@@ -1063,7 +1063,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       {dialog.kind === "deleteIdentity" && (
         <ConfirmDialog
           open
-          title={tr("Remove identity?")}
+          title={tr("Remove credential?")}
           confirmLabel={tr("Remove")}
           danger
           busy={op.isPending}

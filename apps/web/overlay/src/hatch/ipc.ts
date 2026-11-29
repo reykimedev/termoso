@@ -167,6 +167,24 @@ function unlocked() {
   return vaultStatus();
 }
 
+/**
+ * "Duplicate in new window" opens the app with `#open=labterm://host/<id>`: the new window connects
+ * that saved host once it is unlocked. Only a host link is taken, and only once.
+ */
+function takeWindowLink(): string[] {
+  const m = /^#open=(.+)$/.exec(window.location.hash);
+  if (!m?.[1]) return [];
+  // `history` here is the backend module; the browser's is on `window`.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  let link: string;
+  try {
+    link = decodeURIComponent(m[1]);
+  } catch {
+    return [];
+  }
+  return /^labterm:\/\/host\/[0-9a-f-]{36}$/i.test(link) ? [link] : [];
+}
+
 const notInBrowser = (what: string) => () =>
   fail("unsupported", "{what} is not available in the browser.", { what: tr(what) });
 
@@ -189,7 +207,7 @@ const commands: Record<string, Handler> = {
   debug_log_files: () => debuglog.files(),
   debug_log_read: (a) => debuglog.read(String(a.name ?? "")),
   launch_files: () => [],
-  launch_links: () => [],
+  launch_links: () => takeWindowLink(),
   deep_links_register: () => null,
   update_check: () => null,
 

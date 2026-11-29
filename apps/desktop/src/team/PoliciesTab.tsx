@@ -143,7 +143,7 @@ function PoliciesForm({
           </Stack>
         }
         hint={tr(
-          "Deny device-local identities for this team's hosts; keys live in team vaults or SSH ID. Honoured by the apps — the server never sees keys.",
+          "Deny device-local credentials for this team's hosts; keys live in team vaults or SSH ID. Honoured by the apps — the server never sees keys.",
         )}
         control={
           <Switch
@@ -282,7 +282,7 @@ function PoliciesForm({
       <SettingRow
         label={tr("Key rotation age")}
         hint={tr(
-          "SSH keys, certificates and identities older than this are listed as due in Rotation; 0 disables the check.",
+          "SSH keys, certificates and credentials older than this are listed as due in Rotation; 0 disables the check.",
         )}
         control={
           <TextField

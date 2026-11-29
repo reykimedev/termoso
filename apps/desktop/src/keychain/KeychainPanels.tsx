@@ -1466,7 +1466,7 @@ export function GenerateKeyPanel({
 
 type AuthRow = "sshid" | "key" | "certificate" | "fido2";
 
-/** Termius "New / Edit Identity": label, username, password and the auth
+/** Termius "New / Edit Credential": label, username, password and the auth
  *  method rows added through "+ Key, Certificate, FIDO2". */
 export function IdentityPanel({
   vaultId,
@@ -1593,7 +1593,7 @@ export function IdentityPanel({
 
   return (
     <SidePanel
-      title={readOnly ? tr("Identity") : initial ? tr("Edit Identity") : tr("New Identity")}
+      title={readOnly ? tr("Credential") : initial ? tr("Edit Credential") : tr("New Credential")}
       subtitle={vaultName}
       onClose={onClose}
       actions={<PanelMenuButton items={menu} />}

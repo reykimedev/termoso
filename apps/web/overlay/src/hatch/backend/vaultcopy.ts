@@ -80,8 +80,8 @@ function detachIdentity(ident: Ent<Identity>) {
 
 export function identityCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = require<Identity>(id, "identity");
-  if (!e.data.is_visible) fail("invalid", "inline identities are managed by their host");
-  if (e.vaultId === vaultId) fail("invalid", "identity is already in this vault");
+  if (!e.data.is_visible) fail("invalid", "inline credentials are managed by their host");
+  if (e.vaultId === vaultId) fail("invalid", "credential is already in this vault");
   acl.checkItem(e.vaultId, id, mv ? "edit" : "read");
   writableTarget(vaultId);
   const srcKey = e.data.ssh_key_id ? require<SshKey>(e.data.ssh_key_id, "ssh_key") : null;

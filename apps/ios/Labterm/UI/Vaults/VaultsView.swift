@@ -82,6 +82,9 @@ struct VaultsView: View {
             }
             .pageBackground()
             .navigationTitle("Vaults")
+            .navigationDestination(item: $model.settingsVaultId) { id in
+                VaultSettingsView(model: model, vaultId: id)
+            }
             .refreshable { model.reload() }
         }
     }
@@ -168,6 +171,14 @@ struct VaultsView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(pinned ? "Unpin vault" : "Pin vault")
                 .accessibilityIdentifier("vaults.pin")
+                Button {
+                    model.settingsVaultId = id
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Vault settings")
+                .accessibilityIdentifier("vaults.settings")
             }
         }
     }

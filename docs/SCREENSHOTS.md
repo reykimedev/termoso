@@ -60,6 +60,7 @@ The pictures are taken by script from mocked backends with example data only; [`
   </tr>
   <tr>
     <td align="center" width="33%"><a href="screenshots/desktop-recording-settings.png"><img src="screenshots/desktop-recording-settings.png" alt="Recording settings" width="100%"></a><br><sub>Recording settings</sub></td>
+    <td align="center" width="33%"><a href="screenshots/desktop-terminal-files.png"><img src="screenshots/desktop-terminal-files.png" alt="Files of the session in the terminal side panel" width="100%"></a><br><sub>Files of the session in the terminal side panel</sub></td>
   </tr>
 </table>
 
@@ -109,6 +110,11 @@ The pictures are taken by script from mocked backends with example data only; [`
     <td align="center" width="33%"><a href="screenshots/desktop-account-sync.png"><img src="screenshots/desktop-account-sync.png" alt="Account and sync settings" width="100%"></a><br><sub>Account and sync settings</sub></td>
     <td align="center" width="33%"><a href="screenshots/desktop-settings-general.png"><img src="screenshots/desktop-settings-general.png" alt="General settings" width="100%"></a><br><sub>General settings</sub></td>
     <td align="center" width="33%"><a href="screenshots/desktop-settings-security.png"><img src="screenshots/desktop-settings-security.png" alt="Security settings" width="100%"></a><br><sub>Security settings</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="screenshots/desktop-vault-settings.png"><img src="screenshots/desktop-vault-settings.png" alt="A vault's settings page" width="100%"></a><br><sub>A vault's settings page</sub></td>
+    <td align="center" width="33%"><a href="screenshots/desktop-vault-rail-menu.png"><img src="screenshots/desktop-vault-rail-menu.png" alt="Vault menu with settings for the open vault" width="100%"></a><br><sub>Vault menu with settings for the open vault</sub></td>
+    <td></td>
   </tr>
 </table>
 
