@@ -1,12 +1,18 @@
-//! The Go side (`go/main.go`), loaded with `dlopen` on first use so the Go
-//! runtime only starts when a host actually uses NetBird.
+//! The Go side (`go/main.go`), loaded on first use (`dlopen`, on Windows
+//! `LoadLibraryExW`) so the Go runtime only starts when a host actually uses
+//! a VPN network.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(unix)]
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::OnceLock;
 
 /// File name of the Go library (`go build -buildmode=c-shared`).
+#[cfg(not(windows))]
 pub const LIBRARY: &str = "liblabterm_netbird.so";
+/// File name of the Go library (`go build -buildmode=c-shared`).
+#[cfg(windows)]
+pub const LIBRARY: &str = "labterm_netbird.dll";
 
 type StartFn = unsafe extern "C" fn(*const c_char, *mut usize) -> *mut c_char;
 type DialFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> c_int;
@@ -17,10 +23,30 @@ type LoginFinishFn = unsafe extern "C" fn(usize, c_int, *mut c_int) -> *mut c_ch
 type LoginCancelFn = unsafe extern "C" fn(usize);
 type StatusFn = unsafe extern "C" fn(usize, *mut c_int) -> *mut c_char;
 type ProbeFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int) -> *mut c_char;
+type DialConnFn =
+    unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> usize;
+type ConnIoFn = unsafe extern "C" fn(usize, *mut c_char, c_int) -> c_int;
+type ConnFn = unsafe extern "C" fn(usize);
+
+/// The connection API of `go/conn.go`: bytes cross the FFI instead of a
+/// socket pair (Windows has none).
+#[derive(Clone, Copy)]
+pub(crate) struct ConnApi {
+    dial: DialConnFn,
+    read: ConnIoFn,
+    write: ConnIoFn,
+    close_write: ConnFn,
+    close: ConnFn,
+    free: ConnFn,
+}
 
 pub(crate) struct Library {
     start: StartFn,
-    dial: DialFn,
+    /// The socket pair dial; not built on Windows.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    dial: Option<DialFn>,
+    /// Missing in libraries older than the Windows build.
+    conn: Option<ConnApi>,
     stop: StopFn,
     free: FreeFn,
     login_begin: LoginBeginFn,
@@ -49,7 +75,11 @@ pub(crate) fn library(path: Option<&str>) -> std::result::Result<&'static Librar
         .map_err(Clone::clone)
 }
 
-unsafe fn open(path: &str) -> std::result::Result<Library, String> {
+/// A loaded library that is never unloaded.
+struct Handle(*mut c_void);
+
+#[cfg(unix)]
+unsafe fn load(path: &str) -> std::result::Result<Handle, String> {
     let c_path = CString::new(path).map_err(|e| e.to_string())?;
     // RTLD_NODELETE: the Go runtime must never be unmapped.
     let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_NODELETE) };
@@ -62,39 +92,105 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
                 .to_string_lossy()
                 .into_owned()
         };
-        return Err(format!("NetBird is not available in this build ({why})"));
+        return Err(why);
     }
-    unsafe fn sym(handle: *mut c_void, name: &str) -> std::result::Result<*mut c_void, String> {
+    Ok(Handle(handle))
+}
+
+#[cfg(unix)]
+unsafe fn symbol(handle: &Handle, name: &CStr) -> *mut c_void {
+    unsafe { libc::dlsym(handle.0, name.as_ptr()) }
+}
+
+#[cfg(windows)]
+unsafe fn load(path: &str) -> std::result::Result<Handle, String> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    // Only the library's own folder and System32: a DLL planted in the
+    // working directory or on PATH is never picked up. A handle is never
+    // freed, so the Go runtime stays mapped.
+    let handle = unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
+    if handle.is_null() {
+        let code = unsafe { GetLastError() };
+        return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
+    }
+    Ok(Handle(handle))
+}
+
+#[cfg(windows)]
+unsafe fn symbol(handle: &Handle, name: &CStr) -> *mut c_void {
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    match unsafe { GetProcAddress(handle.0, name.as_ptr().cast()) } {
+        Some(f) => f as *mut c_void,
+        None => std::ptr::null_mut(),
+    }
+}
+
+unsafe fn open(path: &str) -> std::result::Result<Library, String> {
+    let handle = unsafe { load(path) }
+        .map_err(|why| format!("NetBird is not available in this build ({why})"))?;
+    let sym = |name: &str| -> std::result::Result<*mut c_void, String> {
         let c = CString::new(name).expect("symbol name");
-        let p = unsafe { libc::dlsym(handle, c.as_ptr()) };
+        let p = unsafe { symbol(&handle, &c) };
         if p.is_null() {
             Err(format!("NetBird library lacks {name}"))
         } else {
             Ok(p)
         }
-    }
+    };
     unsafe {
+        let conn = match (
+            sym("tnb_dial_conn"),
+            sym("tnb_conn_read"),
+            sym("tnb_conn_write"),
+            sym("tnb_conn_close_write"),
+            sym("tnb_conn_close"),
+            sym("tnb_conn_free"),
+        ) {
+            (Ok(dial), Ok(read), Ok(write), Ok(close_write), Ok(close), Ok(free)) => {
+                Some(ConnApi {
+                    dial: std::mem::transmute::<*mut c_void, DialConnFn>(dial),
+                    read: std::mem::transmute::<*mut c_void, ConnIoFn>(read),
+                    write: std::mem::transmute::<*mut c_void, ConnIoFn>(write),
+                    close_write: std::mem::transmute::<*mut c_void, ConnFn>(close_write),
+                    close: std::mem::transmute::<*mut c_void, ConnFn>(close),
+                    free: std::mem::transmute::<*mut c_void, ConnFn>(free),
+                })
+            }
+            _ => None,
+        };
+        let dial = sym("tnb_dial")
+            .ok()
+            .map(|p| std::mem::transmute::<*mut c_void, DialFn>(p));
+        if dial.is_none() && conn.is_none() {
+            return Err("NetBird library lacks tnb_dial".into());
+        }
         Ok(Library {
-            start: std::mem::transmute::<*mut c_void, StartFn>(sym(handle, "tnb_start")?),
-            dial: std::mem::transmute::<*mut c_void, DialFn>(sym(handle, "tnb_dial")?),
-            stop: std::mem::transmute::<*mut c_void, StopFn>(sym(handle, "tnb_stop")?),
-            free: std::mem::transmute::<*mut c_void, FreeFn>(sym(handle, "tnb_free")?),
-            login_begin: std::mem::transmute::<*mut c_void, LoginBeginFn>(sym(
-                handle,
-                "tnb_login_begin",
-            )?),
+            start: std::mem::transmute::<*mut c_void, StartFn>(sym("tnb_start")?),
+            dial,
+            conn,
+            stop: std::mem::transmute::<*mut c_void, StopFn>(sym("tnb_stop")?),
+            free: std::mem::transmute::<*mut c_void, FreeFn>(sym("tnb_free")?),
+            login_begin: std::mem::transmute::<*mut c_void, LoginBeginFn>(sym("tnb_login_begin")?),
             login_finish: std::mem::transmute::<*mut c_void, LoginFinishFn>(sym(
-                handle,
                 "tnb_login_finish",
             )?),
             login_cancel: std::mem::transmute::<*mut c_void, LoginCancelFn>(sym(
-                handle,
                 "tnb_login_cancel",
             )?),
-            status: sym(handle, "tnb_status")
+            status: sym("tnb_status")
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, StatusFn>(p)),
-            probe: sym(handle, "tnb_probe")
+            probe: sym("tnb_probe")
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, ProbeFn>(p)),
         })
@@ -125,30 +221,65 @@ impl Library {
         }
     }
 
-    /// Open `host:port` in the node's network; blocks until connected.
+    /// Open `host:port` in the node's network as one end of a socket pair;
+    /// blocks until connected. `None` when the library has no socket pair
+    /// dial (Windows): use [`Self::dial_conn`].
+    #[cfg(unix)]
     pub(crate) fn dial(
         &self,
         handle: usize,
         host: &str,
         port: u16,
         timeout_ms: u32,
-    ) -> std::result::Result<OwnedFd, String> {
-        let c = CString::new(host).map_err(|e| e.to_string())?;
-        let mut err: *mut c_char = std::ptr::null_mut();
-        let fd = unsafe {
-            (self.dial)(
-                handle,
-                c.as_ptr(),
-                c_int::from(port),
-                timeout_ms.min(c_int::MAX as u32) as c_int,
-                &mut err,
-            )
-        };
-        if fd < 0 {
-            return Err(self.take(err));
-        }
-        // The Go side handed us this end of the socket pair and forgot it.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    ) -> Option<std::result::Result<OwnedFd, String>> {
+        let dial = self.dial?;
+        Some((|| {
+            let c = CString::new(host).map_err(|e| e.to_string())?;
+            let mut err: *mut c_char = std::ptr::null_mut();
+            let fd = unsafe {
+                dial(
+                    handle,
+                    c.as_ptr(),
+                    c_int::from(port),
+                    timeout_ms.min(c_int::MAX as u32) as c_int,
+                    &mut err,
+                )
+            };
+            if fd < 0 {
+                return Err(self.take(err));
+            }
+            // The Go side handed us this end of the socket pair and forgot it.
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        })())
+    }
+
+    /// Open `host:port` in the node's network as a connection handle; blocks
+    /// until connected. `None` when the library has no connection API.
+    pub(crate) fn dial_conn(
+        &'static self,
+        handle: usize,
+        host: &str,
+        port: u16,
+        timeout_ms: u32,
+    ) -> Option<std::result::Result<Conn, String>> {
+        let api = self.conn?;
+        Some((|| {
+            let c = CString::new(host).map_err(|e| e.to_string())?;
+            let mut err: *mut c_char = std::ptr::null_mut();
+            let h = unsafe {
+                (api.dial)(
+                    handle,
+                    c.as_ptr(),
+                    c_int::from(port),
+                    timeout_ms.min(c_int::MAX as u32) as c_int,
+                    &mut err,
+                )
+            };
+            if h == 0 {
+                return Err(self.take(err));
+            }
+            Ok(Conn { api, handle: h })
+        })())
     }
 
     /// Stop a node and free its handle.
@@ -218,5 +349,58 @@ impl Library {
     /// Make a waiting [`Self::login_finish`] return; a no-op once it has.
     pub(crate) fn login_cancel(&self, handle: usize) {
         unsafe { (self.login_cancel)(handle) }
+    }
+}
+
+/// A connection of `go/conn.go`. Reads and writes may run on two threads at
+/// once; the handle is freed on drop, after both have returned.
+pub(crate) struct Conn {
+    api: ConnApi,
+    handle: usize,
+}
+
+// The Go side is safe for one reader and one writer at a time, and close
+// may be called from any thread.
+unsafe impl Send for Conn {}
+unsafe impl Sync for Conn {}
+
+impl crate::pump::BlockingConn for Conn {
+    fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let len = buf.len().min(c_int::MAX as usize) as c_int;
+        let n = unsafe { (self.api.read)(self.handle, buf.as_mut_ptr().cast(), len) };
+        if n < 0 {
+            Err(std::io::ErrorKind::ConnectionReset.into())
+        } else {
+            Ok(n as usize)
+        }
+    }
+
+    fn write_all(&self, mut buf: &[u8]) -> std::io::Result<()> {
+        while !buf.is_empty() {
+            let len = buf.len().min(c_int::MAX as usize);
+            // The Go side only reads the buffer.
+            let r = unsafe {
+                (self.api.write)(self.handle, buf.as_ptr().cast_mut().cast(), len as c_int)
+            };
+            if r < 0 {
+                return Err(std::io::ErrorKind::ConnectionReset.into());
+            }
+            buf = &buf[len..];
+        }
+        Ok(())
+    }
+
+    fn close_write(&self) {
+        unsafe { (self.api.close_write)(self.handle) }
+    }
+
+    fn close(&self) {
+        unsafe { (self.api.close)(self.handle) }
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        unsafe { (self.api.free)(self.handle) }
     }
 }

@@ -36,6 +36,7 @@ import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
+import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SnippetCard, Uuid } from "@/ipc/types";
 import { errorMessage, isPostQuantumKex } from "@/ipc/types";
@@ -53,6 +54,7 @@ import { routeLine, ruleTitle } from "@/forwarding/model";
 import { FontPicker } from "@/settings/FontPicker";
 import { SearchBar } from "./SearchBar";
 import { AskAiPanel } from "./AskAiPanel";
+import { FilesPanel } from "./FilesPanel";
 import { VariablesDialog } from "@/snippets/SnippetsPage";
 import { ALL_HOSTS, CommandHistoryList, ConnectionHistoryList } from "@/history/ShellHistory";
 import { RunTargets } from "@/snippets/RunStatus";
@@ -77,9 +79,12 @@ import { tr, trx, msg } from "@/i18n";
 import { requirePerm } from "@/team/perms";
 
 export const SIDE_PANEL_WIDTH = 300;
+/** Files needs room for names and sizes. */
+const FILES_PANEL_WIDTH = 400;
 
 const TABS: { id: SidePanelTab; label: string; icon: React.ReactNode }[] = [
   { id: "search", label: msg("Terminal"), icon: <RocketLaunchOutlinedIcon /> },
+  { id: "files", label: msg("Files"), icon: <FolderRoundedIcon /> },
   { id: "forwarding", label: msg("Port forwarding"), icon: <SwapHorizRoundedIcon /> },
   { id: "snippets", label: msg("Snippets"), icon: <DataObjectRoundedIcon /> },
   { id: "history", label: msg("History"), icon: <HistoryRoundedIcon /> },
@@ -96,7 +101,7 @@ export function TerminalSidePanel({ tab }: { tab: TerminalTab }) {
     <Box sx={{ flexShrink: 0, display: "flex", minHeight: 0, py: 0.75, pr: 0.75 }}>
       <Box
         sx={{
-          width: SIDE_PANEL_WIDTH,
+          width: panel === "files" ? FILES_PANEL_WIDTH : SIDE_PANEL_WIDTH,
           display: "flex",
           flexDirection: "column",
           minHeight: 0,
@@ -142,6 +147,7 @@ export function TerminalSidePanel({ tab }: { tab: TerminalTab }) {
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
           {panel === "search" && <TerminalPanel pane={pane} />}
+          {panel === "files" && <FilesPanel pane={pane} />}
           {panel === "forwarding" && <ForwardingPanel pane={pane} />}
           {panel === "snippets" && <SnippetsPanel pane={pane} />}
           {panel === "history" && <HistoryPanel pane={pane} />}

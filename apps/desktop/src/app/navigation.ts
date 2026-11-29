@@ -8,6 +8,7 @@ import type { Uuid } from "@/ipc/types";
 
 export type Section =
   | "hosts"
+  | "sessions"
   | "keychain"
   | "forwarding"
   | "snippets"

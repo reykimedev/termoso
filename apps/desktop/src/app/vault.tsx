@@ -20,6 +20,7 @@ import {
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
+import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import PushPinRoundedIcon from "@mui/icons-material/PushPinRounded";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -100,6 +101,11 @@ export function ViewOnlyChip({ sx }: { sx?: SxProps<Theme> }) {
   );
 }
 
+/** The vault's own settings page (Settings → Vaults → vault). */
+export function openVaultSettings(id: Uuid) {
+  goToSettingsWith({ kind: "vault", id });
+}
+
 /** "Collaborate": who can open this team vault, or the Team page when there is none yet. */
 export function openCollaboration(v: LocalVault | null) {
   if (v?.kind === "team") goToSettingsWith({ kind: "vault", id: v.id });
@@ -166,6 +172,7 @@ export function VaultMenu({
   const active = useActiveVault();
   const { pinned, others, isPinned } = usePinnedVaults(active.vaults);
   const togglePin = useToggleVaultPin();
+  const current = active.data;
   const row = (v: LocalVault) => {
     const selected = v.id === active.data?.id;
     const on = isPinned(v.id);
@@ -204,6 +211,20 @@ export function VaultMenu({
             <PushPinOutlinedIcon sx={{ fontSize: 16 }} />
           )}
         </IconButton>
+        <IconButton
+          className="vault-pin"
+          size="small"
+          aria-label={tr("Vault settings")}
+          title={tr("Vault settings")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+            openVaultSettings(v.id);
+          }}
+          sx={{ visibility: "hidden", pointerEvents: "auto" }}
+        >
+          <SettingsRoundedIcon sx={{ fontSize: 16 }} />
+        </IconButton>
         <CheckRoundedIcon
           fontSize="small"
           sx={{ color: "primary.main", ml: 0.5, visibility: selected ? "visible" : "hidden" }}
@@ -232,6 +253,20 @@ export function VaultMenu({
         </Typography>
       )}
       <Divider />
+      {current && (
+        <MenuItem
+          onClick={() => {
+            onClose();
+            openVaultSettings(current.id);
+          }}
+          sx={{ py: 0.75 }}
+        >
+          <ListItemIcon>
+            <TuneRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary={tr("Settings for {name}", { name: vaultName(current) })} />
+        </MenuItem>
+      )}
       <MenuItem
         onClick={() => {
           onClose();

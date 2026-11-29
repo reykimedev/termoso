@@ -23,6 +23,7 @@
 //! networks never carry a key, so each person is their own NetBird user.
 
 mod ffi;
+mod pump;
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -1060,9 +1061,9 @@ impl Netbird {
         let path = self.library_path.clone();
         let handle = node.handle;
         let host_owned = host.to_string();
-        let fd = tokio::task::spawn_blocking(move || {
+        let opened = tokio::task::spawn_blocking(move || {
             let lib = ffi::library(path.as_deref())?;
-            lib.dial(handle, &host_owned, port, 20_000)
+            open_stream(lib, handle, &host_owned, port)
         })
         .await
         .map_err(|e| CoreError::Transport(format!("netbird: {e}")))?
@@ -1089,9 +1090,15 @@ impl Netbird {
             ms = started.elapsed().as_millis(),
             "netbird: dialed"
         );
-        let std = std::os::unix::net::UnixStream::from(fd);
-        std.set_nonblocking(true)?;
-        let inner = tokio::net::UnixStream::from_std(std)?;
+        let inner: BoxStream = match opened {
+            #[cfg(unix)]
+            Opened::Fd(fd) => {
+                let std = std::os::unix::net::UnixStream::from(fd);
+                std.set_nonblocking(true)?;
+                Box::new(tokio::net::UnixStream::from_std(std)?)
+            }
+            Opened::Conn(conn) => Box::new(pump::stream(Arc::new(conn))?),
+        };
         Ok(Box::new(Tracked {
             inner,
             _guard: guard,
@@ -1279,8 +1286,40 @@ impl Drop for ProbeGuard {
     }
 }
 
+/// What a dial returned, before it becomes a stream (that needs the runtime).
+enum Opened {
+    #[cfg(unix)]
+    Fd(std::os::fd::OwnedFd),
+    Conn(ffi::Conn),
+}
+
+/// Whether to use the connection API where a socket pair works too: set
+/// `LABTERM_VPN_CONN=1` to run the Windows path on Linux (the e2e test does).
+#[cfg(unix)]
+fn prefer_conn() -> bool {
+    std::env::var_os("LABTERM_VPN_CONN").is_some_and(|v| v == "1")
+}
+
+fn open_stream(
+    lib: &'static ffi::Library,
+    handle: usize,
+    host: &str,
+    port: u16,
+) -> std::result::Result<Opened, String> {
+    #[cfg(unix)]
+    if !prefer_conn()
+        && let Some(r) = lib.dial(handle, host, port, 20_000)
+    {
+        return r.map(Opened::Fd);
+    }
+    match lib.dial_conn(handle, host, port, 20_000) {
+        Some(r) => r.map(Opened::Conn),
+        None => Err("this NetBird library cannot open connections here".into()),
+    }
+}
+
 struct Tracked {
-    inner: tokio::net::UnixStream,
+    inner: BoxStream,
     _guard: StreamGuard,
 }
 

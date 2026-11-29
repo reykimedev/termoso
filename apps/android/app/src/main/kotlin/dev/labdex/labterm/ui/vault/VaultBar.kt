@@ -4,7 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -150,6 +152,8 @@ fun VaultBar(
     modifier: Modifier = Modifier,
     /** Filter mode (Connections): "All" clears the filter instead of opening the switcher. */
     onAll: (() -> Unit)? = null,
+    /** Long press on a tile, and the gear in the switcher: the vault's settings page. */
+    onEdit: ((String) -> Unit)? = null,
 ) {
     if (vaults.size < 2) return
     val allActive = onAll != null && selectedId == null
@@ -165,11 +169,11 @@ fun VaultBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            top.forEach { BarItem(it, true, it.id == selectedId, onPick) }
+            top.forEach { BarItem(it, true, it.id == selectedId, onPick, onEdit) }
             if (top.isNotEmpty() && rest.isNotEmpty()) {
                 VerticalDivider(Modifier.height(40.dp).padding(horizontal = 4.dp).align(Alignment.CenterVertically))
             }
-            rest.forEach { BarItem(it, false, it.id == selectedId, onPick) }
+            rest.forEach { BarItem(it, false, it.id == selectedId, onPick, onEdit) }
             Column(
                 Modifier
                     .width(64.dp)
@@ -204,19 +208,26 @@ fun VaultBar(
             pinned = pinned,
             onPick = onPick,
             onTogglePin = onTogglePin,
+            onEdit = onEdit,
             onDismiss = { sheet = false },
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BarItem(v: VaultInfo, pinned: Boolean, active: Boolean, onPick: (String) -> Unit) {
+private fun BarItem(v: VaultInfo, pinned: Boolean, active: Boolean, onPick: (String) -> Unit, onEdit: ((String) -> Unit)?) {
     val label = vaultLabel(v)
     Column(
         Modifier
             .width(64.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = !v.locked, role = Role.Tab) { onPick(v.id) }
+            .combinedClickable(
+                enabled = !v.locked,
+                role = Role.Tab,
+                onLongClickLabel = if (onEdit != null) stringResource(R.string.vault_settings) else null,
+                onLongClick = onEdit?.let { e -> { e(v.id) } },
+            ) { onPick(v.id) }
             .semantics {
                 selected = active
                 contentDescription = label

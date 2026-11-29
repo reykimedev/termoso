@@ -37,6 +37,7 @@ import {
   zoomTab,
 } from "@/terminal/store";
 import { saveTabAsTemplate } from "@/terminal/workspaces";
+import { openTabInNewWindow } from "@/terminal/tabWindows";
 import { toast } from "@/components/Snackbar";
 import {
   goHome,
@@ -122,6 +123,14 @@ export const COMMANDS: Command[] = [
     run: () => goToSection("hosts"),
   },
   {
+    id: "nav.sessions",
+    title: msg("Go to Sessions"),
+    group: "Navigation",
+    keywords: "open connections tabs active",
+    keys: [],
+    run: () => goToSection("sessions"),
+  },
+  {
     id: "nav.sftp",
     title: msg("Go to SFTP"),
     group: "Navigation",
@@ -133,7 +142,7 @@ export const COMMANDS: Command[] = [
     id: "nav.keychain",
     title: msg("Go to Keychain"),
     group: "Navigation",
-    keywords: "keys identities",
+    keywords: "keys credentials identities",
     keys: [],
     run: () => goToSection("keychain"),
   },
@@ -346,6 +355,15 @@ export const COMMANDS: Command[] = [
     keys: [],
     enabled: hasPanes,
     run: onActivePane(movePaneToNewTab),
+  },
+  {
+    id: "term.newWindow",
+    title: msg("Open tab in new window"),
+    group: "Panes",
+    keywords: "window detach pop out move",
+    keys: [],
+    enabled: hasTab,
+    run: onActiveTab((id) => void openTabInNewWindow(id)),
   },
   {
     id: "pane.tile",

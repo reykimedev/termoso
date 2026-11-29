@@ -319,6 +319,53 @@ pub enum SessionEvent {
     },
 }
 
+/// Most output kept while a pane moves between windows; older bytes are dropped.
+const HELD_MAX: usize = 4 * 1024 * 1024;
+
+/// Where a session's output goes: the owning window's channel, or a buffer
+/// while the pane is between windows.
+enum Sink {
+    Channel(Channel<InvokeResponseBody>),
+    Held(Vec<u8>),
+}
+
+impl Sink {
+    fn send(&mut self, bytes: &[u8]) {
+        match self {
+            Sink::Channel(ch) => {
+                if let Err(e) = ch.send(InvokeResponseBody::Raw(bytes.to_vec())) {
+                    tracing::debug!(error = %e, "terminal channel gone");
+                }
+            }
+            Sink::Held(buf) => hold_bytes(buf, bytes),
+        }
+    }
+
+    fn hold(&mut self) {
+        if matches!(self, Sink::Channel(_)) {
+            *self = Sink::Held(Vec::new());
+        }
+    }
+
+    fn attach(&mut self, channel: Channel<InvokeResponseBody>) {
+        if let Sink::Held(buf) = self
+            && !buf.is_empty()
+        {
+            let _ = channel.send(InvokeResponseBody::Raw(std::mem::take(buf)));
+        }
+        *self = Sink::Channel(channel);
+    }
+}
+
+/// Append to a hold buffer, keeping only the newest `HELD_MAX` bytes.
+fn hold_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
+    buf.extend_from_slice(bytes);
+    if buf.len() > HELD_MAX {
+        let cut = buf.len() - HELD_MAX;
+        buf.drain(..cut);
+    }
+}
+
 struct Live {
     info: SessionInfo,
     term: SharedTerminal,
@@ -327,7 +374,7 @@ struct Live {
     /// Jump hosts, outermost first. Dropped with the session.
     #[allow(dead_code)]
     jumps: Vec<Arc<SshClient>>,
-    output: Arc<Mutex<Channel<InvokeResponseBody>>>,
+    output: Arc<Mutex<Sink>>,
     /// Multiplayer mirror of the output stream while the tab is shared.
     tap: Arc<Mutex<Option<Publisher>>>,
     /// Last size the UI asked for.
@@ -405,7 +452,18 @@ impl Sessions {
         let l = live
             .get(&id)
             .ok_or_else(|| DesktopError::not_found(format!("session {id}")))?;
-        *l.output.lock().expect("output poisoned") = channel;
+        l.output.lock().expect("output poisoned").attach(channel);
+        Ok(())
+    }
+
+    /// Keep a session's output while its pane moves to another window; the
+    /// next `attach` hands it over first, so nothing is lost in between.
+    pub fn hold(&self, id: Uuid) -> Result<()> {
+        let live = self.live.lock().expect("sessions poisoned");
+        let l = live
+            .get(&id)
+            .ok_or_else(|| DesktopError::not_found(format!("session {id}")))?;
+        l.output.lock().expect("output poisoned").hold();
         Ok(())
     }
 
@@ -563,7 +621,7 @@ pub async fn open<R: Runtime>(
         start_recording(&state, &info, opened.vault_id, size)
     };
 
-    let output = Arc::new(Mutex::new(output));
+    let output = Arc::new(Mutex::new(Sink::Channel(output)));
     let tap: Arc<Mutex<Option<Publisher>>> = Arc::default();
     let zmodem: Arc<crate::zmodem::Slot> = Arc::default();
     let pump = tokio::spawn(pump(
@@ -757,7 +815,7 @@ async fn pump<R: Runtime>(
     app: AppHandle<R>,
     id: Uuid,
     mut events: TermEvents,
-    output: Arc<Mutex<Channel<InvokeResponseBody>>>,
+    output: Arc<Mutex<Sink>>,
     tap: Arc<Mutex<Option<Publisher>>>,
     recorder: Option<Arc<Recorder>>,
     zmodem: Arc<crate::zmodem::Slot>,
@@ -778,10 +836,7 @@ async fn pump<R: Runtime>(
                 if let Some(p) = tap.lock().expect("tap poisoned").as_ref() {
                     p.publish(bytes.clone());
                 }
-                let ch = output.lock().expect("output poisoned").clone();
-                if let Err(e) = ch.send(InvokeResponseBody::Raw(bytes.to_vec())) {
-                    tracing::debug!(error = %e, "terminal channel gone");
-                }
+                output.lock().expect("output poisoned").send(&bytes);
             }
             TermEvent::Notice(message) => {
                 let _ = app.emit(SESSION_EVENT, SessionEvent::Notice { id, message });
@@ -2155,6 +2210,20 @@ pub(crate) async fn oidc_auth(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hold_buffer_keeps_the_newest_bytes() {
+        let mut buf = Vec::new();
+        hold_bytes(&mut buf, b"abc");
+        assert_eq!(buf, b"abc");
+        let big = vec![b'x'; HELD_MAX];
+        hold_bytes(&mut buf, &big);
+        assert_eq!(buf.len(), HELD_MAX);
+        assert!(buf.iter().all(|&b| b == b'x'));
+        hold_bytes(&mut buf, b"z");
+        assert_eq!(buf.len(), HELD_MAX);
+        assert_eq!(buf.last(), Some(&b'z'));
+    }
 
     #[test]
     fn local_shell_setting_splits_into_argv_and_names_the_shell() {

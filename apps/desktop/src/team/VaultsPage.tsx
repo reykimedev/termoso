@@ -3,10 +3,14 @@ import {
   Alert,
   Autocomplete,
   Box,
+  Breadcrumbs,
   Button,
   Chip,
+  FormControlLabel,
   IconButton,
+  Link,
   MenuItem,
+  Switch,
   Stack,
   TextField,
   Tooltip,
@@ -45,6 +49,7 @@ import {
   useVaultMembers,
   useVaults,
   useServerInfo,
+  useToggleVaultPin,
 } from "@/ipc/hooks";
 import {
   errorMessage,
@@ -56,8 +61,8 @@ import {
   type VaultMember,
   type VaultRole,
 } from "@/ipc/types";
-import { goToSettings, goToSettingsWith, useSettingsIntent } from "@/app/navigation";
-import { vaultHint, vaultIcon, vaultName } from "@/app/vault";
+import { closeSettings, goToSettings, goToSettingsWith, useSettingsIntent } from "@/app/navigation";
+import { selectVault, usePinnedVaults, vaultHint, vaultIcon, vaultName } from "@/app/vault";
 import { IconPicker } from "@/hosts/IconPicker";
 import { VaultTile, vaultGlyph } from "./VaultTile";
 import { PersonAvatar, initialsOf } from "./PersonAvatar";
@@ -96,6 +101,18 @@ export function VaultsPage() {
   );
   const open = panel?.kind === "vault" ? list.find((v) => v.id === panel.id) : undefined;
 
+  if (open) {
+    return (
+      <VaultDetails
+        key={open.id}
+        v={open}
+        team={(teams.data ?? []).find((t) => t.id === open.team_id) ?? null}
+        myId={myId}
+        onClose={() => setPanel(null)}
+      />
+    );
+  }
+
   return (
     <Box sx={{ display: "flex", flex: 1, minHeight: 0 }}>
       <Page>
@@ -112,7 +129,7 @@ export function VaultsPage() {
                     key={v.id}
                     v={v}
                     team={(teams.data ?? []).find((t) => t.id === v.team_id) ?? null}
-                    selected={open?.id === v.id}
+                    selected={false}
                     onClick={() => setPanel({ kind: "vault", id: v.id })}
                   />
                 ))}
@@ -158,15 +175,6 @@ export function VaultsPage() {
           )}
         </PageBody>
       </Page>
-      {open && (
-        <VaultDetails
-          key={open.id}
-          v={open}
-          team={(teams.data ?? []).find((t) => t.id === open.team_id) ?? null}
-          myId={myId}
-          onClose={() => setPanel(null)}
-        />
-      )}
       {panel?.kind === "new" && (
         <NewVaultPanel
           teams={adminTeams}
@@ -392,10 +400,10 @@ function VaultDetails({
   };
 
   return (
-    <SidePanel
-      title={tr("Vault details")}
+    <VaultSettingsFrame
+      v={v}
       subtitle={team ? team.name : vaultHint(v)}
-      onClose={onClose}
+      onBack={onClose}
       actions={
         isTeam ? (
           <IconButton onClick={(e) => setMenu(e.currentTarget)} aria-label={tr("Vault actions")}>
@@ -404,39 +412,51 @@ function VaultDetails({
         ) : undefined
       }
     >
-      <SectionCard sx={{ flexDirection: "row", alignItems: "center", gap: 1.5 }}>
-        {canStyle ? (
-          <IconPicker
-            value={v.icon ?? null}
-            onChange={(icon) =>
-              op.mutate(() => ipc.vaultStyleSet(v.id, v.color ?? null, icon).then(() => null))
-            }
-            color={v.color ?? null}
-            onColorChange={(color) =>
-              op.mutate(() => ipc.vaultStyleSet(v.id, color, v.icon ?? null).then(() => null))
-            }
-            autoLabel={tr("Default")}
-            fallback={vaultGlyph({ ...v, icon: null, color: null })}
-          />
-        ) : (
-          <VaultTile vault={v} size={32} />
-        )}
-        {manager ? (
-          <TextField
-            fullWidth
+      <SectionCard title={tr("General")}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          {canStyle ? (
+            <IconPicker
+              value={v.icon ?? null}
+              onChange={(icon) =>
+                op.mutate(() => ipc.vaultStyleSet(v.id, v.color ?? null, icon).then(() => null))
+              }
+              color={v.color ?? null}
+              onColorChange={(color) =>
+                op.mutate(() => ipc.vaultStyleSet(v.id, color, v.icon ?? null).then(() => null))
+              }
+              autoLabel={tr("Default")}
+              fallback={vaultGlyph({ ...v, icon: null, color: null })}
+            />
+          ) : (
+            <VaultTile vault={v} size={32} />
+          )}
+          {manager ? (
+            <TextField
+              fullWidth
+              size="small"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={commitName}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                if (e.key === "Escape") setName(v.name);
+              }}
+            />
+          ) : (
+            <Typography variant="subtitle2" noWrap sx={{ flex: 1 }}>
+              {vaultName(v)}
+            </Typography>
+          )}
+        </Box>
+        <PinRow v={v} />
+        {team && (
+          <Button
             size="small"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={commitName}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-              if (e.key === "Escape") setName(v.name);
-            }}
-          />
-        ) : (
-          <Typography variant="subtitle2" noWrap sx={{ flex: 1 }}>
-            {vaultName(v)}
-          </Typography>
+            onClick={() => goToSettings("team")}
+            sx={{ alignSelf: "flex-start", px: 0, minWidth: 0 }}
+          >
+            {tr("Team settings: {name}", { name: team.name })}
+          </Button>
         )}
       </SectionCard>
       {!isTeam && (
@@ -652,7 +672,100 @@ function VaultDetails({
           "All hosts, keys, snippets and rules inside disappear for every member. This cannot be undone — export a backup first if you need one.",
         )}
       </ConfirmDialog>
-    </SidePanel>
+    </VaultSettingsFrame>
+  );
+}
+
+/**
+ * The vault's own settings page (Settings → Vaults → vault): breadcrumb back to
+ * the list, the vault's tile and name, then its cards in a responsive grid.
+ */
+function VaultSettingsFrame({
+  v,
+  subtitle,
+  onBack,
+  actions,
+  children,
+}: {
+  v: LocalVault;
+  subtitle: ReactNode;
+  onBack: () => void;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Page>
+      <PageBody>
+        <Box
+          sx={{
+            maxWidth: 1080,
+            mx: "auto",
+            width: "100%",
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+          }}
+        >
+          <Breadcrumbs aria-label={tr("Breadcrumb")} sx={{ typography: "body2" }}>
+            <Link component="button" underline="hover" color="text.secondary" onClick={onBack}>
+              {tr("Vaults")}
+            </Link>
+            <Typography variant="body2" color="text.primary">
+              {vaultName(v)}
+            </Typography>
+          </Breadcrumbs>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <VaultTile vault={v} size={48} />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="h6" component="h1" noWrap>
+                {vaultName(v)}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" noWrap>
+                {subtitle}
+              </Typography>
+            </Box>
+            {v.unlocked && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  selectVault(v.id);
+                  closeSettings();
+                }}
+              >
+                {tr("Open vault")}
+              </Button>
+            )}
+            {actions}
+          </Box>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))",
+              gap: 1.5,
+              alignItems: "start",
+            }}
+          >
+            {children}
+          </Box>
+        </Box>
+      </PageBody>
+    </Page>
+  );
+}
+
+/** Pin toggle: pinned vaults sit in the rail (desktop, Web) and the vault bar (phones). */
+function PinRow({ v }: { v: LocalVault }) {
+  const { isPinned } = usePinnedVaults([v]);
+  const toggle = useToggleVaultPin();
+  const on = isPinned(v.id);
+  return (
+    <FormControlLabel
+      control={<Switch size="small" checked={on} onChange={() => toggle.mutate(v.id)} />}
+      label={<Typography variant="body2">{tr("Pinned to the vault rail")}</Typography>}
+      sx={{ mx: 0, justifyContent: "space-between" }}
+      labelPlacement="start"
+    />
   );
 }
 

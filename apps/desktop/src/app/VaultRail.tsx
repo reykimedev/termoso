@@ -2,7 +2,20 @@
 // vault in the user's own order, the active vault after a divider when it is not pinned, then
 // "All vaults" and "New vault". Clicking a tile switches the whole home tab to that vault.
 
-import { Box, ButtonBase, Divider, IconButton, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  ButtonBase,
+  Divider,
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
+import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import AppsRoundedIcon from "@mui/icons-material/AppsRounded";
 import LaptopRoundedIcon from "@mui/icons-material/LaptopRounded";
@@ -11,13 +24,14 @@ import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import PushPinRoundedIcon from "@mui/icons-material/PushPinRounded";
 import { useEffect, useState, type DragEvent } from "react";
 import type { LocalVault, Uuid } from "@/ipc/types";
-import { useReorderVaultPins } from "@/ipc/hooks";
+import { useReorderVaultPins, useToggleVaultPin } from "@/ipc/hooks";
 import { TAG_COLORS } from "@/hosts/TagChip";
 import { HOME_TAB, setActiveTab } from "@/terminal/store";
 import { IS_MAC } from "@/lib/platform";
 import { goToSettingsWith } from "./navigation";
 import {
   VaultMenu,
+  openVaultSettings,
   selectVault,
   setPinnedOrder,
   useActiveVault,
@@ -146,6 +160,9 @@ export function VaultRail() {
   const reorder = useReorderVaultPins();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [dragId, setDragId] = useState<Uuid | null>(null);
+  // Right-click on a tile: that vault's settings and pin.
+  const [tileMenu, setTileMenu] = useState<{ x: number; y: number; v: LocalVault } | null>(null);
+  const togglePin = useToggleVaultPin();
   const activeId = active.data?.id ?? null;
   const activePinned = pinned.some((v) => v.id === activeId);
   const order = pinned
@@ -208,6 +225,10 @@ export function VaultRail() {
             aria-current={selected ? "true" : undefined}
             disabled={!v.unlocked}
             onClick={() => pick(v)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setTileMenu({ x: e.clientX, y: e.clientY, v });
+            }}
             draggable={isPinned}
             onDragStart={() => setDragId(v.id)}
             onDragEnd={() => setDragId(null)}
@@ -275,6 +296,41 @@ export function VaultRail() {
         </IconButton>
       </Tooltip>
       <VaultMenu anchor={menu} onClose={() => setMenu(null)} side />
+      <Menu
+        open={tileMenu !== null}
+        onClose={() => setTileMenu(null)}
+        anchorReference="anchorPosition"
+        anchorPosition={tileMenu ? { top: tileMenu.y, left: tileMenu.x } : undefined}
+      >
+        <MenuItem
+          onClick={() => {
+            if (tileMenu) openVaultSettings(tileMenu.v.id);
+            setTileMenu(null);
+          }}
+        >
+          <ListItemIcon>
+            <TuneRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary={tr("Vault settings")} />
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (tileMenu) togglePin.mutate(tileMenu.v.id);
+            setTileMenu(null);
+          }}
+        >
+          <ListItemIcon>
+            <PushPinOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText
+            primary={
+              tileMenu && pinned.some((p) => p.id === tileMenu.v.id)
+                ? tr("Unpin vault")
+                : tr("Pin vault")
+            }
+          />
+        </MenuItem>
+      </Menu>
     </Box>
   );
 }

@@ -17,8 +17,14 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 tracing = { workspace = true }
-# dlopen/dlsym: the Go library is loaded on first use, not at app start.
+
+# The Go library is loaded on first use, not at app start: dlopen/dlsym, on
+# Windows LoadLibraryExW/GetProcAddress.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

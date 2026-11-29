@@ -220,3 +220,66 @@ schema! {
         pub key_version: i32,
     }
 }
+
+schema! {
+    /// Where a vault lock wrapper's secret comes from (`docs/VAULT_LOCKS.md`).
+    #[derive(Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum VaultLockWrapperKind {
+        /// A FIDO2 security key's `hmac-secret` (or WebAuthn PRF) answer.
+        SecurityKey,
+        /// A 24-word lock recovery code.
+        RecoveryCode,
+    }
+}
+
+schema! {
+    /// One wrapper of a vault lock key. Ciphertext and metadata only: the
+    /// server can't open it.
+    pub struct VaultLockWrapper {
+        /// Entry id (bound into the wrapper).
+        pub id: Uuid,
+        /// Kind.
+        pub kind: VaultLockWrapperKind,
+        /// Name the member gave it ("YubiKey 5C").
+        pub name: String,
+        /// FIDO2 credential id (base64url); none for a recovery code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub credential_id: Option<String>,
+        /// Relying party of the credential: `labterm:unlock` for the apps, the
+        /// Labterm Web host name for a browser credential.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rp_id: Option<String>,
+        /// Salt sent to the security key (base64); empty for a recovery code.
+        #[serde(default)]
+        pub salt: String,
+        /// Whether the key verified the user at enrolment (`hmac-secret`
+        /// answers differ with and without).
+        #[serde(default)]
+        pub uv: bool,
+        /// The lock private key, wrapped (`labterm_crypto::vault_lock`).
+        pub wrapped: String,
+        /// When it was added.
+        #[serde(with = "crate::timestamp::serde")]
+        pub created_at: OffsetDateTime,
+    }
+}
+
+schema! {
+    /// A member's lock on one vault: the public half of the lock key and its
+    /// wrappers. The member's sealed vault key is sealed to `public_key`
+    /// inside the account box.
+    pub struct VaultLock {
+        /// Vault.
+        pub vault_id: Uuid,
+        /// Member.
+        pub user_id: Uuid,
+        /// Lock public key (X25519, base64).
+        pub public_key: String,
+        /// Wrappers of the lock private key; at least one.
+        pub wrappers: Vec<VaultLockWrapper>,
+        /// Last change.
+        #[serde(with = "crate::timestamp::serde")]
+        pub updated_at: OffsetDateTime,
+    }
+}

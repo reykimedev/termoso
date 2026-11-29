@@ -104,9 +104,9 @@ export function ProxyDialog({
           </Field>
         </Box>
         <Field
-          label={tr("Identity")}
+          label={tr("Credential")}
           hint={tr(
-            "Optional saved identity used to authenticate with the proxy; leave it empty to type a username and password here.",
+            "Optional saved credential used to authenticate with the proxy; leave it empty to type a username and password here.",
           )}
         >
           <TextField

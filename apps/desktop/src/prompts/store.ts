@@ -6,6 +6,16 @@ import { createStore, useStore } from "@/lib/store";
 import { onPrompt, onPromptClosed, promptAnswer } from "@/ipc/commands";
 import type { PromptAnswer, PromptEvent, Uuid } from "@/ipc/types";
 import { setActiveTab, terminalStore } from "@/terminal/store";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+
+/** Each window answers only the prompts of the sessions it shows. */
+function thisWindow(): string {
+  try {
+    return getCurrentWebviewWindow().label;
+  } catch {
+    return "main";
+  }
+}
 
 interface PromptState {
   queue: PromptEvent[];
@@ -31,6 +41,7 @@ function startPromptListener(): Promise<void> {
   if (started) return started;
   started = Promise.all([
     onPrompt((p) => {
+      if ((p.window ?? "main") !== thisWindow()) return;
       promptStore.set((s) => (s.queue.some((x) => x.id === p.id) ? s : { queue: [...s.queue, p] }));
       const tab = terminalStore.get().tabs.find((t) => t.paneIds.includes(p.session_id));
       if (tab) setActiveTab(tab.id);
