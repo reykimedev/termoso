@@ -1064,3 +1064,151 @@ async fn restricted_group_rows_sync_only_through_collections() {
         "db1-renamed"
     );
 }
+
+#[tokio::test]
+async fn managers_add_members_by_fingerprint_and_remove_them() {
+    use labterm_crypto::memberlog::Mode;
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("mgr");
+    let bob_email = unique_email("mem");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (b, _) = register(s, &bob_email, PASSWORD).await;
+    s.verify_email_if_mail(&alice_email, &a.store.account_secrets().unwrap().token)
+        .await;
+    s.verify_email_if_mail(&bob_email, &b.store.account_secrets().unwrap().token)
+        .await;
+    let alice = a.store.account().unwrap().unwrap();
+    let bob = b.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest { name: "Ops".into() })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    b.api
+        .accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+    let vault_key = SymmetricKey::generate();
+    let pair = a.store.account_secrets().unwrap().private_key;
+    let vault = a
+        .api
+        .create_team_vault(
+            team.id,
+            &CreateVaultRequest {
+                name: "Shared".into(),
+                members: vec![
+                    VaultMemberUpsert {
+                        user_id: alice.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: seal_vault_key_self(&pair, &vault_key).unwrap(),
+                    },
+                    VaultMemberUpsert {
+                        user_id: bob.user_id,
+                        role: VaultRole::Editor,
+                        sealed_key: seal_vault_key(
+                            &public_key_from_b64(&bob.public_key).unwrap(),
+                            &vault_key,
+                        )
+                        .unwrap(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    account::refresh_vaults(&a.api, &a.store).await.unwrap();
+    account::refresh_vaults(&b.api, &b.store).await.unwrap();
+    let ea = engine(&a, SyncOptions::default());
+    let eb = engine(&b, SyncOptions::default());
+    // Bob's first sync publishes his signing key.
+    eb.sync_once().await.unwrap();
+
+    let coll = ea.create_collection(vault, "Prod").await.unwrap();
+    let h = Uuid::new_v4();
+    a.store
+        .put_in_collection(vault, coll, h, &host("db1"))
+        .unwrap();
+    ea.sync_once().await.unwrap();
+
+    // Alice sees Bob with the fingerprint his own app shows him.
+    let bob_fp = b
+        .store
+        .account_signer()
+        .unwrap()
+        .identity()
+        .short_fingerprint();
+    let candidates = ea.collection_candidates(vault, coll).await.unwrap();
+    let c = candidates
+        .iter()
+        .find(|c| c.user_id == bob.user_id)
+        .unwrap();
+    assert_eq!(c.fingerprint.as_deref(), Some(bob_fp.as_str()));
+    assert_eq!(c.mode, None);
+    assert!(!c.left_vault && !c.key_changed);
+
+    // A fingerprint that wasn't compared doesn't add anyone.
+    let wrong = a
+        .store
+        .account_signer()
+        .unwrap()
+        .identity()
+        .short_fingerprint();
+    assert!(
+        ea.add_collection_member(vault, coll, bob.user_id, Mode::Read, &wrong)
+            .await
+            .is_err()
+    );
+    ea.add_collection_member(vault, coll, bob.user_id, Mode::Read, &bob_fp.to_lowercase())
+        .await
+        .unwrap();
+
+    // Bob gets the key and the row on his next sync.
+    let r = eb.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    assert_eq!(b.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
+    // A plain member can't manage the group.
+    assert!(
+        eb.set_collection_member_mode(vault, coll, bob.user_id, Mode::Edit)
+            .await
+            .is_err()
+    );
+
+    // Alice changes his mode, then removes him: the group owes a rotation.
+    ea.set_collection_member_mode(vault, coll, bob.user_id, Mode::Edit)
+        .await
+        .unwrap();
+    ea.remove_collection_member(vault, coll, bob.user_id)
+        .await
+        .unwrap();
+    let info = a.store.collections(vault).unwrap();
+    assert!(info[0].rotation_owed);
+    let candidates = ea.collection_candidates(vault, coll).await.unwrap();
+    let c = candidates
+        .iter()
+        .find(|c| c.user_id == bob.user_id)
+        .unwrap();
+    assert_eq!(c.mode, None);
+    // The last manager can't step down.
+    assert!(
+        ea.set_collection_manager(vault, coll, alice.user_id, false)
+            .await
+            .is_err()
+    );
+}
