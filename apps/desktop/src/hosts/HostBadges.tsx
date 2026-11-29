@@ -166,7 +166,19 @@ export function HostBadges({
   const active = openPanes && openPanes.length > 0;
   if (!host.vpn && facts.length === 0 && !active) return null;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, flexWrap: "nowrap" }}>
+    // Wraps onto a second line instead of running under the card's buttons; a long
+    // network name is cut with an ellipsis rather than widening the card.
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: 0.5,
+        minWidth: 0,
+        maxWidth: "100%",
+        "& .MuiChip-root": { maxWidth: "100%", minWidth: 0 },
+      }}
+    >
       {active && <ActiveBadge panes={openPanes} />}
       {host.vpn && <VpnBadge vpn={host.vpn} state={vpnState} />}
       {host.vpn && reach && <ReachBadge reach={reach} />}
