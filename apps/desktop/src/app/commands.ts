@@ -133,7 +133,7 @@ export const COMMANDS: Command[] = [
     id: "nav.keychain",
     title: msg("Go to Keychain"),
     group: "Navigation",
-    keywords: "keys identities",
+    keywords: "keys credentials identities",
     keys: [],
     run: () => goToSection("keychain"),
   },

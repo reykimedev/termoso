@@ -199,14 +199,14 @@ function SignedIn({
       qc.setQueryData(keys.account, st);
       void qc.invalidateQueries({ queryKey: keys.settings });
       return on
-        ? tr("Keys and identities are synced again")
+        ? tr("Keys and credentials are synced again")
         : st.localCredentials > 0
           ? trn(
               st.localCredentials,
               "{count} credential now stays on this device only",
               "{count} credentials now stay on this device only",
             )
-          : tr("Keys and identities now stay on this device");
+          : tr("Keys and credentials now stay on this device");
     });
 
   return (
@@ -286,14 +286,14 @@ function SignedIn({
         <SettingRow label={tr("Pulled")} control={<Value>{String(s.pulled)}</Value>} />
         <SettingRow label={tr("Conflicts")} control={<Value>{String(s.conflicts)}</Value>} />
         <SettingRow
-          label={tr("Sync keys and identities")}
+          label={tr("Sync keys and credentials")}
           hint={
             syncCredentials
               ? tr(
-                  "Identities, keys and certificates of your Personal vault are encrypted and synced like everything else.",
+                  "Credentials, keys and certificates of your Personal vault are encrypted and synced like everything else.",
                 )
               : tr(
-                  "Identities, keys and certificates of your Personal vault stay on this device{here}; hosts, snippets and settings still sync. They are removed when you sign out.",
+                  "Credentials, keys and certificates of your Personal vault stay on this device{here}; hosts, snippets and settings still sync. They are removed when you sign out.",
                   {
                     here:
                       status.localCredentials > 0
@@ -514,8 +514,8 @@ function SignedIn({
             <Alert severity="warning" sx={{ mt: 1.5 }}>
               {trn(
                 status.localCredentials,
-                "Sync of keys and identities is off: {count} of them exists only on this device and will be deleted with the account. Export it or turn the sync on first if you want to keep it.",
-                "Sync of keys and identities is off: {count} of them exist only on this device and will be deleted with the account. Export them or turn the sync on first if you want to keep them.",
+                "Sync of keys and credentials is off: {count} of them exists only on this device and will be deleted with the account. Export it or turn the sync on first if you want to keep it.",
+                "Sync of keys and credentials is off: {count} of them exist only on this device and will be deleted with the account. Export them or turn the sync on first if you want to keep them.",
               )}
             </Alert>
           )}
@@ -525,7 +525,7 @@ function SignedIn({
         <ConfirmDialog
           open
           title={
-            confirm.on ? tr("Sync keys and identities?") : tr("Keep keys and identities local?")
+            confirm.on ? tr("Sync keys and credentials?") : tr("Keep keys and credentials local?")
           }
           confirmLabel={confirm.on ? tr("Sync") : tr("Keep local")}
           danger={!confirm.on}
@@ -535,10 +535,10 @@ function SignedIn({
         >
           {confirm.on
             ? tr(
-                "Identities, keys and certificates of your Personal vault are uploaded encrypted with your vault key and pulled from your other devices. The server never sees them in the clear.",
+                "Credentials, keys and certificates of your Personal vault are uploaded encrypted with your vault key and pulled from your other devices. The server never sees them in the clear.",
               )
             : tr(
-                "Identities, keys and certificates of your Personal vault are deleted from the server and your other devices; the copies on this device stay and keep working. Hosts, groups, snippets and settings continue to sync. Keys added later stay here too, and everything local is deleted when you sign out.",
+                "Credentials, keys and certificates of your Personal vault are deleted from the server and your other devices; the copies on this device stay and keep working. Hosts, groups, snippets and settings continue to sync. Keys added later stay here too, and everything local is deleted when you sign out.",
               )}
         </ConfirmDialog>
       )}

@@ -1630,13 +1630,13 @@ export function HostsPage() {
             )}
             <Typography variant="body2" sx={{ mt: 1 }}>
               {tr(
-                "Their inline credentials are removed too. Shared identities and keys stay in the Keychain.",
+                "Their inline credentials are removed too. Shared credentials and keys stay in the Keychain.",
               )}
             </Typography>
           </>
         ) : (
           tr(
-            "The host and its inline credentials are removed. Shared identities and keys stay in the Keychain.",
+            "The host and its inline credentials are removed. Shared credentials and keys stay in the Keychain.",
           )
         )}
       </ConfirmDialog>

@@ -194,7 +194,7 @@ function Intro({ status }: { status: AccountStatus }) {
         <CheckRoundedIcon fontSize="small" color="success" sx={{ mt: 0.25 }} />
         <Typography variant="body2" color="text.secondary">
           {tr(
-            "Moves with you: hosts, groups, identities, keys, certificates, snippets, forwarding rules, known hosts, OpenID providers and settings in your vaults, team vaults included.",
+            "Moves with you: hosts, groups, credentials, keys, certificates, snippets, forwarding rules, known hosts, OpenID providers and settings in your vaults, team vaults included.",
           )}
         </Typography>
       </Box>

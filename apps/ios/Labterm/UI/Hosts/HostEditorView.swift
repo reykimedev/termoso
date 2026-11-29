@@ -171,7 +171,7 @@ struct HostEditorView: View {
                 Text("SSH")
             } footer: {
                 if current.ssh {
-                    Text("Keys, identities and SSH ID arrive with the Keychain milestone; password auth works now.")
+                    Text("Keys, saved credentials and SSH ID arrive with the Keychain milestone; password auth works now.")
                 }
             }
 
