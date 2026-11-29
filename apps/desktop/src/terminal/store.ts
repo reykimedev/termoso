@@ -821,20 +821,10 @@ export function mountPane(paneId: Uuid, host: HTMLElement) {
   if (!rt.opened) {
     rt.term.open(rt.container);
     rt.opened = true;
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => {
-        webgl.dispose();
-        rt.webgl = null;
-      });
-      rt.term.loadAddon(webgl);
-      rt.webgl = webgl;
-    } catch {
-      rt.webgl = null;
-    }
-    // Inline images: sixel (DCS q) and iTerm2 OSC 1337 — after the renderer so
-    // the overlay canvas sits above it. Kitty graphics are not supported by
-    // xterm.js and are left alone.
+    // Inline images: sixel (DCS q) and iTerm2 OSC 1337. The addon re-adds its
+    // overlay canvas above whichever renderer is active, so the GPU renderer
+    // can come and go later (see `ensureWebgl`). Kitty graphics are not
+    // supported by xterm.js and are left alone.
     try {
       rt.term.loadAddon(
         new ImageAddon({
@@ -860,7 +850,15 @@ export function mountPane(paneId: Uuid, host: HTMLElement) {
 
 export function fitPane(paneId: Uuid) {
   const rt = runtimes.get(paneId);
-  if (!rt?.opened || !rt.container.isConnected) return;
+  if (!rt?.opened) return;
+  if (!onScreen(rt)) {
+    // Hidden (another tab, list mode, mid-move): give the GPU renderer back. A
+    // WebGL canvas that is hidden and shown again at another size can keep its
+    // old pixel size at fractional display scaling (125 %, 150 % on Windows)
+    // and stays dark; a fresh one is made when the pane is back on screen.
+    releaseWebgl(paneId, rt);
+    return;
+  }
   const { width, height } = rt.container.getBoundingClientRect();
   if (width < 20 || height < 20) return;
   try {
@@ -879,10 +877,94 @@ export function fitPane(paneId: Uuid) {
       if (el) el.style.transform = "";
       rt.fit.fit();
     }
+    ensureWebgl(paneId, rt);
     requestAnimationFrame(() => rt.term.refresh(0, rt.term.rows - 1));
   } catch {
     // container not laid out yet
   }
+}
+
+// ───────────────────────────── GPU renderer budget ─────────────────────────────
+//
+// Chromium (WebView2) keeps at most 16 WebGL contexts per page and silently
+// drops the oldest one when a 17th is made: that terminal goes blank until
+// xterm notices and falls back. With tiles and several tabs open that is easy
+// to reach, so the GPU renderer is handed out only to panes on screen, and
+// taken back (plain DOM renderer, which looks the same) from hidden panes when
+// the budget runs out.
+
+const WEBGL_BUDGET = 10;
+/** Pane ids holding a WebGL renderer, least recently shown first. */
+const webglPanes: Uuid[] = [];
+/** WebGL2 failed once (no GPU, blocked): every pane stays on the DOM renderer. */
+let webglNotSupported = false;
+
+function onScreen(rt: Runtime): boolean {
+  return rt.container.isConnected && rt.container.offsetParent !== null;
+}
+
+function releaseWebgl(paneId: Uuid, rt: Runtime | undefined) {
+  const at = webglPanes.indexOf(paneId);
+  if (at >= 0) webglPanes.splice(at, 1);
+  if (!rt?.webgl) return;
+  const webgl = rt.webgl;
+  rt.webgl = null;
+  webgl.dispose();
+}
+
+function ensureWebgl(paneId: Uuid, rt: Runtime) {
+  if (!onScreen(rt)) return;
+  if (rt.webgl) {
+    // Most recently shown goes last, so it is released last.
+    const at = webglPanes.indexOf(paneId);
+    if (at >= 0 && at !== webglPanes.length - 1) {
+      webglPanes.splice(at, 1);
+      webglPanes.push(paneId);
+    }
+    return;
+  }
+  if (webglNotSupported) return;
+  if (webglPanes.length >= WEBGL_BUDGET) {
+    const victim = webglPanes.find((id) => {
+      const other = runtimes.get(id);
+      return !other || !onScreen(other);
+    });
+    // Everything holding one is on screen: this pane stays on the DOM renderer.
+    if (!victim) return;
+    releaseWebgl(victim, runtimes.get(victim));
+  }
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      // Falls back to the DOM renderer; the next fit asks for a fresh context.
+      if (rt.webgl === webgl) releaseWebgl(paneId, rt);
+      rt.term.refresh(0, rt.term.rows - 1);
+    });
+    rt.term.loadAddon(webgl);
+    rt.webgl = webgl;
+    webglPanes.push(paneId);
+  } catch {
+    webglNotSupported = true;
+  }
+}
+
+/**
+ * Redraw the panes on screen from scratch. After the machine sleeps or the GPU
+ * resets (common on Windows), WebGL glyph textures can come back empty without
+ * a context-loss event, which leaves a dark tile until the next resize.
+ */
+export function redrawVisiblePanes() {
+  for (const rt of runtimes.values()) {
+    if (!rt.opened || !onScreen(rt)) continue;
+    rt.webgl?.clearTextureAtlas();
+    rt.term.refresh(0, rt.term.rows - 1);
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") redrawVisiblePanes();
+  });
 }
 
 /** Pin (or release, with `null`) the grid size of a pane — used by multiplayer viewers. */
@@ -916,7 +998,7 @@ function disposeRuntime(paneId: Uuid) {
   hideSuggest(paneId);
   clearLinkHover(paneId);
   for (const d of rt.disposables) d.dispose();
-  rt.webgl?.dispose();
+  releaseWebgl(paneId, rt);
   rt.term.dispose();
   rt.container.remove();
 }
@@ -2144,6 +2226,16 @@ export function tilePanes(paneIds: readonly Uuid[]): string | null {
     focusPane(terminalStore.get().tabs.find((t) => t.id === dst.id)?.activePaneId ?? first);
   });
   return dst.id;
+}
+
+/**
+ * Gather every session of a group (tab group, host group or tag) into one tab,
+ * either as a list with a sidebar of its sessions or as tiles. Returns the tab.
+ */
+export function openGroupView(target: CommandTarget, viewMode: TabViewMode): string | null {
+  const tabId = tileTarget(target);
+  if (tabId) setTabViewMode(tabId, viewMode);
+  return tabId;
 }
 
 /** Re-arrange the panes of one tab as an even grid. */

@@ -22,7 +22,13 @@ import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import { Fragment, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
-import { dragStore, setSessionDrag, useSessionDrag, type SessionDrag } from "@/terminal/dragState";
+import {
+  dragStore,
+  setSessionDrag,
+  tabDropZone,
+  useSessionDrag,
+  type SessionDrag,
+} from "@/terminal/dragState";
 import { MAX_PANES } from "@/terminal/layout";
 import { MultiplayerTabButton } from "@/terminal/MultiplayerControl";
 import {
@@ -55,7 +61,7 @@ import { MIME as HOST_MIME, droppedHostIds, isHostDrag, parseDragData } from "@/
 import { ActionMenu, InlineName, type MenuAction } from "@/components/ui";
 import { NameDialog } from "@/sftp/dialogs";
 import { liveGroups } from "@/terminal/commandTargets";
-import { CommandWindowButton, TileButton } from "@/terminal/TileTools";
+import { CommandWindowButton, GroupsButton, TileButton } from "@/terminal/TileTools";
 import {
   IS_TAB_WINDOW,
   canMoveTab,
@@ -339,6 +345,7 @@ export function PaneTools({ tab }: { tab: TerminalTab }) {
           </IconButton>
         </span>
       </Tooltip>
+      <GroupsButton />
       <TileButton tab={tab} />
       <CommandWindowButton />
       <Tooltip
@@ -559,13 +566,13 @@ export function TerminalTopTab({
   };
 
   /**
-   * Dropping on a tab reorders as it always did: before or after, by which half. Holding
-   * Shift docks the dragged session into this tab's window instead.
+   * Dropping on the middle of a tab tiles the dragged session into it; the outer quarters
+   * reorder (before or after). Shift still forces tiling anywhere on the tab.
    */
   const zone = (e: DragEvent<HTMLElement>): "before" | "after" | "into" => {
     if (e.shiftKey) return "into";
     const r = e.currentTarget.getBoundingClientRect();
-    return e.clientX < r.left + r.width / 2 ? "before" : "after";
+    return tabDropZone(e.clientX - r.left, r.width);
   };
   const nextTabId = () => {
     const all = terminalStore.get().tabs;
@@ -595,7 +602,7 @@ export function TerminalTopTab({
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         const where = zone(e);
-        // Shift: docks into this tab (outlined). Otherwise a ghost tab shows the new spot.
+        // Middle (or Shift): docks into this tab (outlined). Edges: a ghost tab shows the new spot.
         setOver(where === "into" ? "into" : null);
         onGhost(
           where === "into"
