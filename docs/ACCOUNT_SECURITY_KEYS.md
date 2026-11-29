@@ -1,0 +1,105 @@
+# Security-key-only account sign-in: design (draft for review)
+
+Status: **draft, not approved.** Mike asked (2026-11-28) for an account setting that turns off the
+email code and the other second factors, so the account accepts only a YubiKey. Nothing here is
+built. Mike's review comes first, then a security review, then code.
+
+## How sign-in works today
+
+- **Password:** OPAQUE (`routes/auth.rs`). The server never learns it.
+- **Second factor:** asked when the account has TOTP or a WebAuthn credential
+  (`users::mfa_enabled`). The methods offered are (`available_mfa_methods`):
+  - TOTP
+  - WebAuthn security keys and passkeys
+  - unused backup codes
+  - **an emailed code, whenever SMTP is configured and the email is verified.**
+
+  The last one is the gap: today a YubiKey can always be skipped by whoever reads the mailbox.
+- **New device approval:** an emailed code, when the server setting or a team policy asks for it
+  (`policy::mandatory_device_approval`). It is not asked after SSO.
+- **Step-up** before account changes (`reauth`): the password, else an email code, else a second
+  factor.
+- **Recovery key** (24 words): `recovery/start` → `password/finish` sets a new password and
+  issues a session **without asking for the second factor**.
+- **Server admin:** `POST /admin/users/{id}/reset-mfa` removes every second factor of a user.
+- **Team policy** `mfa = off | any | passkey` sets a minimum level; it can't turn methods off.
+
+Security keys on the clients today:
+
+| Client | Second factor with a security key |
+| --- | --- |
+| Android | Yes, CTAP2 over USB or NFC |
+| Desktop | No: "Security keys are not available in the desktop app yet" (`SignIn.tsx`) |
+| Labterm Web | No: sign-in offers no WebAuthn yet |
+| Account page (browser) | Yes, the server's own WebAuthn |
+
+## Proposal: "Security keys only"
+
+A new account setting under Account → Security, **Second factor: security keys only**. While it
+is on:
+
+1. **Sign-in** offers only WebAuthn. TOTP, backup codes and the email code are neither offered nor
+   accepted. TOTP and backup codes are deleted when the setting is turned on, after a warning.
+2. **New devices** are approved by the key touch itself; no emailed code. If a team policy demands
+   email approval, see open question 2.
+3. **Step-up** (`reauth`) asks for the password **and** a key touch, never an email code.
+4. **SSO** sign-in still asks for the key; SSO only proves the email.
+5. **Recovery key** no longer signs in by itself. It starts a **waiting period** (proposal: 72
+   hours):
+   - Every signed-in device and the email address are told, and can cancel it.
+   - When the time is up, the recovery key sets a new password and lets the user enrol new keys.
+   - The setting stays on.
+
+   This keeps the 24 words a real way back without making them a way around the key.
+6. **Turning it on** needs a step-up and **at least two keys** enrolled, so a backup key exists.
+   The last two keys can't be removed while it is on. **Turning it off** needs a step-up with a
+   key.
+7. **Server admin reset** (`reset-mfa`) still works, because the server owner can always change
+   the database. It is audited, it emails the user, and it shows on every device on next sync.
+   For Mike's own server that means: Mike is the last way back for his own account.
+
+Which keys count:
+
+- **WebAuthn credentials with user verification** (a PIN or fingerprint on the key) for sign-in.
+  This is unlike vault unlock, which asks only for a touch. An account sign-in from a new device
+  should prove "something you know" on the key too.
+- **Proposal: hardware keys only, not synced passkeys.** A passkey in iCloud Keychain or Google
+  Password Manager is only as safe as that cloud account. The server checks the credential's
+  flags (backup eligible = synced) and refuses synced passkeys while the setting is on. An AAGUID
+  allowlist (for example only YubiKey 5) is possible with attestation; see open question 3.
+
+## On every client
+
+Sign-in with a key must work everywhere before anyone should turn this on. So the first steps
+close the gaps:
+
+| Client | How |
+| --- | --- |
+| Android | Already works (CTAP2, USB and NFC). Only the method list changes. |
+| Desktop Linux, macOS | New: CTAP2 over HID (`ctap-hid-fido2`, as for vault unlock) with the server's rp id and an allowed origin from `LABTERM_WEBAUTHN__ORIGINS`, like Android. |
+| Desktop Windows | New: `webauthn.dll` (#165), which lets a native app name the rp id. |
+| Labterm Web | New: `navigator.credentials.get()`. It works when the server's rp id is the web host or a parent domain (for example rp `example.com`, web `term.example.com`, server `sync.example.com`), and the web origin is in `LABTERM_WEBAUTHN__ORIGINS`. Otherwise the web can't use the account's keys, and the setting warns before turning on. |
+| Account page | Already works. |
+
+The key used for account sign-in is a different credential (rp = the server's rp id) from the one
+for vault unlock (`labterm:unlock`) or a vault lock. One YubiKey holds all of them, and only the account
+credential asks for the key's PIN.
+
+## Steps, each its own PR
+
+1. Desktop and Labterm Web: sign in with a security key (closes today's gaps, useful on its own).
+2. Server: the setting, the method filter, step-up with a key, synced-passkey refusal, the
+   recovery waiting period, audit events. Plus tests for every refused path.
+3. Clients: the setting under Account → Security, the "two keys first" flow, the waiting-period
+   banner and its cancel button.
+4. Docs: `SECURITY.md`, ARCHITECTURE, threat model.
+
+## Open questions for Mike
+
+1. **Recovery key:** a waiting period (proposed 72 hours), or no recovery key at all while the
+   setting is on (then a lost pair of keys means asking the server admin)?
+2. **Team policy demands email approval:** does the key touch count as approval (proposed), or
+   do teams keep the email code?
+3. **Which keys:** any hardware key with a PIN, or an AAGUID allowlist (YubiKey only)?
+4. Should the **server admin** be able to force this for everyone, as a server setting or team
+   policy `mfa = security_key_only`?
