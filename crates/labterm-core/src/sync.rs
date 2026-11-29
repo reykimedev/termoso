@@ -747,10 +747,208 @@ impl SyncEngine {
         Ok(new.id)
     }
 
-    /// Verify the membership logs of the team vaults' collections, install
-    /// keys sealed to us, push local changes and pull rows. A log that fails
-    /// verification (a swapped creator, a rollback, a bad signature) is
-    /// reported as `collection_log_rejected` and that collection is left as
+    /// Fetch, verify and keep the current log of collection `id`.
+    async fn refresh_collection_log(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+    ) -> Result<labterm_crypto::memberlog::LogState> {
+        let log = self.api.collection_log(id).await?;
+        let entries: Vec<labterm_crypto::memberlog::LogEntry> = log
+            .entries
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<_, _>>()?;
+        self.store.apply_collection_log(vault_id, id, &entries)
+    }
+
+    /// Who can be in collection `id`: every member of its vault with the
+    /// identity the server publishes for them (only when the proof checks
+    /// out), plus anyone the log still names who has left the vault.
+    pub async fn collection_candidates(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<CollectionCandidate>> {
+        let state = self.refresh_collection_log(vault_id, id).await?;
+        let members = self.api.vault_members(vault_id).await?.members;
+        let mut out = Vec::with_capacity(members.len());
+        for m in &members {
+            let identity = published_identity(m);
+            let in_log = state.member(&m.user_id.to_string());
+            out.push(CollectionCandidate {
+                user_id: m.user_id,
+                email: Some(m.email.clone()),
+                display_name: m.display_name.clone(),
+                fingerprint: identity.map(|i| i.short_fingerprint()),
+                mode: in_log.map(|l| l.mode),
+                manager: in_log.is_some_and(|l| l.manager),
+                left_vault: false,
+                key_changed: in_log.is_some_and(|l| identity != Some(l.identity)),
+            });
+        }
+        for (user_id, l) in state.members() {
+            if members.iter().any(|m| m.user_id.to_string() == *user_id) {
+                continue;
+            }
+            out.push(CollectionCandidate {
+                user_id: user_id.parse().map_err(|_| {
+                    CoreError::Invalid(format!("log names a malformed account id {user_id}"))
+                })?,
+                email: None,
+                display_name: None,
+                fingerprint: Some(l.identity.short_fingerprint()),
+                mode: Some(l.mode),
+                manager: l.manager,
+                left_vault: true,
+                key_changed: false,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Add `user_id` to collection `id` with `mode` and seal the key to them.
+    /// `fingerprint` is the short fingerprint the manager compared with the
+    /// member out of band (from [`Self::collection_candidates`]); the call
+    /// refuses if the identity the server publishes now doesn't match it.
+    pub async fn add_collection_member(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        user_id: Uuid,
+        mode: labterm_crypto::memberlog::Mode,
+        fingerprint: &str,
+    ) -> Result<()> {
+        use labterm_crypto::memberlog::LogBody;
+        self.refresh_collection_log(vault_id, id).await?;
+        let members = self.api.vault_members(vault_id).await?.members;
+        let m = members
+            .iter()
+            .find(|m| m.user_id == user_id && !m.pending)
+            .ok_or_else(|| CoreError::Invalid("only members of the vault can join".into()))?;
+        let identity = published_identity(m).ok_or_else(|| {
+            CoreError::Invalid(
+                "this person's app hasn't published a signing key yet; they need to sign in once"
+                    .into(),
+            )
+        })?;
+        if identity.short_fingerprint() != fingerprint.trim().to_uppercase() {
+            return Err(CoreError::Invalid(
+                "the fingerprint doesn't match this person's key; compare it again".into(),
+            ));
+        }
+        let entries = self.store.sign_collection_entries(
+            id,
+            vec![LogBody::AddMember {
+                user_id: user_id.to_string(),
+                identity,
+                mode,
+            }],
+        )?;
+        let (version, envelope) = self.store.seal_collection_key_to(id, &identity)?;
+        let key = labterm_proto::collection::KeyGrant {
+            user_id,
+            version,
+            envelope,
+        };
+        self.send_collection_entries(vault_id, id, &entries, vec![key])
+            .await
+    }
+
+    /// Remove `user_id` from collection `id`. The group then owes a rotation.
+    pub async fn remove_collection_member(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        user_id: Uuid,
+    ) -> Result<()> {
+        self.change_collection(
+            vault_id,
+            id,
+            labterm_crypto::memberlog::LogBody::RemoveMember {
+                user_id: user_id.to_string(),
+            },
+        )
+        .await
+    }
+
+    /// Change what `user_id` may do in collection `id`.
+    pub async fn set_collection_member_mode(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        user_id: Uuid,
+        mode: labterm_crypto::memberlog::Mode,
+    ) -> Result<()> {
+        self.change_collection(
+            vault_id,
+            id,
+            labterm_crypto::memberlog::LogBody::ChangeMode {
+                user_id: user_id.to_string(),
+                mode,
+            },
+        )
+        .await
+    }
+
+    /// Make `user_id` a manager of collection `id`, or a plain member again.
+    pub async fn set_collection_manager(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        user_id: Uuid,
+        manager: bool,
+    ) -> Result<()> {
+        use labterm_crypto::memberlog::LogBody;
+        let user_id = user_id.to_string();
+        let body = if manager {
+            LogBody::AddManager { user_id }
+        } else {
+            LogBody::RemoveManager { user_id }
+        };
+        self.change_collection(vault_id, id, body).await
+    }
+
+    async fn change_collection(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        body: labterm_crypto::memberlog::LogBody,
+    ) -> Result<()> {
+        self.refresh_collection_log(vault_id, id).await?;
+        let entries = self.store.sign_collection_entries(id, vec![body])?;
+        self.send_collection_entries(vault_id, id, &entries, Vec::new())
+            .await
+    }
+
+    /// Append signed entries (and key grants) and keep the log the server
+    /// returns, verified like any other.
+    async fn send_collection_entries(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        entries: &[labterm_crypto::memberlog::LogEntry],
+        keys: Vec<labterm_proto::collection::KeyGrant>,
+    ) -> Result<()> {
+        let req = labterm_proto::collection::AppendLogRequest {
+            entries: entries
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<_, _>>()?,
+            keys,
+            name: None,
+        };
+        let log = self.api.append_collection_log(id, &req).await?;
+        let entries: Vec<labterm_crypto::memberlog::LogEntry> = log
+            .entries
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<_, _>>()?;
+        self.store.apply_collection_log(vault_id, id, &entries)?;
+        self.emit(SyncEvent::EntitiesChanged { vault_id });
+        Ok(())
+    }
+
     /// Publish the account's signing key with its proof of possession, once
     /// per engine. Idempotent on the server; an older server without the
     /// route (404) counts as done.
@@ -774,6 +972,10 @@ impl SyncEngine {
         }
     }
 
+    /// Verify the membership logs of the team vaults' collections, install
+    /// keys sealed to us, push local changes and pull rows. A log that fails
+    /// verification (a swapped creator, a rollback, a bad signature) is
+    /// reported as `collection_log_rejected` and that collection is left as
     /// it was.
     async fn sync_collections_into(
         &self,
@@ -1600,6 +1802,48 @@ fn decode(frame: WsFrame) -> Result<Option<ServerMessage>> {
             Ok(Some(ServerMessage::Pong))
         }
     }
+}
+
+/// A person who is, or could be, in a restricted group, for the members
+/// screen.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CollectionCandidate {
+    /// Account.
+    pub user_id: Uuid,
+    /// Email, while they're in the vault.
+    pub email: Option<String>,
+    /// Display name, while they're in the vault.
+    pub display_name: Option<String>,
+    /// Short fingerprint of the identity to compare out of band: the one the
+    /// server publishes, or the logged one for someone who left. `None` while
+    /// their app hasn't published a signing key.
+    pub fingerprint: Option<String>,
+    /// Their mode, when the log has them in the group.
+    pub mode: Option<labterm_crypto::memberlog::Mode>,
+    /// They manage the group.
+    pub manager: bool,
+    /// The log names them but they left the vault: remove them and rotate.
+    pub left_vault: bool,
+    /// The identity the server publishes differs from the logged one: confirm
+    /// the new fingerprint before trusting it (re-key), or remove them.
+    pub key_changed: bool,
+}
+
+/// The identity the server publishes for a vault member, when its signing
+/// key proof verifies against their account id and box key.
+fn published_identity(
+    m: &labterm_proto::vault::VaultMember,
+) -> Option<labterm_crypto::signing::AccountIdentity> {
+    use labterm_crypto::encoding::unb64_array;
+    let identity = labterm_crypto::signing::AccountIdentity {
+        box_public: unb64_array::<32>(&m.public_key).ok()?,
+        sign_public: unb64_array::<32>(m.sign_public_key.as_deref()?).ok()?,
+    };
+    let proof = unb64_array::<64>(m.sign_key_proof.as_deref()?).ok()?;
+    identity
+        .verify_binding(&m.user_id.to_string(), &proof)
+        .ok()?;
+    Some(identity)
 }
 
 fn api_code(e: &CoreError) -> String {
