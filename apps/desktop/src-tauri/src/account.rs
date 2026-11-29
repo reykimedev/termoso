@@ -683,6 +683,41 @@ pub async fn webauthn_challenge<R: Runtime>(app: &AppHandle<R>) -> Result<serde_
     Ok(flow.webauthn_challenge().await?)
 }
 
+/// Answer the server's WebAuthn `options` (from `webauthn_challenge` or
+/// `reauth_webauthn_challenge`) with a security key: USB HID on Linux and
+/// macOS, the Windows Security dialog on Windows. The origin is the
+/// server's own, as on Android. Returns `PublicKeyCredential` JSON for
+/// `mfa` / `reauth_mfa`. Waits for the touch off the async runtime.
+pub async fn security_key_assert<R: Runtime>(
+    app: &AppHandle<R>,
+    options: serde_json::Value,
+    pin: Option<String>,
+) -> Result<serde_json::Value> {
+    let origin = {
+        let state = app.state::<AppState>();
+        let inner = state.account.inner.lock().await;
+        let api = inner
+            .api
+            .as_ref()
+            .ok_or_else(|| DesktopError::invalid("no sign-in in progress"))?;
+        labterm_core::fido2::webauthn::origin_for(api.server_url())
+    };
+    let options = labterm_core::fido2::webauthn::RequestOptions::parse(&options)
+        .map_err(labterm_core::error::CoreError::from)?;
+    let pin = pin.filter(|p| !p.is_empty()).map(Zeroizing::new);
+    tauri::async_runtime::spawn_blocking(move || {
+        labterm_core::fido2::usb::webauthn_assert(
+            &options,
+            &origin,
+            pin.as_deref().map(|p| p.as_str()),
+            None,
+        )
+    })
+    .await
+    .map_err(|e| DesktopError::invalid(e.to_string()))?
+    .map_err(|e| labterm_core::error::CoreError::from(e).into())
+}
+
 pub async fn approve_device<R: Runtime>(app: &AppHandle<R>, code: &str) -> Result<LoginOutcome> {
     let state = app.state::<AppState>();
     let mut inner = state.account.inner.lock().await;

@@ -19,6 +19,7 @@ import { useAccount } from "@/ipc/hooks";
 import { useStore } from "@/lib/store";
 import { errorMessage, type MfaMethod, type ReauthOutcome } from "@/ipc/types";
 import { MFA_LABEL } from "./SignIn";
+import { answerWithSecurityKey, wantsPin } from "./securityKey";
 import { reauthStore } from "./reauth";
 import { tr, trx } from "@/i18n";
 
@@ -121,9 +122,11 @@ function SecondStep({
 }) {
   const snackbar = useSnackbar();
   const methods = pending.step === "mfaRequired" ? pending.methods : [];
-  const usable = methods.filter((m) => m !== "webauthn");
-  const [method, setMethod] = useState<MfaMethod>(usable[0] ?? "totp");
+  const [method, setMethod] = useState<MfaMethod>(methods[0] ?? "totp");
   const [code, setCode] = useState("");
+  // Only the USB path asks here; Windows and the browser ask for the PIN themselves.
+  const [needPin, setNeedPin] = useState(false);
+  const usesKey = pending.step === "mfaRequired" && method === "webauthn";
   const [emailSent, setEmailSent] = useState(false);
 
   const submit = useMutation({
@@ -138,14 +141,20 @@ function SecondStep({
         case "email":
           return ipc.accountReauthMfa({ method: "email", code: c });
         case "webauthn":
-          throw new Error(tr("Security keys are not available in the desktop app yet"));
+          return ipc.accountReauthMfa({
+            method: "webauthn",
+            credential: await answerWithSecurityKey(ipc.accountReauthWebauthnChallenge, code),
+          });
       }
     },
     onSuccess: (o) => {
       setCode("");
       onOutcome(o);
     },
-    onError: (e) => snackbar.error(errorMessage(e)),
+    onError: (e) => {
+      if (usesKey && wantsPin(e)) setNeedPin(true);
+      snackbar.error(errorMessage(e));
+    },
   });
   const side = useMutation({
     mutationFn: async (job: () => Promise<string | null>) => job(),
@@ -169,21 +178,25 @@ function SecondStep({
             <ToggleButtonGroup
               exclusive
               value={method}
-              onChange={(_, v: MfaMethod | null) => v && setMethod(v)}
+              onChange={(_, v: MfaMethod | null) => {
+                if (!v) return;
+                setMethod(v);
+                setCode("");
+              }}
               sx={{ flexWrap: "wrap" }}
             >
               {methods.map((m) => (
-                <ToggleButton key={m} value={m} disabled={m === "webauthn"}>
+                <ToggleButton key={m} value={m}>
                   {tr(MFA_LABEL[m])}
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
           )}
-          {methods.includes("webauthn") && (
-            <Typography variant="caption" color="text.secondary">
-              {tr(
-                "Security keys need a browser origin and are not available inside the desktop app yet — use another method.",
-              )}
+          {usesKey && (
+            <Typography variant="body2" color="text.secondary">
+              {needPin
+                ? tr("Enter the PIN of your security key, then touch it when it blinks.")
+                : tr("Press Use security key, then touch your key when it blinks.")}
             </Typography>
           )}
           {method === "email" && (
@@ -203,30 +216,51 @@ function SecondStep({
           )}
         </>
       )}
-      <Field
-        label={
-          method === "backup_code" && pending.step === "mfaRequired"
-            ? tr("Backup code")
-            : tr("Code")
-        }
-      >
-        <TextField
-          autoFocus
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          autoComplete="one-time-code"
-          slotProps={{ htmlInput: { style: { fontFamily: "monospace", letterSpacing: 2 } } }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && code.trim() && !busy) submit.mutate();
-          }}
-        />
-      </Field>
+      {usesKey ? (
+        needPin && (
+          <Field label={tr("Security key PIN")}>
+            <TextField
+              autoFocus
+              type="password"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoComplete="off"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && code && !busy) submit.mutate();
+              }}
+            />
+          </Field>
+        )
+      ) : (
+        <Field
+          label={
+            method === "backup_code" && pending.step === "mfaRequired"
+              ? tr("Backup code")
+              : tr("Code")
+          }
+        >
+          <TextField
+            autoFocus
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="one-time-code"
+            slotProps={{ htmlInput: { style: { fontFamily: "monospace", letterSpacing: 2 } } }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && code.trim() && !busy) submit.mutate();
+            }}
+          />
+        </Field>
+      )}
       <Stack direction="row" spacing={1} sx={{ justifyContent: "space-between", pb: 0.5 }}>
         <Button color="inherit" disabled={busy} onClick={onCancel}>
           {tr("Cancel")}
         </Button>
-        <Button variant="contained" disabled={!code.trim() || busy} onClick={() => submit.mutate()}>
-          {tr("Verify")}
+        <Button
+          variant="contained"
+          disabled={(usesKey ? needPin && !code : !code.trim()) || busy}
+          onClick={() => submit.mutate()}
+        >
+          {usesKey ? tr("Use security key") : tr("Verify")}
         </Button>
       </Stack>
     </Stack>

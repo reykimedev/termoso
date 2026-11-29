@@ -20,7 +20,7 @@ use russh::keys::ssh_key::PrivateKey;
 use super::{
     AssertionData, CosePublicKey, Credential, FLAG_RESIDENT, FLAG_USER_PRESENCE, Fido2Device,
     Fido2Error, GenerateOptions, SkAlgorithm, SkBackend, SkHandle, signature_blob, sk_material,
-    winhello,
+    webauthn, winhello,
 };
 use crate::error::Result;
 use crate::keys::KeyMaterial;
@@ -391,6 +391,57 @@ pub fn hmac_secret(
         assertion.credential_id
     };
     Ok((id, secret))
+}
+
+/// Answer a relying party's WebAuthn `options` (account sign-in) with a
+/// plugged-in key, or through the Windows dialog: `PublicKeyCredential`
+/// JSON for its `verify` endpoint. Blocking: waits for the touch.
+pub fn webauthn_assert(
+    options: &webauthn::RequestOptions,
+    origin: &str,
+    pin: Option<&str>,
+    device: Option<&str>,
+) -> std::result::Result<serde_json::Value, Fido2Error> {
+    if winhello::selected(device) {
+        return winhello::webauthn_assert(options, origin);
+    }
+    let (client_data_json, _) = webauthn::client_data("webauthn.get", options.challenge(), origin);
+    let allowed = options.allowed_credentials();
+    let dev = open(device)?;
+    // The library hashes its "challenge" into clientDataHash, so handing it
+    // clientDataJSON gives exactly the hash WebAuthn signs.
+    let mut builder = GetAssertionArgsBuilder::new(options.rp_id(), &client_data_json);
+    for id in &allowed {
+        builder = builder.add_credential_id(id);
+    }
+    builder = match pin {
+        Some(p) if !p.is_empty() => builder.pin(p),
+        _ if options.requires_user_verification() => return Err(Fido2Error::PinRequired),
+        _ => builder.without_pin_and_uv(),
+    };
+    let assertion: Assertion = dev
+        .get_assertion_with_args(&builder.build())
+        .map_err(|e| Fido2Error::from_ctap(&e))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Fido2Error::Other("token returned no assertion".into()))?;
+    let id = match (assertion.credential_id.is_empty(), allowed.as_slice()) {
+        (false, _) => assertion.credential_id,
+        (true, [only]) => only.to_vec(),
+        (true, _) => {
+            return Err(Fido2Error::Other(
+                "token did not say which credential answered".into(),
+            ));
+        }
+    };
+    let user = (!assertion.user.id.is_empty()).then_some(assertion.user.id);
+    Ok(webauthn::assertion_json(
+        id,
+        assertion.auth_data,
+        client_data_json,
+        assertion.signature,
+        user,
+    ))
 }
 
 /// [`SkBackend`] over the plugged-in USB tokens.

@@ -300,6 +300,9 @@ const commands: Record<string, Handler> = {
   account_login: (a) => account.login(a.form),
   account_mfa: (a) => account.mfa(a.credential),
   account_mfa_email_send: () => account.mfaEmailSend(),
+  account_webauthn_challenge: () => account.webauthnChallenge(),
+  // The browser's dialog asks for the PIN itself, so `pin` is not used here.
+  account_security_key_assert: (a) => webauthn.assertForServer(a.options),
   account_device_approve: (a) => account.approveDevice(String(a.code ?? "")),
   account_device_resend: () => account.resendDeviceCode(),
   account_cancel_login: () => account.cancelLogin(),
