@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "Main window: core IPC, native dialogs, clipboard text, open links in the system browser, incoming deep links, system notifications, tray icon.",
-  "windows": ["main"],
+  "description": "Main window and tab windows (Open in new window): core IPC, native dialogs, clipboard text, open links in the system browser, incoming deep links, system notifications, tray icon.",
+  "windows": ["main", "tabs-*"],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",

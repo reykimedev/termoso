@@ -17,6 +17,9 @@ final class VaultsModel {
     private(set) var tags: [TagItem] = []
     private(set) var error: String?
 
+    /// The vault whose settings page is open (long press on a bar tile, or the gear).
+    var settingsVaultId: String?
+
     var selectedVaultId: String? {
         didSet { if oldValue != selectedVaultId { reloadAddressBook() } }
     }

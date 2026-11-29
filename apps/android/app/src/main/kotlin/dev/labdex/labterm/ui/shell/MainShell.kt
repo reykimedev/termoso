@@ -252,6 +252,7 @@ fun MainShell(
     // Browsing into a group keeps the Hosts tab (same destination), so the bar stays.
     val showBar = tabs.any { it.route == currentRoute }
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(shell, nav) { shell.vaultSettingsRequests.collect { nav.navigate(Routes.teamVault(it)) } }
 
     val context = LocalContext.current
     val notice by shell.notice.collectAsStateWithLifecycle()
@@ -705,6 +706,7 @@ fun MainShell(
                     vaultId = id,
                     onBack = { nav.popBackStack() },
                     onOverview = { nav.navigate(Routes.teamVaultOverview(id)) },
+                    onOpenTeam = { nav.navigate(Routes.team(it)) },
                 )
             }
             composable(Routes.TEAM_VAULT_OVERVIEW, arguments = listOf(idArg)) { entry ->

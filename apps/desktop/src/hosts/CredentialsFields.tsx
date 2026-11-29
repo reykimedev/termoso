@@ -180,7 +180,7 @@ export function CredentialsFields({
   };
 
   const sourceLabel = usingIdentity
-    ? (identity?.label ?? (identities.data ? tr("Unknown identity") : tr("Loading…")))
+    ? (identity?.label ?? (identities.data ? tr("Unknown credential") : tr("Loading…")))
     : null;
   // Nothing set here and the group provides something → the group is the source.
   const ownEmpty =
@@ -227,7 +227,7 @@ export function CredentialsFields({
           onClick={(e) => setSourceAnchor(e.currentTarget)}
           sx={{ color: "text.secondary", ml: usingIdentity ? 0 : "auto", px: 0.75, flexShrink: 0 }}
         >
-          {sourceLabel ?? tr("Identity")}
+          {sourceLabel ?? tr("Credential")}
         </Button>
       </Box>
       <Menu

@@ -13,13 +13,14 @@ import { KeychainPage } from "@/keychain/KeychainPage";
 import { KnownHostsPage } from "@/knownhosts/KnownHostsPage";
 import { OidcProvidersPage } from "@/keychain/OidcProvidersPage";
 import { VpnNetworksPage } from "@/vpn/VpnNetworksPage";
+import { SessionsPage } from "@/sessions/SessionsPage";
 import { LogsPage } from "@/logs/LogsPage";
 import { PromptHost } from "@/prompts/PromptHost";
 import { TerminalWorkspace } from "@/terminal/TerminalWorkspace";
 import { TerminalOverlays } from "@/terminal/TerminalOverlays";
 import { DockPreviewLayer } from "@/terminal/TerminalPane";
 import { PaneLayer } from "@/terminal/PaneHost";
-import { dropAllTabs, startTerminalEvents, useTerminal } from "@/terminal/store";
+import { dropAllTabs, setActiveTab, startTerminalEvents, useTerminal } from "@/terminal/store";
 import { startMultiplayerEvents } from "@/terminal/multiplayer";
 import { startWorkspaces } from "@/terminal/workspaces";
 import { RestoreBanner } from "@/terminal/RestoreBanner";
@@ -52,6 +53,8 @@ import { startNotifications } from "./notifications";
 import { startTray } from "./tray";
 import { tr } from "@/i18n";
 import { usePermsSync } from "@/team/perms";
+import { IS_TAB_WINDOW, startTabWindows } from "@/terminal/tabWindows";
+import { TabWindowBar } from "./TabWindowBar";
 
 /** Report user input to Rust for the inactivity timer, at most once per interval. */
 const ACTIVITY_INTERVAL_MS = 15_000;
@@ -84,7 +87,7 @@ export function AppShell() {
   const status = useVaultStatus();
   useVaultEvents();
   // Outside the lock gate: a hidden window must stay reachable while locked.
-  useEffect(startTray, []);
+  useEffect(() => (IS_TAB_WINDOW ? undefined : startTray()), []);
   useEffect(() => {
     let active = true;
     const un = ipc.onVaultEvent((e) => {
@@ -124,14 +127,23 @@ function UnlockedShell() {
   useEffect(() => {
     startTerminalEvents(queryClient);
     startMultiplayerEvents();
+    const stopCommands = startCommands();
+    const stopWindows = startTabWindows();
+    // A tab window only shows terminals; the rest runs once, in the main window.
+    if (IS_TAB_WINDOW) {
+      return () => {
+        stopCommands();
+        stopWindows();
+      };
+    }
     startWorkspaces();
     startSftpEvents(queryClient);
     startUpdateEvents();
-    const stopCommands = startCommands();
     const stopLinks = startDeepLinks();
     const stopNotifications = startNotifications();
     return () => {
       stopCommands();
+      stopWindows();
       stopLinks();
       stopNotifications();
     };
@@ -143,6 +155,7 @@ function UnlockedShell() {
   if (account.isPending || settings.isPending) {
     return <Box sx={{ height: "100%", bgcolor: "surface.lowest" }} />;
   }
+  if (IS_TAB_WINDOW) return <TabWindowShell />;
   if (settings.data && account.data && !account.data.account && !settings.data.welcomeSeen) {
     return (
       <>
@@ -214,6 +227,7 @@ function UnlockedShell() {
             }}
           >
             {section === "hosts" && <HostsPage />}
+            {section === "sessions" && <SessionsPage />}
             {section === "forwarding" && <ForwardingPage />}
             {section === "snippets" && <SnippetsPage />}
             {section === "keychain" && <KeychainPage />}
@@ -231,6 +245,61 @@ function UnlockedShell() {
       <SettingsDialog />
       <PromptHost />
       <RecoveryPrompt />
+    </Box>
+  );
+}
+
+/** A window holding tabs moved out of the main one: just the terminals. */
+function TabWindowShell() {
+  const tabs = useTerminal((s) => s.tabs);
+  const activeTabId = useTerminal((s) => s.activeTabId);
+  // Home, SFTP and new-tab pages live in the main window; stay on a terminal tab here.
+  const first = tabs[0]?.id;
+  const offTab = !tabs.some((t) => t.id === activeTabId);
+  useEffect(() => {
+    if (offTab && first) setActiveTab(first);
+  }, [offTab, first]);
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        bgcolor: "background.default",
+      }}
+    >
+      <TabWindowBar />
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          bgcolor: "surface.base",
+          position: "relative",
+        }}
+      >
+        {tabs.map((t) => (
+          <Box
+            key={t.id}
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              display: t.id === activeTabId ? "flex" : "none",
+              flexDirection: "column",
+            }}
+          >
+            <TerminalWorkspace tabId={t.id} />
+          </Box>
+        ))}
+        {tabs.some((t) => t.id === activeTabId) && <CommandWindow />}
+      </Box>
+      <TerminalOverlays />
+      <PaneLayer />
+      <DockPreviewLayer />
+      <CommandPalette />
+      <SettingsDialog />
+      <PromptHost />
     </Box>
   );
 }

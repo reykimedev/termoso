@@ -37,6 +37,7 @@ const MENU: { label: string; entries: Entry[] }[] = [
       "palette.jump",
       null,
       "nav.hosts",
+      "nav.sessions",
       "nav.sftp",
       "nav.keychain",
       "nav.forwarding",

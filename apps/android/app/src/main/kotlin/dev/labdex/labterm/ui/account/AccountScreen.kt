@@ -315,6 +315,7 @@ fun AccountScreen(
                     if (i > 0) RowDivider()
                     ListRow(
                         title = v.name,
+                        modifier = Modifier.clickable { shell.openVaultSettings(v.id) },
                         subtitle = listOfNotNull(
                             when (v.kind) {
                                 VaultKind.LOCAL -> stringResource(R.string.local_only)

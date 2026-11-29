@@ -37,7 +37,7 @@ import type { RotationDue, RotationJob } from "@/ipc/types";
 const KIND: Record<string, () => string> = {
   key: () => tr("SSH key"),
   certificate: () => tr("Certificate"),
-  identity: () => tr("Identity"),
+  identity: () => tr("Credential"),
   host: () => tr("Host password"),
 };
 const JOB: Record<

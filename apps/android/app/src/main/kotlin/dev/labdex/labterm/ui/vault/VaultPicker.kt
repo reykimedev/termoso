@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +52,7 @@ fun VaultPickerTitle(
     onPick: (String) -> Unit,
     pinned: List<String> = emptyList(),
     onTogglePin: ((String) -> Unit)? = null,
+    onEdit: ((String) -> Unit)? = null,
 ) {
     val current = vaults.firstOrNull { it.id == selectedId }
     val switchable = vaults.size > 1
@@ -83,6 +85,7 @@ fun VaultPickerTitle(
             pinned = pinned,
             onPick = onPick,
             onTogglePin = onTogglePin,
+            onEdit = onEdit,
             onDismiss = { open = false },
         )
     }
@@ -105,7 +108,10 @@ internal fun VaultPickerSheet(
     onPick: (String) -> Unit,
     onTogglePin: ((String) -> Unit)?,
     onDismiss: () -> Unit,
+    /** Opens the vault's settings page; the gear on each row. */
+    onEdit: ((String) -> Unit)? = null,
 ) {
+    val edit = onEdit?.let { e -> { id: String -> onDismiss(); e(id) } }
     val (top, rest) = splitPinned(vaults, pinned)
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Text(
@@ -117,12 +123,12 @@ internal fun VaultPickerSheet(
             if (top.isNotEmpty()) {
                 item { SectionLabel(stringResource(R.string.pinned)) }
                 items(top, key = { "p" + it.id }) { v ->
-                    VaultRow(v, v.id == selectedId, true, onTogglePin, { onPick(v.id); onDismiss() })
+                    VaultRow(v, v.id == selectedId, true, onTogglePin, edit, { onPick(v.id); onDismiss() })
                 }
                 if (rest.isNotEmpty()) item { SectionLabel(stringResource(R.string.all_vaults)) }
             }
             items(rest, key = { it.id }) { v ->
-                VaultRow(v, v.id == selectedId, false, onTogglePin, { onPick(v.id); onDismiss() })
+                VaultRow(v, v.id == selectedId, false, onTogglePin, edit, { onPick(v.id); onDismiss() })
             }
         }
     }
@@ -144,6 +150,7 @@ private fun VaultRow(
     active: Boolean,
     isPinned: Boolean,
     onTogglePin: ((String) -> Unit)?,
+    onEdit: ((String) -> Unit)?,
     onClick: () -> Unit,
 ) {
     Row(
@@ -181,6 +188,11 @@ private fun VaultRow(
                     contentDescription = stringResource(if (isPinned) R.string.unpin_vault else R.string.pin_vault),
                     tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        if (onEdit != null) {
+            IconButton(onClick = { onEdit(v.id) }) {
+                Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.vault_settings))
             }
         }
     }

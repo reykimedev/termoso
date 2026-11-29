@@ -18,6 +18,7 @@ import type { HostCard, HostReach, HostVpn, VpnState } from "@/ipc/types";
 import { vpnStateLook } from "@/vpn/VpnStateChip";
 import { openVpnNetwork } from "@/vpn/openVpnNetwork";
 import { ReachBadge } from "@/vpn/ReachBadge";
+import { goToPane } from "@/terminal/openSessions";
 import { tr } from "@/i18n";
 
 export interface HostFact {
@@ -110,23 +111,63 @@ export function VpnBadge({ vpn, state }: { vpn: HostVpn; state: VpnState | undef
   );
 }
 
+/** "Active" pill while the host has open sessions, like Android's; a click
+ *  jumps to the most recent one. */
+export function ActiveBadge({ panes }: { panes: readonly string[] }) {
+  const label = panes.length === 1 ? tr("Active") : tr("{count} active", { count: panes.length });
+  return (
+    <Tooltip title={tr("Go to the session")}>
+      <Chip
+        size="small"
+        color="success"
+        icon={
+          <Box
+            component="span"
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: "currentColor",
+              ml: "6px !important",
+            }}
+          />
+        }
+        label={label}
+        aria-label={tr("Open sessions: {count}", { count: panes.length })}
+        onClick={(e) => {
+          e.stopPropagation();
+          const last = panes[panes.length - 1];
+          if (last) goToPane(last);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        sx={{ height: 20, "& .MuiChip-label": { px: 0.75 } }}
+      />
+    </Tooltip>
+  );
+}
+
 /** VPN chip, reachability (for networks that connect directly on the
  *  host's LAN) and the small fact icons, for host rows and cards. */
 export function HostBadges({
   host,
   vpnState,
   reach,
+  openPanes,
   size = 16,
 }: {
   host: HostCard;
   vpnState?: VpnState;
   reach?: HostReach;
+  /** Open sessions of this host. */
+  openPanes?: readonly string[];
   size?: number;
 }) {
   const facts = hostFacts(host);
-  if (!host.vpn && facts.length === 0) return null;
+  const active = openPanes && openPanes.length > 0;
+  if (!host.vpn && facts.length === 0 && !active) return null;
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, flexWrap: "nowrap" }}>
+      {active && <ActiveBadge panes={openPanes} />}
       {host.vpn && <VpnBadge vpn={host.vpn} state={vpnState} />}
       {host.vpn && reach && <ReachBadge reach={reach} />}
       {facts.map((f) => (

@@ -39,14 +39,12 @@ runs:
       working-directory: apps/desktop
       run: npm ci --no-audit --no-fund
     # The embedded VPN client (crates/labterm-netbird/go), bundled next to the app.
-    # No Windows build of it yet.
+    # On Windows cgo uses the runner's MinGW-w64 gcc.
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      if: runner.os != 'Windows'
       with:
         go-version-file: crates/labterm-netbird/go/go.mod
         cache-dependency-path: crates/labterm-netbird/go/go.sum
     - name: VPN client library
-      if: runner.os != 'Windows'
       shell: bash
       run: apps/desktop/src-tauri/vpn/build.sh
 

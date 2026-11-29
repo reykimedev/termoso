@@ -233,7 +233,7 @@ export function SecurityPage({
           hint={tr("Always on while a master password or an unlock method is set.")}
           control={
             <Typography variant="body2" color="text.secondary">
-              {locked ? tr("On") : tr("Needs a master password")}
+              {locked ? tr("On") : tr("Needs a master password or an unlock method")}
             </Typography>
           }
         />

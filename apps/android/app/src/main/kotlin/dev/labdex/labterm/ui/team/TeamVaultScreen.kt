@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -46,7 +47,9 @@ import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.StylePickerSheet
 import dev.labdex.labterm.ui.components.VaultTile
+import dev.labdex.labterm.ui.components.ChevronRow
 import dev.labdex.labterm.ui.components.ListRow
+import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
@@ -56,11 +59,14 @@ import dev.labdex.labterm.ui.hosts.ConfirmDialog
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.core.TeamMemberCard
 import dev.labdex.labterm.core.VaultAccess
+import dev.labdex.labterm.core.VaultKind
+import dev.labdex.labterm.ui.vault.vaultLabel
 import dev.labdex.labterm.core.VaultMemberCard
 import kotlinx.coroutines.launch
 
 /**
- * One team vault: who can open it and how. Managers grant, change and revoke
+ * A vault's settings page, for every kind of vault: its look, pin and, for a
+ * team vault, who can open it and how. Managers grant, change and revoke
  * access; every grant seals the key on this phone, every revoke rotates it.
  */
 @Composable
@@ -70,9 +76,13 @@ fun TeamVaultScreen(
     vaultId: String,
     onBack: () -> Unit,
     onOverview: () -> Unit = {},
+    onOpenTeam: (String) -> Unit = {},
 ) {
     val status by account.status.collectAsStateWithLifecycle()
-    val vault = status.vaults.firstOrNull { it.id == vaultId }
+    val shellVaults by shell.vaults.collectAsStateWithLifecycle()
+    val pins by shell.vaultPins.collectAsStateWithLifecycle()
+    // Signed out, the account knows no vaults; the Local one still has a page.
+    val vault = status.vaults.firstOrNull { it.id == vaultId } ?: shellVaults.firstOrNull { it.id == vaultId }
     val scope = rememberCoroutineScope()
     var members by remember { mutableStateOf<List<VaultMemberCard>?>(null) }
     var teamMembers by remember { mutableStateOf<List<TeamMemberCard>>(emptyList()) }
@@ -85,7 +95,10 @@ fun TeamVaultScreen(
     var adding by remember { mutableStateOf(false) }
     var memberMenu by remember { mutableStateOf<VaultMemberCard?>(null) }
     var revoking by remember { mutableStateOf<VaultMemberCard?>(null) }
-    val canManage = vault?.access == VaultAccess.MANAGE && !vault.locked
+    val isTeam = vault?.kind == VaultKind.TEAM
+    val canManage = isTeam && vault?.access == VaultAccess.MANAGE && !vault.locked
+    // The Local vault's look is this phone's own; synced vaults need a manager.
+    val canStyle = vault != null && (vault.kind == VaultKind.LOCAL || (vault.access == VaultAccess.MANAGE && !vault.locked))
 
     LaunchedEffect(vaultId, reload, vault?.teamId) {
         val teamId = vault?.teamId ?: return@LaunchedEffect
@@ -104,10 +117,10 @@ fun TeamVaultScreen(
     }
 
     SubScreen(
-        title = vault?.name ?: stringResource(R.string.vault),
+        title = stringResource(R.string.vault_settings),
         onBack = onBack,
         actions = {
-            if (canManage) {
+            if (canManage && vault != null) {
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more)) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -140,8 +153,10 @@ fun TeamVaultScreen(
             }
             SectionCard {
                 ListRow(
-                    title = vault.name,
+                    title = vaultLabel(vault),
                     subtitle = when {
+                        vault.kind == VaultKind.PERSONAL -> stringResource(R.string.personal_vault_settings_hint)
+                        vault.kind == VaultKind.LOCAL -> stringResource(R.string.local_vault_settings_hint)
                         vault.locked -> stringResource(R.string.key_not_received_yet_ask_a_manager_to)
                         vault.isDefault -> stringResource(R.string.you_5, vault.access.label()) + stringResource(R.string.sep_default_vault)
                         else -> stringResource(R.string.you_5, vault.access.label())
@@ -149,10 +164,37 @@ fun TeamVaultScreen(
                     leading = {
                         VaultTile(
                             vault,
-                            modifier = if (canManage) Modifier.clickable { stylePicker = true } else Modifier,
+                            modifier = if (canStyle) Modifier.clickable { stylePicker = true } else Modifier,
                         )
                     },
                 )
+                if (canStyle) {
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.icon_and_colour),
+                        subtitle = stringResource(R.string.icon_and_colour_hint),
+                        modifier = Modifier.clickable { stylePicker = true },
+                    )
+                }
+                RowDivider()
+                SwitchRow(
+                    title = stringResource(R.string.pinned_to_vault_bar),
+                    subtitle = stringResource(R.string.pinned_to_vault_bar_hint),
+                    checked = vault.id in pins,
+                    onCheckedChange = { shell.toggleVaultPin(vault.id) },
+                )
+            }
+            vault.teamId?.let { tid ->
+                val teamName = shell.repo.perms.teams.collectAsStateWithLifecycle().value.firstOrNull { it.id == tid }?.name
+                Spacer(Modifier.height(12.dp))
+                SectionCard {
+                    ChevronRow(
+                        title = teamName?.let { stringResource(R.string.team_settings_for, it) } ?: stringResource(R.string.team),
+                        subtitle = stringResource(R.string.team_settings_hint),
+                        leading = { IconTile(Icons.Filled.Groups) },
+                        modifier = Modifier.clickable { onOpenTeam(tid) },
+                    )
+                }
             }
 
             if (!vault.locked) {
@@ -167,6 +209,10 @@ fun TeamVaultScreen(
                 }
             }
 
+            if (!isTeam) {
+                Spacer(Modifier.height(24.dp))
+                return@SubScreen
+            }
             vault.teamId?.let { tid -> AclSection(shell = shell, teamId = tid, vaultId = vaultId) }
             SectionLabel(stringResource(R.string.access))
             SectionCard {
