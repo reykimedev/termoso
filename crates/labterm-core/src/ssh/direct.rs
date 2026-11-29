@@ -22,9 +22,13 @@ use super::ConnectOptions;
 use crate::error::CoreError;
 use crate::hostkey::{HostKeyVerdict, KnownHosts};
 
-/// Name lookup and TCP connect on the LAN: a host at home answers well
-/// within this, and away from home the attempt must not hold up the network.
+/// TCP connect on the LAN: a host at home answers well within this, and
+/// away from home the attempt must not hold up the network.
 const LAN_TIMEOUT: Duration = Duration::from_millis(800);
+/// Name lookup, asked fresh on every check (split DNS answers differently
+/// per network segment). Longer than the connect: the system resolver may
+/// try each search suffix, and Windows also asks LLMNR before giving up.
+const LOOKUP_TIMEOUT: Duration = Duration::from_millis(1500);
 /// The probe handshake.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -50,7 +54,7 @@ pub(crate) fn is_lan(ip: IpAddr) -> bool {
 /// What a LAN check found for a host (see [`lan_check`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanCheck {
-    /// The name doesn't resolve to LAN addresses only (or not at all).
+    /// The name doesn't resolve to any LAN address here (or not at all).
     NotLan,
     /// LAN addresses, but none answered in time.
     NoAnswer,
@@ -76,13 +80,40 @@ pub struct LanTarget {
     pub post_quantum_kex: bool,
 }
 
+/// [`LanCheck`] plus the addresses the name resolved to, for telling the
+/// user why a host isn't on this LAN.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanReport {
+    /// What the check found.
+    pub check: LanCheck,
+    /// Every address the lookup returned here (after the IP version
+    /// filter), LAN or not; empty when the name didn't resolve.
+    pub resolved: Vec<IpAddr>,
+}
+
 /// Whether the host is on this LAN with its trusted host key: the same test
-/// "direct at home" runs before connecting, without the connection. Name
-/// lookup and TCP connects are bounded by 800 ms, the handshake by 3 s.
+/// "direct at home" runs before connecting, without the connection. The
+/// name lookup is bounded by 1.5 s, TCP connects by 800 ms, the handshake
+/// by 3 s.
 pub async fn lan_check(t: &LanTarget) -> LanCheck {
-    let Some(addrs) = lan_addrs(&t.host, t.port, t.ip_version).await else {
-        return LanCheck::NotLan;
+    lan_report(t).await.check
+}
+
+/// [`lan_check`], with what the name resolved to.
+pub async fn lan_report(t: &LanTarget) -> LanReport {
+    let resolved = resolve(&t.host, t.port, t.ip_version).await;
+    let report = |check| LanReport {
+        check,
+        resolved: resolved.iter().map(|a| a.ip()).collect(),
     };
+    let addrs = lan_only(&resolved);
+    if addrs.is_empty() {
+        return report(LanCheck::NotLan);
+    }
+    report(probe_addrs(addrs, t).await)
+}
+
+async fn probe_addrs(addrs: Vec<SocketAddr>, t: &LanTarget) -> LanCheck {
     for addr in addrs {
         let Ok(Ok(probe)) = tokio::time::timeout(LAN_TIMEOUT, TcpStream::connect(addr)).await
         else {
@@ -96,17 +127,21 @@ pub async fn lan_check(t: &LanTarget) -> LanCheck {
     LanCheck::NoAnswer
 }
 
-/// The host's addresses when every one of them is a LAN one: a name that
-/// also resolves publicly is not "at home".
-async fn lan_addrs(host: &str, port: u16, ip: super::IpVersion) -> Option<Vec<SocketAddr>> {
-    let addrs: Vec<SocketAddr> =
-        tokio::time::timeout(LAN_TIMEOUT, tokio::net::lookup_host((host, port)))
-            .await
-            .ok()?
-            .ok()?
-            .collect();
-    let addrs = ip.filter(addrs);
-    (!addrs.is_empty() && addrs.iter().all(|a| is_lan(a.ip()))).then_some(addrs)
+/// The name's addresses right now, through the system resolver: nothing is
+/// cached here, so a laptop that moved to another segment gets that
+/// segment's answer.
+async fn resolve(host: &str, port: u16, ip: super::IpVersion) -> Vec<SocketAddr> {
+    match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, port))).await {
+        Ok(Ok(addrs)) => ip.filter(addrs.collect()),
+        _ => Vec::new(),
+    }
+}
+
+/// The LAN addresses among `addrs`. A home network with IPv6 hands out
+/// global addresses next to the private IPv4 one, so a name may resolve to
+/// both; only the LAN ones are tried, and the trusted host key decides.
+fn lan_only(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    addrs.iter().copied().filter(|a| is_lan(a.ip())).collect()
 }
 
 /// A direct TCP stream to the host when it is on this LAN and presents the
@@ -188,7 +223,19 @@ impl russh::client::Handler for Probe {
 
 #[cfg(test)]
 mod tests {
-    use super::is_lan;
+    use super::{is_lan, lan_only};
+
+    #[test]
+    fn mixed_answers_keep_the_lan_addresses() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        let got = lan_only(&[
+            a("[2001:db8::10]:22"),
+            a("192.168.1.10:22"),
+            a("192.0.2.10:22"),
+        ]);
+        assert_eq!(got, vec![a("192.168.1.10:22")]);
+        assert!(lan_only(&[a("192.0.2.10:22")]).is_empty());
+    }
 
     #[test]
     fn lan_ranges() {

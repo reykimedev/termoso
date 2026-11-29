@@ -206,33 +206,67 @@ func exchange(ctx context.Context, dial func(ctx context.Context, network, addr 
 	return out, nil
 }
 
+// dnsPeerWait is how long after start a lookup keeps waiting while the
+// peer that routes to the group's nameserver is still connecting. On a
+// slow network (or with lazy connections, where a routing peer stays idle
+// until traffic arrives) that takes longer than [dnsSettle].
+const dnsPeerWait = 15 * time.Second
+
+// nsPick is what the status says about the servers for one name.
+type nsPick struct {
+	// servers are reachable through a connected peer (or the overlay).
+	servers []netip.AddrPort
+	// pending are only behind a peer that isn't connected yet: the dial
+	// through the tunnel may still reach them (it wakes an idle peer).
+	pending []netip.AddrPort
+	// matched: a nameserver group covers the name.
+	matched bool
+	// groups is how many nameserver groups the client applied so far.
+	groups int
+}
+
+// waiting reports whether the status may still be missing what this name
+// needs: no groups yet (the first sync), or a covering group whose servers
+// aren't reachable yet.
+func (p nsPick) waiting() bool {
+	return len(p.servers) == 0 && (p.groups == 0 || p.matched)
+}
+
 // tunnelServers reads the client's status and picks the servers for host.
-// settling is true while the status may still be missing the first sync.
-func tunnelServers(c *embed.Client, host string) (servers []netip.AddrPort, settling bool) {
+func tunnelServers(c *embed.Client, host string) nsPick {
 	st, err := c.Status()
 	if err != nil {
-		return nil, false
+		return nsPick{}
 	}
 	// FullStatus lives in an internal package: copy out what is needed.
 	groups := make([]nsGroup, 0, len(st.NSGroupStates))
 	for _, g := range st.NSGroupStates {
 		groups = append(groups, nsGroup{Servers: g.Servers, Domains: g.Domains})
 	}
-	var peers [][]string
+	var connected, all [][]string
 	for i := range st.Peers {
 		p := &st.Peers[i]
-		if p.ConnStatus.String() != "Connected" {
-			continue
-		}
 		row := []string{p.IP}
 		for r := range p.GetRoutes() {
 			row = append(row, r)
 		}
-		peers = append(peers, row)
+		all = append(all, row)
+		if p.ConnStatus.String() == "Connected" {
+			connected = append(connected, row)
+		}
 	}
-	tunnel := tunnelPrefixes(st.LocalPeerState.IP, peers)
-	servers, matched := pickServers(host, peerDomain(st.LocalPeerState.FQDN), groups, tunnel)
-	return servers, len(groups) == 0 || (matched && len(servers) == 0)
+	return pickFor(host, peerDomain(st.LocalPeerState.FQDN), st.LocalPeerState.IP, groups, connected, all)
+}
+
+// pickFor is [tunnelServers] without the client: connected and all are
+// peers as IP and routes (see [tunnelPrefixes]).
+func pickFor(host, domain, localIP string, groups []nsGroup, connected, all [][]string) nsPick {
+	out := nsPick{groups: len(groups)}
+	out.servers, out.matched = pickServers(host, domain, groups, tunnelPrefixes(localIP, connected))
+	if out.matched && len(out.servers) == 0 {
+		out.pending, _ = pickServers(host, domain, groups, tunnelPrefixes(localIP, all))
+	}
+	return out
 }
 
 // dialTrace records how a dial found its address, for the connection test.
@@ -298,24 +332,50 @@ func nbDial(ctx context.Context, b nbNode, network, addr string, tr *dialTrace) 
 func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dialTrace) (net.Conn, error) {
 	c := b.c
 	addr := net.JoinHostPort(host, port)
-	servers, settling := tunnelServers(c, host)
-	for len(servers) == 0 && settling && time.Since(b.started) < dnsSettle {
+	pick := tunnelServers(c, host)
+	for pick.waiting() {
+		limit := dnsSettle
+		if len(pick.pending) > 0 {
+			limit = dnsPeerWait
+		}
+		if time.Since(b.started) >= limit {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
-		servers, settling = tunnelServers(c, host)
+		pick = tunnelServers(c, host)
+	}
+	servers := pick.servers
+	if len(servers) == 0 {
+		// Still connecting: ask through the tunnel anyway, the packets
+		// wake the routing peer. NetBird's resolver would ask over the
+		// host network, where a LAN-only nameserver never answers.
+		servers = pick.pending
 	}
 	if len(servers) == 0 {
 		tr.set(host, "netbird", "")
-		return c.Dial(ctx, network, addr)
+		conn, err := c.Dial(ctx, network, addr)
+		if err != nil && pick.matched {
+			return nil, fmt.Errorf("%w (the nameserver group for this name has no server inside the network, so NetBird asked it over this computer's own network)", err)
+		}
+		return conn, err
 	}
 	ips, server, err := tunnelLookup(ctx, c.Dial, host, servers)
+	if err != nil && len(pick.servers) == 0 && ctx.Err() == nil {
+		// The first packets may only have woken the peer: ask once more.
+		ips, server, err = tunnelLookup(ctx, c.Dial, host, servers)
+	}
 	if err != nil {
 		log.Debugf("labterm dns: %s through the tunnel: %v; using NetBird's resolver", host, err)
 		tr.set(host, "netbird", "")
-		return c.Dial(ctx, network, addr)
+		conn, nerr := c.Dial(ctx, network, addr)
+		if nerr != nil {
+			return nil, fmt.Errorf("%w (asking %s through the network first: %v)", nerr, joinServers(servers), err)
+		}
+		return conn, nil
 	}
 	tr.set(host, "nameserver", server.String())
 	for _, ip := range ips {
@@ -329,4 +389,12 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 		}
 	}
 	return nil, err
+}
+
+func joinServers(s []netip.AddrPort) string {
+	out := make([]string, len(s))
+	for i, a := range s {
+		out[i] = a.String()
+	}
+	return strings.Join(out, ", ")
 }

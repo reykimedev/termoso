@@ -567,6 +567,8 @@ pub struct HostReachDto {
     pub state: &'static str,
     pub lan_address: Option<String>,
     pub lan_untrusted: bool,
+    /// What the name resolved to on this network (empty: it didn't).
+    pub lan_resolved: Vec<String>,
     pub vpn_ms: Option<u64>,
     pub error: Option<String>,
     pub checked_secs_ago: Option<u64>,
@@ -589,6 +591,7 @@ pub async fn host_reach(state: State<'_, AppState>, ids: Vec<Uuid>) -> Result<Ve
                 state: r.state.name(),
                 lan_address: r.lan_address,
                 lan_untrusted: r.lan_untrusted,
+                lan_resolved: r.lan_resolved,
                 vpn_ms: r.vpn_ms,
                 error: r.error,
                 checked_secs_ago: r.checked_secs_ago,

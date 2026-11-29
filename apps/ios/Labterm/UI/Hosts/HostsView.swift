@@ -412,7 +412,10 @@ struct HostBadgesRow: View {
             return "Reachable on this LAN at \(r.lanAddress ?? ""): connects directly, without the VPN"
         }
         let untrusted = r.lanUntrusted ? ". A LAN address answered with a different server key, so it isn't used" : ""
-        return "Not on this LAN" + untrusted
+        let resolved = r.lanResolved.isEmpty
+            ? ". Its name doesn't resolve on this network"
+            : ". Resolves to \(r.lanResolved.joined(separator: ", ")) here"
+        return "Not on this LAN" + untrusted + resolved
     }
 
     var body: some View {

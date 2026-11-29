@@ -3198,6 +3198,8 @@ export interface HostReach {
   lanAddress: string | null;
   /** A LAN address answered with another server key, so it isn't used. */
   lanUntrusted: boolean;
+  /** What the host's name resolved to on this network; empty: it didn't. */
+  lanResolved: string[];
   vpnMs: number | null;
   error: string | null;
   checkedSecsAgo: number | null;

@@ -2073,6 +2073,8 @@
     <string name="reach_unreachable_detail">Not on this LAN, and no answer through the VPN network.</string>
     <string name="reach_checking_detail">Checking whether the host is on this LAN…</string>
     <string name="reach_lan_untrusted">A LAN address answered with a different server key, so it isn\'t used.</string>
+    <string name="reach_resolves_to">Resolves to %1$s here.</string>
+    <string name="reach_not_resolved">Its name doesn\'t resolve on this network.</string>
     <string name="vpn_direct_first">Connect directly on the host\'s LAN</string>
     <string name="vpn_direct_first_hint">At home: when the host\'s LAN address answers with the host key you already trust, connect without the network.</string>
     <string name="vpn_idle">Stay connected when unused</string>

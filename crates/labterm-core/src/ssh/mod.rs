@@ -10,7 +10,7 @@
 
 mod auth;
 mod direct;
-pub use direct::{LanCheck, LanTarget, lan_check};
+pub use direct::{LanCheck, LanReport, LanTarget, lan_check, lan_report};
 mod handler;
 mod peek;
 pub mod proxy;
