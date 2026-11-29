@@ -61,6 +61,35 @@ the key, not just a local setting.
 - "Specific YubiKey" means the credentials the member enrolled for this vault. A key used for app
   unlock can also be enrolled here; it gets its own salt, so the two secrets are unrelated.
 
+## Which factors can open a lock
+
+- **Your own security keys:** yes, the main case. A YubiKey answers `hmac-secret` with a touch
+  and needs no extra slot.
+- **Passkeys:** yes, where the authenticator gives a PRF value (WebAuthn `prf`). That covers Windows
+  Hello, iCloud Keychain and Google Password Manager passkeys in a browser, and Android's Credential
+  Manager. A *synced* passkey gives the same value on every device of that cloud account, so it
+  works everywhere, but it is only as safe as that Apple or Google account. The setup screen says
+  so, and a team policy can refuse synced passkeys (backup-eligible flag).
+- **TOTP:** no. A TOTP code is checked against a secret the server also holds, so it can't produce
+  a key only you have. Using it would mean the server releases the vault key after a correct code,
+  which breaks the rule that the server can never open a vault.
+- **Device biometrics** (Hello as a local factor, Android biometrics, Touch ID): no. They are per
+  device and can't open a synced lock (see above).
+
+## Without an app lock
+
+Decided (Mike, 2026-11-29): **the app lock is on by default on every client** (first start asks
+for a password, Windows Hello, a security key or the device unlock) and **can be turned off only
+while every vault is locked**. Until vault locks ship that means it can't be turned off; existing
+profiles without a lock are asked to set one up on their next start.
+
+With vault locks the app lock becomes optional: turning it off while vaults are locked is
+allowed. The app then opens without a prompt and shows locked vaults as locked tiles. What stays
+protected only by the OS account (keychain) in that mode: settings, connection history, session
+recordings' index and the local "This device" vault. So the switch is offered only when the
+personal vault is locked, and the local vault can be locked too (a lock record kept only on the
+device). The app says what remains unprotected before the app lock goes.
+
 ## Team vaults
 
 - A member can lock their own copy of any vault, without asking anyone.
