@@ -58,6 +58,14 @@ export const desktopShots = {
       await page.getByText("Host Details").first().waitFor();
     },
   },
+  "desktop-host-details-full-page": {
+    run: async (page) => {
+      await text(page, "Production").click();
+      await page.getByRole("button", { name: "Edit web-01" }).first().click();
+      await page.getByRole("button", { name: "Open as full page" }).click();
+      await page.getByRole("button", { name: "Back to side panel" }).waitFor();
+    },
+  },
   "desktop-new-host-menu": {
     run: async (page) => {
       await page.getByRole("button", { name: "New host" }).locator("xpath=following-sibling::button").first().click();

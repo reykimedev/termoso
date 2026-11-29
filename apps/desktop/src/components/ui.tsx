@@ -27,10 +27,13 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
+import OpenInFullRoundedIcon from "@mui/icons-material/OpenInFullRounded";
+import CloseFullscreenRoundedIcon from "@mui/icons-material/CloseFullscreenRounded";
 import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   createContext,
   useContext,
@@ -38,6 +41,16 @@ import {
 } from "react";
 import { monoFontFamily, sizes } from "@/theme/theme";
 import { tr } from "@/i18n";
+import {
+  PANEL_MAX,
+  PANEL_MIN,
+  PANEL_STEP,
+  clampPanelWidth,
+  setPanelExpanded,
+  setPanelWidth,
+  usePanelSize,
+  usePanelWidth,
+} from "./panelSize";
 
 /** Normalises an optional `sx` prop so it can be spread after base styles. */
 type SxItem = Exclude<SxProps<Theme>, readonly unknown[]>;
@@ -836,14 +849,18 @@ export function ToolIconButton({
 
 /* ---------------------------------------------------------------- panel */
 
-/** Below this window width a side panel would squeeze the page below usable width, so it overlays instead. */
-export const NARROW_WINDOW = `(max-width:${sizes.sidebar + sizes.panel + 520}px)`;
-
+/** Below this window width a docked side panel would squeeze the page below usable width, so it
+ *  overlays instead. Follows the width the user dragged the panels to. */
 export function useNarrowWindow(): boolean {
-  return useMediaQuery(NARROW_WINDOW);
+  const width = usePanelWidth();
+  return useMediaQuery(`(max-width:${sizes.sidebar + width + 520}px)`);
 }
 
-/** Right-hand side panel: header (title, subtitle, actions, close) + scrollable body + footer. */
+/** Phone-sized windows (Labterm Web on a phone): the panel is the whole screen anyway. */
+const PHONE_WINDOW = "(max-width:600px)";
+
+/** Right-hand side panel: header (title, subtitle, actions, full page, close) + scrollable body +
+ *  footer. The left edge drags to resize; the expand button turns it into a full page. */
 export function SidePanel({
   title,
   subtitle,
@@ -852,7 +869,7 @@ export function SidePanel({
   onBack,
   children,
   footer,
-  width = sizes.panel,
+  width: defaultWidth = sizes.panel,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -861,9 +878,49 @@ export function SidePanel({
   onBack?: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** Width until the user resizes the panels. */
   width?: number;
 }) {
   const narrow = useNarrowWindow();
+  const phone = useMediaQuery(PHONE_WINDOW);
+  const { width: chosen, expanded: wantsFull } = usePanelSize();
+  const width = chosen ?? defaultWidth;
+  const full = wantsFull && !phone;
+  const [dragging, setDragging] = useState(false);
+
+  /** Room the panel's container leaves; the panel never pushes the page below `PAGE_MIN`. */
+  const available = (el: HTMLElement) =>
+    el.closest("aside")?.parentElement?.clientWidth ?? window.innerWidth;
+
+  const startResize = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = width;
+    const room = available(handle);
+    setDragging(true);
+    const move = (ev: globalThis.PointerEvent) =>
+      setPanelWidth(clampPanelWidth(startWidth + startX - ev.clientX, room));
+    const stop = () => {
+      setDragging(false);
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  };
+
+  const resizeByKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowLeft" ? PANEL_STEP : e.key === "ArrowRight" ? -PANEL_STEP : 0;
+    if (!step) return;
+    e.preventDefault();
+    setPanelWidth(clampPanelWidth(width + step, available(e.currentTarget)));
+  };
+
   return (
     <Box
       component="aside"
@@ -876,6 +933,7 @@ export function SidePanel({
         borderLeft: 1,
         borderColor: "border.light",
         minHeight: 0,
+        position: "relative",
         ...(narrow && {
           position: "absolute",
           top: 0,
@@ -885,8 +943,54 @@ export function SidePanel({
           maxWidth: "calc(100% - 48px)",
           boxShadow: 8,
         }),
+        ...(full && {
+          position: "absolute",
+          inset: 0,
+          zIndex: 3,
+          width: "auto",
+          maxWidth: "none",
+          borderLeft: 0,
+          boxShadow: 0,
+        }),
+        ...(dragging && { userSelect: "none" }),
       }}
     >
+      {!full && !phone && (
+        <Box
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={tr("Resize panel")}
+          aria-valuenow={width}
+          aria-valuemin={PANEL_MIN}
+          aria-valuemax={PANEL_MAX}
+          tabIndex={0}
+          title={tr("Drag to resize, double-click to reset")}
+          onPointerDown={startResize}
+          onDoubleClick={() => setPanelWidth(null)}
+          onKeyDown={resizeByKey}
+          sx={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: -3,
+            width: 6,
+            zIndex: 1,
+            cursor: "col-resize",
+            "&::after": {
+              content: '""',
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 2,
+              width: 2,
+              bgcolor: dragging ? "primary.main" : "transparent",
+              transition: "background-color 120ms",
+            },
+            "&:hover::after, &:focus-visible::after": { bgcolor: "primary.main" },
+            "&:focus-visible": { outline: "none" },
+          }}
+        />
+      )}
       <Box
         sx={{
           display: "flex",
@@ -914,42 +1018,62 @@ export function SidePanel({
           )}
         </Box>
         {actions}
+        {!phone && (
+          <Tooltip title={full ? tr("Back to side panel") : tr("Open as full page")}>
+            <IconButton
+              onClick={() => setPanelExpanded(!full)}
+              aria-label={full ? tr("Back to side panel") : tr("Open as full page")}
+              aria-pressed={full}
+            >
+              {full ? (
+                <CloseFullscreenRoundedIcon fontSize="small" />
+              ) : (
+                <OpenInFullRoundedIcon fontSize="small" />
+              )}
+            </IconButton>
+          </Tooltip>
+        )}
         {onClose && (
           <IconButton onClick={onClose} aria-label={tr("Close panel")} sx={{ mr: -1 }}>
             <CloseRoundedIcon fontSize="small" />
           </IconButton>
         )}
       </Box>
-      <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          p: 1.5,
-          display: "flex",
-          flexDirection: "column",
-          gap: 1.5,
-        }}
-      >
-        {children}
-      </Box>
-      {footer && (
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <Box
           sx={{
             p: 1.5,
-            borderTop: 1,
-            borderColor: "border.light",
             display: "flex",
-            gap: 1,
-            "& > .MuiButton-root": { flex: 1, whiteSpace: "nowrap", minWidth: 0, px: 1 },
+            flexDirection: "column",
+            gap: 1.5,
+            // A full-page form keeps a readable line length instead of stretching edge to edge.
+            ...(full && { maxWidth: FULL_PAGE_WIDTH, mx: "auto", px: 3, py: 2.5 }),
           }}
         >
-          {footer}
+          {children}
+        </Box>
+      </Box>
+      {footer && (
+        <Box sx={{ borderTop: 1, borderColor: "border.light" }}>
+          <Box
+            sx={{
+              p: 1.5,
+              display: "flex",
+              gap: 1,
+              "& > .MuiButton-root": { flex: 1, whiteSpace: "nowrap", minWidth: 0, px: 1 },
+              ...(full && { maxWidth: FULL_PAGE_WIDTH, mx: "auto", px: 3 }),
+            }}
+          >
+            {footer}
+          </Box>
         </Box>
       )}
     </Box>
   );
 }
+
+/** Content width of a panel opened as a full page. */
+const FULL_PAGE_WIDTH = 880;
 
 /* ------------------------------------------------------------- settings */
 

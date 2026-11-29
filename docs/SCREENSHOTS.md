@@ -35,6 +35,9 @@ The pictures are taken by script from mocked backends with example data only; [`
     <td align="center" width="33%"><a href="screenshots/desktop-serial.png"><img src="screenshots/desktop-serial.png" alt="Serial connection dialog" width="100%"></a><br><sub>Serial connection dialog</sub></td>
     <td align="center" width="33%"><a href="screenshots/desktop-serial-advanced.png"><img src="screenshots/desktop-serial-advanced.png" alt="Advanced serial settings" width="100%"></a><br><sub>Advanced serial settings</sub></td>
   </tr>
+  <tr>
+    <td align="center" width="33%"><a href="screenshots/desktop-host-details-full-page.png"><img src="screenshots/desktop-host-details-full-page.png" alt="Host details as a full page" width="100%"></a><br><sub>Host details as a full page</sub></td>
+  </tr>
 </table>
 
 ## Desktop — terminal
