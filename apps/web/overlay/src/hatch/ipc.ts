@@ -174,8 +174,9 @@ function unlocked() {
 function takeWindowLink(): string[] {
   const m = /^#open=(.+)$/.exec(window.location.hash);
   if (!m?.[1]) return [];
-  history.replaceState(null, "", window.location.pathname + window.location.search);
-  let link = "";
+  // `history` here is the backend module; the browser's is on `window`.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  let link: string;
   try {
     link = decodeURIComponent(m[1]);
   } catch {
