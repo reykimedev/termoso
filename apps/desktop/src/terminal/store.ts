@@ -2351,6 +2351,19 @@ export function requestClosePane(paneId: Uuid) {
   void closePane(paneId);
 }
 
+/** Close several panes at once, with one confirmation when any is still connected. */
+export function requestClosePanes(paneIds: readonly Uuid[]) {
+  const s = terminalStore.get();
+  const ids = paneIds.filter((id) => s.panes[id]);
+  if (ids.length === 0) return;
+  const live = ids.some((id) => s.panes[id]?.status === "connected");
+  if (live && currentSettings?.confirmCloseTab) {
+    update((st) => ({ ...st, pendingClose: ids }));
+    return;
+  }
+  for (const id of ids) void closePane(id);
+}
+
 export function confirmPendingClose(accept: boolean) {
   const ids = terminalStore.get().pendingClose;
   update((s) => ({ ...s, pendingClose: null }));

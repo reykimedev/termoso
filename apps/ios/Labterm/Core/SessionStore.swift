@@ -224,6 +224,14 @@ final class SessionStore {
 
     var liveCount: Int { sessions.filter { $0.isLive }.count }
 
+    /// Open sessions of one saved host, for the "Active" badge on host rows.
+    func liveCount(hostId: String) -> Int {
+        sessions.filter { s in
+            guard s.isLive, case let .host(id, _, _, _) = s.origin else { return false }
+            return id == hostId
+        }.count
+    }
+
     func session(id: String) -> TerminalSession? {
         sessions.first { $0.id == id }
     }

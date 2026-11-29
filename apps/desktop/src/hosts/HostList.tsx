@@ -1,19 +1,28 @@
 import {
   Box,
   IconButton,
+  Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import { monoFontFamily, sizes } from "@/theme/theme";
 import { hasWebDav, hostProtocols } from "@/ipc/types";
 import { PROTOCOL_NAME } from "./ConnectSplit";
 import { HostAvatar } from "./HostAvatar";
-import { GroupTile, groupSubtitle, SelectableTile, type HostCollectionProps } from "./HostGrid";
+import {
+  ConnectHostButton,
+  GroupTile,
+  groupSubtitle,
+  SelectableTile,
+  type HostCollectionProps,
+} from "./HostGrid";
 import { PresenceStack } from "./PresenceViews";
 import { HostBadges } from "./HostBadges";
 import { tr } from "@/i18n";
@@ -59,7 +68,7 @@ export function HostList(p: HostCollectionProps) {
           <TableCell align="right">{tr("Port")}</TableCell>
           <TableCell>{tr("Tags")}</TableCell>
           <TableCell sx={{ width: 130, whiteSpace: "nowrap" }}>{tr("Last connected")}</TableCell>
-          <TableCell sx={{ width: 40 }} />
+          <TableCell sx={{ width: 112 }} />
         </TableRow>
       </TableHead>
       <TableBody>
@@ -114,7 +123,6 @@ export function HostList(p: HostCollectionProps) {
               onKeyDown={(e) => hostItemKeyDown(e, () => p.onConnectHost(h))}
               sx={[rowSx, hostItemFocusSx, p.dnd?.dragging.has(h.id) ? { opacity: 0.45 } : {}]}
               onClick={(e) => p.onOpenHost(h, e)}
-              onDoubleClick={() => p.onConnectHost(h)}
               onContextMenu={(e) => p.onHostContext(h, e)}
               {...p.dnd?.dragHost(h)}
             >
@@ -138,6 +146,7 @@ export function HostList(p: HostCollectionProps) {
                     host={h}
                     vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined}
                     reach={p.reach?.[h.id]}
+                    openPanes={p.openPanes?.get(h.id)}
                   />
                 </Box>
                 {p.showPath && h.groupPath.length > 0 && (
@@ -189,16 +198,34 @@ export function HostList(p: HostCollectionProps) {
                 </Typography>
               </TableCell>
               <TableCell align="right">
-                <IconButton
-                  className="row-actions"
-                  aria-label={tr("Host options")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onHostContext(h, e);
-                  }}
-                >
-                  <MoreHorizRoundedIcon fontSize="small" />
-                </IconButton>
+                <Stack direction="row" sx={{ justifyContent: "flex-end", alignItems: "center" }}>
+                  <Tooltip title={tr("Edit")}>
+                    <IconButton
+                      className="row-actions"
+                      size="small"
+                      aria-label={tr("Edit {label}", { label: h.label })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        p.onEditHost(h);
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    >
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                  <IconButton
+                    className="row-actions"
+                    size="small"
+                    aria-label={tr("Host options")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onHostContext(h, e);
+                    }}
+                  >
+                    <MoreHorizRoundedIcon fontSize="small" />
+                  </IconButton>
+                  <ConnectHostButton host={h} onConnect={p.onConnectHost} />
+                </Stack>
               </TableCell>
             </TableRow>
           );

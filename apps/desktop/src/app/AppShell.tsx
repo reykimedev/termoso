@@ -13,6 +13,7 @@ import { KeychainPage } from "@/keychain/KeychainPage";
 import { KnownHostsPage } from "@/knownhosts/KnownHostsPage";
 import { OidcProvidersPage } from "@/keychain/OidcProvidersPage";
 import { VpnNetworksPage } from "@/vpn/VpnNetworksPage";
+import { SessionsPage } from "@/sessions/SessionsPage";
 import { LogsPage } from "@/logs/LogsPage";
 import { PromptHost } from "@/prompts/PromptHost";
 import { TerminalWorkspace } from "@/terminal/TerminalWorkspace";
@@ -214,6 +215,7 @@ function UnlockedShell() {
             }}
           >
             {section === "hosts" && <HostsPage />}
+            {section === "sessions" && <SessionsPage />}
             {section === "forwarding" && <ForwardingPage />}
             {section === "snippets" && <SnippetsPage />}
             {section === "keychain" && <KeychainPage />}

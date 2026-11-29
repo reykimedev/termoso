@@ -105,6 +105,7 @@ import {
 import { ensureTabGroup, openTerminal, openTiled, useTerminal } from "@/terminal/store";
 import { useOpenQuick } from "./useOpenQuick";
 import { addToWorkspace, useWorkspaces, workspaceChoices } from "@/terminal/workspaces";
+import { useOpenPanesByHost } from "@/terminal/openSessions";
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
 import {
   goToSerial,
@@ -508,12 +509,6 @@ export function HostsPage() {
 
   /* -------------------------------------------------------------- actions */
 
-  const openHost = (h: HostCard, e?: MouseEvent<HTMLElement>) => {
-    if (e && (e.ctrlKey || e.metaKey)) return toggleHost(h);
-    if (e?.shiftKey) return selectRange(h);
-    if (visibleChecked.size > 0) return toggleHost(h);
-    setPanel({ mode: "edit", id: h.id });
-  };
   /** Terminal for hosts that have one; a WebDAV-only host opens its share in Files. */
   const connectHosts = (list: HostCard[], background = false, tabGroupId?: string) => {
     const terminal = list.filter((h) => hostProtocols(h).length > 0);
@@ -532,6 +527,16 @@ export function HostsPage() {
     if (files.length > 0 && terminal.length === 0) goToSftp();
   };
   const connectHost = (h: HostCard) => connectHosts([h]);
+  /** Plain click connects, like a tap on Android; modifier keys select. */
+  const openHost = (h: HostCard, e?: MouseEvent<HTMLElement>) => {
+    if (e && (e.ctrlKey || e.metaKey)) return toggleHost(h);
+    if (e?.shiftKey) return selectRange(h);
+    if (visibleChecked.size > 0) return toggleHost(h);
+    // The second click of a double click would open a second session.
+    if (e && e.detail > 1) return;
+    connectHost(h);
+  };
+  const editHost = (h: HostCard) => setPanel({ mode: "edit", id: h.id });
   /** Hosts "Connect all" opens for `g`: sub-groups included, sessions only. */
   const groupTargets = (g: GroupNode) =>
     hostsInGroup(groups.data ?? [], hosts.data ?? [], g.id, comparators[sort]).filter(
@@ -769,7 +774,7 @@ export function HostsPage() {
       {
         label: tr("Edit"),
         icon: <EditOutlinedIcon fontSize="small" />,
-        onClick: () => setPanel({ mode: "edit", id: h.id }),
+        onClick: () => editHost(h),
         disabled: many,
       },
       {
@@ -949,6 +954,7 @@ export function HostsPage() {
     [visibleHosts],
   );
   const reach = useHostReach(reachIds).data;
+  const openPanes = useOpenPanesByHost();
 
   const selectedId = panel.mode === "edit" ? panel.id : null;
   const loading = vault.isPending || hosts.isPending || groups.isPending;
@@ -966,6 +972,7 @@ export function HostsPage() {
     onEditGroup: openGroupPanel,
     onGroupContext,
     onOpenHost: openHost,
+    onEditHost: editHost,
     onToggleHost: toggleHost,
     onConnectHost: connectHost,
     onHostContext,
@@ -975,6 +982,7 @@ export function HostsPage() {
     cloudSynced,
     vpnStates,
     reach,
+    openPanes,
   };
 
   const crumbSx = (active: boolean) => ({
