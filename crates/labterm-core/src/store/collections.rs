@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::grant::{KeyScope, open_scoped_key, seal_scoped_key};
 use labterm_crypto::keys::SymmetricKey;
-use labterm_crypto::memberlog::{LogEntry, LogHead, LogState, RowKey, verify_log};
+use labterm_crypto::memberlog::{LogBody, LogEntry, LogHead, LogState, RowKey, verify_log};
 use labterm_crypto::signing::{AccountIdentity, AccountSigner};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -386,6 +386,46 @@ impl Store {
         )?;
         let vault_id = parse_uuid(&state.scope().vault_id)?;
         self.store_collection_key(id, vault_id, to_i32(version)?, key)
+    }
+
+    /// Sign `bodies` on top of the verified log of collection `id`, as this
+    /// account. Nothing is stored: the entries count once the server took
+    /// them and the log it returns was applied with
+    /// [`Store::apply_collection_log`]. The local replay refuses what the log
+    /// rules forbid (not a manager, the last manager leaving, …) before
+    /// anything is sent.
+    pub fn sign_collection_entries(&self, id: Uuid, bodies: Vec<LogBody>) -> Result<Vec<LogEntry>> {
+        let mut state = self.collection_log(id)?.ok_or_else(|| {
+            CoreError::NotFound(format!("membership log of restricted group {id}"))
+        })?;
+        let signer = self.account_signer()?;
+        let me = self.my_user_id()?;
+        bodies
+            .into_iter()
+            .map(|b| state.append(&me, &signer, b).map_err(CoreError::from))
+            .collect()
+    }
+
+    /// Seal the current key of collection `id` from us to `recipient`, for a
+    /// member a manager just added. Returns the key version and envelope.
+    pub fn seal_collection_key_to(
+        &self,
+        id: Uuid,
+        recipient: &AccountIdentity,
+    ) -> Result<(i32, String)> {
+        let (pin, _) = self.read_pin(id)?.ok_or_else(|| {
+            CoreError::NotFound(format!("membership log of restricted group {id}"))
+        })?;
+        let (key, version) = self.current_collection_key(pin.vault_id, id)?;
+        let me = self.account_secrets()?.private_key;
+        let envelope = seal_scoped_key(
+            &me,
+            &recipient.box_public_key(),
+            &scope(pin.vault_id, id),
+            u64::try_from(version).map_err(|_| CoreError::Invalid("bad key version".into()))?,
+            &key,
+        )?;
+        Ok((version, envelope))
     }
 
     /// Collections of a vault this device knows.
