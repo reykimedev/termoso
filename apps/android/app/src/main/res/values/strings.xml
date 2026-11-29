@@ -2063,6 +2063,16 @@
     <string name="vpn_no_routes">No routes: only the peers\' own addresses are reachable.</string>
     <string name="vpn_exit_node">Exit node (%1$s)</string>
     <string name="vpn_route_through">through %1$s</string>
+    <string name="reach_lan">LAN</string>
+    <string name="reach_vpn">Via VPN</string>
+    <string name="reach_unreachable">Unreachable</string>
+    <string name="reach_checking">Checking…</string>
+    <string name="reach_lan_detail">Reachable on this LAN at %1$s: connects directly, without the VPN.</string>
+    <string name="reach_vpn_detail">Not on this LAN. Reachable through the VPN network (%1$d ms).</string>
+    <string name="reach_vpn_off_detail">Not on this LAN. Connecting starts the VPN network; it isn\'t checked before.</string>
+    <string name="reach_unreachable_detail">Not on this LAN, and no answer through the VPN network.</string>
+    <string name="reach_checking_detail">Checking whether the host is on this LAN…</string>
+    <string name="reach_lan_untrusted">A LAN address answered with a different server key, so it isn\'t used.</string>
     <string name="vpn_direct_first">Connect directly on the host\'s LAN</string>
     <string name="vpn_direct_first_hint">At home: when the host\'s LAN address answers with the host key you already trust, connect without the network.</string>
     <string name="vpn_idle">Stay connected when unused</string>

@@ -34,7 +34,7 @@ struct CommandSheet: View {
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .lineLimit(1 ... 6)
+                        .lineLimit(4 ... 14)
                         .accessibilityIdentifier("commandSheet.command")
                 }
             }

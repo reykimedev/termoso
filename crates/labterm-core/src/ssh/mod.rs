@@ -10,6 +10,7 @@
 
 mod auth;
 mod direct;
+pub use direct::{LanCheck, LanTarget, lan_check};
 mod handler;
 mod peek;
 pub mod proxy;
@@ -275,8 +276,17 @@ impl std::fmt::Debug for SshClient {
 }
 
 fn config(opts: &ConnectOptions) -> Arc<Config> {
+    base_config(opts.post_quantum_kex, opts.keepalive)
+}
+
+/// [`config`] without keepalives, for a handshake that only reads the host key.
+fn probe_config(post_quantum_kex: bool) -> Arc<Config> {
+    base_config(post_quantum_kex, None)
+}
+
+fn base_config(post_quantum_kex: bool, keepalive: Option<Duration>) -> Arc<Config> {
     let mut preferred = Preferred::default();
-    if !opts.post_quantum_kex {
+    if !post_quantum_kex {
         preferred.kex = Cow::Owned(
             preferred
                 .kex
@@ -291,7 +301,7 @@ fn config(opts: &ConnectOptions) -> Arc<Config> {
             format!("SSH-2.0-labterm_{}", crate::CLIENT_VERSION).into(),
         ),
         inactivity_timeout: None,
-        keepalive_interval: opts.keepalive,
+        keepalive_interval: keepalive,
         keepalive_max: 3,
         preferred,
         nodelay: true,

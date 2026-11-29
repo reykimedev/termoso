@@ -16,6 +16,8 @@ struct HostsView: View {
     /// A big group's "Connect all" waiting for a yes.
     @State private var confirmConnect: (label: String, hosts: [HostItem])?
     @State private var transfer: TransferRequestState?
+    /// Reachability of hosts whose VPN network connects directly on the LAN, by host id.
+    @State private var reach: [String: HostReachItem] = [:]
 
     /// Opening more sessions than this at once asks first.
     private static let connectAllConfirmAbove = 10
@@ -76,7 +78,7 @@ struct HostsView: View {
                             Button {
                                 sessions.connect(host: host)
                             } label: {
-                                HostRow(host: host, showPath: !search.isEmpty) {
+                                HostRow(host: host, showPath: !search.isEmpty, reach: reach[host.id]) {
                                     editor = .edit(id: host.id)
                                 }
                             }
@@ -104,6 +106,7 @@ struct HostsView: View {
                 addMenu
             }
         }
+        .task(id: reachIds) { await pollReach(reachIds) }
         .fullScreenCover(item: $editor) { target in
             HostEditorView(model: model, target: target)
         }
@@ -143,6 +146,26 @@ struct HostsView: View {
         }
         .onChange(of: model.error) { _, newValue in
             if let newValue { alert = newValue }
+        }
+    }
+
+    private var reachIds: [String] {
+        model.hosts(inGroup: groupId, matching: search, tag: tagFilter).filter { $0.vpn != nil }.map(\.id)
+    }
+
+    /// The core answers from a cache and checks each host at most every 30 s
+    /// in the background, so reading every few seconds stays cheap.
+    private func pollReach(_ ids: [String]) async {
+        guard !ids.isEmpty else {
+            reach = [:]
+            return
+        }
+        let app = model.repository.app
+        while !Task.isCancelled {
+            let list = await Task.detached { app.hostReach(hostIds: ids) }.value
+            reach = Dictionary(list.map { ($0.hostId, $0) }, uniquingKeysWith: { a, _ in a })
+            let checking = list.contains { $0.state == .checking }
+            try? await Task.sleep(for: .seconds(checking ? 1 : 5))
         }
     }
 
@@ -280,6 +303,7 @@ struct GroupRow: View {
 struct HostRow: View {
     let host: HostItem
     var showPath = false
+    var reach: HostReachItem? = nil
     var onEdit: (() -> Void)? = nil
 
     var body: some View {
@@ -299,7 +323,7 @@ struct HostRow: View {
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                 }
-                HostBadgesRow(host: host)
+                HostBadgesRow(host: host, reach: reach)
             }
             Spacer(minLength: 8)
             if let onEdit {
@@ -335,9 +359,12 @@ struct HostRow: View {
 }
 
 /// VPN network and connection facts under a host row, the same set as Android and desktop.
-/// iOS cannot join a VPN network yet, so the network chip has no tunnel state colour.
+/// iOS cannot join a VPN network yet, so the network chip has no tunnel state colour; for
+/// networks that connect directly on the host's LAN it says whether the host is on this LAN.
 struct HostBadgesRow: View {
     let host: HostItem
+    /// Whether the host is on this LAN, for networks that connect directly there.
+    var reach: HostReachItem? = nil
 
     private struct Fact: Identifiable {
         let id: String
@@ -376,6 +403,14 @@ struct HostBadgesRow: View {
         vpn.inherited ? "VPN network \(vpn.label), from its group" : "VPN network \(vpn.label)"
     }
 
+    private func reachLabel(_ r: HostReachItem) -> String {
+        if r.state == .lan {
+            return "Reachable on this LAN at \(r.lanAddress ?? ""): connects directly, without the VPN"
+        }
+        let untrusted = r.lanUntrusted ? ". A LAN address answered with a different server key, so it isn't used" : ""
+        return "Not on this LAN" + untrusted
+    }
+
     var body: some View {
         let list = facts
         if host.vpn != nil || !list.isEmpty {
@@ -390,6 +425,18 @@ struct HostBadgesRow: View {
                         .background(vpn.inherited ? Color.clear : Theme.cardInset, in: Capsule())
                         .overlay(Capsule().strokeBorder(vpn.inherited ? Color.secondary.opacity(0.5) : Color.clear))
                         .accessibilityLabel(vpnLabel(vpn))
+                }
+                if host.vpn != nil, let reach, reach.state != .checking {
+                    let onLan = reach.state == .lan
+                    Label(onLan ? "LAN" : "Not on LAN", systemImage: onLan ? "house.fill" : "wifi.slash")
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(onLan ? Color.green : Color.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(onLan ? Color.green.opacity(0.14) : Color.clear, in: Capsule())
+                        .overlay(Capsule().strokeBorder(onLan ? Color.clear : Color.secondary.opacity(0.5)))
+                        .accessibilityLabel(reachLabel(reach))
                 }
                 ForEach(list) { f in
                     Image(systemName: f.symbol)

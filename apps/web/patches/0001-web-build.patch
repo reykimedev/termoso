@@ -145,33 +145,17 @@ index c040919..ed6a8ad 100644
  
    useEffect(() => {
 diff --git a/apps/desktop/src/components/ui.tsx b/apps/desktop/src/components/ui.tsx
-index 6bfa803..dcea692 100644
+index 1c49e53..a85f7cb 100644
 --- a/apps/desktop/src/components/ui.tsx
 +++ b/apps/desktop/src/components/ui.tsx
-@@ -38,6 +38,7 @@ import {
- } from "react";
- import { monoFontFamily, sizes } from "@/theme/theme";
- import { tr } from "@/i18n";
-+import { usePhone } from "@/hatch/phone";
- 
- /** Normalises an optional `sx` prop so it can be spread after base styles. */
- type SxItem = Exclude<SxProps<Theme>, readonly unknown[]>;
-@@ -864,6 +865,7 @@ export function SidePanel({
-   width?: number;
- }) {
-   const narrow = useNarrowWindow();
-+  const phone = usePhone();
-   return (
-     <Box
-       component="aside"
-@@ -885,6 +887,7 @@ export function SidePanel({
-           maxWidth: "calc(100% - 48px)",
-           boxShadow: 8,
+@@ -953,6 +953,7 @@ export function SidePanel({
+           boxShadow: 0,
          }),
+         ...(dragging && { userSelect: "none" }),
 +        ...(phone && { width: "100%", maxWidth: "100%", borderLeft: 0, boxShadow: 0 }),
        }}
      >
-       <Box
+       {!full && !phone && (
 diff --git a/apps/desktop/src/hosts/HostsPage.tsx b/apps/desktop/src/hosts/HostsPage.tsx
 index f593605..c35963c 100644
 --- a/apps/desktop/src/hosts/HostsPage.tsx

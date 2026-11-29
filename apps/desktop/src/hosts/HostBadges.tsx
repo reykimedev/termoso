@@ -14,9 +14,10 @@ import RouterOutlinedIcon from "@mui/icons-material/RouterOutlined";
 import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
 import BoltRoundedIcon from "@mui/icons-material/BoltRounded";
 import VpnLockRoundedIcon from "@mui/icons-material/VpnLockRounded";
-import type { HostCard, HostVpn, VpnState } from "@/ipc/types";
+import type { HostCard, HostReach, HostVpn, VpnState } from "@/ipc/types";
 import { vpnStateLook } from "@/vpn/VpnStateChip";
 import { openVpnNetwork } from "@/vpn/openVpnNetwork";
+import { ReachBadge } from "@/vpn/ReachBadge";
 import { tr } from "@/i18n";
 
 export interface HostFact {
@@ -109,14 +110,17 @@ export function VpnBadge({ vpn, state }: { vpn: HostVpn; state: VpnState | undef
   );
 }
 
-/** VPN chip plus the small fact icons, for host rows and cards. */
+/** VPN chip, reachability (for networks that connect directly on the
+ *  host's LAN) and the small fact icons, for host rows and cards. */
 export function HostBadges({
   host,
   vpnState,
+  reach,
   size = 16,
 }: {
   host: HostCard;
   vpnState?: VpnState;
+  reach?: HostReach;
   size?: number;
 }) {
   const facts = hostFacts(host);
@@ -124,6 +128,7 @@ export function HostBadges({
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, flexWrap: "nowrap" }}>
       {host.vpn && <VpnBadge vpn={host.vpn} state={vpnState} />}
+      {host.vpn && reach && <ReachBadge reach={reach} />}
       {facts.map((f) => (
         <Tooltip key={f.key} title={f.label}>
           <Box

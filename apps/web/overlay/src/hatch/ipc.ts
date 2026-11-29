@@ -403,6 +403,10 @@ const commands: Record<string, Handler> = {
   vpn_activity: () => ({ networks: [], stops: [], seq: 0 }),
   vpn_states: (a) => vpn.states(a.ids ?? []),
   vpn_details: (a) => vpn.details(a.id),
+  // A browser can't open TCP to the LAN or join a network, so there is no
+  // reachability to show; the relay sits elsewhere and would answer for itself.
+  host_reach: () => [],
+  host_reach_recheck: () => null,
   vpn_disconnect: () => null,
   vpn_sign_out: notInBrowser("Joining VPN networks"),
   key_create_opkssh: (a) => opkssh.createKey(a.form),

@@ -22,6 +22,8 @@ import { VpnStateChip } from "./VpnStateChip";
 import { vpnProviderName } from "@/hosts/HostBadges";
 import { providerCloud } from "./providers";
 import { HostTestDialog } from "./HostTestDialog";
+import { ReachBadge } from "./ReachBadge";
+import { useHostReach } from "@/ipc/hooks";
 
 const mono = { fontFamily: "monospace", fontSize: 12 } as const;
 
@@ -37,6 +39,7 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [testing, setTesting] = useState<VpnHost | null>(null);
+  const reach = useHostReach(details.data?.hosts.map((h) => h.id) ?? []).data;
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["vpnDetails", network.id] });
@@ -200,6 +203,10 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
                     secondary={h.address}
                     slotProps={{ secondary: { sx: mono } }}
                   />
+                  {(() => {
+                    const r = reach?.[h.id];
+                    return r && <ReachBadge reach={r} />;
+                  })()}
                 </ListItemButton>
               </ListItem>
             ))}

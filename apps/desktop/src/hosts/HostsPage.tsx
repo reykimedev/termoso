@@ -90,6 +90,7 @@ import {
   useTags,
   useSshKeys,
   useVpnStates,
+  useHostReach,
 } from "@/ipc/hooks";
 import { useActiveVault, vaultIcon, ViewOnlyChip } from "@/app/vault";
 import type { CloudProvider, GroupNode, HostCard, HostsView, Uuid } from "@/ipc/types";
@@ -101,7 +102,7 @@ import {
   hasWebDav,
   hostProtocols,
 } from "@/ipc/types";
-import { ensureTabGroup, openTerminal, useTerminal } from "@/terminal/store";
+import { ensureTabGroup, openTerminal, openTiled, useTerminal } from "@/terminal/store";
 import { useOpenQuick } from "./useOpenQuick";
 import { addToWorkspace, useWorkspaces, workspaceChoices } from "@/terminal/workspaces";
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
@@ -317,6 +318,7 @@ export function HostsPage() {
   const [confirmConnect, setConfirmConnect] = useState<{
     group: GroupNode;
     hosts: HostCard[];
+    tiled?: boolean;
   } | null>(null);
 
   const view: HostsView = settings.data?.hostsView ?? "grid";
@@ -536,12 +538,18 @@ export function HostsPage() {
       (h) => hostProtocols(h).length > 0,
     );
   /** Opens the hosts as tabs in a tab group named after the host group (reused if open). */
-  const openGroupTabs = (g: GroupNode, list: HostCard[]) =>
-    connectHosts(list, false, ensureTabGroup(g.label));
-  const connectGroup = (g: GroupNode) => {
+  const openGroupTabs = (g: GroupNode, list: HostCard[], tiled = false) =>
+    tiled
+      ? openTiled(
+          list.map((h) => ({ kind: "host" as const, host_id: h.id, vault_id: h.vaultId })),
+          { tabGroupId: ensureTabGroup(g.label) },
+        )
+      : connectHosts(list, false, ensureTabGroup(g.label));
+  const connectGroup = (g: GroupNode, tiled = false) => {
     const list = groupTargets(g);
-    if (list.length > CONNECT_ALL_CONFIRM_ABOVE) setConfirmConnect({ group: g, hosts: list });
-    else openGroupTabs(g, list);
+    if (list.length > CONNECT_ALL_CONFIRM_ABOVE)
+      setConfirmConnect({ group: g, hosts: list, tiled });
+    else openGroupTabs(g, list, tiled);
   };
   /** Workspace tabs are terminals, so WebDAV-only hosts are left out. */
   const hostTargets = (list: HostCard[]) =>
@@ -874,6 +882,12 @@ export function HostsPage() {
         onClick: () => connectGroup(g),
       },
       {
+        label: tr("Connect all as tiles"),
+        icon: <GridViewRoundedIcon fontSize="small" />,
+        disabled: n < 2,
+        onClick: () => connectGroup(g, true),
+      },
+      {
         label: tr("Open"),
         icon: <FolderOpenRoundedIcon fontSize="small" />,
         onClick: () => setGroupId(g.id),
@@ -930,6 +944,11 @@ export function HostsPage() {
     [visibleHosts],
   );
   const vpnStates = useVpnStates(vpnIds).data;
+  const reachIds = useMemo(
+    () => visibleHosts.flatMap((h) => (h.vpn ? [h.id] : [])),
+    [visibleHosts],
+  );
+  const reach = useHostReach(reachIds).data;
 
   const selectedId = panel.mode === "edit" ? panel.id : null;
   const loading = vault.isPending || hosts.isPending || groups.isPending;
@@ -955,6 +974,7 @@ export function HostsPage() {
     presence,
     cloudSynced,
     vpnStates,
+    reach,
   };
 
   const crumbSx = (active: boolean) => ({
@@ -1627,13 +1647,18 @@ export function HostsPage() {
         confirmLabel={tr("Connect all")}
         onCancel={() => setConfirmConnect(null)}
         onConfirm={() => {
-          if (confirmConnect) openGroupTabs(confirmConnect.group, confirmConnect.hosts);
+          if (confirmConnect)
+            openGroupTabs(confirmConnect.group, confirmConnect.hosts, confirmConnect.tiled);
           setConfirmConnect(null);
         }}
       >
-        {tr("Opens a tab for every host in “{label}” and its sub-groups.", {
-          label: confirmConnect?.group.label ?? "",
-        })}
+        {confirmConnect?.tiled
+          ? tr("Opens every host in “{label}” and its sub-groups as tiles, up to 16 per tab.", {
+              label: confirmConnect.group.label,
+            })
+          : tr("Opens a tab for every host in “{label}” and its sub-groups.", {
+              label: confirmConnect?.group.label ?? "",
+            })}
       </ConfirmDialog>
 
       <DeleteGroupDialog

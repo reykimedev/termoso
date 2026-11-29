@@ -50,6 +50,9 @@ import dev.labdex.labterm.ui.netbird.label
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.core.HostItem
 import dev.labdex.labterm.core.HostVpnItem
+import dev.labdex.labterm.core.HostReachItem
+import dev.labdex.labterm.ui.netbird.ReachBadge
+import dev.labdex.labterm.ui.netbird.detail
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import androidx.compose.runtime.produceState
@@ -118,8 +121,11 @@ class HostRowBadges(
     private val vpnStates: Map<String, TransportState>,
     private val teamVault: Boolean,
     private val forwardsByHost: Map<String, Int>,
+    private val reachByHost: Map<String, HostReachItem> = emptyMap(),
 ) {
     fun vpn(v: HostVpnItem): TransportState = vpnStates[v.id] ?: TransportState.Off
+    /** Reachability, for hosts whose network connects directly on the LAN. */
+    fun reach(h: HostItem): HostReachItem? = reachByHost[h.id]
     fun facts(h: HostItem): List<HostFact> = hostFacts(h, teamVault, forwardsByHost[h.id] ?: 0)
 
     companion object {
@@ -186,7 +192,13 @@ fun HostFactIcons(facts: List<HostFact>) {
 /** Icon + text chips, for the host's quick menu where there is room. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HostFactChips(vpn: HostVpnItem?, state: TransportState?, facts: List<HostFact>, onVpn: (() -> Unit)?) {
+fun HostFactChips(
+    vpn: HostVpnItem?,
+    state: TransportState?,
+    facts: List<HostFact>,
+    onVpn: (() -> Unit)?,
+    reach: HostReachItem? = null,
+) {
     if (vpn == null && facts.isEmpty()) return
     FlowRow(
         Modifier.padding(top = 12.dp),
@@ -202,6 +214,16 @@ fun HostFactChips(vpn: HostVpnItem?, state: TransportState?, facts: List<HostFac
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (reach != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ReachBadge(reach)
+                    Text(
+                        " " + reach.detail(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         facts.forEach { f ->

@@ -1136,6 +1136,23 @@ impl LabtermApp {
         crate::netbird::state(&self.store, &transport_id)
     }
 
+    /// Reachability of hosts whose VPN network connects directly on the
+    /// host's LAN: answers from a cache at once and checks stale hosts in
+    /// the background (each at most every 30 s, four at a time; it never
+    /// starts a network). Hosts without such a network are left out. Cheap:
+    /// fine to call every few seconds.
+    pub fn host_reach(&self, host_ids: Vec<String>) -> Vec<crate::HostReachItem> {
+        let pq = MobileSettings::load(&self.store)
+            .map(|s| s.post_quantum_kex)
+            .unwrap_or(true);
+        crate::netbird::host_reach(&self.store, &host_ids, pq)
+    }
+
+    /// Check a host's reachability again on the next [`Self::host_reach`].
+    pub fn host_reach_recheck(&self, host_id: String) -> Result<()> {
+        crate::netbird::host_reach_recheck(&host_id)
+    }
+
     /// The networks in use on this device (connecting, connected, failed),
     /// for the status strip. Cheap: fine to call every second.
     pub fn transport_active(&self) -> Vec<crate::TransportActive> {
