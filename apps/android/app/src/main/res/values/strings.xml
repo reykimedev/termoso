@@ -2156,6 +2156,5 @@
     <string name="team_settings_hint">Members, roles, policies and the team\'s other vaults</string>
     <string name="personal_vault_settings_hint">Encrypted with a key only your devices hold. Copy items to a team vault to share them.</string>
     <string name="local_vault_settings_hint">Stored on this phone only. Sign in to sync a Personal vault or share with a team.</string>
-    <string name="icon_and_colour">Icon and colour</string>
     <string name="icon_and_colour_hint">Shown on this vault\'s tile in every app</string>
 </resources>
