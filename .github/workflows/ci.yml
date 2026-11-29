@@ -607,7 +607,8 @@ jobs:
       - name: Windows build of the library
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          # aws-lc-sys (through russh) assembles with NASM for Windows targets.
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 nasm
           apps/desktop/src-tauri/vpn/build.sh x86_64-pc-windows-msvc
           rustup target add x86_64-pc-windows-gnu
           cargo clippy -p labterm-netbird --target x86_64-pc-windows-gnu --all-targets --locked -- -D warnings
