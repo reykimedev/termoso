@@ -563,6 +563,18 @@ impl Emulator {
     /// late echo is picked up but a right-hand prompt is not. `None` on the
     /// alternate screen or when the span has scrolled out of the buffer.
     pub fn input_between(&self, from: &InputMark, until: &InputMark) -> Option<String> {
+        self.input_span(from, until, true)
+    }
+
+    /// Like [`Self::input_between`], but the span stops at the cursor: for
+    /// completing the line being typed, where text right of the cursor is
+    /// not input (a zsh autosuggestion drawn ahead of it, the rest of a
+    /// line being edited).
+    pub fn input_before(&self, from: &InputMark, cursor: &InputMark) -> Option<String> {
+        self.input_span(from, cursor, false)
+    }
+
+    fn input_span(&self, from: &InputMark, until: &InputMark, past_until: bool) -> Option<String> {
         if self.mode().contains(TermMode::ALT_SCREEN) || until.line < from.line {
             return None;
         }
@@ -580,7 +592,10 @@ impl Emulator {
             let start = if abs == from.line { from.col } else { 0 };
             let mut end = if abs == until.line {
                 let mut end = until.col.min(cols);
-                while end < cols && row[alacritty_terminal::index::Column(end)].c != ' ' {
+                while past_until
+                    && end < cols
+                    && row[alacritty_terminal::index::Column(end)].c != ' '
+                {
                     end += 1;
                 }
                 end
@@ -827,6 +842,23 @@ mod tests {
         assert_eq!(
             e.input_between(&from, &until).as_deref(),
             Some("echo aaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+    }
+
+    #[test]
+    fn input_before_stops_at_the_cursor() {
+        let (mut e, _rx) = emu();
+        e.feed(b"$ ");
+        let from = e.input_mark();
+        // zsh-autosuggestions draws the rest of a history line right after
+        // the cursor and moves back: none of it has been typed.
+        e.feed(b"git co\x1b[s");
+        e.feed(b"mmit -m\x1b[u");
+        let cursor = e.input_mark();
+        assert_eq!(e.input_before(&from, &cursor).as_deref(), Some("git co"));
+        assert_eq!(
+            e.input_between(&from, &cursor).as_deref(),
+            Some("git commit")
         );
     }
 

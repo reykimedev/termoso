@@ -111,18 +111,29 @@ class AutocompleteTracker {
     }
 }
 
-/** One row of tappable suggestion chips; renders nothing for an empty list. */
+/** Height of the suggestions strip, kept while [AutocompleteStrip] reserves it. */
+val AUTOCOMPLETE_STRIP_HEIGHT = 36.dp
+
+/** Whether the strip takes space: it has items, or its height is reserved. */
+fun stripShown(hasItems: Boolean, reserve: Boolean): Boolean = hasItems || reserve
+
+/**
+ * One row of tappable suggestion chips. With [reserve] an empty list still
+ * takes the strip's height, so suggestions coming and going never resize
+ * the terminal; without it an empty list renders nothing.
+ */
 @Composable
 fun AutocompleteStrip(
     items: List<SuggestionItem>,
     onPick: (SuggestionItem) -> Unit,
     modifier: Modifier = Modifier,
+    reserve: Boolean = false,
 ) {
-    if (items.isEmpty()) return
+    if (!stripShown(items.isNotEmpty(), reserve)) return
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(AUTOCOMPLETE_STRIP_HEIGHT)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .testTag("autocomplete"),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
