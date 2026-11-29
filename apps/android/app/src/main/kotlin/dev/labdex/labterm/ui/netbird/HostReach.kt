@@ -84,12 +84,17 @@ fun HostReachItem.label(): String = when (state) {
 
 /** The sentence that explains the badge, for the quick menu and TalkBack. */
 fun HostReachItem.detail(): String {
-    val untrusted = if (lanUntrusted) " " + str(R.string.reach_lan_untrusted) else ""
+    val resolved = " " + if (lanResolved.isEmpty()) {
+        str(R.string.reach_not_resolved)
+    } else {
+        str(R.string.reach_resolves_to, lanResolved.joinToString(", "))
+    }
+    val why = (if (lanUntrusted) " " + str(R.string.reach_lan_untrusted) else "") + resolved
     return when (state) {
         HostReachState.LAN -> str(R.string.reach_lan_detail, lanAddress ?: "")
-        HostReachState.VPN -> str(R.string.reach_vpn_detail, (vpnMs ?: 0uL).toLong()) + untrusted
-        HostReachState.VPN_OFF -> str(R.string.reach_vpn_off_detail) + untrusted
-        HostReachState.UNREACHABLE -> str(R.string.reach_unreachable_detail) + (error?.let { " $it" } ?: "") + untrusted
+        HostReachState.VPN -> str(R.string.reach_vpn_detail, (vpnMs ?: 0uL).toLong()) + why
+        HostReachState.VPN_OFF -> str(R.string.reach_vpn_off_detail) + why
+        HostReachState.UNREACHABLE -> str(R.string.reach_unreachable_detail) + (error?.let { " $it" } ?: "") + why
         HostReachState.CHECKING -> str(R.string.reach_checking_detail)
     }
 }

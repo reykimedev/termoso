@@ -55,6 +55,36 @@ func TestPickServers(t *testing.T) {
 	}
 }
 
+func TestPickForPendingPeer(t *testing.T) {
+	ns := netip.MustParseAddrPort("192.0.2.53:53")
+	groups := []nsGroup{{Servers: []netip.AddrPort{ns}, Domains: []string{"home.example.com"}}}
+	router := []string{"100.64.0.7", "192.0.2.0/24"}
+	// The routing peer is still connecting (or idle): the server is
+	// pending, and the lookup keeps waiting for it.
+	p := pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, nil, [][]string{router})
+	if len(p.servers) != 0 || len(p.pending) != 1 || p.pending[0] != ns || !p.waiting() {
+		t.Errorf("connecting: %+v", p)
+	}
+	p = pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, [][]string{router}, [][]string{router})
+	if len(p.servers) != 1 || len(p.pending) != 0 || p.waiting() {
+		t.Errorf("connected: %+v", p)
+	}
+	// No route to the server at all: nothing pending, nothing to wait for
+	// once the first sync is in.
+	p = pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, nil, [][]string{{"100.64.0.7"}})
+	if len(p.pending) != 0 || !p.matched {
+		t.Errorf("no route: %+v", p)
+	}
+	// Before the first sync there are no groups: wait.
+	if p := pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", nil, nil, nil); !p.waiting() {
+		t.Error("no groups yet should wait")
+	}
+	// A name no group covers doesn't wait.
+	if p := pickFor("www.example.org", "netbird.example", "100.64.3.4/16", groups, nil, nil); p.waiting() {
+		t.Error("uncovered name should not wait")
+	}
+}
+
 func TestPeerDomain(t *testing.T) {
 	if d := peerDomain("laptop.NetBird.example."); d != "netbird.example" {
 		t.Errorf("got %q", d)

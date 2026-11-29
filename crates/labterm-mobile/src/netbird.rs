@@ -392,6 +392,8 @@ pub struct HostReachItem {
     pub lan_address: Option<String>,
     /// A LAN address answered with another server key, so it isn't used.
     pub lan_untrusted: bool,
+    /// What the name resolved to on this network (empty: it didn't).
+    pub lan_resolved: Vec<String>,
     pub vpn_ms: Option<u64>,
     pub error: Option<String>,
     pub checked_secs_ago: Option<u64>,
@@ -419,6 +421,7 @@ pub(crate) fn host_reach(
             },
             lan_address: r.lan_address,
             lan_untrusted: r.lan_untrusted,
+            lan_resolved: r.lan_resolved,
             vpn_ms: r.vpn_ms,
             error: r.error,
             checked_secs_ago: r.checked_secs_ago,

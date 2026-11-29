@@ -783,6 +783,15 @@ function HostEditor({
                 inherited={inh?.oidcKeyId ?? null}
                 onChange={(v) => set("oidcKeyId", v)}
               />
+              {/* Not behind "Show more": which way the host is reached is
+                  as basic as its address, and a set network must be visible. */}
+              <VpnNetworkField
+                vaultId={vaultId}
+                value={form.transportId ?? null}
+                inheritedId={inh?.transportId}
+                onChange={(id) => set("transportId", id)}
+              />
+              {hostReach && <ReachLine reach={hostReach} />}
 
               <Button
                 variant="text"
@@ -911,13 +920,6 @@ function HostEditor({
                         ))}
                     </TextField>
                   </Field>
-                  <VpnNetworkField
-                    vaultId={vaultId}
-                    value={form.transportId ?? null}
-                    inheritedId={inh?.transportId}
-                    onChange={(id) => set("transportId", id)}
-                  />
-                  {hostReach && <ReachLine reach={hostReach} />}
                   <Field
                     label={tr("Environment Variables")}
                     hint={

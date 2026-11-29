@@ -21,6 +21,7 @@ export function reachLook(r: HostReach): {
   const untrusted = r.lanUntrusted
     ? " " + tr("A LAN address answered with a different server key, so it isn't used.")
     : "";
+  const why = untrusted + resolvedNote(r);
   switch (r.state) {
     case "lan":
       return {
@@ -41,7 +42,7 @@ export function reachLook(r: HostReach): {
         detail:
           tr("Not on this LAN. Reachable through the VPN network ({ms} ms).", {
             ms: String(r.vpnMs ?? 0),
-          }) + untrusted,
+          }) + why,
       };
     case "vpn_off":
       return {
@@ -50,8 +51,7 @@ export function reachLook(r: HostReach): {
         outlined: true,
         icon: VpnLockRoundedIcon,
         detail:
-          tr("Not on this LAN. Connecting starts the VPN network; it isn't checked before.") +
-          untrusted,
+          tr("Not on this LAN. Connecting starts the VPN network; it isn't checked before.") + why,
       };
     case "unreachable":
       return {
@@ -62,7 +62,7 @@ export function reachLook(r: HostReach): {
         detail:
           tr("Not on this LAN, and no answer through the VPN network.") +
           (r.error ? ` ${r.error}` : "") +
-          untrusted,
+          why,
       };
     default:
       return {
@@ -73,6 +73,14 @@ export function reachLook(r: HostReach): {
         detail: tr("Checking whether the host is on this LAN…"),
       };
   }
+}
+
+/** Why the host isn't on this LAN: what its name resolves to here. The
+ *  lookup runs fresh on every check, so split DNS shows this segment's answer. */
+export function resolvedNote(r: HostReach): string {
+  const list = r.lanResolved;
+  if (list.length === 0) return " " + tr("Its name doesn't resolve on this network.");
+  return " " + tr("Resolves to {addresses} here.", { addresses: list.join(", ") });
 }
 
 /** The chip on host rows and cards, next to the VPN network chip. */
