@@ -2,13 +2,17 @@ import { useMemo, useState } from "react";
 import { Box, IconButton, Tooltip } from "@mui/material";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import KeyboardCommandKeyRoundedIcon from "@mui/icons-material/KeyboardCommandKeyRounded";
+import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
+import WorkspacesRoundedIcon from "@mui/icons-material/WorkspacesRounded";
 import { ActionMenu, type MenuAction } from "@/components/ui";
 import { useHosts } from "@/ipc/hooks";
 import { withHint } from "@/app/shortcuts";
 import { tr } from "@/i18n";
 import { hostGroupPaths, liveGroups, tagGroupNames, type CommandTarget } from "./commandTargets";
 import { MAX_PANES } from "./layout";
+import { useSessionGroups } from "./useSessionGroups";
 import {
+  openGroupView,
   paneHostInfo,
   splitIntoGrid,
   tileTab,
@@ -123,6 +127,64 @@ export function TileButton({ tab }: { tab: TerminalTab }) {
           aria-haspopup="menu"
         >
           <GridViewRoundedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <ActionMenu anchor={anchor} onClose={() => setAnchor(null)} items={items} />
+    </>
+  );
+}
+
+/**
+ * Session groups in the tab bar: every tab group, host group and tag of the
+ * open sessions, each opened as one tab with a session sidebar or as tiles.
+ */
+export function GroupsButton() {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const groups = useSessionGroups();
+  if (groups.length === 0) return null;
+  const sections: { kind: (typeof groups)[number]["kind"]; title: string }[] = [
+    { kind: "group", title: tr("Tab groups") },
+    { kind: "hostGroup", title: tr("Host groups") },
+    { kind: "tag", title: tr("Tags") },
+  ];
+  const items: MenuAction[] = [];
+  for (const { kind, title } of sections) {
+    const list = groups.filter((g) => g.kind === kind);
+    if (list.length === 0) continue;
+    const last = items[items.length - 1];
+    if (last) last.divider = true;
+    items.push({ label: title, disabled: true });
+    for (const g of list) {
+      const n = g.paneIds.length;
+      items.push({
+        label: `${kind === "tag" ? "#" : ""}${g.label} (${n})`,
+        icon: g.color ? (
+          <Box sx={{ width: 10, height: 10, mx: 0.5, borderRadius: "50%", bgcolor: g.color }} />
+        ) : undefined,
+        items: [
+          {
+            label: tr("Show as list"),
+            icon: <ViewListRoundedIcon fontSize="small" />,
+            onClick: () => openGroupView(g.target, "list"),
+          },
+          {
+            label: tr("Show as tiles"),
+            icon: <GridViewRoundedIcon fontSize="small" />,
+            onClick: () => openGroupView(g.target, "split"),
+          },
+        ],
+      });
+    }
+  }
+  return (
+    <>
+      <Tooltip title={tr("Session groups")}>
+        <IconButton
+          onClick={(e) => setAnchor(e.currentTarget)}
+          aria-label={tr("Session groups")}
+          aria-haspopup="menu"
+        >
+          <WorkspacesRoundedIcon fontSize="small" />
         </IconButton>
       </Tooltip>
       <ActionMenu anchor={anchor} onClose={() => setAnchor(null)} items={items} />

@@ -2206,6 +2206,16 @@ export function tilePanes(paneIds: readonly Uuid[]): string | null {
   return dst.id;
 }
 
+/**
+ * Gather every session of a group (tab group, host group or tag) into one tab,
+ * either as a list with a sidebar of its sessions or as tiles. Returns the tab.
+ */
+export function openGroupView(target: CommandTarget, viewMode: TabViewMode): string | null {
+  const tabId = tileTarget(target);
+  if (tabId) setTabViewMode(tabId, viewMode);
+  return tabId;
+}
+
 /** Re-arrange the panes of one tab as an even grid. */
 export function tileTab(tabId: string) {
   const tab = terminalStore.get().tabs.find((t) => t.id === tabId);

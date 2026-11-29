@@ -57,7 +57,7 @@ import { MIME as HOST_MIME, droppedHostIds, isHostDrag, parseDragData } from "@/
 import { ActionMenu, InlineName, type MenuAction } from "@/components/ui";
 import { NameDialog } from "@/sftp/dialogs";
 import { liveGroups } from "@/terminal/commandTargets";
-import { CommandWindowButton, TileButton } from "@/terminal/TileTools";
+import { CommandWindowButton, GroupsButton, TileButton } from "@/terminal/TileTools";
 import {
   IS_TAB_WINDOW,
   canMoveTab,
@@ -318,6 +318,7 @@ export function PaneTools({ tab }: { tab: TerminalTab }) {
           </Box>
         </Tooltip>
       )}
+      <GroupsButton />
       <TileButton tab={tab} />
       <CommandWindowButton />
       <Tooltip
