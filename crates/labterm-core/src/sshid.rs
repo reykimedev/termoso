@@ -6,7 +6,7 @@
 //! live in encrypted metadata, are not part of any vault or sync payload
 //! and are wiped when the account signs out.
 
-use labterm_proto::sshid::{DeviceKeyUpload, PutDeviceKeysRequest, SshIdKeyType};
+use labterm_proto::sshid::{DeviceKeyUpload, PutDeviceKeysRequest, SshIdKeyType, suggest_handle};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
@@ -150,6 +150,14 @@ pub fn upload_request(keys: &[DeviceKey]) -> PutDeviceKeysRequest {
 /// connections can fall back to it as the username while offline.
 pub fn handle(store: &Store) -> Result<Option<String>> {
     store.meta(HANDLE_META)
+}
+
+/// Handle to prefill when the account has none yet, from the signed-in
+/// account's display name or email (see [`suggest_handle`]).
+pub fn suggested_handle(store: &Store) -> Result<Option<String>> {
+    Ok(store
+        .account()?
+        .and_then(|a| suggest_handle(a.display_name.as_deref(), &a.email)))
 }
 
 /// Remember (or forget) the handle after talking to the server.

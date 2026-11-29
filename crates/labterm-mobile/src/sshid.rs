@@ -127,6 +127,9 @@ pub struct SshIdView {
     pub keys: Vec<SshIdKeyCard>,
     /// This device's passkeys.
     pub device_keys: Vec<DeviceKeyCard>,
+    /// Handle to prefill before one is claimed, from the account's display
+    /// name or email; `None` once the handle exists.
+    pub suggested_handle: Option<String>,
 }
 
 fn same_key(a: &str, b: &str) -> bool {
@@ -182,6 +185,10 @@ pub(crate) fn view_of(store: &Store, profile: Option<SshIdProfile>) -> Result<Ss
         handle: profile.as_ref().map(|p| p.handle.clone()),
         url: profile.as_ref().map(|p| p.url.clone()),
         created_at: profile.as_ref().map(|p| millis(p.created_at)),
+        suggested_handle: match profile {
+            Some(_) => None,
+            None => core::suggested_handle(store)?,
+        },
         keys,
         device_keys,
     })

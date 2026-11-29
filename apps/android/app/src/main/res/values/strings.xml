@@ -243,6 +243,7 @@
     <string name="your_public_keys_become_available_at_a_stable">Your public keys become available at a stable address; on a server run one command to allow this phone in. Private keys never leave the phone.</string>
     <string name="handle">Handle</string>
     <string name="s_3_32_characters_lowercase_letters_digits_or">3–32 characters: lowercase letters, digits, - or _</string>
+    <string name="ssh_id_handle_suggested">Suggested from your account. Handles are public, change it if you like.</string>
     <string name="create_ssh_id">Create SSH ID</string>
     <string name="three_passkeys_ed25519_ecdsa_rsa_are_generated_in">Three passkeys (Ed25519, ECDSA, RSA) are generated in the encrypted vault on this phone and only their public halves are published.</string>
     <string name="ssh_id_url">SSH ID URL</string>

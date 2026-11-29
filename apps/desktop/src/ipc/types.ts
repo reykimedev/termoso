@@ -1423,6 +1423,8 @@ export interface SshIdView {
   provisionCommand: string | null;
   /** Handles are published at `<baseUrl>/<handle>`; known before one is claimed. */
   baseUrl: string | null;
+  /** Prefill for the setup form, from the account's display name or email; `null` once claimed. */
+  suggestedHandle: string | null;
 }
 
 export interface SshIdFido2Form {

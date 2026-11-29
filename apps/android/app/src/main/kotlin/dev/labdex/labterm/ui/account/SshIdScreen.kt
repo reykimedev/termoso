@@ -225,6 +225,7 @@ fun SshIdScreen(shell: ShellViewModel, account: AccountManager, onBack: () -> Un
                     hint = stringResource(R.string.ssh_id_publishes_this_phones_public_keys_under),
                 )
                 handle == null -> SetupSection(
+                    suggested = view.suggestedHandle,
                     working = state.working,
                     onCreate = { h ->
                         scope.launch { if (vm.create(h)) shell.notify(str(R.string.ssh_id_is_ready, h.trimStart('@').lowercase())) }
@@ -332,8 +333,9 @@ fun SshIdScreen(shell: ShellViewModel, account: AccountManager, onBack: () -> Un
 }
 
 @Composable
-private fun SetupSection(working: Boolean, onCreate: (String) -> Unit) {
-    var handle by remember { mutableStateOf("") }
+private fun SetupSection(suggested: String?, working: Boolean, onCreate: (String) -> Unit) {
+    // Start from the account's name so most people just tap Create; still editable.
+    var handle by remember(suggested) { mutableStateOf(suggested.orEmpty()) }
     val valid = sshidHandleValid(handle)
     Spacer(Modifier.height(16.dp))
     Text(stringResource(R.string.choose_your_handle), style = MaterialTheme.typography.titleMedium)
@@ -352,7 +354,15 @@ private fun SetupSection(working: Boolean, onCreate: (String) -> Unit) {
         singleLine = true,
         enabled = !working,
         isError = handle.isNotEmpty() && !valid,
-        supportingText = { Text(stringResource(R.string.s_3_32_characters_lowercase_letters_digits_or)) },
+        supportingText = {
+            Text(
+                if (suggested != null && handle.lowercase() == suggested) {
+                    stringResource(R.string.ssh_id_handle_suggested)
+                } else {
+                    stringResource(R.string.s_3_32_characters_lowercase_letters_digits_or)
+                },
+            )
+        },
         modifier = Modifier.fillMaxWidth(),
     )
     Spacer(Modifier.height(12.dp))
