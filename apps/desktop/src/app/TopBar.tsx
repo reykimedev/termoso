@@ -306,7 +306,7 @@ function PaneTools({ tab }: { tab: TerminalTab }) {
       <TileButton tab={tab} />
       <CommandWindowButton />
       <Tooltip
-        title={withHint(tr("Side panel: snippets, history, themes, info"), "term.sidePanel")}
+        title={withHint(tr("Side panel: files, snippets, history, themes, info"), "term.sidePanel")}
       >
         <IconButton
           onClick={() => toggleSidePanel()}

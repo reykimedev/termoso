@@ -32,15 +32,15 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import { useActiveVault } from "@/app/vault";
 import * as ipc from "@/ipc/commands";
-import type { Conflict, Direction, FsEntry, HostCard, Uuid } from "@/ipc/types";
+import type { FsEntry, HostCard, Uuid } from "@/ipc/types";
 import { errorMessage, hasS3, hasSsh, hasWebDav } from "@/ipc/types";
 import { useHosts, useSettings } from "@/ipc/hooks";
 import { useSnackbar } from "@/components/Snackbar";
 import { IconTile, Toolbar } from "@/components/ui";
 import { HostAvatar } from "@/hosts/HostAvatar";
 import { useTerminal } from "@/terminal/store";
-import { ConflictDialog, type ConflictDecision, type ConflictPrompt } from "./ConflictDialog";
-import { FilePane, type PaneKey } from "./FilePane";
+import { useTransferQueue, type Batch } from "./useTransferQueue";
+import { FilePane } from "./FilePane";
 import { OpenWithDialog, extensionOf } from "./OpenWithDialog";
 import { TransfersPanel } from "./TransfersPanel";
 import { SyncBar } from "./SyncBar";
@@ -62,32 +62,18 @@ import {
   reconnectSftp,
   setActiveSftp,
   setLeftSource,
-  sftpStore,
   startLeftPick,
-  startTransfer,
+  type PaneSide,
   type SftpConn,
   useSftp,
 } from "./store";
 import { tr } from "@/i18n";
 import { skipToken, useQuery } from "@tanstack/react-query";
 
-interface Planned {
-  entry: FsEntry;
-  local: string;
-  remote: string;
-  existing: FsEntry | null;
-}
-
 type Source = { kind: "local" } | { kind: "none" } | { kind: "conn"; conn: SftpConn };
 
-interface Batch {
-  sftpId: Uuid;
-  toSftpId: Uuid | null;
-  direction: Direction;
-  entries: FsEntry[];
-  dest: string;
-  temp: boolean;
-}
+/** The SFTP tab has two panes; the terminal's Files panel is the third kind of `PaneKey`. */
+type PaneKey = PaneSide;
 
 const otherPane = (p: PaneKey): PaneKey => (p === "left" ? "right" : "left");
 
@@ -101,7 +87,6 @@ export function SftpPage() {
   const left = leftId ? conns[leftId] : undefined;
   const [leftPath, setLeftPath] = useState<string | null>(null);
   const [rightPath, setRightPath] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState<ConflictPrompt | null>(null);
   const [openWith, setOpenWith] = useState<{ pane: PaneKey; entry: FsEntry } | null>(null);
   const [compare, setCompare] = useState<CompareRequest | null>(null);
   const [syncFor, setSyncFor] = useState<Uuid | null>(null);
@@ -109,8 +94,7 @@ export function SftpPage() {
   const settings = useSettings();
   const edits = useSftp((s) => s.edits);
   const editList = useMemo(() => Object.values(edits), [edits]);
-  /** Batches wait for each other so only one conflict dialog is up at a time. */
-  const queue = useRef(Promise.resolve());
+  const { enqueue, conflictDialog } = useTransferQueue();
 
   const onLeftPath = useCallback((p: string) => setLeftPath(p), []);
   const onRightPath = useCallback((p: string) => setRightPath(p), []);
@@ -127,85 +111,6 @@ export function SftpPage() {
   const oppositePath = (pane: PaneKey) => {
     const o = otherPane(pane);
     return ready(sourceOf(o)) ? pathOf(o) : null;
-  };
-
-  const ask = (p: Omit<ConflictPrompt, "resolve">) =>
-    new Promise<ConflictDecision | null>((resolve) => {
-      setPrompt({
-        ...p,
-        resolve: (d) => {
-          setPrompt(null);
-          resolve(d);
-        },
-      });
-    });
-
-  const runBatch = async (b: Batch) => {
-    const items: Planned[] = await Promise.all(
-      b.entries.map(async (entry) => {
-        // Upload: local source → remote destination. Download and relay: the
-        // source is `remote`, the destination `local` (a path on the other remote for relays).
-        const local = b.direction === "upload" ? entry.path : joinPath(b.dest, entry.name);
-        const remote = b.direction === "upload" ? joinPath(b.dest, entry.name) : entry.path;
-        const existing = await ipc
-          .transferProbe({
-            sftpId: b.sftpId,
-            toSftpId: b.toSftpId,
-            direction: b.direction,
-            local,
-            remote,
-          })
-          .catch(() => null);
-        return { entry, local, remote, existing };
-      }),
-    );
-    const conflicts = items.flatMap((i) =>
-      i.existing ? [{ entry: i.entry, existing: i.existing }] : [],
-    );
-    const decisions = new Map<string, Conflict>();
-    let forAll: Conflict | null = null;
-    const destConn = sftpStore.get().conns[b.toSftpId ?? b.sftpId];
-    for (const [i, c] of conflicts.entries()) {
-      if (forAll) {
-        decisions.set(c.entry.path, forAll);
-        continue;
-      }
-      const d = await ask({
-        direction: b.direction,
-        incoming: c.entry,
-        existing: c.existing,
-        dest: b.dest,
-        resumeUpload: connCapabilities(destConn).resumeUpload,
-        remaining: conflicts.length - i - 1,
-      });
-      if (!d) return false;
-      decisions.set(c.entry.path, d.conflict);
-      if (d.all) forAll = d.conflict;
-    }
-    for (const it of items) {
-      await startTransfer({
-        sftpId: b.sftpId,
-        toSftpId: b.toSftpId,
-        direction: b.direction,
-        local: it.local,
-        remote: it.remote,
-        conflict: decisions.get(it.entry.path) ?? "replace",
-        temp: b.temp,
-      });
-    }
-    return true;
-  };
-
-  const enqueue = (batch: Batch, staging?: string) => {
-    queue.current = queue.current
-      .then(() => runBatch(batch))
-      .then(async (started) => {
-        if (!started && staging) await ipc.dropAbort(staging);
-      })
-      .catch((err: unknown) => {
-        snack.error(errorMessage(err));
-        if (staging) void ipc.dropAbort(staging).catch(() => undefined);
-      });
   };
 
   /** Copy `entries` shown in `from` into the other pane (into `dest` there, or its current directory). */
@@ -451,7 +356,7 @@ export function SftpPage() {
 
       <SyncBar />
       <TransfersPanel />
-      <ConflictDialog prompt={prompt} />
+      {conflictDialog}
       <SyncDialog
         key={syncFor ?? ""}
         sftpId={syncFor}

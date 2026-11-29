@@ -97,6 +97,15 @@ export const desktopShots = {
     },
   },
   "desktop-terminal": { setup: WEB01, run: (page) => connect(page, "web-01") },
+  "desktop-terminal-files": {
+    setup: WEB01,
+    run: async (page) => {
+      await connect(page, "web-01");
+      await page.getByRole("button", { name: /^Side panel/ }).first().click();
+      await page.getByRole("button", { name: "Files", exact: true }).click();
+      await page.getByText("Size").first().waitFor();
+    },
+  },
   "desktop-hostkey-prompt": {
     run: async (page) => {
       await connect(page, "web-02", { wait: false });

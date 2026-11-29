@@ -60,6 +60,7 @@ The pictures are taken by script from mocked backends with example data only; [`
   </tr>
   <tr>
     <td align="center" width="33%"><a href="screenshots/desktop-recording-settings.png"><img src="screenshots/desktop-recording-settings.png" alt="Recording settings" width="100%"></a><br><sub>Recording settings</sub></td>
+    <td align="center" width="33%"><a href="screenshots/desktop-terminal-files.png"><img src="screenshots/desktop-terminal-files.png" alt="Files of the session in the terminal side panel" width="100%"></a><br><sub>Files of the session in the terminal side panel</sub></td>
   </tr>
 </table>
 
