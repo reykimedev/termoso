@@ -30,6 +30,9 @@ pub enum Label {
     /// Key that wraps the device master key under an unlock factor's secret
     /// (Windows Hello signature, FIDO2 hmac-secret).
     UnlockFactorKek,
+    /// Key that wraps a vault lock key under a security key's `hmac-secret`
+    /// answer or a vault lock recovery code (`vault_lock`).
+    VaultLockKek,
 }
 
 impl Label {
@@ -43,6 +46,7 @@ impl Label {
             Label::LiveJoin => "live-join",
             Label::LiveStream => "live-stream",
             Label::UnlockFactorKek => "unlock-factor-kek",
+            Label::VaultLockKek => "vault-lock-kek",
         };
         format!("{PROTOCOL_VERSION}/{name}").into_bytes()
     }
