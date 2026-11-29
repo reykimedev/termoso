@@ -209,8 +209,8 @@ struct Inner {
     host_id: Option<Uuid>,
     /// Vault of that host; scopes the snippets offered by autocomplete.
     vault_id: Option<Uuid>,
-    /// A local shell's starting directory and home (`~` and relative paths
-    /// in suggestions resolve against them); `None` for anything remote.
+    /// A local shell's starting directory and home (`~` in suggestions
+    /// resolves against home); `None` for anything remote.
     local: Option<(String, String)>,
     /// Where the cursor was when the current command line started being
     /// typed; `None` while nothing is pending.
@@ -294,8 +294,8 @@ impl Inner {
         }
         let mark = (*self.typed.lock().expect("typed poisoned"))?;
         let em = self.emulator.lock().expect("emulator poisoned");
-        let until = em.input_mark();
-        em.input_between(&mark, &until)
+        let cursor = em.input_mark();
+        em.input_before(&mark, &cursor)
     }
 
     /// Enter was pressed: the echoed line since the mark is the command.
@@ -1027,7 +1027,9 @@ impl SshSession {
     /// command history, one-line snippets of the host's vault and, for SSH
     /// and local shells, a listing of the directory the current token
     /// points at (fetched over a side channel, so the interactive shell
-    /// never sees it; relative paths resolve against the home directory).
+    /// never sees it). Only absolute and `~` paths are listed: the side
+    /// channel cannot know the shell's working directory, and listing the
+    /// home directory for `ls ` in `/etc` offers files that are not there.
     /// Blocks the calling thread for at most a few seconds while a remote
     /// listing is fetched; call it off the UI thread. Empty when nothing is
     /// being typed.
@@ -1036,7 +1038,7 @@ impl SshSession {
             return Vec::new();
         };
         let (items, path) = Completer::offline(&self.inner.store, self.inner.vault_id, &line);
-        let Some(query) = path else {
+        let Some(query) = path.filter(|q| crate::autocomplete::listable(&q.dir)) else {
             return crate::autocomplete::finish(items, None);
         };
         let entries = match self.inner.completer.cached(&query.dir) {

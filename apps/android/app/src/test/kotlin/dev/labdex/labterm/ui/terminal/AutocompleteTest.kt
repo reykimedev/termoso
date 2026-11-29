@@ -26,6 +26,13 @@ class AutocompleteTest {
     }
 
     @Test
+    fun reservedStripKeepsItsHeightWhenEmpty() {
+        assertTrue(stripShown(hasItems = true, reserve = false))
+        assertTrue(stripShown(hasItems = false, reserve = true))
+        assertFalse(stripShown(hasItems = false, reserve = false))
+    }
+
+    @Test
     fun acceptingNeverSendsALineBreak() {
         assertEquals("t ", suggestionInsert(item(SuggestionKind.COMMAND, "git", "t ")))
         assertEquals(" status", suggestionInsert(item(SuggestionKind.HISTORY, "git status", " status")))

@@ -998,6 +998,9 @@ private fun ActiveSession(
             bar()
             AutocompleteStrip(
                 items = suggestions,
+                // Hold the strip's height while typing is possible: showing and hiding it per
+                // keystroke resized the terminal, and the shell redrew its prompt each time.
+                reserve = autocompleteOn && (imeVisible || hardwareKeyboard),
                 onPick = { item ->
                     suggestionInsert(item)?.let {
                         tap()

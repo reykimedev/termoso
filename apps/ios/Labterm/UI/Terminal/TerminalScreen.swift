@@ -41,7 +41,10 @@ struct TerminalScreen: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 6)
             if let session = store.active, session.isLive {
-                if !suggestions.isEmpty, settings.settings?.autocomplete ?? true {
+                // While the keyboard is up the strip keeps its height even when empty:
+                // showing and hiding it per keystroke resized the terminal and the
+                // shell redrew its prompt each time.
+                if settings.settings?.autocomplete ?? true, !suggestions.isEmpty || keyboardShown {
                     SuggestionStrip(suggestions: suggestions) { item in
                         session.send(text: item.insert)
                         suggestions = []
