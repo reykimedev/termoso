@@ -2,6 +2,8 @@ import { Box, IconButton, Tooltip } from "@mui/material";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import FolderCopyRoundedIcon from "@mui/icons-material/FolderCopyRounded";
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import CloudSyncOutlinedIcon from "@mui/icons-material/CloudSyncOutlined";
 import type { MouseEvent, ReactNode } from "react";
@@ -35,8 +37,9 @@ export interface HostCollectionProps {
   onOpenGroup: (id: string) => void;
   onEditGroup: (g: GroupNode) => void;
   onGroupContext: (g: GroupNode, e: MouseEvent<HTMLElement>) => void;
-  /** Plain click: modifier keys turn it into a selection toggle / range. */
+  /** Plain click connects; modifier keys turn it into a selection toggle / range. */
   onOpenHost: (h: HostCard, e: MouseEvent<HTMLElement>) => void;
+  onEditHost: (h: HostCard) => void;
   onToggleHost: (h: HostCard) => void;
   onConnectHost: (h: HostCard) => void;
   onHostContext: (h: HostCard, e: MouseEvent<HTMLElement>) => void;
@@ -50,6 +53,8 @@ export interface HostCollectionProps {
   vpnStates?: Readonly<Record<string, VpnState>>;
   /** Reachability of hosts whose network connects directly on the LAN, by host id. */
   reach?: Readonly<Record<string, HostReach>>;
+  /** Open terminal sessions by host id, for the "Active" badge. */
+  openPanes?: ReadonlyMap<string, string[]>;
 }
 
 const CLOUD_SHORT: Record<string, string> = {
@@ -225,17 +230,17 @@ export function HostGrid(p: HostCollectionProps) {
                       : hostSubtitle(h)
                   }
                   meta={
-                    (h.vpn != null || hostFacts(h).length > 0) && (
+                    (h.vpn != null || hostFacts(h).length > 0 || p.openPanes?.has(h.id)) && (
                       <HostBadges
                         host={h}
                         vpnState={h.vpn ? p.vpnStates?.[h.vpn.id] : undefined}
                         reach={p.reach?.[h.id]}
+                        openPanes={p.openPanes?.get(h.id)}
                       />
                     )
                   }
                   selected={isChecked || h.id === p.selectedId}
                   onClick={(e) => p.onOpenHost(h, e)}
-                  onDoubleClick={() => p.onConnectHost(h)}
                   onContextMenu={(e) => p.onHostContext(h, e)}
                   extra={{
                     [HOST_ITEM_ATTR]: "",
@@ -244,7 +249,12 @@ export function HostGrid(p: HostCollectionProps) {
                   drag={p.dnd?.dragHost(h)}
                   sx={p.dnd?.dragging.has(h.id) ? { opacity: 0.45 } : undefined}
                   trailing={
-                    p.presence?.has(h.id) && <PresenceStack viewers={p.presence.get(h.id) ?? []} />
+                    <>
+                      {p.presence?.has(h.id) && (
+                        <PresenceStack viewers={p.presence.get(h.id) ?? []} />
+                      )}
+                      <ConnectHostButton host={h} onConnect={p.onConnectHost} />
+                    </>
                   }
                   actions={
                     <>
@@ -253,7 +263,7 @@ export function HostGrid(p: HostCollectionProps) {
                           aria-label={tr("Edit {label}", { label: h.label })}
                           onClick={(e) => {
                             e.stopPropagation();
-                            p.onOpenHost(h, e);
+                            p.onEditHost(h);
                           }}
                         >
                           <EditOutlinedIcon fontSize="small" />
@@ -277,5 +287,37 @@ export function HostGrid(p: HostCollectionProps) {
         </Box>
       )}
     </Box>
+  );
+}
+
+/** Always-visible Connect on host rows and cards (Files for WebDAV/S3-only hosts). */
+export function ConnectHostButton({
+  host,
+  onConnect,
+}: {
+  host: HostCard;
+  onConnect: (h: HostCard) => void;
+}) {
+  const files = hostProtocols(host).length === 0;
+  const label = files ? tr("Open Files") : tr("Connect");
+  return (
+    <Tooltip title={label}>
+      <IconButton
+        size="small"
+        color="primary"
+        aria-label={`${label} ${host.label || host.address}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onConnect(host);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {files ? (
+          <FolderCopyRoundedIcon fontSize="small" />
+        ) : (
+          <PlayArrowRoundedIcon fontSize="small" />
+        )}
+      </IconButton>
+    </Tooltip>
   );
 }

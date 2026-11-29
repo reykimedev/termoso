@@ -10,6 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
+import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import SwapHorizRoundedIcon from "@mui/icons-material/SwapHorizRounded";
 import CodeRoundedIcon from "@mui/icons-material/CodeRounded";
@@ -28,6 +29,7 @@ import { useAccount, useAppInfo, useTeams } from "@/ipc/hooks";
 import type { AccountStatus } from "@/ipc/types";
 import { sizes } from "@/theme/theme";
 import { useTerminal } from "@/terminal/store";
+import { isOpen } from "@/terminal/openSessions";
 import { goToSection, goToSettings, goToSftp, isSftpTab, useNav, type Section } from "./navigation";
 import { useActiveVault, vaultAudience, vaultName } from "./vault";
 import { tr, msg } from "@/i18n";
@@ -43,6 +45,11 @@ interface Item {
 
 const items: Item[] = [
   { id: "hosts", label: msg("Hosts"), icon: <DnsRoundedIcon fontSize="small" /> },
+  {
+    id: "sessions",
+    label: msg("Sessions"),
+    icon: <TerminalRoundedIcon fontSize="small" />,
+  },
   { id: "sftp", label: msg("SFTP"), icon: <FolderRoundedIcon fontSize="small" /> },
   { id: "keychain", label: msg("Keychain"), icon: <KeyRoundedIcon fontSize="small" /> },
   {
@@ -74,6 +81,7 @@ export function Sidebar() {
   const section = useNav((s) => s.section);
   const settingsOpen = useNav((s) => s.settingsOpen);
   const sftp = useTerminal((s) => isSftpTab(s.activeTabId));
+  const openCount = useTerminal((s) => Object.values(s.panes).filter(isOpen).length);
   const { data: info } = useAppInfo();
   const { data: account } = useAccount();
 
@@ -97,6 +105,7 @@ export function Sidebar() {
             {item.group && <Divider sx={{ my: 0.75, mx: 1 }} />}
             <NavItem
               item={item}
+              count={item.id === "sessions" ? openCount : undefined}
               selected={item.id === "sftp" ? sftp : !sftp && section === item.id}
               onClick={() =>
                 item.id === "sftp"
@@ -169,10 +178,13 @@ function NavItem({
   item,
   selected,
   onClick,
+  count,
 }: {
   item: Item;
   selected: boolean;
   onClick: () => void;
+  /** Shown on the right when above zero (open sessions). */
+  count?: number;
 }) {
   return (
     <ListItemButton selected={selected} onClick={onClick} sx={{ my: 0.25, minHeight: 34 }}>
@@ -188,6 +200,21 @@ function NavItem({
           },
         }}
       />
+      {count !== undefined && count > 0 && (
+        <Typography
+          variant="caption"
+          sx={{
+            ml: 1,
+            px: 0.75,
+            borderRadius: 999,
+            fontWeight: 600,
+            bgcolor: "primary.main",
+            color: "primary.contrastText",
+          }}
+        >
+          {count}
+        </Typography>
+      )}
     </ListItemButton>
   );
 }

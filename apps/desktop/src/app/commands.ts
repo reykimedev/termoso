@@ -122,6 +122,14 @@ export const COMMANDS: Command[] = [
     run: () => goToSection("hosts"),
   },
   {
+    id: "nav.sessions",
+    title: msg("Go to Sessions"),
+    group: "Navigation",
+    keywords: "open connections tabs active",
+    keys: [],
+    run: () => goToSection("sessions"),
+  },
+  {
     id: "nav.sftp",
     title: msg("Go to SFTP"),
     group: "Navigation",
