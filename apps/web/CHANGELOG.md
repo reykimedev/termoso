@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Access rules on keys and credentials: a team can hide a key or credential, or make it connect-only or read-only. A key or credential is never more open than the strictest host or group that uses it, so the Keys and Credentials pages, private key export, copy to another vault and backups follow the host rules too.
 - Tiles: a Tiles button in the tab bar arranges sessions as an even grid (2, 4, 6, 9 or all tabs), gathers a tab group, host group or tag into one tab, and host groups can "Connect all as tiles". The command window has its own button and a larger input for pasting configs.
 - Removed: the German translation. Labterm Web, like every Labterm app, is English only now.
 - Security keys (FIDO2, for example a YubiKey): create one in the keychain with the browser's own dialog and sign in to hosts with it. The keys are `sk-ecdsa` keys for this Labterm Web address and also work in the desktop and Android apps ([decision 0013](../../docs/web/decisions/0013-security-keys-through-webauthn.md)).

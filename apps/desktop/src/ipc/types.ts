@@ -1076,9 +1076,14 @@ export interface KeyCard {
   certificateUnreadable: boolean;
   /** Set for FIDO2 security keys: the token signs, the vault keeps only the handle. */
   securityKey: SecurityKeyInfo | null;
+  /** Limit from the team's access rules; `null` = vault access. */
+  access: ItemAccess | null;
   updatedAt: string;
   dirty: boolean;
 }
+
+/** What a team access rule leaves of a key or credential: use it (`connect`) or see it (`read`). */
+export type ItemAccess = "connect" | "read";
 
 /** Which provider an OpenID (opkssh) key signs in with; empty fields fall back to the provider. */
 export interface OidcKeyOptions {
@@ -1285,6 +1290,8 @@ export interface IdentityCard {
   hasCertificate: boolean;
   sshId: boolean;
   sshIdKeyType: SshIdKeyType | null;
+  /** Limit from the team's access rules; `null` = vault access. */
+  access: ItemAccess | null;
   updatedAt: string;
 }
 
@@ -2771,7 +2778,7 @@ export interface TeamIdpResponse {
 
 export type AclMode = "none" | "connect" | "read" | "edit";
 export type AclPrincipalKind = "role" | "member" | "group";
-export type AclEntityKind = "host" | "group";
+export type AclEntityKind = "host" | "group" | "ssh_key" | "identity";
 
 export interface EntityAclRule {
   id: Uuid;

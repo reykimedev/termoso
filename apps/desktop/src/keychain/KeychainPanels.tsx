@@ -1066,6 +1066,7 @@ export function EditKeyPanel({
   onSetCertificateFile,
   onExportToHost,
   onExportPrivate,
+  exportClosed = false,
   onChangePassphrase,
   onClose,
 }: {
@@ -1081,6 +1082,8 @@ export function EditKeyPanel({
   onSetCertificateFile: (path: string) => void;
   onExportToHost: () => void;
   onExportPrivate: () => void;
+  /** A team rule allows connecting with the key only: no private key export. */
+  exportClosed?: boolean;
   onChangePassphrase: () => void;
   onClose: () => void;
 }) {
@@ -1166,7 +1169,7 @@ export function EditKeyPanel({
                 <ToolIconButton
                   title={tr("Export private key…")}
                   onClick={onExportPrivate}
-                  disabled={card.unreadable}
+                  disabled={card.unreadable || exportClosed}
                 >
                   <FileDownloadOutlinedIcon fontSize="small" />
                 </ToolIconButton>

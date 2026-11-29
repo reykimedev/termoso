@@ -1531,9 +1531,9 @@ schema! {
         pub id: Uuid,
         /// Team vault the entity lives in.
         pub vault_id: Uuid,
-        /// Group or host entity id (client-encrypted entity).
+        /// Group, host, key or credential entity id (client-encrypted entity).
         pub entity_id: Uuid,
-        /// `group` | `host`.
+        /// `group` | `host` | `ssh_key` | `identity`.
         pub entity_kind: String,
         /// `role` | `member` | `group` (IdP/SCIM group name).
         pub principal_kind: String,
@@ -1560,9 +1560,9 @@ schema! {
     /// `PUT /teams/{id}/vaults/{vault_id}/acl` — create or replace a rule for
     /// (entity, principal).
     pub struct UpsertEntityAclRequest {
-        /// Group or host entity id.
+        /// Group, host, key or credential entity id.
         pub entity_id: Uuid,
-        /// `group` | `host`.
+        /// `group` | `host` | `ssh_key` | `identity`.
         pub entity_kind: String,
         /// `role` | `member` | `group`.
         pub principal_kind: String,
@@ -1598,9 +1598,9 @@ schema! {
     pub struct MyAclRule {
         /// Team vault.
         pub vault_id: Uuid,
-        /// Group or host entity id.
+        /// Group, host, key or credential entity id.
         pub entity_id: Uuid,
-        /// `group` | `host`.
+        /// `group` | `host` | `ssh_key` | `identity`.
         pub entity_kind: String,
         /// `none` | `connect` | `read` | `edit`.
         pub mode: String,

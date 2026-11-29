@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
+use labterm_core::acl::ItemUse;
 use labterm_core::fido2;
 #[cfg(feature = "fido2")]
 use labterm_core::fido2::{Fido2Device, GenerateOptions, SecurityKeyInfo};
@@ -107,6 +108,9 @@ pub struct KeyCard {
     /// public half and the credential handle.
     #[cfg(feature = "fido2")]
     pub security_key: Option<SecurityKeyInfo>,
+    /// The member's access when a team rule limits it: `connect` (use it,
+    /// don't export, copy or change it) or `read` (don't change it).
+    pub access: Option<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
     pub dirty: bool,
@@ -208,6 +212,8 @@ pub struct IdentityCard {
     /// Logs in with the account's SSH ID passkeys.
     pub ssh_id: bool,
     pub ssh_id_key_type: Option<SshIdKeyType>,
+    /// Like [`KeyCard::access`].
+    pub access: Option<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -349,6 +355,7 @@ fn card(
         certificate_unreadable,
         #[cfg(feature = "fido2")]
         security_key: fido2::describe(&k.private_key, k.passphrase.as_deref()),
+        access: None,
         updated_at: entity.updated_at,
         dirty: entity.dirty,
     }
@@ -357,12 +364,19 @@ fn card(
 pub fn keys_list(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<KeyCard>> {
     let usage = key_usage(store, vault_id)?;
     let certs = certificates_by_key(store, vault_id)?;
-    let mut out: Vec<KeyCard> = store
-        .list::<SshKey>(vault_id)?
-        .iter()
-        .filter(|e| !e.data.ssh_id)
-        .map(|e| card(e, usage.get(&e.id).copied().unwrap_or(0), certs.get(&e.id)))
-        .collect();
+    let mut rules = crate::access::Items::default();
+    let mut out = Vec::new();
+    for e in store.list::<SshKey>(vault_id)? {
+        if e.data.ssh_id {
+            continue;
+        }
+        let Some(access) = rules.access(store, e.vault_id, e.id)? else {
+            continue;
+        };
+        let mut c = card(&e, usage.get(&e.id).copied().unwrap_or(0), certs.get(&e.id));
+        c.access = access;
+        out.push(c);
+    }
     out.sort_by_key(|a| a.label.to_lowercase());
     Ok(out)
 }
@@ -371,11 +385,16 @@ fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
     let e = store.require::<SshKey>(id)?;
     let usage = key_usage(store, Some(e.vault_id))?;
     let cert = certificate_of(store, &e)?;
-    Ok(card(
-        &e,
-        usage.get(&id).copied().unwrap_or(0),
-        cert.as_ref(),
-    ))
+    let mut c = card(&e, usage.get(&id).copied().unwrap_or(0), cert.as_ref());
+    c.access = crate::access::Items::default()
+        .access(store, e.vault_id, id)?
+        .flatten();
+    Ok(c)
+}
+
+/// Refuse `need` on a key or credential the member's team rules limit.
+fn guard(store: &Store, vault_id: Uuid, id: Uuid, need: ItemUse) -> Result<()> {
+    Ok(labterm_core::acl::check_item(store, vault_id, id, need)?)
 }
 
 fn short_type(info: &KeyInfo) -> String {
@@ -708,6 +727,7 @@ pub fn set_certificate(
     certificate: Option<String>,
 ) -> Result<KeyCard> {
     let e = store.require::<SshKey>(key_id)?;
+    guard(store, e.vault_id, key_id, ItemUse::Edit)?;
     let existing = certificate_of(store, &e)?;
     match certificate
         .as_deref()
@@ -764,6 +784,10 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     let e = store.require::<SshKey>(id)?;
     if e.vault_id == vault_id {
         return Err(ClientError::invalid("key is already in this vault"));
+    }
+    guard(store, e.vault_id, id, ItemUse::Read)?;
+    if mv {
+        guard(store, e.vault_id, id, ItemUse::Edit)?;
     }
     // The very same key already there (e.g. brought along by a shared host):
     // point at it instead of storing a second copy.
@@ -885,6 +909,7 @@ pub fn create_opkssh(store: &Store, form: &OpksshKeyForm) -> Result<KeyCard> {
 /// Change the provider choice and overrides of an opkssh key.
 pub fn set_oidc_options(store: &Store, id: Uuid, oidc: OidcKeyOptions) -> Result<KeyCard> {
     let mut e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     if !e.data.is_opkssh() {
         return Err(ClientError::invalid("not an OpenID key"));
     }
@@ -897,6 +922,7 @@ pub fn set_oidc_options(store: &Store, id: Uuid, oidc: OidcKeyOptions) -> Result
 
 pub fn rename(store: &Store, id: Uuid, label: &str) -> Result<KeyCard> {
     let mut e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     e.data.label = label_of(label, "key")?;
     store.update(id, &e.data)?;
     if let Some(mut c) = certificate_of(store, &e)? {
@@ -916,6 +942,7 @@ pub fn change_passphrase(
     remember: bool,
 ) -> Result<KeyCard> {
     let mut e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     needs_private(&e.data)?;
     let current = non_empty(current).or_else(|| non_empty(e.data.passphrase.clone()));
     let next = non_empty(next);
@@ -931,6 +958,7 @@ pub fn change_passphrase(
 /// Forget (or set) the stored passphrase without touching the key material.
 pub fn remember_passphrase(store: &Store, id: Uuid, passphrase: Option<String>) -> Result<KeyCard> {
     let mut e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     needs_private(&e.data)?;
     let passphrase = non_empty(passphrase);
     if let Some(p) = &passphrase {
@@ -963,6 +991,7 @@ pub fn export(
     export_passphrase: Option<String>,
 ) -> Result<Zeroizing<String>> {
     let e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Read)?;
     needs_private(&e.data)?;
     let passphrase = non_empty(passphrase).or_else(|| non_empty(e.data.passphrase.clone()));
     Ok(keys::export_openssh(
@@ -1052,6 +1081,7 @@ pub fn export_outcome(
 /// that referenced it.
 pub fn delete(store: &Store, id: Uuid) -> Result<()> {
     let e = store.require::<SshKey>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     if let Some(cert) = certificate_of(store, &e)? {
         delete_certificate(store, &cert)?;
     }
@@ -1074,11 +1104,19 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
         .map(|k| (k.id, k.data.label))
         .collect();
     let certs = certificates_by_key(store, vault_id)?;
-    let mut out: Vec<IdentityCard> = store
-        .list::<Identity>(vault_id)?
+    let mut rules = crate::access::Items::default();
+    let mut shown = Vec::new();
+    for i in store.list::<Identity>(vault_id)? {
+        if !i.data.is_visible {
+            continue;
+        }
+        if let Some(access) = rules.access(store, i.vault_id, i.id)? {
+            shown.push((i, access));
+        }
+    }
+    let mut out: Vec<IdentityCard> = shown
         .into_iter()
-        .filter(|i| i.data.is_visible)
-        .map(|i| IdentityCard {
+        .map(|(i, access)| IdentityCard {
             id: i.id,
             vault_id: i.vault_id,
             label: i.data.label,
@@ -1092,6 +1130,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
                 || i.data.ssh_key_id.is_some_and(|k| certs.contains_key(&k)),
             ssh_id: i.data.ssh_id,
             ssh_id_key_type: i.data.ssh_id_key_type,
+            access,
             updated_at: i.updated_at,
         })
         .collect();
@@ -1133,6 +1172,9 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
         Some(id) => Some(store.require::<Identity>(id)?),
         None => None,
     };
+    if let Some(e) = &existing {
+        guard(store, e.vault_id, e.id, ItemUse::Edit)?;
+    }
     let password = match &form.password {
         Some(p) if p.is_empty() => None,
         Some(p) => Some(p.clone()),
@@ -1188,6 +1230,10 @@ pub fn copy_identity_to_vault(
         return Err(ClientError::invalid(
             "inline identities are managed by their host",
         ));
+    }
+    guard(store, e.vault_id, id, ItemUse::Read)?;
+    if mv {
+        guard(store, e.vault_id, id, ItemUse::Edit)?;
     }
     if e.vault_id == vault_id {
         return Err(ClientError::invalid("identity is already in this vault"));
@@ -1273,6 +1319,7 @@ fn key_referenced(store: &Store, key: &Entity<SshKey>) -> Result<bool> {
 
 pub fn delete_identity(store: &Store, id: Uuid) -> Result<()> {
     let e = store.require::<Identity>(id)?;
+    guard(store, e.vault_id, id, ItemUse::Edit)?;
     if !e.data.is_visible {
         return Err(ClientError::invalid(
             "inline identities are managed by their host",

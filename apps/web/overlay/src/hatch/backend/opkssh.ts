@@ -3,6 +3,7 @@
 // connection the browser signs in with that provider in a pop-up; the login's nonce commits to a
 // fresh P-256 key in labterm-web-wasm, which turns the ID token into an opkssh certificate. Key and
 // certificate stay in this tab's memory until the certificate should not be reused any more.
+import * as acl from "./acl";
 import { fail } from "./errors";
 import { type SshKey, keyCard } from "./model";
 import { resolveToConnect as resolveHost } from "./overlays";
@@ -180,6 +181,7 @@ export function createKey(f: { vaultId: Uuid; label: string; oidc?: OidcKeyOptio
 
 export function setOptions(id: Uuid, oidc: OidcKeyOptions) {
   const k = st.require<SshKey>(id, "ssh_key");
+  acl.checkItem(k.vaultId, id, "edit");
   if (!isOpkssh(k.data)) fail("invalid", "not an OpenID key");
   st.put("ssh_key", k.vaultId, k.id, { ...k.data, oidc: checkOptions(k.vaultId, oidc) });
   forget(id);

@@ -2,6 +2,7 @@
 // (hosts.rs `copy_to_vault`, keychain.rs `copy_to_vault` / `copy_identity_to_vault`): what a copy
 // needs comes along (its key, certificate and shared identity, deduplicated in the target), and
 // references the target vault cannot see are dropped.
+import * as acl from "./acl";
 import { fail } from "./errors";
 import {
   type Identity,
@@ -30,6 +31,7 @@ const blob = (k: SshKey) => (k.public_key ?? "").trim().split(/\s+/)[1] ?? "";
 export function keyCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = require<SshKey>(id, "ssh_key");
   if (e.vaultId === vaultId) fail("invalid", "key is already in this vault");
+  acl.checkItem(e.vaultId, id, mv ? "edit" : "read");
   writableTarget(vaultId);
   const agent = e.data.key_type === "agent";
   // The very same key already there (brought along by a shared host, say): use it.
@@ -80,6 +82,7 @@ export function identityCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = require<Identity>(id, "identity");
   if (!e.data.is_visible) fail("invalid", "inline identities are managed by their host");
   if (e.vaultId === vaultId) fail("invalid", "identity is already in this vault");
+  acl.checkItem(e.vaultId, id, mv ? "edit" : "read");
   writableTarget(vaultId);
   const srcKey = e.data.ssh_key_id ? require<SshKey>(e.data.ssh_key_id, "ssh_key") : null;
   const newKey = srcKey ? keyCopyToVault(srcKey.id, vaultId, false).id : null;

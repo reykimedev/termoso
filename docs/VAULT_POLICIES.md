@@ -32,8 +32,24 @@ Layer 0 shipped first, on its own (#130).
 
 ## Layer 0: apply today's access rules in every app (shipped, #130)
 
-Still open from layer 0: shared identities and keys pages, backups and exports are not filtered
-yet, and Edit is refused with a message rather than hidden on Connect only hosts.
+Still open from layer 0: Edit is refused with a message rather than hidden on Connect only hosts.
+
+Keys and credentials (#204):
+
+- Rules can target `ssh_key` and `identity` too. The server refuses writes on a directly ruled
+  key or credential below `edit`, as for hosts.
+- A key or credential takes the strictest of its own rule and the rules of the hosts and groups
+  that use it (a key takes its credentials' access). Using an item never widens it, so pointing a
+  new host at a connect-only key doesn't open the key. An item stays listed (as connect-only) while
+  any host that uses it shows; only hidden hosts using it hide it.
+- `none`: left out of the Keys and Credentials pages and pickers; connecting with a credential
+  whose own rule is `none` is refused (a personal overlay replaces it first).
+- `connect`: listed and used to connect; no private key export, no copy or move to another vault,
+  no changes.
+- `read`: everything shows, changes are refused.
+- Backups and exports carry only what the member may read: hosts below `read` (with their settings,
+  port forwards and links), hidden groups, and keys and credentials below `read` stay out. The CSV
+  export writes passwords only of credentials the member may read.
 
 
 - On sync, each client fetches `GET /acl/me` and caches it in the encrypted store, like team

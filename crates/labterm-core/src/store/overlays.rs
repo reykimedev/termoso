@@ -158,6 +158,8 @@ impl Store {
         let mut r = self.resolve_host_in(host_id, vault_id)?;
         crate::acl::check_connect(self, &r.host)?;
         self.apply_overlays(&mut r)?;
+        // After the overlays: the member's own credentials replace hidden ones.
+        crate::acl::check_credentials(self, &r)?;
         Ok(r)
     }
 

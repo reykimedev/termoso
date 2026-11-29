@@ -1003,6 +1003,9 @@ pub struct KeyItem {
     pub has_certificate: bool,
     /// FIDO2 security key: the stored handle needs the token to sign.
     pub security_key: bool,
+    /// Limit from the team's access rules: `connect` (use only, no export,
+    /// copy or changes) or `read` (no changes); `None` = vault access.
+    pub access: Option<String>,
     pub updated_at: i64,
 }
 
@@ -1023,6 +1026,7 @@ impl From<keychain::KeyCard> for KeyItem {
             unreadable: k.unreadable,
             used_by: k.used_by as u32,
             has_certificate: k.certificate.is_some(),
+            access: k.access,
             updated_at: millis(k.updated_at),
         }
     }
@@ -1182,6 +1186,8 @@ pub struct IdentityItem {
     /// Logs in with the account's SSH ID passkeys.
     pub ssh_id: bool,
     pub ssh_id_key_type: Option<SshIdKeyKind>,
+    /// Like [`KeyItem::access`].
+    pub access: Option<String>,
     pub updated_at: i64,
 }
 
@@ -1198,6 +1204,7 @@ impl From<keychain::IdentityCard> for IdentityItem {
             has_certificate: i.has_certificate,
             ssh_id: i.ssh_id,
             ssh_id_key_type: i.ssh_id_key_type.map(Into::into),
+            access: i.access,
             updated_at: millis(i.updated_at),
             has_totp: i.has_totp,
         }
