@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import dev.labdex.labterm.data.SftpConnection
 import dev.labdex.labterm.data.TerminalSession
+import dev.labdex.labterm.data.Workspace
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.ChevronRow
@@ -162,6 +163,7 @@ fun ConnectionsScreen(
     }
     var topMenu by remember { mutableStateOf(false) }
     var confirmCloseAll by remember { mutableStateOf(false) }
+    var confirmDeleteWorkspace by remember { mutableStateOf<Workspace?>(null) }
     val open = sessions.size + sftp.size
     val vaultPins by shell.vaultPins.collectAsStateWithLifecycle()
     // The vault bar filters open sessions here (null = all); it does not switch the vault.
@@ -307,7 +309,7 @@ fun ConnectionsScreen(
                                             },
                                         ),
                                     ),
-                                    SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { workspaces?.delete(ws.id) })),
+                                    SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmDeleteWorkspace = ws })),
                                 ),
                                 onClose = { menu = false },
                             )
@@ -488,6 +490,18 @@ fun ConnectionsScreen(
     }
     if (joinDialog) {
         JoinLiveDialog(onDismiss = { joinDialog = false }, onJoin = ::join)
+    }
+    confirmDeleteWorkspace?.let { ws ->
+        ConfirmDialog(
+            title = stringResource(R.string.delete_group_title, ws.name),
+            text = stringResource(R.string.delete_workspace_text),
+            confirm = stringResource(R.string.delete),
+            onConfirm = {
+                confirmDeleteWorkspace = null
+                shell.sessions.workspaces?.delete(ws.id)
+            },
+            onDismiss = { confirmDeleteWorkspace = null },
+        )
     }
     if (confirmCloseAll) {
         ConfirmDialog(

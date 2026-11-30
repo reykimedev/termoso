@@ -689,6 +689,8 @@
     <string name="lock_now">Lock now</string>
     <string name="cover_the_app_until_you_authenticate_sessions_stay">Cover the app until you authenticate; sessions stay connected</string>
     <string name="lock_vault_now">Lock vault now</string>
+    <string name="lock_vault_now_title">Lock the vault?</string>
+    <string name="lock_vault_action">Lock</string>
     <string name="disconnects_every_session_and_closes_the_encrypted_database">Disconnects every session and closes the encrypted database</string>
     <string name="about">About</string>
     <string name="labterm_for_android">Labterm for Android</string>
@@ -1763,6 +1765,7 @@
     <string name="import_hosts_hint">Paste an ssh_config or user@host:port lines, scan a QR code, or pick a file: ssh_config, PuTTY .reg export, MobaXterm bookmarks, SecureCRT settings, ZOC host directory, CSV. The format is detected automatically.</string>
     <string name="import_detected_format">Detected: %1$s</string>
     <string name="workspaces">Workspaces</string>
+    <string name="delete_workspace_text">The saved set of tabs is removed. Open sessions stay open.</string>
     <string name="save_as_workspace">Save tabs as workspace</string>
     <string name="workspace_saved">Workspace “%1$s” saved</string>
     <string name="workspace_nothing_to_save">Nothing to save: no reopenable tabs</string>
