@@ -127,6 +127,8 @@ fun HostsScreen(
     onConnect: (String) -> Unit,
     /** Connect over an explicit transport (Mosh, the Telnet section). */
     onConnectWith: (String, Transport) -> Unit,
+    /** Open another session even though the host already has one. */
+    onConnectNew: (String) -> Unit = {},
     /** Open a session to each of these hosts; a group's "Connect all" names the tab group to put them in. */
     onConnectMany: (List<String>, String?) -> Unit = { _, _ -> },
     onSftp: (String) -> Unit,
@@ -366,6 +368,7 @@ fun HostsScreen(
             badges = badges,
             canCopyToVault = otherVaults.isNotEmpty(),
             onConnect = { transport -> if (transport == Transport.AUTO) onConnect(d.host.id) else onConnectWith(d.host.id, transport) },
+            onNewSession = { onConnectNew(d.host.id) },
             onSftp = { onSftp(d.host.id) },
             onWebdav = { onWebdav(d.host.id) },
             onS3 = { onS3(d.host.id) },
