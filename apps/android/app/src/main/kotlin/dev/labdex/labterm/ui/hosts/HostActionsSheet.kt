@@ -161,7 +161,7 @@ fun HostActionsSheet(
                         OpenTerminalRow(
                             session = s,
                             onOpen = then { shell.sessions.setActive(s.id); onOpenTerminal() },
-                            onClose = { shell.launch { shell.sessions.close(s.id) } },
+                            onClose = { shell.requestCloseSession(s.id) },
                         )
                     }
                     sftp.forEachIndexed { i, c ->
@@ -178,10 +178,7 @@ fun HostActionsSheet(
                         closeConnectionsLabel(open),
                         tint = MaterialTheme.colorScheme.error,
                         onClick = then {
-                            shell.launch {
-                                shell.sessions.closeMany(sessions.map { it.id })
-                                shell.sftp.closeMany(sftp.map { it.id })
-                            }
+                            shell.requestCloseSessions(sessions.map { it.id }) { shell.sftp.closeMany(sftp.map { it.id }) }
                         },
                     )
                 }

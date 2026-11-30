@@ -358,6 +358,13 @@ final class SessionStore {
         session.disconnect()
     }
 
+    /// Ask before closing [session]: it is still connected and the setting is on
+    /// (the desktop app and Android do the same).
+    func shouldConfirmClose(_ session: TerminalSession) -> Bool {
+        guard case .connected = session.state else { return false }
+        return (try? repository.settings().confirmCloseSession) ?? true
+    }
+
     /// Disconnect (if live) and forget the session.
     func remove(_ session: TerminalSession) {
         session.disconnect()
