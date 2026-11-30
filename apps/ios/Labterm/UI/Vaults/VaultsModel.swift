@@ -150,8 +150,9 @@ final class VaultsModel {
         run { try repository.saveGroup(vaultId: vaultId, id: nil, label: label, parentId: parentId) }
     }
 
-    func deleteGroup(id: String) {
-        run { try repository.deleteGroup(id: id) }
+    /// `withContents` deletes the hosts and sub-groups too; otherwise they move up one level.
+    func deleteGroup(id: String, withContents: Bool = false) {
+        run { try withContents ? repository.deleteGroupRecursive(id: id) : repository.deleteGroup(id: id) }
     }
 
     /// The hosts "Connect all" opens for a group; empty when it has none or on error.

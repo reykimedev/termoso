@@ -90,6 +90,10 @@ struct VaultRepository: Sendable {
         try app.deleteGroup(id: id)
     }
 
+    func deleteGroupRecursive(id: String) throws {
+        try app.deleteGroupRecursive(id: id)
+    }
+
     /// Terminal hosts of a group and its sub-groups, in tree order ("Connect all").
     /// Preview moving (`move`) or copying hosts and whole groups into another vault.
     func vaultTransferPlan(hostIds: [String], groupIds: [String], vaultId: String, move: Bool, withCredentials: Bool) throws -> TransferPlanCard {
