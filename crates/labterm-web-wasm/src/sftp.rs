@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
-use crate::{Handler, Options, establish, to_js, transport};
+use crate::{Established, Handler, Options, establish, to_js, transport};
 
 /// Chunks handed to the page while downloading.
 const CHUNK: usize = 256 * 1024;
@@ -91,6 +91,8 @@ struct Inner {
     sftp: SftpSession,
     // Keeps the SSH connection open for as long as the SFTP session lives.
     _handle: client::Handle<Handler>,
+    // Jump hosts under it; dropped after it.
+    _jumps: Vec<client::Handle<Handler>>,
 }
 
 /// An open SFTP session. Every method returns a promise.
@@ -242,7 +244,7 @@ pub async fn connect_sftp(
 ) -> Result<Sftp, JsValue> {
     let o: Options =
         serde_wasm_bindgen::from_value(options).map_err(|e| transport(format!("options: {e}")))?;
-    let handle = establish(&o, &on_event, prompt.as_ref()).await?;
+    let Established { handle, jumps } = establish(&o, &on_event, prompt.as_ref()).await?;
     let ch = handle.channel_open_session().await.map_err(transport)?;
     ch.request_subsystem(true, "sftp")
         .await
@@ -254,6 +256,7 @@ pub async fn connect_sftp(
         inner: Rc::new(Inner {
             sftp,
             _handle: handle,
+            _jumps: jumps,
         }),
     })
 }
