@@ -125,7 +125,7 @@ export function VaultsPage() {
   }
 
   return (
-    <Box sx={{ display: "flex", flex: 1, minHeight: 0 }}>
+    <Box sx={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0 }}>
       <Page>
         <PageBody>
           {vaults.isPending ? (

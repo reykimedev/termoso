@@ -208,7 +208,7 @@ export function HostGrid(p: HostCollectionProps) {
       {p.hosts.length > 0 && (
         <Box>
           {p.groups.length > 0 && <SectionTitle>{tr("Hosts")}</SectionTitle>}
-          <CardGrid min={280}>
+          <CardGrid min={360}>
             {p.hosts.map((h) => {
               const isChecked = p.checked.has(h.id);
               return (

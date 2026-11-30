@@ -82,19 +82,11 @@ import {
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import WorkspacesRoundedIcon from "@mui/icons-material/WorkspacesRounded";
 import { useSnackbar } from "@/components/Snackbar";
-import { openSftpForSession, useSftp } from "@/sftp/store";
+import { openSftpForSession } from "@/sftp/store";
 import { useHosts } from "@/ipc/hooks";
 import { HostAvatar, hasHostLook } from "@/hosts/HostAvatar";
 import { sizes } from "@/theme/theme";
-import {
-  NEW_TAB,
-  SERIAL_TAB,
-  SFTP_TAB,
-  goHome,
-  goToNewTab,
-  goToSerial,
-  goToSftp,
-} from "./navigation";
+import { NEW_TAB, SERIAL_TAB, goHome, goToNewTab, goToSerial, goToSftp } from "./navigation";
 import { AppMenuButton } from "./AppMenu";
 import { TeamBlock } from "./TeamBlock";
 import { WindowControls } from "./WindowControls";
@@ -115,7 +107,6 @@ import { tr, trn } from "@/i18n";
 export function TopBar() {
   const tabs = useTerminal((s) => s.tabs);
   const activeTabId = useTerminal((s) => s.activeTabId);
-  const sftpCount = useSftp((s) => s.order.length);
   const active = tabs.find((t) => t.id === activeTabId);
   const [dragging, setDragging] = useState<string | null>(null);
   // A pane dragged out of a split is over free tab-strip space: preview its new tab there.
@@ -191,12 +182,6 @@ export function TopBar() {
           )
         }
         label={vault.data ? vaultName(vault.data) : tr("Vaults")}
-      />
-      <TopTab
-        active={activeTabId === SFTP_TAB}
-        onClick={goToSftp}
-        icon={<FolderCopyRoundedIcon sx={{ fontSize: 16 }} />}
-        label={sftpCount > 0 ? tr("SFTP ({sftpCount})", { sftpCount }) : "SFTP"}
       />
       {tabs.length > 0 && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mx: 0.5 }} />}
       <Box
