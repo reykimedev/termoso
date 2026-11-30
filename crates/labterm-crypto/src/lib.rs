@@ -33,7 +33,8 @@
 //! keys. Those keys, and team vault keys, are handed over in bound envelopes
 //! authenticated by a manager ([`grant`]), and who holds them is recorded in a
 //! signed, hash-chained membership log ([`memberlog`]) signed with a key
-//! derived from the account key ([`signing`]).
+//! derived from the account key ([`signing`]). SSH login grants, member key
+//! lists and the check a host runs at login are in [`loginlog`].
 //!
 //! All formats are versioned so they can evolve without breaking old data.
 
@@ -48,6 +49,7 @@ pub mod grant;
 pub mod kdf;
 pub mod keys;
 pub mod live;
+pub mod loginlog;
 pub mod memberlog;
 pub mod opaque;
 pub mod recovery;
