@@ -255,10 +255,10 @@ has `SHA256SUMS.txt` and build provenance attestations; the newest 10 per
 client are kept. To rebuild every client without a change, run CI by hand on
 `main` (*Actions → CI → Run workflow*).
 
-Each client runs one build at a time and never waits on another client: a
-running build always finishes; while it runs, only the newest passing CI run
-waits and older ones are dropped, so a burst of merges builds the newest
-commit. `<build>` is CI's run number, shared by all clients, which keeps it
+CI on `main` runs one at a time: a running CI always finishes, and while it
+runs only the newest push waits (older waiting pushes are dropped), so a burst
+of merges is tested and built once, for the newest commit. Each client also
+runs one build at a time and never waits on another client. `<build>` is CI's run number, shared by all clients, which keeps it
 above the builds of the former single `devel.yml` (100 + its run number).
 
 The desktop builds use the **`devel` Cargo profile** (`Cargo.toml`): release

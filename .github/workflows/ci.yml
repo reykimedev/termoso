@@ -16,11 +16,13 @@ on:
   workflow_dispatch:
 
 # A new push to a pull request cancels that PR's older queued or running CI, so scarce runners
-# go to the latest commit. Everything else gets a group of its own per run and is never cancelled:
-# tags, nightly and manual runs, and each push to main (every commit gets its Devel gate, and
-# finished jobs save their caches).
+# go to the latest commit. Pushes to main share one group that is never cancelled in progress:
+# a running gate finishes (and saves its caches), and while it runs only the newest push waits, so a
+# burst of merges runs CI and the Devel builds once for the newest commit (each Devel build covers
+# every commit since its last one). Everything else gets a group of its own per run: tags (a
+# release calls this with its own ref), nightly and manual runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
