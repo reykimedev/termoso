@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -128,21 +129,28 @@ fun AutocompleteStrip(
     onPick: (SuggestionItem) -> Unit,
     modifier: Modifier = Modifier,
     reserve: Boolean = false,
+    /** Buttons pinned at the right end (Labterm's terminal keyboard puts its tools here). */
+    trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     if (!stripShown(items.isNotEmpty(), reserve)) return
-    LazyRow(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .height(AUTOCOMPLETE_STRIP_HEIGHT)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .testTag("autocomplete"),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainer),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(items, key = { it.kind.name + it.label }) { item ->
-            SuggestionChip(item, onClick = { onPick(item) })
+        LazyRow(
+            modifier = Modifier.weight(1f).testTag("autocomplete"),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(items, key = { it.kind.name + it.label }) { item ->
+                SuggestionChip(item, onClick = { onPick(item) })
+            }
         }
+        trailing?.invoke(this)
     }
 }
 

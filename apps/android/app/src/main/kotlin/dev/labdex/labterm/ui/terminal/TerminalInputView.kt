@@ -9,6 +9,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
@@ -29,6 +30,19 @@ class TerminalInputView(context: Context) : View(context) {
     /** An image/file the keyboard inserted (sticker, GIF, screenshot) or the user pasted. */
     var onContent: (Uri) -> Unit = {}
 
+    /**
+     * False while Labterm's own terminal keyboard is in use: the view then stops being a text
+     * editor, so the system keyboard never comes up for it. Hardware keys still arrive.
+     */
+    var useSystemKeyboard: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            val imm = context.getSystemService(InputMethodManager::class.java) ?: return
+            if (!value) imm.hideSoftInputFromWindow(windowToken, 0)
+            imm.restartInput(this)
+        }
+
     init {
         isFocusable = true
         isFocusableInTouchMode = true
@@ -43,9 +57,10 @@ class TerminalInputView(context: Context) : View(context) {
         }
     }
 
-    override fun onCheckIsTextEditor(): Boolean = true
+    override fun onCheckIsTextEditor(): Boolean = useSystemKeyboard
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (!useSystemKeyboard) return null
         outAttrs.inputType = InputType.TYPE_NULL
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or
