@@ -27,6 +27,9 @@ runs:
       run: apps/desktop/src-tauri/appimage/prepare.sh
 
     - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      with:
+        # labterm-plugins builds the bundled plugins (plugins/) for wasm32.
+        targets: wasm32-unknown-unknown
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         # target/devel, not target/release: a cache of its own.

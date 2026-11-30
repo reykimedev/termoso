@@ -86,6 +86,22 @@ pub struct VerifiedPackage {
     pub manifest_sha256: String,
 }
 
+impl VerifiedPackage {
+    /// A plugin compiled into the app itself. There is no signature to check: the app's own
+    /// release signature covers these bytes. The wasm must still be the one the manifest names.
+    pub fn bundled(manifest: &str, wasm: Vec<u8>) -> Result<Self, PackageError> {
+        let parsed = Manifest::parse(manifest)?;
+        if sha256_hex(&wasm) != parsed.wasm_sha256 {
+            return Err(PackageError::WasmMismatch);
+        }
+        Ok(Self {
+            manifest: parsed,
+            wasm,
+            manifest_sha256: sha256_hex(manifest.as_bytes()),
+        })
+    }
+}
+
 /// Hex SHA-256.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
@@ -201,6 +217,17 @@ mod tests {
 
         assert_eq!(
             verify_package(&m, &sig, b"\0asm-other".to_vec(), &trusted).unwrap_err(),
+            PackageError::WasmMismatch
+        );
+    }
+
+    #[test]
+    fn bundled_checks_only_the_wasm_hash() {
+        let m = String::from_utf8(package(&key(1), b"\0asm")).unwrap();
+        let p = VerifiedPackage::bundled(&m, b"\0asm".to_vec()).unwrap();
+        assert_eq!(p.manifest_sha256, sha256_hex(m.as_bytes()));
+        assert_eq!(
+            VerifiedPackage::bundled(&m, b"\0asm-other".to_vec()).unwrap_err(),
             PackageError::WasmMismatch
         );
     }

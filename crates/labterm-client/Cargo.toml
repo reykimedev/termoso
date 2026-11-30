@@ -21,6 +21,10 @@ url = { workspace = true }
 time = { workspace = true }
 zeroize = { workspace = true }
 labterm-oidc-cert = { workspace = true, optional = true, features = ["loopback", "rustls"] }
+# The opkssh sign-in runs as a sandboxed plugin (plugins/opkssh).
+labterm-plugins = { path = "../labterm-plugins", optional = true }
+sshplug-abi = { path = "../sshplug-abi", optional = true }
+sshplug-host = { path = "../sshplug-host", optional = true }
 labterm-netbird = { workspace = true, optional = true }
 labterm-ping = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
@@ -31,7 +35,14 @@ default = ["fido2"]
 # FIDO2 security keys in the keychain (needs USB HID; off on Android).
 fido2 = ["labterm-core/fido2"]
 # OpenPubkey (opkssh) certificates: per-key OpenID sign-in before connecting.
-oidc-cert = ["dep:labterm-oidc-cert", "dep:tracing"]
+oidc-cert = [
+    "dep:labterm-oidc-cert",
+    "dep:labterm-plugins",
+    "dep:sshplug-abi",
+    "dep:sshplug-host",
+    "dep:tracing",
+    "dep:tokio",
+]
 # VPN networks: the embedded NetBird client that dials hosts set to use one.
 vpn = ["dep:labterm-netbird", "dep:labterm-ping", "dep:tracing", "dep:tokio", "webproxy"]
 # The browser tab's proxy to a host's web links (see `webproxy`).
@@ -41,3 +52,8 @@ webproxy = ["dep:tracing", "dep:tokio"]
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true }
+# tests/opkssh_plugin.rs: PKCE and the CIC signature.
+sha2 = { workspace = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+# The plugin's certificate template and CIC header against opkssh's golden bytes.
+opkssh-plugin = { path = "../../plugins/opkssh" }

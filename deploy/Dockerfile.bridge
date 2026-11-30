@@ -13,6 +13,7 @@ FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY plugins ./plugins
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 RUN --mount=type=cache,id=cargo-registry-bridge,target=/usr/local/cargo/registry \
     --mount=type=cache,id=target-bridge,target=/src/target \

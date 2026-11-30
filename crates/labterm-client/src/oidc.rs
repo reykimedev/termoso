@@ -17,13 +17,14 @@ use labterm_core::model::{Entity, OidcKeyOptions, OidcProvider, SshKey};
 use labterm_core::ssh::AuthMethod;
 use labterm_core::store::Store;
 use labterm_oidc_cert::ssh_key::LineEnding;
-use labterm_oidc_cert::{CertOptions, ProviderConfig};
 use labterm_proto::entities::OPKSSH_KEY_TYPE;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{ClientError, Result};
+
+mod plugin;
 
 const CACHE_META: &str = "oidc_cert.sessions";
 /// A cached certificate is not used in its last minute.
@@ -55,26 +56,6 @@ pub struct OidcKeySettings {
     /// different accounts at one provider stay apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-}
-
-impl OidcKeySettings {
-    fn provider(&self) -> ProviderConfig {
-        ProviderConfig {
-            issuer: self.issuer.trim().to_owned(),
-            client_id: self.client_id.trim().to_owned(),
-            client_secret: self.client_secret.clone().filter(|s| !s.is_empty()),
-            scopes: self.scopes.clone(),
-            account: self.account.clone(),
-        }
-    }
-
-    fn cert_options(&self) -> CertOptions {
-        let mut o = CertOptions::default();
-        if !self.principals.is_empty() {
-            o.principals = self.principals.clone();
-        }
-        o
-    }
 }
 
 fn oidc_error(e: labterm_oidc_cert::Error) -> ClientError {
@@ -115,7 +96,7 @@ pub fn normalize_provider(mut p: OidcProvider) -> Result<OidcProvider> {
     if p.label.is_empty() {
         p.label = p.issuer.clone();
     }
-    ProviderConfig {
+    labterm_oidc_cert::ProviderConfig {
         issuer: p.issuer.clone(),
         client_id: p.client_id.clone(),
         client_secret: None,
@@ -430,8 +411,9 @@ impl FreshCertificate {
     }
 }
 
-/// Async half of the hook: fresh key + browser login. Touches no store,
-/// so it can run without holding the vault.
+/// Async half of the hook: fresh key + browser login, run by the sandboxed
+/// opkssh plugin (see `plugin`). Touches no store, so it can run without
+/// holding the vault.
 pub async fn login(
     settings: &OidcKeySettings,
     browser: &dyn OpenBrowser,
@@ -442,32 +424,21 @@ pub async fn login(
         account = settings.account.is_some(),
         "opkssh: sign-in started"
     );
-    let key = labterm_oidc_cert::generate_key().map_err(oidc_error)?;
-    let private_key = key
-        .to_openssh(LineEnding::LF)
-        .map_err(|e| ClientError::new("oidc", e.to_string()))?;
-    let client = labterm_oidc_cert::reqwest::Client::builder()
-        .redirect(labterm_oidc_cert::reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| ClientError::new("oidc", e.to_string()))?;
-    let (pkt, cert) = labterm_oidc_cert::loopback::login(
-        &client,
-        &settings.provider(),
-        &key,
-        &settings.cert_options(),
-        |url| browser.open(url.as_str()),
-        LOGIN_TIMEOUT,
-    )
-    .await
-    .map_err(|e| {
+    let plugin::SignedIn {
+        key,
+        certificate: cert,
+        pk_token: pkt,
+    } = plugin::sign_in(settings, browser).await.map_err(|e| {
         tracing::warn!(
             issuer = %settings.issuer,
             ms = started.elapsed().as_millis(),
             "opkssh: sign-in failed: {e}"
         );
-        oidc_error(e)
+        e
     })?;
+    let private_key = key
+        .to_openssh(LineEnding::LF)
+        .map_err(|e| ClientError::new("oidc", e.to_string()))?;
     let iat = pkt.claims.iat.unwrap_or_else(now);
     let use_until = match (settings.reuse_secs, pkt.claims.exp) {
         (Some(secs), _) => iat.saturating_add(secs),
@@ -825,7 +796,7 @@ mod tests {
         );
         let s_mke = resolve(&store, &key_mke).unwrap().unwrap();
         let s_adm = resolve(&store, &key_adm).unwrap().unwrap();
-        assert_eq!(s_adm.provider().account(), Some("mke-adm"));
+        assert_eq!(s_adm.account.as_deref(), Some("mke-adm"));
 
         remember(&store, mke, &s_mke, &fresh(now() + 3600)).unwrap();
         assert!(matches!(

@@ -7,6 +7,7 @@ WORKDIR /src
 # The whole workspace, so cargo can resolve it; only labterm-relay is built.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY plugins ./plugins
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 RUN cargo build --release --locked -p labterm-relay
 
@@ -25,6 +26,7 @@ COPY Cargo.toml Cargo.lock ./
 RUN v="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)" \
  && cargo install wasm-bindgen-cli --locked --version "$v"
 COPY crates ./crates
+COPY plugins ./plugins
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 COPY apps/web/build-wasm.sh ./apps/web/
 RUN ./apps/web/build-wasm.sh /pkg
