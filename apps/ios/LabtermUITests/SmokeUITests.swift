@@ -61,14 +61,17 @@ final class SmokeUITests: XCTestCase {
         el("hostEditor.cancel").tap()
 
         app.tabBars.buttons["Profile"].tap()
-        XCTAssertTrue(el("settings.theme").waitForExistence(timeout: 5))
+        // The settings home lists the app's pages; each opens on its own.
+        let appearance = el("settings.page.appearance")
+        XCTAssertTrue(appearance.waitForExistence(timeout: 5))
         snap("06-profile")
-        // About is the last section; List rows below the fold do not exist yet.
-        let core = el("settings.coreVersion")
-        for _ in 0 ..< 6 where !core.exists {
-            app.swipeUp()
-        }
-        XCTAssertTrue(core.waitForExistence(timeout: 5), "About → Core row not reachable")
+        appearance.tap()
+        XCTAssertTrue(el("settings.theme").waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let about = el("settings.page.about")
+        XCTAssertTrue(about.waitForExistence(timeout: 5))
+        about.tap()
+        XCTAssertTrue(el("settings.coreVersion").waitForExistence(timeout: 5), "About → Core row not reachable")
         snap("06-settings-about")
     }
 

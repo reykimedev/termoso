@@ -23,7 +23,7 @@ struct MainTabView: View {
                 .tabItem { Label("Connections", systemImage: "bolt.horizontal") }
                 .badge(sessions.liveCount)
                 .accessibilityIdentifier("tab.connections")
-            SettingsView(model: settings)
+            SettingsView(model: settings, vaults: vaults)
                 .tabItem { Label("Profile", systemImage: "person.crop.circle") }
                 .accessibilityIdentifier("tab.settings")
         }
