@@ -199,6 +199,10 @@ pub struct RestrictedGroupCard {
     /// The signed-in account manages it.
     pub manager: bool,
     pub members: u32,
+    /// Who took it over last after its managers left (name or email).
+    pub taken_over_by: Option<String>,
+    /// You hold its key and every manager is gone: you can take it over.
+    pub can_take_over: bool,
 }
 
 impl From<labterm_core::sync::RestrictedGroup> for RestrictedGroupCard {
@@ -211,6 +215,8 @@ impl From<labterm_core::sync::RestrictedGroup> for RestrictedGroupCard {
             unlocked: g.unlocked,
             manager: g.manager,
             members: u32::try_from(g.members).unwrap_or(u32::MAX),
+            taken_over_by: g.taken_over_by,
+            can_take_over: g.can_take_over,
         }
     }
 }
@@ -1718,6 +1724,20 @@ impl AccountRuntime {
     }
 
     /// Give a restricted group a new key that only its current members get.
+    /// Take over a restricted group whose managers all left the vault.
+    pub async fn take_over_restricted_group(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+    ) -> Result<()> {
+        self.signed_in_engine()
+            .await?
+            .take_over_collection(parse_id(&vault_id)?, parse_id(&id)?)
+            .await?;
+        self.notify_changed(SyncChange::Vaults);
+        Ok(())
+    }
+
     pub async fn rotate_restricted_group(
         self: &Arc<Self>,
         vault_id: String,

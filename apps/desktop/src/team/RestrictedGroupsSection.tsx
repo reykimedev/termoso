@@ -45,6 +45,7 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
   const qc = useQueryClient();
   const snack = useSnackbar();
   const [confirm, setConfirm] = useState<RestrictedGroup | null>(null);
+  const [takingOver, setTakingOver] = useState<RestrictedGroup | null>(null);
   const [restricting, setRestricting] = useState(false);
   const [open, setOpen] = useState<RestrictedGroup | null>(null);
   const fingerprint = useMyFingerprint();
@@ -53,6 +54,15 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
     onSuccess: (_, g) => {
       snack.notify(tr("Key of {name} rotated", { name: groupLabel(g) }));
       setConfirm(null);
+    },
+    onError: (e) => snack.error(errorMessage(e)),
+    onSettled: () => qc.invalidateQueries({ queryKey: restrictedGroupsKey(vault.id) }),
+  });
+  const takeOver = useMutation({
+    mutationFn: (g: RestrictedGroup) => ipc.restrictedGroupTakeOver(vault.id, g.id),
+    onSuccess: (_, g) => {
+      snack.notify(tr("You manage {name} now. Rotate its key next.", { name: groupLabel(g) }));
+      setTakingOver(null);
     },
     onError: (e) => snack.error(errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: restrictedGroupsKey(vault.id) }),
@@ -91,6 +101,13 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
               )}
         </Alert>
       )}
+      {list.some((g) => g.can_take_over) && (
+        <Alert severity="info" sx={{ mb: 1.5 }}>
+          {tr(
+            "A group you're in has no manager left in this vault. You can take it over to add people and rotate its key.",
+          )}
+        </Alert>
+      )}
       <Stack spacing={1}>
         {list.map((g) => (
           <Box
@@ -115,10 +132,30 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
                   version: g.key_version,
                 })}
               </Typography>
+              {g.taken_over_by && (
+                <Typography variant="caption" color="warning.main" sx={{ display: "block" }}>
+                  {tr("Taken over by {name} after its managers left", {
+                    name: g.taken_over_by,
+                  })}
+                </Typography>
+              )}
             </Box>
             {g.manager && <Chip size="small" label={tr("You manage")} />}
             {g.rotation_owed && !g.manager && (
               <Chip size="small" color="warning" label={tr("Rotation owed")} />
+            )}
+            {g.can_take_over && (
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={takeOver.isPending}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTakingOver(g);
+                }}
+              >
+                {tr("Take over")}
+              </Button>
             )}
             {g.manager && g.rotation_owed && (
               <Button
@@ -163,6 +200,18 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
           onClose={() => setOpen(null)}
         />
       )}
+      <ConfirmDialog
+        open={takingOver !== null}
+        title={tr("Take over {name}?", { name: takingOver ? groupLabel(takingOver) : "" })}
+        confirmLabel={tr("Take over")}
+        busy={takeOver.isPending}
+        onCancel={() => setTakingOver(null)}
+        onConfirm={() => takingOver && takeOver.mutate(takingOver)}
+      >
+        {tr(
+          "Every manager of this group has left the vault. You become its manager, and the managers who left are taken out of it. Everyone in the group sees that you took it over. Rotate its key afterwards.",
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={confirm !== null}
         title={tr("Rotate the key of {name}?", { name: confirm ? groupLabel(confirm) : "" })}
