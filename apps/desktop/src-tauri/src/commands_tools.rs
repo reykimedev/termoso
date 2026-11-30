@@ -2267,6 +2267,20 @@ pub async fn restricted_groups<R: Runtime>(
     }
 }
 
+/// Restricted groups that would have no manager left if `user_id` left the
+/// vault, to warn before removing them.
+#[tauri::command]
+pub async fn restricted_groups_orphaned_by<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    user_id: Uuid,
+) -> Result<Vec<labterm_core::sync::RestrictedGroup>> {
+    match account::engine(&app).await {
+        Some(engine) => Ok(engine.groups_orphaned_by(vault_id, user_id).await?),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Give a restricted group a new key that only its current members get.
 #[tauri::command]
 pub async fn restricted_group_rotate<R: Runtime>(

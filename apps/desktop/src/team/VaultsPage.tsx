@@ -74,6 +74,7 @@ import { VaultTile, vaultGlyph } from "./VaultTile";
 import { PersonAvatar, initialsOf } from "./PersonAvatar";
 import { AclSection } from "./AclSection";
 import {
+  OrphanedGroupsWarning,
   RestrictedGroupsSection,
   owedRotations,
   useRestrictedGroups,
@@ -551,6 +552,7 @@ function VaultDetails({
                     {rows.map((m) => (
                       <VaultMemberRow
                         key={m.user_id}
+                        vaultId={v.id}
                         m={m}
                         me={m.user_id === myId}
                         manager={manager}
@@ -913,6 +915,7 @@ function ManagerCrown({ title }: { title: string }) {
 }
 
 function VaultMemberRow({
+  vaultId,
   m,
   me,
   manager,
@@ -920,6 +923,7 @@ function VaultMemberRow({
   onRole,
   onRemove,
 }: {
+  vaultId: Uuid;
   m: VaultMember;
   me: boolean;
   manager: boolean;
@@ -1013,6 +1017,12 @@ function VaultMemberRow({
           : tr(
               "They can no longer open the vault. Its key is rotated so a copy they may still hold is useless.",
             )}
+        <OrphanedGroupsWarning
+          vaultIds={[vaultId]}
+          userId={m.user_id}
+          me={me}
+          open={confirmRemove}
+        />
       </ConfirmDialog>
     </Box>
   );

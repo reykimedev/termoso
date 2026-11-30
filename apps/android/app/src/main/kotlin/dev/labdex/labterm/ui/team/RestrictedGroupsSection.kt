@@ -214,3 +214,30 @@ fun RotationOwedBanner(shell: ShellViewModel, vaultId: String, onOpen: () -> Uni
         }
     }
 }
+
+/**
+ * Extra line for a remove or leave dialog: restricted groups whose only
+ * remaining manager is the person leaving. Nobody could add people to them or
+ * rotate their keys afterwards. Null while loading or when there are none.
+ */
+@Composable
+fun rememberOrphanWarning(shell: ShellViewModel, vaultIds: List<String>, userId: String?, me: Boolean): String? {
+    var groups by remember(vaultIds, userId) { mutableStateOf<List<RestrictedGroupCard>>(emptyList()) }
+    LaunchedEffect(vaultIds, userId) {
+        val who = userId ?: return@LaunchedEffect
+        groups = vaultIds.flatMap { id ->
+            runCatching { shell.repo.read { restrictedGroupsOrphanedBy(id, who) } }.getOrDefault(emptyList())
+        }
+    }
+    val first = groups.firstOrNull() ?: return null
+    val name = groupLabel(first)
+    return when {
+        me && groups.size == 1 -> stringResource(R.string.orphaned_group_me, name)
+        me -> stringResource(R.string.orphaned_groups_me, groups.size)
+        groups.size == 1 -> stringResource(R.string.orphaned_group, name)
+        else -> stringResource(R.string.orphaned_groups, groups.size)
+    }
+}
+
+/** [text], followed by [warning] as its own paragraph when there is one. */
+fun withWarning(text: String, warning: String?): String = if (warning == null) text else "$text\n\n$warning"

@@ -349,9 +349,10 @@ fun TeamVaultScreen(
         )
     }
     revoking?.let { m ->
+        val warning = rememberOrphanWarning(shell, listOf(vaultId), m.userId, me = m.me)
         ConfirmDialog(
             title = stringResource(R.string.revoke_access_for, m.displayName ?: m.email),
-            text = stringResource(R.string.the_vault_key_is_rotated_on_this_phone),
+            text = withWarning(stringResource(R.string.the_vault_key_is_rotated_on_this_phone), warning),
             confirm = stringResource(R.string.revoke),
             onConfirm = { revoking = null; mutate { shell.repo.write { removeTeamVaultAccess(vaultId, m.userId) } } },
             onDismiss = { revoking = null },

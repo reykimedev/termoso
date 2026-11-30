@@ -539,6 +539,7 @@ pub fn run() {
             commands_tools::team_vault_remove_access,
             commands_tools::team_vault_rotate_key,
             commands_tools::restricted_groups,
+            commands_tools::restricted_groups_orphaned_by,
             commands_tools::restricted_group_rotate,
             commands_tools::restrict_group_plan,
             commands_tools::restrict_group,

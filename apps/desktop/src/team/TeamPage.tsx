@@ -50,6 +50,7 @@ import { AutomationsTab } from "./AutomationsTab";
 import { ComplianceTab } from "./ComplianceTab";
 import { DataTab } from "./DataTab";
 import { RecordingsTab } from "./RecordingsTab";
+import { OrphanedGroupsWarning } from "./RestrictedGroupsSection";
 import { useMutation } from "@tanstack/react-query";
 import { isReauthCancelled, withReauth } from "@/account/reauth";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -786,6 +787,7 @@ function TeamView({
                   <MemberRow
                     key={m.user_id}
                     team={team}
+                    vaultIds={teamVaults.map((v) => v.id)}
                     m={m}
                     me={m.user_id === myId}
                     onRole={(role) =>
@@ -903,6 +905,14 @@ function TeamView({
           >
             {tr(
               "Its vaults disappear from this device and you lose access to everything inside. Managers of those vaults can rotate their keys afterwards.",
+            )}
+            {myId && (
+              <OrphanedGroupsWarning
+                vaultIds={teamVaults.map((v) => v.id)}
+                userId={myId}
+                me
+                open={confirm === "leave"}
+              />
             )}
           </ConfirmDialog>
           <ConfirmDialog
@@ -1045,6 +1055,7 @@ export function SecurityRow({
 
 function MemberRow({
   team,
+  vaultIds,
   m,
   me,
   onRole,
@@ -1052,6 +1063,7 @@ function MemberRow({
   onDeleteAccount,
 }: {
   team: Team;
+  vaultIds: Uuid[];
   m: TeamMember;
   me: boolean;
   onRole: (role: TeamRole) => void;
@@ -1160,6 +1172,7 @@ function MemberRow({
           open={confirmRemove}
           member={m}
           teamName={team.name}
+          vaultIds={vaultIds}
           onCancel={() => setConfirmRemove(false)}
           onRemove={() => {
             setConfirmRemove(false);
@@ -1186,6 +1199,12 @@ function MemberRow({
             "They lose access to every vault of {team}. Keys of the vaults they could open are rotated so old copies stop working.",
             { team: team.name },
           )}
+          <OrphanedGroupsWarning
+            vaultIds={vaultIds}
+            userId={m.user_id}
+            me={false}
+            open={confirmRemove}
+          />
         </ConfirmDialog>
       )}
     </Box>
@@ -1198,6 +1217,7 @@ function RemoveOrDeleteDialog({
   open,
   member,
   teamName,
+  vaultIds,
   onCancel,
   onRemove,
   onDeleteAccount,
@@ -1205,6 +1225,7 @@ function RemoveOrDeleteDialog({
   open: boolean;
   member: TeamMember;
   teamName: string;
+  vaultIds: Uuid[];
   onCancel: () => void;
   onRemove: () => void;
   onDeleteAccount: () => void;
@@ -1281,6 +1302,12 @@ function RemoveOrDeleteDialog({
               fullWidth
             />
           )}
+          <OrphanedGroupsWarning
+            vaultIds={vaultIds}
+            userId={member.user_id}
+            me={false}
+            open={open}
+          />
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

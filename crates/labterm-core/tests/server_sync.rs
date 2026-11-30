@@ -1066,6 +1066,129 @@ async fn restricted_group_rows_sync_only_through_collections() {
 }
 
 #[tokio::test]
+async fn warns_before_removing_the_last_manager_and_owes_rotation_after_leaving() {
+    use labterm_crypto::memberlog::Mode;
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("orph-mgr");
+    let bob_email = unique_email("orph-mem");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (b, _) = register(s, &bob_email, PASSWORD).await;
+    s.verify_email_if_mail(&alice_email, &a.store.account_secrets().unwrap().token)
+        .await;
+    s.verify_email_if_mail(&bob_email, &b.store.account_secrets().unwrap().token)
+        .await;
+    let alice = a.store.account().unwrap().unwrap();
+    let bob = b.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest { name: "Ops".into() })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    b.api
+        .accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+    let vault_key = SymmetricKey::generate();
+    let pair = a.store.account_secrets().unwrap().private_key;
+    let vault = a
+        .api
+        .create_team_vault(
+            team.id,
+            &CreateVaultRequest {
+                name: "Shared".into(),
+                members: vec![
+                    VaultMemberUpsert {
+                        user_id: alice.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: seal_vault_key_self(&pair, &vault_key).unwrap(),
+                    },
+                    VaultMemberUpsert {
+                        user_id: bob.user_id,
+                        role: VaultRole::Editor,
+                        sealed_key: seal_vault_key(
+                            &public_key_from_b64(&bob.public_key).unwrap(),
+                            &vault_key,
+                        )
+                        .unwrap(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    account::refresh_vaults(&a.api, &a.store).await.unwrap();
+    account::refresh_vaults(&b.api, &b.store).await.unwrap();
+    let ea = engine(&a, SyncOptions::default());
+    let eb = engine(&b, SyncOptions::default());
+    eb.sync_once().await.unwrap();
+    let coll = ea.create_collection(vault, "Prod").await.unwrap();
+    ea.sync_once().await.unwrap();
+    // Alice is the only manager: removing her from the vault orphans it.
+    let orphaned = ea.groups_orphaned_by(vault, alice.user_id).await.unwrap();
+    assert_eq!(orphaned.len(), 1);
+    assert_eq!(orphaned[0].name.as_deref(), Some("Prod"));
+    assert!(
+        ea.groups_orphaned_by(vault, bob.user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // With Bob as a second manager, neither one leaving orphans it.
+    let bob_fp = b
+        .store
+        .account_signer()
+        .unwrap()
+        .identity()
+        .short_fingerprint();
+    ea.add_collection_member(vault, coll, bob.user_id, Mode::Edit, &bob_fp)
+        .await
+        .unwrap();
+    ea.set_collection_manager(vault, coll, bob.user_id, true)
+        .await
+        .unwrap();
+    assert!(
+        ea.groups_orphaned_by(vault, alice.user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        ea.groups_orphaned_by(vault, bob.user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Bob leaves the vault: the server suspends him, and Alice sees the
+    // rotation owed although her log never said he left.
+    a.api.remove_vault_member(vault, bob.user_id).await.unwrap();
+    let groups = ea.restricted_groups(vault).await.unwrap();
+    assert!(groups[0].manager && groups[0].rotation_owed);
+    // Alice is now the only manager still in the vault.
+    let orphaned = ea.groups_orphaned_by(vault, alice.user_id).await.unwrap();
+    assert_eq!(orphaned.len(), 1);
+    assert_eq!(orphaned[0].id, coll);
+}
+
+#[tokio::test]
 async fn managers_add_members_by_fingerprint_and_remove_them() {
     use labterm_crypto::memberlog::Mode;
     use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};

@@ -208,6 +208,14 @@ including the server. Collection keys use authenticated, bound envelopes instead
   who manages each one. A group that owes a rotation shows a warning and, for its managers, a
   **Rotate key** button. Desktop and Android also show a banner above the hosts while a group you
   manage owes one. Labterm Web doesn't sync restricted groups yet, so it lists none.
+- Someone leaving the vault counts too: the client ORs the verified log's owed flag with the
+  server's, which also covers members the server suspended.
+- **Leaving a group without a manager (#190):** a manager who leaves the vault keeps their place
+  in the log, but the server suspends them, so they can't sign entries any more. Before someone
+  is removed from a vault or a team, or leaves one, the desktop and Android dialogs name the
+  restricted groups where they are the last manager still in the vault (other managers who left
+  or are suspended don't count) and ask to make someone else a manager first. It is a warning,
+  not a block.
 
 ### Restricting an existing group (R8)
 
