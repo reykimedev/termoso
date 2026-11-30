@@ -7,9 +7,8 @@ network ([VPN_NETWORKS.md](VPN_NETWORKS.md)) or an SSH tunnel. The embedded
 VPN networks run inside Labterm only, so the system browser can't reach
 those hosts.
 
-Status: the data model and the shared proxy are built
-(`labterm_client::weblinks`, `labterm_client::webproxy`). The tab itself
-comes next on desktop and Android, then iOS.
+Status: the tab works on desktop and Android. Certificate pins, the team
+CA, "Fill login" and "Remember login" come next, then iOS.
 
 ## Links
 
@@ -27,6 +26,28 @@ can hide it.
 "Find web UIs" connects to common ports through the host's path, sends a
 plain `HEAD /`, and offers what answers (`http`, or `https` when the port
 answers with TLS). It never logs in.
+
+## Opening a link
+
+A host's menu (and on desktop the command palette) lists its links. A link
+opens in a tab: on desktop next to the terminal tabs, where it can also be
+tiled; on Android as its own screen, listed under Connections while open.
+Links are edited on the host, group or tag ("Web links"), and each change is
+saved at once.
+
+Only the host's own links stay in the tab. Following a link to anywhere
+else (another site, documentation) opens it in the system browser, which
+can't reach the host's private addresses anyway. New windows and downloads
+are not opened in the tab.
+
+A link set to go through SSH connects the host's SSH session when the tab
+opens, with the usual prompts. Links that don't need SSH never start one.
+
+On Android the WebView's proxy is one setting for the whole app, so it
+follows the tab on screen. A tab in the background that loads something
+reaches another tab's proxy, which refuses it. When the last tab closes,
+the proxy setting, cookies and site storage are cleared. The WebView needs
+the proxy feature (Android System WebView from 2019 on).
 
 ## The proxy
 
@@ -63,7 +84,7 @@ tab is open".
   certificate work and only fills on verified HTTPS pages whose address
   matches exactly.
 - Labterm Web has no browser tab: a browser page can't run the proxy, and a
-  relay that joined the VPN would see plaintext. Its web links say "Open on
-  desktop or phone".
+  relay that joined the VPN would see plaintext. It lists and edits links,
+  and opening one says to use Labterm on a computer or phone.
 - On desktop the tab sits in the main window with the terminal tabs and
   tiles.

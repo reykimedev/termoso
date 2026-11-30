@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -49,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -125,6 +127,8 @@ fun ConnectionsScreen(
     onNewSftp: () -> Unit,
     onOpenSftp: (String) -> Unit,
     onOpenForwarding: () -> Unit = {},
+    /** Back to an open web tab. */
+    onOpenWeb: (String) -> Unit = {},
     onEditHost: (String) -> Unit = {},
     onAddHostFrom: (String) -> Unit = {},
     /** A USB-UART adapter was just attached: open the serial sheet once. */
@@ -135,6 +139,7 @@ fun ConnectionsScreen(
     val sessions by shell.sessions.sessions.collectAsStateWithLifecycle()
     val activeSessionId by shell.sessions.activeId.collectAsStateWithLifecycle()
     val sftp by shell.sftp.connections.collectAsStateWithLifecycle()
+    val webTabs by shell.web.tabs.collectAsStateWithLifecycle()
     val settings by shell.repo.settings.collectAsStateWithLifecycle()
     val vaults by shell.vaults.collectAsStateWithLifecycle()
     val selectedVaultId by shell.selectedVaultId.collectAsStateWithLifecycle()
@@ -395,6 +400,29 @@ fun ConnectionsScreen(
                             onOpen = onOpenForwarding,
                             onStop = { scope.launch { shell.forwards.stop(tunnel.ruleId) } },
                         )
+                    }
+                }
+            }
+
+            if (webTabs.isNotEmpty()) {
+                SectionLabel(stringResource(R.string.web_tabs))
+                SectionCard {
+                    webTabs.values.forEachIndexed { i, tab ->
+                        if (i > 0) RowDivider()
+                        key(tab.id) {
+                        val title by tab.title.collectAsStateWithLifecycle()
+                        ListRow(
+                            title = title.ifBlank { tab.link.label },
+                            subtitle = tab.hostLabel,
+                            modifier = Modifier.clickable { onOpenWeb(tab.id) },
+                            leading = { Icon(Icons.Filled.Language, contentDescription = null) },
+                            trailing = {
+                                IconButton(onClick = { scope.launch { shell.web.close(tab.id) } }) {
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.web_close_tab))
+                                }
+                            },
+                        )
+                        }
                     }
                 }
             }

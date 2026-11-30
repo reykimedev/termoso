@@ -49,6 +49,7 @@ use crate::team::{
     VaultMemberCard,
 };
 use crate::themes::TerminalTheme;
+use crate::web::{WebFoundItem, WebLaunch, WebLinkItem, WebLinkOwnerKind, WebTab, WebTabListener};
 
 const DB_FILE: &str = "vault.db";
 const AVATARS_DIR: &str = "avatars";
@@ -2844,6 +2845,62 @@ impl LabtermApp {
                 settings: MobileSettings::load(&self.store)?,
                 listener,
                 presence,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
+    // ── web links ──
+
+    /// The web links a host's menu offers (its own merged with its tags'
+    /// and groups').
+    pub fn web_links(&self, host_id: String) -> Result<Vec<WebLinkItem>> {
+        crate::web::effective(&self.store, parse_id(&host_id)?)
+    }
+
+    /// The links stored on a host, group or tag itself, for its editor.
+    pub fn web_links_own(&self, kind: WebLinkOwnerKind, id: String) -> Result<Vec<WebLinkItem>> {
+        crate::web::own(&self.store, crate::web::owner(kind, &id)?)
+    }
+
+    /// Replace a host's, group's or tag's own links; returns them tidied.
+    pub fn web_links_save(
+        &self,
+        kind: WebLinkOwnerKind,
+        id: String,
+        links: Vec<WebLinkItem>,
+    ) -> Result<Vec<WebLinkItem>> {
+        crate::web::save(&self.store, crate::web::owner(kind, &id)?, links)
+    }
+
+    /// "Find web UIs": which common web ports answer, through the host's
+    /// path. Blocks for a few seconds; call off the main thread.
+    pub fn web_find(&self, host_id: String) -> Result<Vec<WebFoundItem>> {
+        RUNTIME.block_on(crate::web::find(self.store.clone(), parse_id(&host_id)?))
+    }
+
+    /// Open one of a host's web links: starts the tab's proxy (and SSH when
+    /// the link needs it) and reports through `listener`.
+    pub fn web_open(
+        &self,
+        host_id: String,
+        vault_id: Option<String>,
+        scheme: String,
+        port: u16,
+        listener: Arc<dyn WebTabListener>,
+    ) -> Result<Arc<WebTab>> {
+        let host_id = parse_id(&host_id)?;
+        Ok(WebTab::launch(
+            RUNTIME.handle().clone(),
+            WebLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                host_id,
+                vault_id: parse_opt_id(&vault_id)?,
+                scheme,
+                port,
+                listener,
                 account: Some(self.account.clone()),
             },
         ))

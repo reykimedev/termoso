@@ -14,7 +14,8 @@ import { useHistory, useHosts } from "@/ipc/hooks";
 import { useActiveVault } from "@/app/vault";
 import type { HostCard } from "@/ipc/types";
 import { HostAvatar } from "@/hosts/HostAvatar";
-import { openHost } from "@/hosts/open";
+import { openHost, openWebLink } from "@/hosts/open";
+import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import { looksLikeTarget, parseQuickConnect, quickFromHistory, quickLabel } from "@/hosts/links";
 import { openTerminal, setActiveTab, useTerminal } from "@/terminal/store";
 import { openTemplate, useWorkspaces } from "@/terminal/workspaces";
@@ -348,7 +349,7 @@ function useJumpItems(q: string): Item[] {
       });
     }
 
-    for (const h of vaultHosts.data ?? []) out.push(hostItem(h));
+    for (const h of vaultHosts.data ?? []) out.push(hostItem(h), ...webItems(h));
 
     for (const tpl of templates) {
       out.push({
@@ -399,6 +400,18 @@ function useJumpItems(q: string): Item[] {
     });
     return out;
   }, [tabs, panes, hosts.data, vaultHosts.data, templates, history.data, q]);
+}
+
+/** A host's web links, so "pve web" finds the Proxmox UI. */
+function webItems(h: HostCard): Item[] {
+  return (h.webLinks ?? []).map((l) => ({
+    key: `web:${h.id}:${l.scheme}:${l.port}`,
+    group: "Web",
+    title: `${h.label} · ${l.label}`,
+    subtitle: l.url,
+    icon: <LanguageRoundedIcon fontSize="small" />,
+    run: () => openWebLink(h, l),
+  }));
 }
 
 function hostItem(h: HostCard): Item {

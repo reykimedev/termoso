@@ -8,6 +8,8 @@
 //! reach that host. Logins are not part of a link; they stay in the vault's
 //! identities.
 
+use std::collections::HashSet;
+
 use labterm_core::model::{Group, Host, Tag, WebLink};
 use labterm_core::store::Store;
 use labterm_proto::entities::{WEB_LINK_HTTP, WEB_LINK_HTTPS};
@@ -129,6 +131,54 @@ pub(crate) fn url_host(address: &str) -> String {
     }
 }
 
+/// What a host's browser tab may load: the host's own name on the link
+/// ports the tab was opened with. Anything else (another site, a link out
+/// to docs) goes to the system browser instead.
+#[derive(Debug, Clone)]
+pub struct Scope {
+    host: String,
+    ports: HashSet<(String, u16)>,
+}
+
+impl Scope {
+    pub fn new(address: &str) -> Self {
+        Self {
+            host: bare_host(address),
+            ports: HashSet::new(),
+        }
+    }
+
+    pub fn allow(&mut self, scheme: &str, port: u16) {
+        self.ports.insert((scheme.to_owned(), port));
+    }
+
+    pub fn allows(&self, url: &url::Url) -> bool {
+        if url.scheme() == "about" {
+            return true;
+        }
+        let Some(h) = url.host_str() else {
+            return false;
+        };
+        let Some(port) = url.port_or_known_default() else {
+            return false;
+        };
+        bare_host(h) == self.host && self.ports.contains(&(url.scheme().to_owned(), port))
+    }
+
+    /// [`Scope::allows`] for a URL as text; unparsable is out of scope.
+    pub fn allows_str(&self, url: &str) -> bool {
+        url::Url::parse(url).is_ok_and(|u| self.allows(&u))
+    }
+}
+
+fn bare_host(h: &str) -> String {
+    h.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
 /// The address the browser tab opens for `link` on a host at `address`.
 /// Through SSH the tab still shows the host's name: the proxy sends it to
 /// the tunnel, and certificates are checked against that name.
@@ -173,10 +223,12 @@ fn view(address: &str, l: &WebLink) -> WebLinkView {
 /// groups'.
 pub fn effective(store: &Store, host_id: Uuid) -> Result<Vec<WebLinkView>> {
     let r = store.resolve_host(host_id)?;
-    Ok(r.web_links
-        .iter()
-        .map(|l| view(&r.host.data.address, l))
-        .collect())
+    Ok(views(&r.host.data.address, &r.web_links))
+}
+
+/// Menu entries for a host at `address` with these (merged) links.
+pub fn views(address: &str, links: &[WebLink]) -> Vec<WebLinkView> {
+    links.iter().map(|l| view(address, l)).collect()
 }
 
 /// The links stored on a host, group or tag itself, for its editor.
@@ -275,6 +327,25 @@ mod tests {
         }
         let many: Vec<WebLink> = (1..=40).map(|p| link("http", p)).collect();
         assert!(normalize(many).is_err());
+    }
+
+    #[test]
+    fn scope() {
+        let mut s = Scope::new("PVE1.example.com");
+        s.allow("https", 8006);
+        s.allow("http", 80);
+        assert!(s.allows_str("https://pve1.example.com:8006/#v1"));
+        assert!(s.allows_str("https://pve1.example.com.:8006/"));
+        assert!(s.allows_str("http://pve1.example.com/x"));
+        assert!(s.allows_str("about:blank"));
+        assert!(!s.allows_str("https://pve1.example.com/"));
+        assert!(!s.allows_str("https://evil.example.com:8006/"));
+        assert!(!s.allows_str("http://pve1.example.com:8006/"));
+        assert!(!s.allows_str("javascript:alert(1)"));
+        assert!(!s.allows_str("not a url"));
+        let mut v6 = Scope::new("2001:db8::1");
+        v6.allow("https", 443);
+        assert!(v6.allows_str("https://[2001:db8::1]/"));
     }
 
     #[test]

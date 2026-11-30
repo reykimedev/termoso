@@ -35,6 +35,7 @@ sealed interface VaultState {
         val sessions: SessionManager,
         val sftp: SftpManager,
         val forwards: ForwardManager,
+        val web: WebManager,
         val account: AccountManager,
         val keepAlive: KeepAlive,
         val presence: PresenceManager,
@@ -374,6 +375,7 @@ class AppContainer(context: Context) {
                 sessions = sessions,
                 sftp = sftp,
                 forwards = forwards,
+                web = WebManager(it),
                 account = account,
                 keepAlive = KeepAlive(appContext, sessions, sftp, forwards, it),
                 presence = PresenceManager(it, account),
@@ -401,6 +403,7 @@ class AppContainer(context: Context) {
         open.sessions.closeAll()
         open.sftp.closeAll()
         open.forwards.closeAll()
+        open.web.closeAll()
         open.keepAlive.close()
         open.presence.close()
         open.ai.close()

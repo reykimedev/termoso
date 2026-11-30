@@ -164,6 +164,7 @@ fun LabtermRoot(container: AppContainer, vault: VaultState) {
                             sessions = vault.sessions,
                             sftp = vault.sftp,
                             forwards = vault.forwards,
+                            web = vault.web,
                             account = vault.account,
                             presence = vault.presence,
                             ai = vault.ai,

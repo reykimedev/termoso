@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.labdex.labterm.R
+import dev.labdex.labterm.core.WebLinkOwnerKind
+import dev.labdex.labterm.ui.web.WebLinksCard
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.saf.FilesIntegration
 import dev.labdex.labterm.str
@@ -568,6 +570,9 @@ private fun HostForm(
             Spacer(Modifier.height(12.dp))
             SectionCard { ConnectionSection(state, draft, vm, rememberVpnNetworks(repo, draft.vaultId)) }
         }
+
+        Spacer(Modifier.height(12.dp))
+        WebLinksCard(shell, WebLinkOwnerKind.HOST, draft.id)
 
         Row(
             Modifier

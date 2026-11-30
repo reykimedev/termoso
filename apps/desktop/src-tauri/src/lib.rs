@@ -45,6 +45,7 @@ mod theme_import;
 mod trust;
 mod update;
 mod vpn;
+mod web;
 mod webdav;
 mod workspaces;
 mod zmodem;
@@ -119,6 +120,7 @@ pub fn run() {
             app.manage(state);
             app.manage(UpdateHub::default());
             app.manage(tab_windows::Windows::default());
+            app.manage(web::WebTabs::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
             app.manage(quick::LaunchLinks::from_args(std::env::args().skip(1)));
             #[cfg(target_os = "macos")]
@@ -295,6 +297,14 @@ pub fn run() {
             commands_tools::oidc_provider_delete,
             vpn::vpn_available,
             vpn::vpn_networks,
+            web::web_open,
+            web::web_bounds,
+            web::web_nav,
+            web::web_close,
+            web::web_links,
+            web::web_links_own,
+            web::web_links_save,
+            web::web_find,
             vpn::vpn_sign_in_only,
             vpn::vpn_network_save,
             vpn::vpn_network_delete,

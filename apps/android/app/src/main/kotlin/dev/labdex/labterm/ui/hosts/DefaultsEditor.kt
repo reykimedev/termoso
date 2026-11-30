@@ -33,6 +33,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.labdex.labterm.R
+import dev.labdex.labterm.core.WebLinkOwnerKind
+import dev.labdex.labterm.ui.web.WebLinksCard
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.ui.components.PageDialog
 import dev.labdex.labterm.ui.components.FormField
@@ -327,6 +329,14 @@ fun DefaultsEditorDialog(shell: ShellViewModel, target: DefaultsTarget, onDismis
                     shell,
                     l.vaultId,
                     if (target is DefaultsTarget.Group) OVERLAY_SCOPE_GROUP else OVERLAY_SCOPE_TAG,
+                    when (target) {
+                        is DefaultsTarget.Group -> target.id
+                        is DefaultsTarget.Tag -> target.id
+                    },
+                )
+                WebLinksCard(
+                    shell,
+                    if (target is DefaultsTarget.Group) WebLinkOwnerKind.GROUP else WebLinkOwnerKind.TAG,
                     when (target) {
                         is DefaultsTarget.Group -> target.id
                         is DefaultsTarget.Tag -> target.id

@@ -390,6 +390,14 @@ function tabOf(s: TerminalState, paneId: Uuid) {
   return s.tabs.find((t) => t.paneIds.includes(paneId));
 }
 
+/** What a web tab reports about itself (title, address, state). */
+export function patchWebPane(
+  id: Uuid,
+  patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
+) {
+  if (terminalStore.get().panes[id]?.target.kind === "web") patchPane(id, patch);
+}
+
 export function activeTab(s: TerminalState = terminalStore.get()): TerminalTab | undefined {
   return s.tabs.find((t) => t.id === s.activeTabId);
 }
@@ -1701,6 +1709,8 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
       return { title: tr("Connecting…"), subtitle: "" };
     case "live":
       return { title: tr("Multiplayer"), subtitle: tr("joining…") };
+    case "web":
+      return { title: target.label ?? `${target.scheme} ${target.port}`, subtitle: tr("opening…") };
   }
 }
 
@@ -1735,6 +1745,9 @@ function writeOutput(paneId: Uuid, bytes: Uint8Array) {
 }
 
 function startSession(paneId: Uuid, target: OpenTarget) {
+  // A web tab opens its web view itself once its pane has a place on screen
+  // (see WebPane); there is no terminal session.
+  if (target.kind === "web") return;
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
@@ -1819,7 +1832,7 @@ function newPane(paneId: Uuid, target: OpenTarget): Pane {
     title,
     subtitle,
     protocol: null,
-    hostId: target.kind === "host" ? target.host_id : null,
+    hostId: target.kind === "host" || target.kind === "web" ? target.host_id : null,
     algorithms: null,
     via: [],
     hostTheme: null,
@@ -2627,7 +2640,8 @@ export async function closePane(paneId: Uuid) {
   if (!pane) return;
   patchPane(paneId, { status: "closed" });
   removePane(paneId);
-  await ipc.terminalClose(paneId).catch(() => undefined);
+  if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
+  else await ipc.terminalClose(paneId).catch(() => undefined);
 }
 
 /** Close every tab except `tabId` (each goes through the usual close confirmation). */

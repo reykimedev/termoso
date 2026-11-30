@@ -10,6 +10,7 @@ appcompat = "1.7.1"
 biometric = "1.1.0"
 androidsvg = "1.4"
 browser = "1.10.0"
+webkit = "1.14.0"
 camerax = "1.4.2"
 mlkitBarcode = "17.3.0"
 jna = "5.19.1"
@@ -30,6 +31,7 @@ androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-p
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigation" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }
 compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }

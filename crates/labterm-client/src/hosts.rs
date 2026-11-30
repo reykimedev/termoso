@@ -71,6 +71,9 @@ pub struct HostCard {
     /// How the host connects, for the small badges on host rows.
     #[serde(default)]
     pub badges: HostBadges,
+    /// Web UIs the host's menus offer, own and inherited.
+    #[serde(default)]
+    pub web_links: Vec<crate::weblinks::WebLinkView>,
     pub dirty: bool,
 }
 
@@ -934,6 +937,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             cloud_provider: h.data.cloud_instance_type.clone(),
             vpn,
             badges,
+            web_links: crate::weblinks::views(&h.data.address, &r.web_links),
             dirty: h.dirty,
         });
     }

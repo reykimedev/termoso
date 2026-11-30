@@ -502,6 +502,8 @@ export interface HostCard {
   vpn?: HostVpn | null;
   /** How the host connects, for the small badges on host rows. */
   badges?: HostBadges;
+  /** Web UIs the host's menus offer, own and inherited. */
+  webLinks?: WebLinkView[];
   dirty: boolean;
 }
 
@@ -2313,7 +2315,17 @@ export type OpenTarget =
     }
   | { kind: "local" }
   /** Someone else's terminal, from a `labterm://join/…` multiplayer link. */
-  | { kind: "live"; link: string };
+  | { kind: "live"; link: string }
+  /** A host's web link in a browser tab (see `WebLinkView`). */
+  | {
+      kind: "web";
+      host_id: Uuid;
+      vault_id?: Uuid | null;
+      scheme: string;
+      port: number;
+      /** Shown until the page reports its title. */
+      label?: string | null;
+    };
 
 // ───────────────────────────── multiplayer ─────────────────────────────
 
@@ -3394,3 +3406,58 @@ export interface TransferResult {
   groups: { from: Uuid; to: Uuid }[];
   plan: TransferPlan;
 }
+
+// ───────────────────────────── web links ─────────────────────────────
+
+/** A web UI on a host, as stored on a host, group or tag. */
+export interface WebLink {
+  label: string;
+  /** `https` or `http`. */
+  scheme: string;
+  port: number;
+  path?: string;
+  /** Through an SSH tunnel to the host's loopback. */
+  via_ssh?: boolean;
+  /** Removes a link a tag or group gives the host (same scheme and port). */
+  hidden?: boolean;
+}
+
+/** A link as a host's menu shows it, with the address it opens. */
+export interface WebLinkView {
+  label: string;
+  scheme: string;
+  port: number;
+  path: string;
+  viaSsh: boolean;
+  url: string;
+}
+
+/** Who a list of web links belongs to. */
+export type WebLinkOwner =
+  { kind: "host"; id: Uuid } | { kind: "group"; id: Uuid } | { kind: "tag"; id: Uuid };
+
+/** A web UI "Find web UIs" found. */
+export interface WebFound {
+  port: number;
+  scheme: string;
+  label: string;
+}
+
+export interface WebOpened {
+  url: string;
+  label: string;
+  /** `LAN`, `direct`, `NetBird "home"`, `SSH`. */
+  via: string;
+}
+
+export interface WebBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type WebEvent =
+  | { kind: "navigated"; paneId: Uuid; url: string; loading: boolean }
+  | { kind: "title"; paneId: Uuid; title: string }
+  | { kind: "external"; paneId: Uuid; url: string };
