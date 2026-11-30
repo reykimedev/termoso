@@ -136,6 +136,9 @@ pub struct MobileSettings {
     /// Ask before closing a session that is still connected, like the desktop app.
     #[serde(default = "default_true")]
     pub confirm_close_session: bool,
+    /// Ask before pasting text with a line break, which would run each line, like the desktop app.
+    #[serde(default = "default_true")]
+    pub confirm_paste_multiline: bool,
     /// Seconds between SSH keepalives; 0 disables.
     #[serde(default = "default_keepalive")]
     pub keep_alive_seconds: u32,
@@ -256,6 +259,7 @@ impl Default for MobileSettings {
             haptic_feedback: true,
             keep_screen_on: true,
             confirm_close_session: true,
+            confirm_paste_multiline: true,
             keep_alive_seconds: default_keepalive(),
             post_quantum_kex: true,
             detect_os: true,
@@ -382,9 +386,11 @@ mod tests {
     #[test]
     fn close_confirmation_is_on_for_saved_settings_too() {
         assert!(MobileSettings::default().confirm_close_session);
+        assert!(MobileSettings::default().confirm_paste_multiline);
         // Settings saved before the field existed keep asking.
         let s: MobileSettings = serde_json::from_str(r#"{"keepScreenOn":false}"#).unwrap();
         assert!(s.confirm_close_session);
+        assert!(s.confirm_paste_multiline);
     }
 
     #[test]

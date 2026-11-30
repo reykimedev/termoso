@@ -170,6 +170,7 @@ struct SettingsView: View {
             Toggle("Haptic feedback", isOn: model.binding(\.hapticFeedback, default: true))
             Toggle("Keep screen on", isOn: model.binding(\.keepScreenOn, default: true))
             Toggle("Confirm before closing a session", isOn: model.binding(\.confirmCloseSession, default: true))
+            Toggle("Confirm multi-line paste", isOn: model.binding(\.confirmPasteMultiline, default: true))
             Toggle("Autocomplete", isOn: model.binding(\.autocomplete, default: true))
         }
     }

@@ -671,6 +671,10 @@
     <string name="while_a_terminal_is_in_the_foreground">While a terminal is in the foreground</string>
     <string name="confirm_close_session">Confirm before closing a session</string>
     <string name="confirm_close_session_summary">Ask before closing a session that is still connected</string>
+    <string name="confirm_paste_multiline">Confirm multi-line paste</string>
+    <string name="confirm_paste_multiline_summary">Ask before pasting text with line breaks, which runs each line</string>
+    <string name="paste_lines_title">Paste %1$d lines?</string>
+    <string name="paste_lines_more">… and %1$d more</string>
     <string name="haptic_feedback">Haptic feedback</string>
     <string name="terminal_bell">Terminal bell</string>
     <string name="vibrate_on_bel">Vibrate on BEL</string>

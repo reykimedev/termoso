@@ -379,6 +379,13 @@ fun SettingsScreen(
                     )
                     RowDivider()
                     SwitchRow(
+                        title = stringResource(R.string.confirm_paste_multiline),
+                        subtitle = stringResource(R.string.confirm_paste_multiline_summary),
+                        checked = settings.confirmPasteMultiline,
+                        onCheckedChange = { v -> set { it.copy(confirmPasteMultiline = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
                         title = stringResource(R.string.haptic_feedback),
                         checked = settings.hapticFeedback,
                         onCheckedChange = { v -> set { it.copy(hapticFeedback = v) } },
