@@ -1,0 +1,20 @@
+[package]
+name = "sshplug-guest"
+description = "Write a plugin: the ABI exports, an async handler and helpers for effects"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sshplug-abi = { path = "../sshplug-abi" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# The host's tests load this example as their plugin:
+#   cargo build -p sshplug-guest --example test_plugin --target wasm32-unknown-unknown
+[[example]]
+name = "test_plugin"
+crate-type = ["cdylib"]

@@ -18,6 +18,9 @@ members = [
     "crates/labterm-relay-proto",
     "crates/labterm-relay",
     "crates/labterm-web-wasm",
+    "crates/sshplug-abi",
+    "crates/sshplug-guest",
+    "crates/sshplug-host",
     "apps/desktop/src-tauri",
 ]
 # cargo-fuzz targets (nightly, libFuzzer); built on their own via `cargo fuzz`.
@@ -142,4 +145,17 @@ opt-level = 3
 [profile.dev.package.crypto-bigint]
 opt-level = 3
 [profile.dev.package.crypto-primes]
+opt-level = 3
+
+# The plugin host compiles every plugin with Cranelift; unoptimised it took ~10 s per module in
+# the sshplug-host tests.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+[profile.dev.package.regalloc2]
+opt-level = 3
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+[profile.dev.package.wasmparser]
 opt-level = 3
