@@ -97,7 +97,6 @@ fun PresenceStack(
     val overlap = size * 3 / 11
     Row(
         modifier
-            .padding(start = 8.dp)
             .semantics { contentDescription = str(R.string.connected_now, viewersSummary(viewers)) },
         verticalAlignment = Alignment.CenterVertically,
     ) {

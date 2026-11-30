@@ -15,6 +15,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -621,6 +623,12 @@ private fun HostList(
                     hosts.forEachIndexed { i, h ->
                         if (i > 0) RowDivider()
                         val selected = h.id in state.selected
+                        val facts = badges.facts(h)
+                        val reach = badges.reach(h)
+                        val viewers = viewersByHost[h.id]
+                        val openCount = openByHost[h.id]
+                        val hasBadges = h.tags.isNotEmpty() || facts.isNotEmpty() || h.vpn != null ||
+                            reach != null || !viewers.isNullOrEmpty() || openCount != null
                         ListRow(
                             title = h.label.ifBlank { h.address },
                             subtitle = hostSubtitle(h),
@@ -629,19 +637,26 @@ private fun HostList(
                                 onClick = { onHostTap(h) },
                                 onLongClick = { onHostLongPress(h) },
                             ),
+                            // Badges get their own line under the name, so the name keeps the full width.
+                            below = if (!hasBadges) null else {
+                                {
+                                    HostRowBadges {
+                                        if (h.tags.isNotEmpty()) {
+                                            Text(
+                                                h.tags.take(2).joinToString(" · "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        if (facts.isNotEmpty()) HostFactIcons(facts)
+                                        h.vpn?.let { VpnBadge(it, badges.vpn(it), onClick = { onOpenVpn(it.id) }) }
+                                        reach?.let { ReachBadge(it) }
+                                        viewers?.let { PresenceStack(repo, it) }
+                                        openCount?.let { OpenSessionsBadge(it, onClick = { onHostMenu(h) }) }
+                                    }
+                                }
+                            },
                         ) {
-                            if (h.tags.isNotEmpty()) {
-                                Text(
-                                    h.tags.take(2).joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            HostFactIcons(badges.facts(h))
-                            h.vpn?.let { VpnBadge(it, badges.vpn(it), onClick = { onOpenVpn(it.id) }) }
-                            badges.reach(h)?.let { ReachBadge(it) }
-                            viewersByHost[h.id]?.let { PresenceStack(repo, it) }
-                            openByHost[h.id]?.let { OpenSessionsBadge(it, onClick = { onHostMenu(h) }) }
                             if (!state.selecting) {
                                 IconButton(onClick = { onHostMenu(h) }, modifier = Modifier.size(32.dp)) {
                                     Icon(
@@ -668,12 +683,23 @@ private fun LabelWithOnline(text: String, repo: VaultRepository, online: List<Ho
     }
 }
 
+/** Line of badges under a host's name; wraps onto more lines when they don't fit. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HostRowBadges(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
 /** “N open” pill on a host card while it has terminal sessions, like the Active badge in Termius. */
 @Composable
 private fun OpenSessionsBadge(count: Int, onClick: () -> Unit) {
     Row(
         Modifier
-            .padding(start = 8.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(MaterialTheme.colorScheme.primaryContainer)
             .clickable(onClick = onClick)

@@ -14,7 +14,7 @@ import type { SshAlgorithms, Uuid } from "@/ipc/types";
 import { isPostQuantumKex } from "@/ipc/types";
 import { useHosts } from "@/ipc/hooks";
 import { ActionMenu, type MenuAction } from "@/components/ui";
-import { HostGlyph } from "@/hosts/HostAvatar";
+import { HostAvatar, HostGlyph, hasHostLook } from "@/hosts/HostAvatar";
 import {
   closePane,
   focusPane,
@@ -377,6 +377,12 @@ function PaneHeader({
       <Box sx={{ display: "flex", alignItems: "center", "& svg": { fontSize: 14 } }}>
         {pane.protocol === "local" ? (
           <StatusDot status={pane.status} />
+        ) : host && hasHostLook(host) ? (
+          <HostAvatar
+            host={host}
+            size={18}
+            sx={{ borderRadius: "5px", "& svg": { fontSize: 11 } }}
+          />
         ) : (
           <HostGlyph osName={host?.osName} icon={host?.icon} protocol={pane.protocol ?? "ssh"} />
         )}

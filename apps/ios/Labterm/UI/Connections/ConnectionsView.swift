@@ -140,7 +140,13 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            SymbolTile(systemImage: icon, tint: session.isLive ? Theme.terminalKeyActive : .secondary)
+            if case .host = session.origin {
+                // Same tile as the host row: its icon and colour, else the detected OS.
+                HostAvatar(icon: session.hostIcon, osName: session.osName ?? session.hostOsName, color: session.hostColor, size: 36)
+                    .opacity(session.isLive ? 1 : 0.5)
+            } else {
+                SymbolTile(systemImage: icon, tint: session.isLive ? Theme.terminalKeyActive : .secondary)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.title)
                     .font(.body)

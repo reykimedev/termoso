@@ -123,7 +123,6 @@ fun ReachBadge(reach: HostReachItem) {
     val checked = reach.state != HostReachState.CHECKING && reach.state != HostReachState.VPN_OFF
     Row(
         Modifier
-            .padding(start = 6.dp)
             .clip(shape)
             .then(
                 if (checked) {

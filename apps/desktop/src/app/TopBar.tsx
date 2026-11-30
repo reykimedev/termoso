@@ -84,7 +84,7 @@ import WorkspacesRoundedIcon from "@mui/icons-material/WorkspacesRounded";
 import { useSnackbar } from "@/components/Snackbar";
 import { openSftpForSession, useSftp } from "@/sftp/store";
 import { useHosts } from "@/ipc/hooks";
-import { DistroGlyph, hostIcon } from "@/hosts/HostAvatar";
+import { HostAvatar, hasHostLook } from "@/hosts/HostAvatar";
 import { sizes } from "@/theme/theme";
 import {
   NEW_TAB,
@@ -414,7 +414,9 @@ export function TerminalTopTab({
   const myGroups = groups.filter((g) => tab.groupIds.includes(g.id));
   const accent = myGroups[0]?.color;
   const paneHost = pane.hostId ? hosts.data?.find((h) => h.id === pane.hostId) : null;
-  const distro = pane.status === "connected" ? hostIcon(paneHost) : null;
+  // A connected tab shows its host's tile (icon and colour), like the host list.
+  const hostTile =
+    pane.status === "connected" && paneHost && hasHostLook(paneHost) ? paneHost : null;
   const workspace = isWorkspaceTab(tab);
 
   const canSftp = pane.protocol === "ssh" && pane.status === "connected";
@@ -688,8 +690,8 @@ export function TerminalTopTab({
             <GridViewRoundedIcon sx={{ fontSize: 16 }} />
           ) : pane.protocol === "local" ? (
             <TerminalRoundedIcon sx={{ fontSize: 16 }} />
-          ) : distro ? (
-            <DistroGlyph icon={distro} sx={{ fontSize: 15 }} />
+          ) : hostTile ? (
+            <HostAvatar host={hostTile} size={18} sx={{ borderRadius: "5px" }} />
           ) : (
             <StatusDot status={pane.status} />
           )

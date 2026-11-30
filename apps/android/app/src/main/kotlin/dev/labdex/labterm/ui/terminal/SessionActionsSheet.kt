@@ -143,7 +143,7 @@ fun SessionActionsSheet(
                 .padding(bottom = 24.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HostAvatar(detected ?: session.savedOsName)
+                HostAvatar(detected ?: session.savedOsName, icon = session.hostIcon, color = session.hostColor)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

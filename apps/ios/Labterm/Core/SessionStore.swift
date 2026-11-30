@@ -46,6 +46,10 @@ final class TerminalSession: Identifiable {
     /// Tags and host group labels of the saved host, for automatic command targets.
     var hostTags: [String] = []
     var hostGroupPath: [String] = []
+    /// The saved host's icon and colour, so the session looks like its host.
+    var hostIcon: String?
+    var hostColor: String?
+    var hostOsName: String?
 
     init(origin: SessionOrigin) {
         self.origin = origin
@@ -255,6 +259,9 @@ final class SessionStore {
         }
         session.hostTags = host.tags
         session.hostGroupPath = host.groupPath
+        session.hostIcon = host.icon
+        session.hostColor = host.color
+        session.hostOsName = host.osName
         if let tabGroup { session.tabGroupIds.insert(ensureTabGroup(tabGroup)) }
         return session
     }
@@ -333,13 +340,19 @@ final class SessionStore {
     func reopen(_ session: TerminalSession) -> TerminalSession {
         switch session.origin {
         case let .host(id, vaultId, _, transport):
-            start(origin: session.origin) { listener in
+            let next = start(origin: session.origin) { listener in
                 try repository.app.connectHost(hostId: id, vaultId: vaultId, options: Self.options(transport: transport), listener: listener)
             }
+            next.hostTags = session.hostTags
+            next.hostGroupPath = session.hostGroupPath
+            next.hostIcon = session.hostIcon
+            next.hostColor = session.hostColor
+            next.hostOsName = session.osName ?? session.hostOsName
+            return next
         case .local:
-            connectLocal()
+            return connectLocal()
         case let .quick(target):
-            connectQuick(target)
+            return connectQuick(target)
         }
     }
 

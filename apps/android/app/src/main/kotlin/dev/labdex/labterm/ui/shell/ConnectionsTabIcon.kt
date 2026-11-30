@@ -1,6 +1,5 @@
 package dev.labdex.labterm.ui.shell
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -11,18 +10,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,12 +30,11 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.data.SftpConnection
 import dev.labdex.labterm.data.TerminalSession
 import dev.labdex.labterm.plural
-import dev.labdex.labterm.ui.components.DistroIcons
-import dev.labdex.labterm.ui.components.distroVector
+import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.core.SessionState
 
 /** One thing that is live in the background: a host (by id) or a quick / local session. */
-private data class LiveTarget(val key: String, val osName: String?)
+private data class LiveTarget(val key: String, val osName: String?, val icon: String? = null, val color: String? = null)
 
 private const val MAX_OS_TILES = 2
 private const val MAX_REST = 9
@@ -57,7 +52,8 @@ private fun ringSize(tiles: Int) = if (tiles == 1) 0 else RING
 
 /**
  * Bottom-bar icon for the Connections tab: the plain cable while nothing is
- * open, otherwise the OS tiles of the live terminals and file browsers (one per
+ * open, otherwise the host tiles (picked icon and colour, else the OS) of the
+ * live terminals and file browsers (one per
  * host, at most [MAX_OS_TILES], then one `+N` tile for the rest) — a glance
  * shows what is running. A single tile is full icon size; the stack shrinks as
  * it grows so it stays within the tab.
@@ -76,7 +72,8 @@ fun ConnectionsTabIcon(sessions: List<TerminalSession>, sftp: List<SftpConnectio
     val rest = targets.size - shown.size
     val tiles = shown.size + if (rest > 0) 1 else 0
     val tile = tileSize(tiles)
-    val corner = tile * 0.3f
+    // HostAvatar rounds its corners by a quarter of its side.
+    val corner = tile * 0.25f
     val ringDp = ringSize(tiles)
     val outer = tile + 2 * ringDp
     val step = outer / 2
@@ -101,7 +98,7 @@ fun ConnectionsTabIcon(sessions: List<TerminalSession>, sftp: List<SftpConnectio
                     .background(ring)
                     .padding(ringDp.dp),
             ) {
-                if (i < shown.size) MiniTile(shown[i].osName, tile, corner) else RestTile(rest, tile, corner)
+                if (i < shown.size) MiniTile(shown[i], tile) else RestTile(rest, tile, corner)
             }
         }
     }
@@ -128,31 +125,10 @@ private fun RestTile(rest: Int, tile: Int, corner: Float) {
     }
 }
 
+/** The host's own tile (picked icon and colour, else its OS) at tab-icon size. */
 @Composable
-private fun MiniTile(osName: String?, tile: Int, corner: Float) {
-    val icon = remember(osName) { DistroIcons.forOs(osName) }
-    Box(
-        Modifier
-            .size(tile.dp)
-            .clip(RoundedCornerShape(corner.dp))
-            .background(icon?.color ?: MaterialTheme.colorScheme.surfaceContainerHighest),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (icon != null) {
-            Image(
-                painter = rememberVectorPainter(distroVector(icon)),
-                contentDescription = null,
-                modifier = Modifier.size((tile * 0.6f).dp),
-            )
-        } else {
-            Icon(
-                Icons.Filled.Terminal,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size((tile * 0.6f).dp),
-            )
-        }
-    }
+private fun MiniTile(target: LiveTarget, tile: Int) {
+    HostAvatar(target.osName, size = tile, icon = target.icon, color = target.color)
 }
 
 @Composable
@@ -165,13 +141,13 @@ private fun liveTargets(sessions: List<TerminalSession>, sftp: List<SftpConnecti
         val key = s.hostId ?: "session:${s.id}"
         val os = detected ?: s.savedOsName
         // A later session may know the OS the first one did not yet.
-        out[key] = LiveTarget(key, out[key]?.osName ?: os)
+        out[key] = LiveTarget(key, out[key]?.osName ?: os, s.hostIcon, s.hostColor)
     }
     for (c in sftp) {
         val state by c.state.collectAsStateWithLifecycle()
         if (!state.isLive()) continue
         val key = c.hostId ?: "sftp:${c.id}"
-        if (key !in out) out[key] = LiveTarget(key, c.osName)
+        if (key !in out) out[key] = LiveTarget(key, c.osName, c.hostIcon, c.hostColor)
     }
     return out.values.toList()
 }
