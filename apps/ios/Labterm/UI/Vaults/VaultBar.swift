@@ -56,9 +56,15 @@ struct VaultTile: View {
                     .foregroundStyle(pinned ? .white : color)
                     .frame(width: size * 0.55, height: size * 0.55)
             } else {
+                // Framed to the tile so the label centres on the tile, not on
+                // its own glyph box, and shrinks instead of wrapping.
                 Text(initials)
                     .font(.system(size: size * 0.34, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(pinned ? .white : color)
+                    .frame(width: size, height: size, alignment: .center)
             }
         }
         .padding(3)

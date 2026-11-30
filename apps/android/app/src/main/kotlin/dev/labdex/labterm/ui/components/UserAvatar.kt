@@ -85,8 +85,10 @@ fun UserAvatar(
             Text(
                 initial(name),
                 color = Color.White,
-                style = textStyle,
+                style = textStyle.centredInTile(),
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

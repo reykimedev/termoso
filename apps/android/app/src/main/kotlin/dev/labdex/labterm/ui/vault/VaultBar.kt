@@ -54,12 +54,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.VaultInfo
 import dev.labdex.labterm.core.VaultKind
 import dev.labdex.labterm.ui.components.IconCatalog
 import dev.labdex.labterm.ui.components.TileColors
+import dev.labdex.labterm.ui.components.TileText
 import dev.labdex.labterm.ui.components.distroVector
 import dev.labdex.labterm.ui.components.rememberCustomIcon
 
@@ -104,12 +104,7 @@ fun VaultTile(v: VaultInfo, pinned: Boolean, active: Boolean, size: Dp = 40.dp, 
             } else if (picked != null) {
                 Icon(distroVector(picked), contentDescription = null, tint = if (pinned) Color.White else color, modifier = Modifier.size(size * 0.55f))
             } else {
-                Text(
-                    initials(vaultLabel(v)),
-                    color = if (pinned) Color.White else color,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (size.value * 0.34f).sp,
-                )
+                TileText(initials(vaultLabel(v)), color = if (pinned) Color.White else color, fontSize = size * 0.34f)
             }
         }
         val badge = when (v.kind) {
