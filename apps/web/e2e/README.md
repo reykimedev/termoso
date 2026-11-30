@@ -74,3 +74,12 @@ that only dials the jump host. It runs a command and SFTP through the chain, and
 changed target key or an unpinned jump host is refused before anything is offered to that host,
 and that a jump host refusing the forward stops the connection.
 `node apps/web/e2e/jump-hosts.mjs /tmp/hatch-e2e/pkg`.
+
+## Teams
+
+`teams.mjs` needs only the Labterm server and the built app from the table above. It signs up two
+accounts in two browsers. The owner makes a team, invites the other account by link and shares a
+team vault with it, with the vault key sealed in the browser. The teammate reads a host from that
+vault and asks for access to a second one, which the owner approves and grants. Then the owner
+removes the teammate: the vault key is rotated and the owner's rows are pushed again under it.
+The test also calls the admin endpoints the Team page uses. `node apps/web/e2e/teams.mjs`.

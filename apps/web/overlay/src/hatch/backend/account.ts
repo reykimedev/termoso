@@ -352,6 +352,28 @@ export async function authed<T>(method: string, path: string, body?: unknown): P
   }
 }
 
+/** A signed-in `GET` whose answer is text, not JSON (team and log exports). */
+export async function authedText(path: string): Promise<string> {
+  const a = s().account;
+  if (!a) fail("not_signed_in", "Sign in to your Labterm account first");
+  let res: Response;
+  try {
+    res = await fetch(`${a.serverUrl}/api/v1/${path}`, {
+      headers: { authorization: `Bearer ${a.token}` },
+      credentials: "omit",
+    });
+  } catch {
+    fail("network", "Cannot reach {server}.", { server: a.serverUrl });
+  }
+  if (!res.ok) {
+    const b = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+    return apiFail(
+      new ApiError(res.status, b.code ?? "http_error", b.message ?? `HTTP ${res.status}`),
+    );
+  }
+  return res.text();
+}
+
 interface ServerVault {
   id: Uuid;
   kind: "personal" | "team";
@@ -382,6 +404,7 @@ export async function refreshVaults(): Promise<void> {
   const old = new Map(st.vaults.map((v) => [v.id, v]));
   const next: VaultRec[] = st.vaults.filter((v) => v.kind === "local");
   let refusedPersonal = false;
+  const rotated = new Set<Uuid>();
   for (const v of vaults) {
     let offered: string | null = null;
     let offeredSelf = false;
@@ -415,6 +438,7 @@ export async function refreshVaults(): Promise<void> {
       key = offered;
       keyVersion = v.key_version;
       keySelf = offeredSelf;
+      rotated.add(v.id);
     }
     next.push({
       id: v.id,
@@ -433,6 +457,9 @@ export async function refreshVaults(): Promise<void> {
       icon: v.icon ?? null,
     });
   }
+  // As labterm-core's reencrypt_vault: after a rotation every row is pushed again under the new
+  // key, so the server stops holding rows that only the old key opens.
+  for (const e of Object.values(st.entities)) if (rotated.has(e.vaultId)) e.dirty = true;
   const gone = new Set([...old.keys()].filter((id) => !next.some((v) => v.id === id)));
   for (const [id, e] of Object.entries(st.entities)) if (gone.has(e.vaultId)) drop(id);
   if (next.some((v) => v.kind === "personal"))
@@ -678,11 +705,24 @@ export function schedulePush(): void {
 
 let interval: ReturnType<typeof setInterval> | null = null;
 
+/**
+ * A sync pass that first reads the vault list again. The browser has no realtime channel, so a
+ * vault shared with us, a key rotation or a removal shows up here rather than by a server push.
+ */
+export async function refreshAndSync(): Promise<void> {
+  try {
+    await refreshVaults();
+  } catch {
+    /* the sync pass reports what is wrong */
+  }
+  await syncNow();
+}
+
 export function startSync(): void {
   stopSync();
   const every = Math.max(15, Number(s().settings.syncIntervalSeconds ?? 60)) * 1000;
   interval = setInterval(() => {
-    if (document.visibilityState === "visible") void syncNow();
+    if (document.visibilityState === "visible") void refreshAndSync();
   }, every);
   void (async () => {
     try {
