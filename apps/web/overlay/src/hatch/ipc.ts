@@ -336,8 +336,13 @@ const commands: Record<string, Handler> = {
   sshid_remove_key: (a) => sshid.removeKey(a.id),
   sshid_remove_device: (a) => sshid.removeDevice(a.deviceId),
   account_register: (a) => account.register(a.form),
-  account_sso_discover: () => null,
-  account_sso_start: notInBrowser("Single sign-on to Labterm"),
+  // single sign-on: the provider opens in a new tab and the server's flow is polled
+  account_sso_discover: (a) =>
+    account.ssoDiscover(String(a.serverUrl ?? ""), String(a.email ?? "")),
+  account_sso_start: (a) => account.ssoStart(a.form),
+  account_sso_poll: () => account.ssoPoll(),
+  account_sso_callback: () => account.ssoPoll(),
+  account_sso_cancel: () => account.ssoCancel(),
   teams_list: () => [],
   acl_me: () => null,
   // Restricted groups aren't synced in the browser yet, so none show and none owe a rotation.

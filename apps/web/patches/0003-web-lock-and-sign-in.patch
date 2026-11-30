@@ -11,7 +11,7 @@ index f313705..7c8ff06 100644
  import {
    errorMessage,
    isDesktopError,
-@@ -104,8 +106,14 @@ export function SignInForm({
+@@ -104,8 +106,15 @@ export function SignInForm({
    // remounts of this form; pick the server it was started against back up.
    const ssoState = useStore(ssoStore, (s) => s);
    const resumed = ssoState.phase !== "idle" ? ssoState.serverUrl : null;
@@ -25,7 +25,9 @@ index f313705..7c8ff06 100644
 +  const [serverUrl, setServerUrl] = useState(
 +    resumed && resumed !== CLOUD_URL ? resumed : (preset ?? ""),
 +  );
-   const [touched, setTouched] = useState(resumed !== null);
+-  const [touched, setTouched] = useState(resumed !== null);
++  // A preset server is as good as typed: load its sign-in options (single sign-on) right away.
++  const [touched, setTouched] = useState(resumed !== null || preset !== null);
    const [email, setEmail] = useState("");
    const [password, setPassword] = useState("");
 diff --git a/apps/desktop/src/app/LockScreen.tsx b/apps/desktop/src/app/LockScreen.tsx

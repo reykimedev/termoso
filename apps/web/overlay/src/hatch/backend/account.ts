@@ -4,6 +4,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { ApiError, call, normalizeServer } from "./api";
 import { fail } from "./errors";
+import { tr } from "@/i18n";
 import { w, loadWasm } from "./wasm";
 import * as db from "./db";
 import * as acl from "./acl";
@@ -141,6 +142,7 @@ async function finish(resp: AuthResponse): Promise<LoginOutcome> {
         resp.keys.public_key,
       );
       pending = null;
+      sso = null;
       const a: Account = {
         serverUrl: p.server,
         userId: resp.user.id,
@@ -173,10 +175,13 @@ export async function login(form: {
   serverUrl: string;
   email: string;
   password: string;
+  /** Hand the verified single sign-on to this login (skips the new-device email code). */
+  sso?: boolean;
 }): Promise<LoginOutcome> {
   await loadWasm();
   const server = normalizeServer(form.serverUrl);
   const email = form.email.trim().toLowerCase();
+  const ssoSession = form.sso ? takeSsoSession(server, email) : undefined;
   const state = new w.OpaqueLogin(form.password);
   try {
     const start = await call<{ login_id: string; opaque_response: string }>(
@@ -187,6 +192,7 @@ export async function login(form: {
         email,
         opaque_request: state.request,
         device: device(),
+        sso_session: ssoSession,
       },
     ).catch(apiFail);
     const out = state.finish(form.password, email, start.opaque_response);
@@ -211,6 +217,8 @@ export async function login(form: {
     throw e;
   } finally {
     state.free();
+    // The server takes the SSO session once, so the flow ends with this attempt either way.
+    if (ssoSession) sso = null;
   }
 }
 
@@ -221,10 +229,12 @@ export async function register(form: {
   password: string;
   displayName: string | null;
   inviteToken: string | null;
+  sso?: boolean;
 }): Promise<{ account: AccountCard; recoveryPhrase: string }> {
   await loadWasm();
   const server = normalizeServer(form.serverUrl);
   const email = form.email.trim().toLowerCase();
+  const ssoSession = form.sso ? takeSsoSession(server, email) : undefined;
   const state = new w.OpaqueRegistration(form.password);
   try {
     const start = await call<{ opaque_response: string }>(server, "POST", "auth/register/start", {
@@ -258,6 +268,7 @@ export async function register(form: {
         personal_vault_sealed_key: keys.personalVaultSealedKey,
       },
       invite_token: form.inviteToken ?? undefined,
+      sso_session: ssoSession,
     }).catch(apiFail);
     const outcome = await finish(resp);
     if (outcome.step !== "done") fail("invalid", "Unexpected answer from the server");
@@ -267,6 +278,7 @@ export async function register(form: {
     throw e;
   } finally {
     state.free();
+    if (ssoSession) sso = null;
   }
 }
 
@@ -859,4 +871,135 @@ export async function revokeDevice(id: Uuid): Promise<null> {
   if (s().account?.deviceId === id) fail("invalid", "use sign out to remove the current device");
   await authed("DELETE", `account/devices/${id}`);
   return null;
+}
+
+// ── single sign-on to the Labterm account ───────────────────────────────────
+// As on the desktop: the identity provider only proves the email; the Labterm password still
+// unlocks the account's keys. The provider opens in a new tab and the server's flow is polled, so
+// no redirect back to this site is needed (the server only redirects to its own cabinet or apps).
+
+type SsoResult =
+  | { status: "pending" }
+  | { status: "login_required"; sso_session: string; email: string }
+  | {
+      status: "registration_required";
+      sso_session: string;
+      email: string;
+      display_name?: string | null;
+    }
+  | { status: "linked"; provider: string; email: string }
+  | { status: "failed"; message: string };
+
+export type SsoOutcome =
+  | { step: "pending" }
+  | { step: "loginRequired"; email: string }
+  | { step: "registrationRequired"; email: string; displayName: string | null }
+  | { step: "failed"; message: string };
+
+let sso: { server: string; flowId: string; outcome?: SsoOutcome; session?: string } | null = null;
+
+export async function ssoDiscover(serverUrl: string, email: string): Promise<unknown> {
+  const server = normalizeServer(serverUrl);
+  const q = encodeURIComponent(email.trim());
+  return call(server, "GET", `auth/sso/discover?email=${q}`).catch(apiFail);
+}
+
+export async function ssoStart(form: { serverUrl: string; provider: string }): Promise<string> {
+  if (s().account) fail("invalid", "already signed in");
+  const provider = form.provider.trim();
+  if (!provider) fail("invalid", "provider is required");
+  const server = normalizeServer(form.serverUrl);
+  // Open the tab before any network wait, while the click still counts as a user gesture.
+  const tab = window.open("about:blank", "_blank");
+  if (!tab)
+    fail("popup_blocked", "The browser blocked the sign-in tab. Allow pop-ups for this site.");
+  // The provider's page gets no handle on this tab.
+  tab.opener = null;
+  try {
+    const info = await call<{ sso_providers?: { id: string }[] }>(
+      server,
+      "GET",
+      "server/info",
+    ).catch(apiFail);
+    if (!info.sso_providers?.some((p) => p.id === provider))
+      fail("invalid", "this server has no such sign-in provider");
+    const started = await call<{ authorization_url: string; flow_id: string }>(
+      server,
+      "GET",
+      `auth/sso/${encodeURIComponent(provider)}/start`,
+    ).catch(apiFail);
+    if (!/^https?:\/\//.test(started.authorization_url))
+      fail("invalid", "server returned a non-web authorization URL");
+    if (!started.flow_id) fail("invalid", "server returned an empty SSO flow");
+    sso = { server, flowId: started.flow_id };
+    tab.location.href = started.authorization_url;
+    return started.flow_id;
+  } catch (e) {
+    tab.close();
+    throw e;
+  }
+}
+
+/** Where the round trip stands; the final answer is fetched once and then kept. */
+export async function ssoPoll(): Promise<SsoOutcome> {
+  const flow = sso;
+  if (!flow) fail("invalid", "no single sign-on in progress");
+  if (flow.outcome) return flow.outcome;
+  const r = await call<SsoResult>(
+    flow.server,
+    "GET",
+    `auth/sso/flow/${encodeURIComponent(flow.flowId)}`,
+  ).catch(apiFail);
+  if (sso !== flow) fail("invalid", "single sign-on was cancelled");
+  let out: SsoOutcome;
+  switch (r.status) {
+    case "pending":
+      return { step: "pending" };
+    case "login_required":
+      flow.session = r.sso_session;
+      out = { step: "loginRequired", email: r.email };
+      break;
+    case "registration_required":
+      flow.session = r.sso_session;
+      out = { step: "registrationRequired", email: r.email, displayName: r.display_name ?? null };
+      break;
+    case "linked":
+      out = {
+        step: "failed",
+        message: tr("This was an account-linking flow; finish it in the web cabinet"),
+      };
+      break;
+    default:
+      out = { step: "failed", message: r.message };
+  }
+  flow.outcome = out;
+  return out;
+}
+
+export function ssoCancel(): null {
+  sso = null;
+  return null;
+}
+
+/**
+ * The verified session for a login or registration on the same server with the same email. The
+ * attempt that uses it drops the flow when it settles; a mismatch drops it here, like the desktop.
+ */
+function takeSsoSession(server: string, email: string): string {
+  const flow = sso;
+  try {
+    if (!flow) fail("invalid", "no single sign-on in progress");
+    if (flow.server !== server)
+      fail("invalid", "single sign-on was started against a different server");
+    const o = flow.outcome;
+    if (o?.step !== "loginRequired" && o?.step !== "registrationRequired")
+      fail("invalid", "single sign-on has not completed yet");
+    if (o.email.trim().toLowerCase() !== email)
+      fail("invalid", "email does not match the single sign-on identity");
+    if (!flow.session) fail("invalid", "single sign-on session is missing");
+    return flow.session;
+  } catch (e) {
+    sso = null;
+    throw e;
+  }
 }
