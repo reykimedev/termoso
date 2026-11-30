@@ -81,6 +81,7 @@ import type {
   KeyCard,
   OidcKeyOptions,
   OidcProvider,
+  RestrictedGroup,
   VpnActivity,
   VpnDetails,
   VpnHostTest,
@@ -958,6 +959,10 @@ export const teamVaultRemoveAccess = (vaultId: Uuid, userId: Uuid) =>
   invoke<null>("team_vault_remove_access", { vaultId, userId });
 export const teamVaultRotateKey = (vaultId: Uuid) =>
   invoke<null>("team_vault_rotate_key", { vaultId });
+export const restrictedGroups = (vaultId: Uuid) =>
+  invoke<RestrictedGroup[]>("restricted_groups", { vaultId });
+export const restrictedGroupRotate = (vaultId: Uuid, id: Uuid) =>
+  invoke<null>("restricted_group_rotate", { vaultId, id });
 
 // ───────────────────────────── updates ─────────────────────────────
 

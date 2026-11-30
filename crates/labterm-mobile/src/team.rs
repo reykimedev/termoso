@@ -185,6 +185,36 @@ pub struct VaultMemberCard {
     pub me: bool,
 }
 
+/// A restricted group of a team vault (a part with its own key).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RestrictedGroupCard {
+    pub id: String,
+    /// Decrypted name; `None` while locked or offline.
+    pub name: Option<String>,
+    pub key_version: u64,
+    /// Someone's access ended since the last key rotation.
+    pub rotation_owed: bool,
+    /// This device holds the current key.
+    pub unlocked: bool,
+    /// The signed-in account manages it.
+    pub manager: bool,
+    pub members: u32,
+}
+
+impl From<labterm_core::sync::RestrictedGroup> for RestrictedGroupCard {
+    fn from(g: labterm_core::sync::RestrictedGroup) -> Self {
+        Self {
+            id: g.id.to_string(),
+            name: g.name,
+            key_version: g.key_version,
+            rotation_owed: g.rotation_owed,
+            unlocked: g.unlocked,
+            manager: g.manager,
+            members: u32::try_from(g.members).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 /// Team-vault member waiting for their sealed copy of the vault key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PendingKeyCard {
@@ -1497,6 +1527,41 @@ fn run_card(store: &Store, r: labterm_proto::automation::AutomationRun) -> Autom
             })
             .collect(),
         locked,
+    }
+}
+
+impl AccountRuntime {
+    /// Restricted groups of a team vault; empty while signed out.
+    pub async fn restricted_groups(
+        self: &Arc<Self>,
+        vault_id: String,
+    ) -> Result<Vec<RestrictedGroupCard>> {
+        let Some(engine) = self.engine().await else {
+            return Ok(Vec::new());
+        };
+        Ok(engine
+            .restricted_groups(parse_id(&vault_id)?)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// Give a restricted group a new key that only its current members get.
+    pub async fn rotate_restricted_group(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+    ) -> Result<()> {
+        let engine = self
+            .engine()
+            .await
+            .ok_or_else(|| MobileError::invalid("not signed in"))?;
+        engine
+            .rotate_collection(parse_id(&vault_id)?, parse_id(&id)?)
+            .await?;
+        self.notify_changed(SyncChange::Vaults);
+        Ok(())
     }
 }
 

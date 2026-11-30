@@ -1452,6 +1452,12 @@ impl AccountRuntime {
         Ok(())
     }
 
+    /// The running sync engine, if signed in.
+    pub(crate) async fn engine(&self) -> Option<Arc<SyncEngine>> {
+        let inner = self.inner.lock().await;
+        inner.engine.as_ref().map(|e| e.engine.clone())
+    }
+
     pub async fn fetch_log(&self, id: Uuid) -> Result<()> {
         let engine = {
             let inner = self.inner.lock().await;

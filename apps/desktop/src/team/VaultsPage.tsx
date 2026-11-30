@@ -73,6 +73,11 @@ import { IconPicker } from "@/hosts/IconPicker";
 import { VaultTile, vaultGlyph } from "./VaultTile";
 import { PersonAvatar, initialsOf } from "./PersonAvatar";
 import { AclSection } from "./AclSection";
+import {
+  RestrictedGroupsSection,
+  owedRotations,
+  useRestrictedGroups,
+} from "./RestrictedGroupsSection";
 import { PolicyViewer } from "@/policy/PolicyViewer";
 import { SecurityRow } from "./TeamPage";
 import { VAULT_ROLES, vaultRoleHint, vaultRoleLabel, can } from "./roles";
@@ -291,13 +296,18 @@ function VaultRow({
     ) : (
       <ComputerOutlinedIcon sx={{ fontSize: 15 }} />
     );
+  const owed = owedRotations(
+    useRestrictedGroups(v.kind === "team" && v.unlocked ? v.id : null).data,
+  ).length;
   const note = !v.unlocked
     ? tr("Locked")
-    : v.role === "viewer"
-      ? tr("Read-only")
-      : v.is_default
-        ? tr("Default")
-        : null;
+    : owed > 0
+      ? tr("Key rotation owed")
+      : v.role === "viewer"
+        ? tr("Read-only")
+        : v.is_default
+          ? tr("Default")
+          : null;
   return (
     <ListRow
       icon={vaultIcon(v)}
@@ -323,7 +333,7 @@ function VaultRow({
       }
       trailing={
         note ? (
-          <Typography variant="caption" color="text.secondary">
+          <Typography variant="caption" color={owed > 0 ? "warning.main" : "text.secondary"}>
             {note}
           </Typography>
         ) : undefined
@@ -622,6 +632,7 @@ function VaultDetails({
       )}
       {overview && <PolicyViewer vault={v} team={aclTeam} onClose={() => setOverview(false)} />}
       {isTeam && aclTeam && <AclSection vault={v} team={aclTeam} />}
+      {isTeam && v.unlocked && <RestrictedGroupsSection vault={v} />}
       {isTeam && (
         <SectionCard title={tr("Encryption")}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>

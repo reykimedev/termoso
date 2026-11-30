@@ -2815,6 +2815,21 @@ export interface UpsertEntityAcl {
   mode: AclMode;
 }
 
+/** A restricted group (a part of a team vault with its own key). */
+export interface RestrictedGroup {
+  id: Uuid;
+  /** Decrypted name; null while locked or offline. */
+  name: string | null;
+  key_version: number;
+  /** Someone's access ended since the last key rotation. */
+  rotation_owed: boolean;
+  /** This device holds the current key. */
+  unlocked: boolean;
+  /** You manage it. */
+  manager: boolean;
+  members: number;
+}
+
 export interface MyAclRule {
   vault_id: Uuid;
   entity_id: Uuid;

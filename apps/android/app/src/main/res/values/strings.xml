@@ -2184,4 +2184,19 @@
     <string name="icon_and_colour_hint">Shown on this vault\'s tile in every app</string>
     <string name="settings_app">App</string>
     <string name="vaults_count_pinned">%1$d vaults · %2$d pinned</string>
+    <string name="review">Review</string>
+    <string name="later">Later</string>
+    <string name="locked_group">Locked group</string>
+    <string name="restricted_groups">Restricted groups</string>
+    <string name="restricted_groups_hint">Parts of this vault with their own key. Only the people in a group can read its hosts.</string>
+    <string name="rotation_owed_one">Someone left %1$s. Rotate its key so they can\'t read what changes from now on.</string>
+    <string name="rotation_owed_many">Someone left %1$d groups you manage. Rotate their keys so they can\'t read what changes from now on.</string>
+    <string name="restricted_group_meta">%1$d people · key version %2$d</string>
+    <string name="you_manage">You manage</string>
+    <string name="rotation_owed">Rotation owed</string>
+    <string name="rotate_group_key_title">Rotate the key of %1$s?</string>
+    <string name="rotate_group_key_text">Everything in the group is re-encrypted with a new key and sealed to the people still in it. Whoever left keeps only what they could already read.</string>
+    <string name="group_key_rotated">Group key rotated</string>
+    <string name="rotation_owed_banner_one">Someone left %1$s. Rotate its key.</string>
+    <string name="rotation_owed_banner_many">Someone left %1$d restricted groups. Rotate their keys.</string>
 </resources>

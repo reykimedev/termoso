@@ -44,8 +44,8 @@ use crate::team::{
     AccessRequestCard, AccessRequestsCard, AccessReviewCard, AccessReviewDetailCard,
     AccessReviewItemCard, AclRuleCard, AuditPage, AutomationCard, AutomationRunCard,
     BreakGlassCard, GatewayCard, InviteCard, InviteSent, PendingKeyCard, PermissionCard,
-    RotationCard, TeamCard, TeamDataCard, TeamDevicesCard, TeamMemberCard, TeamPoliciesCard,
-    TeamRole, TeamRoleCard, VaultAccessDraft, VaultMemberCard,
+    RestrictedGroupCard, RotationCard, TeamCard, TeamDataCard, TeamDevicesCard, TeamMemberCard,
+    TeamPoliciesCard, TeamRole, TeamRoleCard, VaultAccessDraft, VaultMemberCard,
 };
 use crate::themes::TerminalTheme;
 
@@ -2206,6 +2206,14 @@ impl LabtermApp {
 
     pub fn remove_team_vault_access(&self, vault_id: String, user_id: String) -> Result<()> {
         RUNTIME.block_on(self.account.remove_vault_access(vault_id, user_id))
+    }
+
+    pub fn restricted_groups(&self, vault_id: String) -> Result<Vec<RestrictedGroupCard>> {
+        RUNTIME.block_on(self.account.restricted_groups(vault_id))
+    }
+
+    pub fn rotate_restricted_group(&self, vault_id: String, id: String) -> Result<()> {
+        RUNTIME.block_on(self.account.rotate_restricted_group(vault_id, id))
     }
 
     pub fn rotate_team_vault_key(&self, vault_id: String) -> Result<()> {

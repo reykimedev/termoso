@@ -321,6 +321,9 @@ const commands: Record<string, Handler> = {
   account_sso_start: notInBrowser("Single sign-on to Labterm"),
   teams_list: () => [],
   acl_me: () => null,
+  // Restricted groups aren't synced in the browser yet, so none show and none owe a rotation.
+  restricted_groups: () => [],
+  restricted_group_rotate: notInBrowser("Restricted groups"),
   // access overview (policy viewer): worked out here, plus who is in a team vault
   vault_policy: (a) => policyview.vaultPolicy(a.vaultId),
   account_vault_members: async (a) =>
