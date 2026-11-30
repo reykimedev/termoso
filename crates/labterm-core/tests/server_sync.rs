@@ -1066,6 +1066,140 @@ async fn restricted_group_rows_sync_only_through_collections() {
 }
 
 #[tokio::test]
+async fn a_member_takes_over_a_group_whose_managers_left() {
+    use labterm_crypto::memberlog::{LogBody, Mode};
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("tko-mgr");
+    let bob_email = unique_email("tko-mem");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (b, _) = register(s, &bob_email, PASSWORD).await;
+    s.verify_email_if_mail(&alice_email, &a.store.account_secrets().unwrap().token)
+        .await;
+    s.verify_email_if_mail(&bob_email, &b.store.account_secrets().unwrap().token)
+        .await;
+    let alice = a.store.account().unwrap().unwrap();
+    let bob = b.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest { name: "Ops".into() })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    b.api
+        .accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+    let vault_key = SymmetricKey::generate();
+    let pair = a.store.account_secrets().unwrap().private_key;
+    let vault = a
+        .api
+        .create_team_vault(
+            team.id,
+            &CreateVaultRequest {
+                name: "Shared".into(),
+                members: vec![
+                    VaultMemberUpsert {
+                        user_id: alice.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: seal_vault_key_self(&pair, &vault_key).unwrap(),
+                    },
+                    VaultMemberUpsert {
+                        user_id: bob.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: seal_vault_key(
+                            &public_key_from_b64(&bob.public_key).unwrap(),
+                            &vault_key,
+                        )
+                        .unwrap(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    account::refresh_vaults(&a.api, &a.store).await.unwrap();
+    account::refresh_vaults(&b.api, &b.store).await.unwrap();
+    let ea = engine(&a, SyncOptions::default());
+    let eb = engine(&b, SyncOptions::default());
+    eb.sync_once().await.unwrap();
+    let coll = ea.create_collection(vault, "Prod").await.unwrap();
+    let h = Uuid::new_v4();
+    a.store
+        .put_in_collection(vault, coll, h, &host("db1"))
+        .unwrap();
+    ea.sync_once().await.unwrap();
+    let bob_fp = b
+        .store
+        .account_signer()
+        .unwrap()
+        .identity()
+        .short_fingerprint();
+    ea.add_collection_member(vault, coll, bob.user_id, Mode::Read, &bob_fp)
+        .await
+        .unwrap();
+    eb.sync_once().await.unwrap();
+
+    // While Alice is around, Bob can't take over: neither his app nor the
+    // server lets him.
+    let groups = eb.restricted_groups(vault).await.unwrap();
+    assert!(!groups[0].can_take_over && groups[0].taken_over_by.is_none());
+    assert!(eb.take_over_collection(vault, coll).await.is_err());
+    let entries = b
+        .store
+        .sign_collection_entries(coll, vec![LogBody::TakeOver])
+        .unwrap();
+    let req = labterm_proto::collection::AppendLogRequest {
+        entries: entries
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect(),
+        keys: vec![],
+        name: None,
+    };
+    assert!(b.api.append_collection_log(coll, &req).await.is_err());
+
+    // Alice leaves the vault: Bob may take over, and does.
+    b.api
+        .remove_vault_member(vault, alice.user_id)
+        .await
+        .unwrap();
+    let groups = eb.restricted_groups(vault).await.unwrap();
+    assert!(groups[0].can_take_over && !groups[0].manager);
+    eb.take_over_collection(vault, coll).await.unwrap();
+    let groups = eb.restricted_groups(vault).await.unwrap();
+    assert!(groups[0].manager && groups[0].rotation_owed && !groups[0].can_take_over);
+    assert_eq!(groups[0].members, 1);
+    assert!(groups[0].taken_over_by.is_some());
+    // Alice is out of the log, so nothing waits on her any more.
+    let state = b.store.collection_log(coll).unwrap().unwrap();
+    assert!(state.member(&alice.user_id.to_string()).is_none());
+    assert_eq!(state.takeovers().len(), 1);
+
+    // Bob rotates; the group keeps its rows under key 2.
+    eb.rotate_collection(vault, coll).await.unwrap();
+    let groups = eb.restricted_groups(vault).await.unwrap();
+    assert!(!groups[0].rotation_owed);
+    assert_eq!(groups[0].key_version, 2);
+    assert_eq!(b.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
+}
+
+#[tokio::test]
 async fn warns_before_removing_the_last_manager_and_owes_rotation_after_leaving() {
     use labterm_crypto::memberlog::Mode;
     use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};

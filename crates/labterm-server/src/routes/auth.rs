@@ -30,6 +30,11 @@ const LOGIN_TTL: Duration = Duration::from_secs(120);
 const MFA_TTL: Duration = Duration::from_secs(600);
 const APPROVAL_TTL: Duration = Duration::from_secs(900);
 const RECOVERY_TTL: Duration = Duration::from_secs(900);
+/// "Security keys only": how long a recovery-phrase reset waits, so every
+/// device and the email address can cancel it (docs/ACCOUNT_SECURITY_KEYS.md).
+pub const RECOVERY_WAIT: time::Duration = time::Duration::hours(72);
+/// After the wait, how long the reset stays open before it has to start over.
+const RECOVERY_WINDOW: time::Duration = time::Duration::days(7);
 pub const EMAIL_VERIFY_TTL: Duration = Duration::from_secs(1800);
 
 const P_LOGIN: &str = "login";
@@ -624,8 +629,12 @@ async fn continue_login(
             .await?;
     let settings = state.settings().await?;
     let forced = crate::policy::mandatory_device_approval(&state.db, user.id).await?;
+    // On a security-keys-only account the key touch approves the device, also
+    // where a team demands approval: the email code would be the weaker factor.
+    let key_approved = mfa_done && users::keys_only(&state.db, user.id).await?.on;
     let needs_approval = (is_new || !approved.0)
         && (settings.new_device_email_approval || forced)
+        && !key_approved
         && state.mailer.is_some()
         && user.email_verified
         && !sso_verified;
@@ -684,6 +693,14 @@ async fn continue_login(
 }
 
 async fn available_mfa_methods(state: &AppState, user: &UserRow) -> ApiResult<Vec<MfaMethod>> {
+    if users::keys_only(&state.db, user.id).await?.on {
+        // Nothing else is offered or accepted (see `mfa_verify`).
+        return Ok(state
+            .webauthn
+            .as_ref()
+            .map(|_| vec![MfaMethod::Webauthn])
+            .unwrap_or_default());
+    }
     let mut methods = Vec::new();
     if user.totp_enabled {
         methods.push(MfaMethod::Totp);
@@ -813,6 +830,9 @@ pub async fn mfa_email_send(
 ) -> ApiResult<NoContent> {
     let flow: MfaFlow = codes::get_flow(&state, P_MFA, &req.mfa_token).await?;
     let user = users::by_id(&state.db, flow.user_id).await?;
+    if users::keys_only(&state.db, user.id).await?.on {
+        return Err(keys_only_refusal());
+    }
     if !user.email_verified {
         return Err(Error::email_unverified());
     }
@@ -840,6 +860,20 @@ pub async fn mfa_verify(
     if user.disabled {
         return Err(Error::account_disabled());
     }
+    let keys_only = users::keys_only(&state.db, user.id).await?.on;
+    if keys_only && !matches!(req.credential, MfaCredential::Webauthn { .. }) {
+        users::security_event(
+            &state,
+            user.id,
+            "mfa_method_refused",
+            None,
+            client.ip.as_deref(),
+            client.user_agent.as_deref(),
+            Some(serde_json::json!({ "reason": "security_keys_only" })),
+        )
+        .await?;
+        return Err(keys_only_refusal());
+    }
     let ok = match &req.credential {
         MfaCredential::Totp { code } => check_totp(&state, &user, code).await?,
         MfaCredential::BackupCode { code } => consume_backup_code(&state, user.id, code).await?,
@@ -862,6 +896,21 @@ pub async fn mfa_verify(
             let cred: PublicKeyCredential =
                 serde_json::from_value(credential.clone()).map_err(|_| Error::invalid_mfa())?;
             match webauthn.finish_passkey_authentication(&cred, &auth_state) {
+                // A synced passkey is only as safe as the cloud account
+                // behind it; a security-keys-only account refuses it.
+                Ok(result) if keys_only && result.backup_eligible() => {
+                    users::security_event(
+                        &state,
+                        user.id,
+                        "mfa_method_refused",
+                        None,
+                        client.ip.as_deref(),
+                        client.user_agent.as_deref(),
+                        Some(serde_json::json!({ "reason": "synced_passkey" })),
+                    )
+                    .await?;
+                    false
+                }
                 Ok(result) => {
                     for (id, mut pk) in load_passkeys(&state, user.id).await? {
                         if pk.cred_id() == result.cred_id() {
@@ -975,7 +1024,12 @@ pub async fn reauth_start(
         flow.method = ReauthMethod::Password;
         flow.server_state = Some(b64(&server_state));
         opaque_response = Some(resp);
-    } else if state.mailer.is_some() && user.email_verified {
+    } else if state.mailer.is_some()
+        && user.email_verified
+        && !users::keys_only(&state.db, user.id).await?.on
+    {
+        // A security-keys-only account without a password steps up with
+        // the key alone (`reauth_finish` asks for it), never an email code.
         flow.method = ReauthMethod::Email;
         email_hint = Some(mask_email(&user.email));
     } else if !users::mfa_enabled(&state, &user).await? {
@@ -1172,6 +1226,7 @@ pub async fn recovery_start(
     if user.disabled {
         return Err(Error::account_disabled());
     }
+    recovery_wait_gate(&state, &client, &user).await?;
     let recovery_token = codes::put_flow(
         &state,
         P_RECOVERY,
@@ -1194,6 +1249,190 @@ pub async fn recovery_start(
         recovery_wrapped_private_key: user.recovery_wrapped_private_key,
         public_key: user.public_key,
     }))
+}
+
+/// What a security-keys-only account answers to any other second factor.
+fn keys_only_refusal() -> Error {
+    Error::new(
+        axum::http::StatusCode::FORBIDDEN,
+        "security_keys_only",
+        "This account signs in with a security key only",
+    )
+}
+
+fn recovery_waiting(ready_at: time::OffsetDateTime) -> Error {
+    Error::new(
+        axum::http::StatusCode::FORBIDDEN,
+        "recovery_waiting",
+        "This account uses security keys only. The recovery phrase works after a waiting \
+         period; every signed-in device and the account's email were told and can cancel it.",
+    )
+    .with_details(serde_json::json!({
+        "ready_at": ready_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+    }))
+}
+
+/// Security-keys-only accounts: the recovery phrase starts a waiting period
+/// instead of signing in. `Ok` once it has passed (within the window).
+async fn recovery_wait_gate(state: &AppState, client: &Client, user: &UserRow) -> ApiResult<()> {
+    let ko = users::keys_only(&state.db, user.id).await?;
+    if !ko.on {
+        return Ok(());
+    }
+    let now = time::OffsetDateTime::now_utc();
+    match ko.recovery_ready_at {
+        Some(at) if now >= at && now < at + RECOVERY_WINDOW => return Ok(()),
+        Some(at) if now < at => return Err(recovery_waiting(at)),
+        _ => {}
+    }
+    // Whole seconds: the database keeps microseconds, the answer must match it.
+    let ready_at = now + RECOVERY_WAIT;
+    let ready_at = ready_at.replace_nanosecond(0).unwrap_or(ready_at);
+    let when = ready_at
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    let cancel = crate::util::backup_code();
+    sqlx::query("UPDATE users SET recovery_ready_at = $2, recovery_cancel_hash = $3 WHERE id = $1")
+        .bind(user.id)
+        .bind(ready_at)
+        .bind(hash_token(&normalize_code(&cancel)))
+        .execute(&state.db)
+        .await?;
+    users::security_event(
+        state,
+        user.id,
+        "recovery_wait_started",
+        None,
+        client.ip.as_deref(),
+        client.user_agent.as_deref(),
+        Some(serde_json::json!({ "ready_at": when })),
+    )
+    .await?;
+    users::notify(
+        state,
+        &user.email,
+        "account recovery requested",
+        &format!(
+            "Someone entered your recovery phrase. Your account uses security keys only, so the \
+             phrase can reset your password from {when} (UTC) on. If this wasn't you, cancel it \
+             now from any signed-in Labterm device, or with this code: {cancel}"
+        ),
+    )
+    .await;
+    crate::events::publish(
+        state,
+        crate::events::Event::AccountUpdated { user_id: user.id },
+    )
+    .await?;
+    Err(recovery_waiting(ready_at))
+}
+
+async fn clear_recovery_wait(state: &AppState, user_id: uuid::Uuid) -> ApiResult<bool> {
+    let done = sqlx::query(
+        "UPDATE users SET recovery_ready_at = NULL, recovery_cancel_hash = NULL
+         WHERE id = $1 AND recovery_ready_at IS NOT NULL",
+    )
+    .bind(user_id)
+    .execute(&state.db)
+    .await?
+    .rows_affected()
+        > 0;
+    Ok(done)
+}
+
+async fn recovery_cancelled(
+    state: &AppState,
+    user: &UserRow,
+    device: Option<Uuid>,
+    client_ip: Option<&str>,
+    user_agent: Option<&str>,
+) -> ApiResult<()> {
+    users::security_event(
+        state,
+        user.id,
+        "recovery_wait_cancelled",
+        device,
+        client_ip,
+        user_agent,
+        None,
+    )
+    .await?;
+    users::notify(
+        state,
+        &user.email,
+        "account recovery cancelled",
+        "The waiting recovery-phrase reset of your account was cancelled.",
+    )
+    .await;
+    crate::events::publish(
+        state,
+        crate::events::Event::AccountUpdated { user_id: user.id },
+    )
+    .await
+}
+
+/// Cancel a waiting recovery-phrase reset with the code from the email.
+#[utoipa::path(post, path = "/api/v1/auth/recovery/cancel", tag = "auth",
+    request_body = RecoveryCancelRequest, responses((status = 204)))]
+pub async fn recovery_cancel(
+    State(state): State<AppState>,
+    client: Client,
+    Body(req): Body<RecoveryCancelRequest>,
+) -> ApiResult<NoContent> {
+    ratelimit::check_ip(&state, ratelimit::AUTH_IP, client.ip.as_deref()).await?;
+    let email = normalize_email(&req.email).ok_or_else(|| Error::bad_request("Invalid email"))?;
+    ratelimit::check(
+        &state,
+        ratelimit::CODE_GUESS,
+        &format!("recovery-cancel:{email}"),
+    )
+    .await?;
+    let user = users::by_email(&state.db, &email)
+        .await?
+        .ok_or_else(Error::invalid_code)?;
+    let (hash,): (Option<String>,) =
+        sqlx::query_as("SELECT recovery_cancel_hash FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_one(&state.db)
+            .await?;
+    let given = hash_token(&normalize_code(&req.code));
+    if !hash.is_some_and(|h| crate::util::constant_time_eq(&h, &given)) {
+        return Err(Error::invalid_code());
+    }
+    if clear_recovery_wait(&state, user.id).await? {
+        recovery_cancelled(
+            &state,
+            &user,
+            None,
+            client.ip.as_deref(),
+            client.user_agent.as_deref(),
+        )
+        .await?;
+    }
+    Ok(NoContent)
+}
+
+/// Cancel a waiting recovery-phrase reset from any signed-in device.
+#[utoipa::path(delete, path = "/api/v1/account/recovery-wait", tag = "auth",
+    responses((status = 204)))]
+pub async fn recovery_wait_cancel(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> ApiResult<NoContent> {
+    let user = users::by_id(&state.db, auth.user_id()).await?;
+    if clear_recovery_wait(&state, user.id).await? {
+        recovery_cancelled(
+            &state,
+            &user,
+            Some(auth.device_id()),
+            auth.ip.as_deref(),
+            auth.user_agent.as_deref(),
+        )
+        .await?;
+    }
+    Ok(NoContent)
 }
 
 async fn resolve_password_subject(
@@ -1272,6 +1511,8 @@ pub async fn password_finish(
 
     if let Some(t) = &req.recovery_token {
         codes::del_flow(&state, P_RECOVERY, t).await?;
+        // The wait is used up; the next lost pair of keys waits again.
+        clear_recovery_wait(&state, user.id).await?;
     }
     let kind = if req.recovery_token.is_some() {
         "password_recovered"

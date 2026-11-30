@@ -218,5 +218,5 @@ async fn admin_sees_effective_config() {
         )
         .await;
     assert!(cfg.settings.updated_at.is_some());
-    assert_eq!(cfg.settings.updated_by.as_deref(), Some("admin@test.local"));
+    assert_eq!(cfg.settings.updated_by.as_deref(), Some(admin_email()));
 }

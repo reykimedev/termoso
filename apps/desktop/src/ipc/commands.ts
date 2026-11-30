@@ -965,6 +965,8 @@ export const restrictedGroups = (vaultId: Uuid) =>
   invoke<RestrictedGroup[]>("restricted_groups", { vaultId });
 export const restrictedGroupsOrphanedBy = (vaultId: Uuid, userId: Uuid) =>
   invoke<RestrictedGroup[]>("restricted_groups_orphaned_by", { vaultId, userId });
+export const restrictedGroupTakeOver = (vaultId: Uuid, id: Uuid) =>
+  invoke<null>("restricted_group_take_over", { vaultId, id });
 export const restrictedGroupRotate = (vaultId: Uuid, id: Uuid) =>
   invoke<null>("restricted_group_rotate", { vaultId, id });
 export const restrictGroupPlan = (groupId: Uuid) =>

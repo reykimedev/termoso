@@ -61,6 +61,7 @@ import {
   TERM_TYPES,
   type CursorStyle,
   type RestoreCommands,
+  type SuggestStyle,
   type TabTitle,
   type Settings,
   type SyncConflict,
@@ -884,13 +885,28 @@ function Terminal({ s, update }: SectionProps) {
           }
         />
         <SettingRow
-          label={tr("Command autocomplete")}
+          label={tr("Command suggestions")}
           hint={tr(
-            "Offline suggestions from ~500 commands, their options, paths, snippets and your encrypted history. Tab inserts, Esc dismisses. Can be paused per session from the terminal menu.",
+            "Offline suggestions from ~500 commands, their options, paths, snippets and your encrypted history. Bar: Tab inserts, Alt+↑ ↓ chooses, Alt+1…9 picks, ↑ ↓ stay with the shell. Popup: ↑ ↓ choose, Tab inserts. Esc hides. Can be paused per session from the terminal menu.",
           )}
           last
           control={
-            <Toggle checked={s.autocomplete} onChange={(v) => update({ autocomplete: v })} />
+            <TextField
+              select
+              value={s.autocomplete ? s.suggestStyle : "off"}
+              onChange={(e) => {
+                const v = e.target.value as SuggestStyle | "off";
+                update(
+                  v === "off" ? { autocomplete: false } : { autocomplete: true, suggestStyle: v },
+                );
+              }}
+              sx={{ width: 200 }}
+            >
+              <MenuItem value="bar">{tr("Bar under the terminal")}</MenuItem>
+              <MenuItem value="tab">{tr("Popup on Tab")}</MenuItem>
+              <MenuItem value="popup">{tr("Popup while typing")}</MenuItem>
+              <MenuItem value="off">{tr("Off")}</MenuItem>
+            </TextField>
           }
         />
       </SectionCard>

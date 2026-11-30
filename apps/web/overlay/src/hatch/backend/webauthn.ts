@@ -49,24 +49,33 @@ function failWith(e: unknown): never {
   fail("fido2", "Security key: {message}", { message: String(e) });
 }
 
-export async function generate(f: {
-  vaultId: Uuid;
+/** What a security key made with the browser's dialog gives: an sk-ecdsa key for this site. */
+export interface SecurityKeyMaterial {
+  privateKey: string;
+  publicKey: string;
+  credentialId: string;
+}
+
+/** Makes a credential with the browser's own dialog and turns it into an OpenSSH sk-ecdsa key. */
+export async function createSecurityKey(f: {
   label: string;
   resident: boolean;
   userVerification: boolean;
   comment: string;
-  passphrase: string | null;
-  rememberPassphrase: boolean;
-}) {
+  passphrase?: string | null;
+}): Promise<SecurityKeyMaterial> {
   if (!supported()) fail("fido2_no_device", "This browser has no security key support");
   const rpId = location.hostname;
-  const label = f.label.trim() || "Security key";
   let cred: PublicKeyCredential | null;
   try {
     cred = (await navigator.credentials.create({
       publicKey: {
         rp: { id: rpId, name: "Labterm" },
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: label, displayName: label },
+        user: {
+          id: crypto.getRandomValues(new Uint8Array(16)),
+          name: f.label,
+          displayName: f.label,
+        },
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         authenticatorSelection: {
@@ -85,7 +94,7 @@ export async function generate(f: {
   const spki = (cred.response as AuthenticatorAttestationResponse).getPublicKey();
   if (!spki) fail("fido2", "The browser did not return the new key's public key");
   const rawId = new Uint8Array(cred.rawId);
-  let g: { privateKey: string; publicKey: string; keyType: string };
+  let g: { privateKey: string; publicKey: string };
   try {
     g = w.securityKeyFromWebauthn(
       new Uint8Array(spki),
@@ -93,25 +102,62 @@ export async function generate(f: {
       rpId,
       f.resident,
       f.userVerification,
-      f.comment || label,
-      f.passphrase,
+      f.comment || f.label,
+      f.passphrase ?? null,
     ) as typeof g;
   } catch (e) {
     fail("fido2", String(e));
   }
-  const e = put<SshKey>("ssh_key", f.vaultId, null, {
+  return { privateKey: g.privateKey, publicKey: g.publicKey, credentialId: hex(rawId) };
+}
+
+/** Keeps a security key in a vault, like any other key. */
+export function saveSecurityKey(
+  vaultId: Uuid,
+  label: string,
+  m: SecurityKeyMaterial,
+  passphrase: string | null,
+  extra: Partial<SshKey> = {},
+) {
+  return put<SshKey>("ssh_key", vaultId, null, {
     label,
-    private_key: g.privateKey,
-    public_key: g.publicKey,
-    passphrase: f.rememberPassphrase ? f.passphrase : null,
+    private_key: m.privateKey,
+    public_key: m.publicKey,
+    passphrase,
     key_type: "sk-ecdsa",
-    fido2_credential_id: hex(rawId),
+    fido2_credential_id: m.credentialId,
+    ...extra,
   });
+}
+
+export async function generate(f: {
+  vaultId: Uuid;
+  label: string;
+  resident: boolean;
+  userVerification: boolean;
+  comment: string;
+  passphrase: string | null;
+  rememberPassphrase: boolean;
+}) {
+  const label = f.label.trim() || "Security key";
+  const m = await createSecurityKey({ ...f, label });
+  const e = saveSecurityKey(f.vaultId, label, m, f.rememberPassphrase ? f.passphrase : null);
   return keyCard(e.id);
 }
 
 /** Whether a page at `host` may use relying party id `rpId` (the host itself or a parent domain). */
 const allowedRpId = (host: string, rpId: string) => host === rpId || host.endsWith(`.${rpId}`);
+
+/** A security key the browser can sign with here: made for this site or a parent domain. */
+export function usableHere(privateKey: string): boolean {
+  try {
+    const info = w.inspectKey(privateKey, null) as { securityKey?: { application?: string } };
+    const app = info.securityKey?.application;
+    return !!app && allowedRpId(location.hostname, app);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Signs for labterm-web-wasm (`prompt("webauthn", …)`): the SSH data is the WebAuthn challenge.

@@ -77,6 +77,49 @@ pub async fn mfa_enabled_for(state: &AppState, user_id: Uuid) -> ApiResult<bool>
     Ok(on)
 }
 
+/// "Security keys only" state of an account (docs/ACCOUNT_SECURITY_KEYS.md).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct KeysOnly {
+    /// Sign-in and step-up take only a hardware security key.
+    pub on: bool,
+    /// A waiting recovery-phrase reset may go ahead from this time on.
+    pub recovery_ready_at: Option<OffsetDateTime>,
+}
+
+pub async fn keys_only<'e, E>(db: E, user_id: Uuid) -> ApiResult<KeysOnly>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let (on, recovery_ready_at): (bool, Option<OffsetDateTime>) =
+        sqlx::query_as("SELECT security_keys_only, recovery_ready_at FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| Error::not_found("User"))?;
+    Ok(KeysOnly {
+        on,
+        recovery_ready_at,
+    })
+}
+
+/// SQL for "this stored passkey is synced" (backup eligible: it may live in
+/// a password manager or cloud keychain, not only inside one hardware key).
+pub const SYNCED_SQL: &str = "COALESCE((credential->'cred'->>'backup_eligible')::boolean, false)";
+
+/// Hardware security keys (not synced passkeys) the account has.
+pub async fn hardware_key_count<'e, E>(db: E, user_id: Uuid) -> ApiResult<i64>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let (n,): (i64,) = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT count(*) FROM webauthn_credentials WHERE user_id = $1 AND NOT {SYNCED_SQL}"
+    )))
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    Ok(n)
+}
+
 pub async fn mfa_enabled(state: &AppState, user: &UserRow) -> ApiResult<bool> {
     if user.totp_enabled {
         return Ok(true);

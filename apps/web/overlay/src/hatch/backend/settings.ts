@@ -19,6 +19,7 @@ export function defaultSettings(): Record<string, unknown> {
     confirmCloseTab: true,
     confirmPasteMultiline: true,
     autocomplete: true,
+    suggestStyle: "bar",
     shellIntegration: false,
     triggers: [],
     restoreCommands: "type",

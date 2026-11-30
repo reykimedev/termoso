@@ -7,6 +7,7 @@ import { asDesktopError, fail } from "./errors";
 import { tr } from "@/i18n";
 import * as oidc from "./oidc";
 import * as opkssh from "./opkssh";
+import * as sshid from "./sshid";
 import * as history from "./history";
 import * as policy from "./policy";
 import { type Host, type Resolved, type SshKey, pins } from "./model";
@@ -128,6 +129,9 @@ const display = (p: Plan) => `${p.username}@${p.address}${p.port === 22 ? "" : `
 function legPlan(r: Resolved, keepAlive: number): Plan {
   const keysOnly = policy.keysOnly(r.host.vaultId);
   const auth: Record<string, unknown>[] = [];
+  const sshId = !!r.identity?.data.ssh_id;
+  // SSH ID: this browser's device keys and the SSH ID's security keys, before the identity's key.
+  if (sshId) auth.push(...sshid.authMethods(r.identity?.data.ssh_id_key_type ?? null));
   // An OpenID key signs in with its provider right before connecting (`prepare`).
   if (r.key && opkssh.isOpkssh(r.key.data)) auth.push({ type: "opksshKey", keyId: r.key.id });
   else if (r.key) {
@@ -145,7 +149,9 @@ function legPlan(r: Resolved, keepAlive: number): Plan {
     label: r.host.data.label,
     address: r.host.data.address,
     port: r.ssh.port ?? 22,
-    username: r.identity?.data.username ?? "",
+    // An SSH ID identity logs in as the handle unless it names a user ("" means none).
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+    username: r.identity?.data.username || (sshId ? (sshid.handle() ?? "") : ""),
     auth,
     env: r.ssh.env_variables ?? [],
     colorScheme: r.ssh.color_scheme ?? null,
