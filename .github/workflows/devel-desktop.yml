@@ -69,7 +69,7 @@ jobs:
           feed: desktop-dev
           feed-file: build.json
           # The app (Tauri shell and webview), the crates it links and the build.
-          paths: '^(apps/desktop/|crates/labterm-(client|core|crypto|proto|netbird|oidc-cert|ping|winhello)/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-desktop\.yml$|\.github/actions/(devel-plan|desktop-dev-build)/)'
+          paths: '^(apps/desktop/|crates/labterm-(client|core|crypto|proto|netbird|oidc-cert|ping|winhello|plugins)/|crates/sshplug-|plugins/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-desktop\.yml$|\.github/actions/(devel-plan|desktop-dev-build)/)'
       - name: Dev updater key configured
         if: steps.plan.outputs.build == 'true'
         run: |

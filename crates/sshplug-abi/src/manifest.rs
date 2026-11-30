@@ -435,6 +435,17 @@ pub(crate) fn https_origin(u: &Url) -> Option<String> {
     Some(u.origin().ascii_serialization())
 }
 
+/// [`https_origin`], or `http://` to this machine (`localhost`, `127.0.0.1`, `[::1]`): a local
+/// test provider. Only a url setting, which the user typed, can name such an origin; literal
+/// manifest origins are always https.
+pub(crate) fn setting_origin(u: &Url) -> Option<String> {
+    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if u.scheme() == "http" && loopback && u.username().is_empty() && u.password().is_none() {
+        return Some(u.origin().ascii_serialization());
+    }
+    https_origin(u)
+}
+
 fn is_plugin_id(s: &str) -> bool {
     let labels: Vec<&str> = s.split('.').collect();
     s.len() <= 128

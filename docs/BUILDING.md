@@ -66,6 +66,7 @@ install time (not at build time).
 | Component | Needs |
 |---|---|
 | All Rust code | Rust **stable, 1.94 or newer** via [rustup](https://rustup.rs) (`rust-version` in `Cargo.toml` is the floor; CI uses the current stable). |
+| Desktop, Android, iOS | Also the Rust target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`): the apps build their bundled plugins (`plugins/`, see [PLUGINS.md](PLUGINS.md)) from source. |
 | Server / bridge images | Docker 24+ with BuildKit (default), or Podman 4.4+ — nothing else, the Dockerfiles bring their own toolchains. |
 | Server / bridge binaries | Rust; on Linux `pkg-config` and `libssl-dev` (Debian/Ubuntu) or `openssl-devel` (Fedora). |
 | Web cabinet | Node **22.12+** with npm, `wasm-pack` 0.13+ (`cargo install wasm-pack` or the [installer](https://github.com/wasm-bindgen/wasm-pack/releases)), Rust target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`). |
@@ -398,7 +399,7 @@ yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
   "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
 
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
 cargo install cargo-ndk
 ```
 
@@ -562,6 +563,7 @@ usual; nothing in the project prevents that.
 | Gradle: `SDK location not found` / `NDK not configured` | Export `ANDROID_HOME` (and `ANDROID_NDK_HOME` if the NDK is elsewhere); the required NDK is `27.2.12479018`. |
 | Gradle: `cargo ndk` not found | `cargo install cargo-ndk` and make sure `~/.cargo/bin` is on the `PATH` Gradle sees. |
 | `error: linking with cc failed` for an Android target | The Rust target is not installed: `rustup target add <triple>`. |
+| `building the bundled plugins for wasm32-unknown-unknown failed` | `rustup target add wasm32-unknown-unknown`. |
 | Release APK `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Different signing key than the installed copy; uninstall first. |
 | macOS: "Labterm is damaged and can't be opened" | Ad-hoc signature + Gatekeeper quarantine; `xattr -cr /Applications/Labterm.app`. |
 | `cargo build --locked` fails with "lock file needs to be updated" | You changed a dependency without updating `Cargo.lock`; run without `--locked` once and commit the lock file. |

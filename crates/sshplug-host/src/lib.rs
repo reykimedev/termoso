@@ -129,6 +129,10 @@ impl Host {
         // Threads, the component model and GC are not compiled in (see Cargo.toml features), so
         // a module that needs them fails to compile instead of widening what a plugin can do.
         config.consume_fuel(true);
+        #[cfg(target_os = "ios")]
+        config
+            .target("pulley64")
+            .map_err(|e| HostError::Load(e.to_string()))?;
         let engine = Engine::new(&config).map_err(|e| HostError::Load(e.to_string()))?;
         Ok(Self { engine, limits })
     }

@@ -39,12 +39,58 @@ impl Default for CertOptions {
     }
 }
 
+/// Everything in a certificate besides the key, its nonce and signature.
+#[derive(Clone, Debug, Default)]
+pub struct Template {
+    /// Principals; at least one.
+    pub principals: Vec<String>,
+    /// Key id.
+    pub key_id: String,
+    /// Unix seconds.
+    pub valid_after: u64,
+    /// Unix seconds; `u64::MAX` for "forever".
+    pub valid_before: u64,
+    /// Extensions (sorted by name, as OpenSSH requires).
+    pub extensions: BTreeMap<String, String>,
+}
+
+/// A user certificate for `key` from `template`, self-signed by `key` (P-256 only). No critical
+/// options and serial 0, as opkssh writes them.
+pub fn certify(key: &PrivateKey, template: &Template, nonce: &[u8]) -> Result<Certificate> {
+    // Fails early for non-P-256 keys.
+    jose::signing_key(key)?;
+    if template.principals.is_empty() {
+        // sshd rejects a certificate without principals.
+        return Err(Error::Config("at least one principal is required".into()));
+    }
+    let mut b = Builder::new(
+        nonce.to_vec(),
+        key.public_key(),
+        template.valid_after,
+        template.valid_before,
+    )?;
+    b.cert_type(CertType::User)?;
+    b.key_id(template.key_id.clone())?;
+    for p in &template.principals {
+        b.valid_principal(p.clone())?;
+    }
+    for (name, value) in &template.extensions {
+        b.extension(name.clone(), value.clone())?;
+    }
+    Ok(b.sign(key)?)
+}
+
+/// A fresh random certificate nonce (32 bytes, as golang.org/x/crypto/ssh).
+pub fn random_nonce() -> [u8; 32] {
+    let mut nonce = [0u8; 32];
+    rand::rng().fill(&mut nonce[..]);
+    nonce
+}
+
 /// Build and self-sign the certificate for `key`, which must be the key the
 /// PK token commits to.
 pub fn certificate(pkt: &PkToken, key: &PrivateKey, opts: &CertOptions) -> Result<Certificate> {
-    let mut nonce = [0u8; 32];
-    rand::rng().fill(&mut nonce[..]);
-    certificate_with_nonce(pkt, key, opts, &nonce)
+    certificate_with_nonce(pkt, key, opts, &random_nonce())
 }
 
 /// [`certificate`] with a given nonce (golden tests).
@@ -55,9 +101,7 @@ pub fn certificate_with_nonce(
     opts: &CertOptions,
     nonce: &[u8],
 ) -> Result<Certificate> {
-    // Fails early for non-P-256 keys.
-    jose::signing_key(key)?;
-    let mut extensions: BTreeMap<&str, String> = [
+    let mut extensions: BTreeMap<String, String> = [
         "permit-X11-forwarding",
         "permit-agent-forwarding",
         "permit-port-forwarding",
@@ -65,29 +109,21 @@ pub fn certificate_with_nonce(
         "permit-user-rc",
     ]
     .into_iter()
-    .map(|e| (e, String::new()))
+    .map(|e| (e.to_owned(), String::new()))
     .collect();
-    extensions.insert(EXT_PKT, pkt.compact());
+    extensions.insert(EXT_PKT.into(), pkt.compact());
     if let Some(at) = &opts.access_token {
-        extensions.insert(EXT_ACCESS_TOKEN, at.clone());
+        extensions.insert(EXT_ACCESS_TOKEN.into(), at.clone());
     }
-    if opts.principals.is_empty() {
-        // sshd rejects a certificate without principals.
-        return Err(Error::Config("at least one principal is required".into()));
-    }
-
-    // 32-byte nonce, ValidAfter 0, ValidBefore "forever", serial 0: what
-    // golang.org/x/crypto/ssh writes for opkssh.
-    let mut b = Builder::new(nonce.to_vec(), key.public_key(), 0, u64::MAX)?;
-    b.cert_type(CertType::User)?;
-    b.key_id(pkt.claims.email.clone().unwrap_or_default())?;
-    for p in &opts.principals {
-        b.valid_principal(p.clone())?;
-    }
-    for (name, value) in extensions {
-        b.extension(name, value)?;
-    }
-    Ok(b.sign(key)?)
+    // ValidAfter 0, ValidBefore "forever": what golang.org/x/crypto/ssh writes for opkssh.
+    let template = Template {
+        principals: opts.principals.clone(),
+        key_id: pkt.claims.email.clone().unwrap_or_default(),
+        valid_after: 0,
+        valid_before: u64::MAX,
+        extensions,
+    };
+    certify(key, &template, nonce)
 }
 
 /// `ecdsa-sha2-nistp256-cert-v01@openssh.com AAAA…` without a comment, as

@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 use url::Url;
 
-use crate::manifest::{EffectKind, Hook, Manifest, https_origin, is_token, literal_origin};
+use crate::manifest::{EffectKind, Hook, Manifest, is_token, literal_origin, setting_origin};
 use crate::message::{CertTemplate, Effect};
 
 /// Longest URL an effect may carry.
@@ -122,7 +122,8 @@ pub struct Policy {
 impl Policy {
     /// The policy for calling `hook` on the plugin with `settings` (its own settings for the vault
     /// the host lives in). Origins named as `{setting}` resolve from these settings; a missing or
-    /// non-https value simply allows nothing.
+    /// non-https value simply allows nothing, except `http://` to this machine (a local test
+    /// provider the user set up).
     pub fn new(
         manifest: &Manifest,
         grants: Grants,
@@ -150,7 +151,7 @@ impl Policy {
                             .get(name)
                             .and_then(Value::as_str)
                             .and_then(|v| Url::parse(v).ok())
-                            .and_then(|u| https_origin(&u)),
+                            .and_then(|u| setting_origin(&u)),
                         None => literal_origin(entry),
                     }
                 })
@@ -315,7 +316,9 @@ impl Policy {
             return Err(refuse(kind, "URL too long"));
         }
         let parsed = Url::parse(url).map_err(|_| refuse(kind, "not a URL"))?;
-        let origin = https_origin(&parsed)
+        // http passes here only for loopback, and then only matches an origin that came from a
+        // url setting (see `setting_origin`).
+        let origin = setting_origin(&parsed)
             .ok_or_else(|| refuse(kind, "must be https without credentials"))?;
         if !allowed.contains(&origin) {
             return Err(refuse(kind, format!("{origin} is not a declared origin")));
@@ -487,6 +490,31 @@ mod tests {
         )
         .unwrap();
         assert!(p.check(get("http://id.example.com/")).is_err());
+    }
+
+    #[test]
+    fn http_only_to_this_machine_and_only_through_a_setting() {
+        let m = opkssh();
+        let mut local = Map::new();
+        local.insert("issuer".into(), json!("http://localhost:9998/"));
+        let p = Policy::new(
+            &m,
+            Grants::all_declared(&m),
+            Hook::CredentialProvide,
+            &local,
+        )
+        .unwrap();
+        assert!(p.check(get("http://localhost:9998/token")).is_ok());
+        for bad in [
+            "http://localhost:9999/",
+            "http://127.0.0.1:9998/",
+            "http://user@localhost:9998/",
+            "http://static.example.com/",
+        ] {
+            assert!(p.check(get(bad)).is_err(), "{bad}");
+        }
+        // A manifest cannot name a plain-http origin itself.
+        assert!(literal_origin("http://localhost:9998").is_none());
     }
 
     #[test]

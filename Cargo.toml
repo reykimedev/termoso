@@ -21,6 +21,8 @@ members = [
     "crates/sshplug-abi",
     "crates/sshplug-guest",
     "crates/sshplug-host",
+    "crates/labterm-plugins",
+    "plugins/opkssh",
     "apps/desktop/src-tauri",
 ]
 # cargo-fuzz targets (nightly, libFuzzer); built on their own via `cargo fuzz`.
@@ -166,3 +168,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmparser]
 opt-level = 3
+
+# Plugins compiled into the apps (crates/labterm-plugins/build.rs builds them for wasm32): small,
+# and a panic is a trap the host already handles.
+[profile.plugin]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"

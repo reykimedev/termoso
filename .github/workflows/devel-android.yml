@@ -71,7 +71,7 @@ jobs:
         with:
           feed: android-debug-main
           # The app, the crates it links (labterm-mobile and what it depends on) and the build.
-          paths: '^(apps/android/|crates/labterm-(mobile|client|core|crypto|proto|netbird|oidc-cert|ping|winhello)/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-android\.yml$|\.github/actions/devel-plan/|scripts/play-upload\.py$)'
+          paths: '^(apps/android/|crates/labterm-(mobile|client|core|crypto|proto|netbird|oidc-cert|ping|winhello|plugins)/|crates/sshplug-|plugins/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-android\.yml$|\.github/actions/devel-plan/|scripts/play-upload\.py$)'
 
   android:
     name: android (Labterm Debug APK)
@@ -86,7 +86,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,wasm32-unknown-unknown
       # Shared with ci.yml's android job; this is the only Android build on main, so it saves.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -149,7 +149,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: android-play

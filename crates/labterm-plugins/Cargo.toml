@@ -1,0 +1,16 @@
+[package]
+name = "labterm-plugins"
+description = "Plugins compiled into the apps (opkssh), built from source for wasm32 and loaded into the sandbox"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+sshplug-abi = { path = "../sshplug-abi" }
+
+[build-dependencies]
+sha2 = "0.11"
