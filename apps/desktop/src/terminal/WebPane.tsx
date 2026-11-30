@@ -143,9 +143,16 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
     <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0 }} onMouseDown={() => setActivePane(paneId)}>
       <Stack
         direction="row"
-        alignItems="center"
+
         spacing={0.5}
-        sx={{ px: 1, py: 0.5, borderBottom: 1, borderColor: "divider", minWidth: 0 }}
+        sx={{
+          alignItems: "center",
+          px: 1,
+          py: 0.5,
+          borderBottom: 1,
+          borderColor: "divider",
+          minWidth: 0,
+        }}
       >
         <Tooltip title={tr("Back")}>
           <span>
@@ -193,9 +200,10 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
         </Tooltip>
         <Stack
           direction="row"
-          alignItems="center"
+
           spacing={0.75}
           sx={{
+            alignItems: "center",
             flex: 1,
             minWidth: 0,
             px: 1,
@@ -229,9 +237,8 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
         {error && (
           <Stack
             spacing={1.5}
-            alignItems="center"
-            justifyContent="center"
-            sx={{ height: "100%", p: 3 }}
+
+            sx={{ alignItems: "center", justifyContent: "center", height: "100%", p: 3 }}
           >
             <Typography variant="body2" color="error" sx={{ textAlign: "center", maxWidth: 520 }}>
               {error}

@@ -100,7 +100,7 @@ export function WebLinksSection({
       ) : (
         <Stack spacing={1}>
           {links.map((l, i) => (
-            <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+            <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
               {l.hidden ? (
                 <Typography variant="body2" sx={{ flex: 1 }} color="text.secondary">
                   {tr("Hides the inherited {scheme} {port} link", {
@@ -158,7 +158,7 @@ export function WebLinksSection({
                     sx={{ flex: 1, minWidth: 0 }}
                   />
                   <Tooltip title={tr("Through SSH, for UIs that only listen on the host itself")}>
-                    <Stack direction="row" alignItems="center">
+                    <Stack direction="row" sx={{ alignItems: "center" }}>
                       <Switch
                         size="small"
                         checked={!!l.via_ssh}
@@ -186,7 +186,7 @@ export function WebLinksSection({
             </Stack>
           ))}
           {!readOnly && (
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
               <Button
                 size="small"
                 startIcon={<AddRoundedIcon />}
@@ -220,8 +220,8 @@ export function WebLinksSection({
                   key={f.port}
                   direction="row"
                   spacing={1}
-                  alignItems="center"
-                  sx={{ py: 0.5 }}
+
+                  sx={{ alignItems: "center", py: 0.5 }}
                 >
                   <Chip size="small" label={f.scheme} variant="outlined" />
                   <Typography variant="body2" sx={{ flex: 1 }}>

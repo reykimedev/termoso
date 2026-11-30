@@ -88,6 +88,9 @@ function paneProtocol(pane: Pane, host: HostCard | undefined): SessionInfo["prot
     }
     case "live":
       return "multiplayer";
+    case "web":
+      // Not reached: a web pane shows WebPane, never this view.
+      return "ssh";
   }
 }
 

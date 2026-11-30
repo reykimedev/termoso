@@ -1758,9 +1758,9 @@ export function HostsPage() {
 function webMenuItems(h: HostCard) {
   const links = h.webLinks ?? [];
   const icon = <LanguageRoundedIcon fontSize="small" />;
-  if (links.length === 0) return [];
+  const [l] = links;
+  if (l === undefined) return [];
   if (links.length === 1) {
-    const l = links[0];
     return [
       { label: tr("Open {name}", { name: l.label }), icon, onClick: () => openWebLink(h, l) },
     ];
