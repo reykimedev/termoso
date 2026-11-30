@@ -78,7 +78,7 @@ jobs:
           light="rust opkssh web desktop labterm_web kubernetes supply_chain"
           heavy="web_images android netbird fuzz docker docker_backup"
           set_to() { v=$1; shift; for j in "$@"; do echo "$j=$v" >> "$GITHUB_OUTPUT"; done; }
-          shared='^(crates/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/nextest\.toml$|\.github/workflows/ci\.yml$|\.github/actions/)'
+          shared='^(crates/|plugins/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.config/nextest\.toml$|\.github/workflows/ci\.yml$|\.github/actions/)'
           ci='^\.github/workflows/ci\.yml$'
           has() { grep -qE "$1" <<<"$files" && echo true || echo false; }
           if [ "$WORKFLOW" = "Desktop release" ]; then
@@ -134,6 +134,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
+          # labterm-plugins builds the bundled plugins (plugins/) for wasm32.
+          targets: wasm32-unknown-unknown
       - run: cargo fmt --all -- --check
       - name: Tauri system libraries
         run: |
@@ -146,9 +148,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked
       # Plugins and the shared effect checks run in the browser too.
       - name: clippy plugin crates for wasm32
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo clippy -p sshplug-abi -p sshplug-guest --lib --examples --target wasm32-unknown-unknown --locked -- -D warnings
+        run: cargo clippy -p sshplug-abi -p sshplug-guest -p opkssh-plugin --lib --examples --target wasm32-unknown-unknown --locked -- -D warnings
       # PRs have no Windows runner; this compiles the webauthn.dll FFI for Windows
       # (pure Rust, no linking) so it cannot break unnoticed until a release.
       - name: clippy labterm-winhello for Windows
@@ -415,6 +415,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -473,7 +474,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim,wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -557,7 +558,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -667,6 +668,8 @@ jobs:
         with:
           toolchain: ${{ env.FUZZ_TOOLCHAIN }}
           components: rust-src
+          # labterm-mobile pulls in labterm-plugins, which builds plugins/ for wasm32.
+          targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-fuzz@0.13.2

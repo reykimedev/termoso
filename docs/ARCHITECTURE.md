@@ -44,6 +44,7 @@ labterm-crypto ─┬─► labterm-proto ─┬─► labterm-server           
 | `labterm-winhello` | FIDO2 security keys through the Windows WebAuthn API (`webauthn.dll`, loaded at run time), the only way an unelevated process reaches them on Windows. A small `unsafe` FFI layer with byte-level inputs and outputs; `labterm-core::fido2::winhello` builds the OpenSSH keys and signatures. Stubs on other platforms. | — |
 | `labterm-wasm` | `labterm-crypto` compiled with `wasm-bindgen` for the web cabinet, so passwords and keys never leave the browser in clear. | — |
 | `sshplug-abi`, `sshplug-host`, `sshplug-guest` | Plugin system: the ABI and effect check (wasm32-clean, shared with the browser), the wasmtime host, and the guest SDK for writing plugins. See [PLUGINS.md](PLUGINS.md). | `manifest`, `package`, `message`, `check` |
+| `labterm-plugins`, `plugins/opkssh` | Plugins compiled into the apps: `build.rs` builds each `plugins/<name>` for wasm32 from source and fills in its manifest's wasm hash. `opkssh` is the OpenPubkey sign-in; `labterm-client::oidc` runs it and performs its effects. | — |
 
 `apps/desktop/src-tauri` (`labterm-desktop`) is also a workspace member: it
 wires `labterm-core` into Tauri commands and events and holds desktop-only

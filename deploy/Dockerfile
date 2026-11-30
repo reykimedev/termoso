@@ -37,6 +37,7 @@ RUN --mount=type=cache,id=cargo-registry-wasm,target=/usr/local/cargo/registry \
     v="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)" \
  && cargo install wasm-bindgen-cli --locked --version "$v"
 COPY crates ./crates
+COPY plugins ./plugins
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 RUN --mount=type=cache,id=cargo-registry-wasm,target=/usr/local/cargo/registry \
     --mount=type=cache,id=target-wasm,target=/src/target \
@@ -58,6 +59,7 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY plugins ./plugins
 COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 RUN --mount=type=cache,id=cargo-registry-server,target=/usr/local/cargo/registry \
     --mount=type=cache,id=target-server,target=/src/target \

@@ -1,0 +1,50 @@
+# Manifest of the opkssh plugin as it is compiled into the apps. `wasm_sha256` is filled in at
+# build time from the wasm just built (crates/labterm-plugins/build.rs). The zero publisher key
+# never verifies a signature: a bundled plugin is trusted because it is part of the app.
+abi = 1
+id = "dev.labdex.opkssh"
+name = "OpenPubkey SSH"
+version = "0.1.0"
+publisher = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+wasm_sha256 = "@WASM_SHA256@"
+hooks = ["credential.provide"]
+
+[effects]
+# The provider's issuer. Google keeps its token endpoint on another origin.
+http = ["{issuer}", "https://oauth2.googleapis.com"]
+browser_login = ["{issuer}"]
+ssh_certify = { key_type = "opkssh", extensions = [
+    "openpubkey-pkt",
+    "permit-X11-forwarding",
+    "permit-agent-forwarding",
+    "permit-port-forwarding",
+    "permit-pty",
+    "permit-user-rc",
+] }
+jws_sign = { key_type = "opkssh", typ = "CIC", alg = "ES256" }
+
+[[settings]]
+name = "issuer"
+kind = "url"
+required = true
+
+[[settings]]
+name = "client_id"
+kind = "text"
+required = true
+
+[[settings]]
+name = "client_secret"
+kind = "secret"
+
+[[settings]]
+name = "scopes"
+kind = "text"
+
+[[settings]]
+name = "account"
+kind = "text"
+
+[[settings]]
+name = "principals"
+kind = "text"

@@ -4893,9 +4893,15 @@ dependencies = [
  "labterm-netbird",
  "labterm-oidc-cert",
  "labterm-ping",
+ "labterm-plugins",
  "labterm-proto",
+ "opkssh-plugin",
+ "p256 0.14.0",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sshplug-abi",
+ "sshplug-host",
  "tempfile",
  "time",
  "tokio",
@@ -5117,6 +5123,14 @@ dependencies = [
  "socket2",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "labterm-plugins"
+version = "0.12.1"
+dependencies = [
+ "sha2 0.11.0",
+ "sshplug-abi",
 ]
 
 [[package]]
@@ -6401,6 +6415,19 @@ name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
+
+[[package]]
+name = "opkssh-plugin"
+version = "0.12.1"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "sha3 0.12.0",
+ "sshplug-guest",
+ "url",
+]
 
 [[package]]
 name = "option-ext"

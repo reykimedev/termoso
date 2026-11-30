@@ -35,6 +35,22 @@ pub fn signing_key(key: &PrivateKey) -> Result<p256::ecdsa::SigningKey> {
     }
 }
 
+/// The public half of a P-256 key as JWK coordinates `(x, y)`, base64url.
+pub fn public_jwk(key: &PrivateKey) -> Result<(String, String)> {
+    let point = signing_key(key)?.verifying_key().to_sec1_point(false);
+    match (point.x(), point.y()) {
+        (Some(x), Some(y)) => Ok((URL_SAFE_NO_PAD.encode(x), URL_SAFE_NO_PAD.encode(y))),
+        _ => Err(Error::UnsupportedKey("P-256 point at infinity".into())),
+    }
+}
+
+/// ES256 signature over `signing_input` (`protected.payload`), base64url: the third part of a
+/// compact JWS.
+pub fn sign_es256(key: &PrivateKey, signing_input: &str) -> Result<String> {
+    let sig: p256::ecdsa::Signature = signing_key(key)?.sign(signing_input.as_bytes());
+    Ok(URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+}
+
 /// Client instance claims: the JWS protected header that commits to the key.
 #[derive(Clone, Debug)]
 pub struct Cic {
@@ -51,12 +67,7 @@ impl Cic {
 
     /// Claims with a given `rz` (tests).
     pub fn with_rz(key: &PrivateKey, rz: &str) -> Result<Self> {
-        let sk = signing_key(key)?;
-        let point = sk.verifying_key().to_sec1_point(false);
-        let (x, y) = match (point.x(), point.y()) {
-            (Some(x), Some(y)) => (URL_SAFE_NO_PAD.encode(x), URL_SAFE_NO_PAD.encode(y)),
-            _ => return Err(Error::UnsupportedKey("P-256 point at infinity".into())),
-        };
+        let (x, y) = public_jwk(key)?;
         if !rz.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::Config("rz must be hex".into()));
         }
@@ -84,11 +95,8 @@ impl Cic {
         let (_, payload, _) = split_compact(id_token)?;
         let protected = URL_SAFE_NO_PAD.encode(self.header.as_bytes());
         let signing_input = format!("{protected}.{payload}");
-        let sig: p256::ecdsa::Signature = signing_key(key)?.sign(signing_input.as_bytes());
-        Ok(format!(
-            "{signing_input}.{}",
-            URL_SAFE_NO_PAD.encode(sig.to_bytes())
-        ))
+        let sig = sign_es256(key, &signing_input)?;
+        Ok(format!("{signing_input}.{sig}"))
     }
 }
 

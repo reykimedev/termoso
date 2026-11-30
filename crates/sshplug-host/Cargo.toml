@@ -18,6 +18,11 @@ getrandom = "0.3"
 # releases need 1.95+. No WASI, no component model, no async: plugins are plain core modules.
 wasmtime = { version = "36.0.23", default-features = false, features = ["runtime", "cranelift", "std"] }
 
+# iOS forbids executable memory for apps, so plugins run on Pulley, wasmtime's interpreter, there.
+# 32-bit Android (armv7, x86) has no Cranelift backend and gets Pulley without asking.
+[target.'cfg(target_os = "ios")'.dependencies]
+wasmtime = { version = "36.0.23", default-features = false, features = ["pulley"] }
+
 [dev-dependencies]
 ed25519-dalek = { version = "3" }
 base64 = { workspace = true }

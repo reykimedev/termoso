@@ -8,7 +8,7 @@
 #   ./build-core.sh --release --device --no-sim
 #
 # Requires: Xcode command line tools, rustup targets `aarch64-apple-ios` and/or
-# `aarch64-apple-ios-sim` (the script adds the missing ones).
+# `aarch64-apple-ios-sim`, and `wasm32-unknown-unknown` (the script adds the missing ones).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +42,8 @@ cargo_flags=(--locked -p labterm-mobile --lib)
 [[ $profile == release ]] && cargo_flags+=(--release)
 
 installed="$(rustup target list --installed)"
-for t in "${targets[@]}"; do
+# wasm32: labterm-plugins builds the bundled plugins (plugins/) from source.
+for t in "${targets[@]}" wasm32-unknown-unknown; do
   grep -qx "$t" <<<"$installed" || rustup target add "$t"
 done
 
