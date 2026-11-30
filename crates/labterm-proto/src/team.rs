@@ -1533,7 +1533,7 @@ schema! {
         pub vault_id: Uuid,
         /// Group, host, key or credential entity id (client-encrypted entity).
         pub entity_id: Uuid,
-        /// `group` | `host` | `ssh_key` | `identity`.
+        /// `group` | `host` | `ssh_key` | `identity` | `snippet` | `snippet_package`.
         pub entity_kind: String,
         /// `role` | `member` | `group` (IdP/SCIM group name).
         pub principal_kind: String,
@@ -1562,7 +1562,7 @@ schema! {
     pub struct UpsertEntityAclRequest {
         /// Group, host, key or credential entity id.
         pub entity_id: Uuid,
-        /// `group` | `host` | `ssh_key` | `identity`.
+        /// `group` | `host` | `ssh_key` | `identity` | `snippet` | `snippet_package`.
         pub entity_kind: String,
         /// `role` | `member` | `group`.
         pub principal_kind: String,
@@ -1600,7 +1600,7 @@ schema! {
         pub vault_id: Uuid,
         /// Group, host, key or credential entity id.
         pub entity_id: Uuid,
-        /// `group` | `host` | `ssh_key` | `identity`.
+        /// `group` | `host` | `ssh_key` | `identity` | `snippet` | `snippet_package`.
         pub entity_kind: String,
         /// `none` | `connect` | `read` | `edit`.
         pub mode: String,

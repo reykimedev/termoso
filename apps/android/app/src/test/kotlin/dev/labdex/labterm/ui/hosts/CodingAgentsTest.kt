@@ -8,7 +8,8 @@ import org.junit.Test
 class CodingAgentsTest {
     private fun snippet(id: String, script: String) = SnippetItem(
         id = id, vaultId = "v", label = id, script = script, packageId = null,
-        closeAfterRun = false, variables = emptyList(), targetHostIds = emptyList(), updatedAt = 0L,
+        closeAfterRun = false, variables = emptyList(), targetHostIds = emptyList(), access = null,
+        updatedAt = 0L,
     )
 
     @Test

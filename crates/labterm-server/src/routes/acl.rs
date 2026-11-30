@@ -141,7 +141,7 @@ pub async fn upsert(
     let entity_kind = req.entity_kind.trim().to_lowercase();
     if !ENTITY_KINDS.contains(&entity_kind.as_str()) {
         return Err(Error::bad_request(
-            "entity_kind must be group, host, ssh_key or identity",
+            "entity_kind must be group, host, ssh_key, identity, snippet or snippet_package",
         ));
     }
     let mode = req.mode.trim().to_lowercase();

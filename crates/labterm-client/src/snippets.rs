@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use labterm_core::model::{Host, HostSnippet, Snippet, SnippetPackage};
+use labterm_core::acl::{Access, ItemUse, SnippetRules};
+use labterm_core::model::{Entity, Host, HostSnippet, Snippet, SnippetPackage};
 use labterm_core::store::Store;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -28,6 +29,9 @@ pub struct SnippetCard {
     pub variables: Vec<String>,
     /// Hosts the snippet is configured to run on ("targets for execution").
     pub target_host_ids: Vec<Uuid>,
+    /// Limit from the team's access rules: `connect` (run it, don't open or
+    /// change it) or `read` (don't change it); `None` = vault access.
+    pub access: Option<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
     pub dirty: bool,
@@ -56,6 +60,38 @@ pub struct PackageNode {
     pub label: String,
     pub parent_id: Option<Uuid>,
     pub snippet_count: usize,
+    /// Like [`SnippetCard::access`], for the package and what's inside.
+    pub access: Option<String>,
+}
+
+/// Snippet rules per vault, loaded once per list.
+#[derive(Default)]
+struct Rules(HashMap<Uuid, SnippetRules>);
+
+impl Rules {
+    fn of(&mut self, store: &Store, vault_id: Uuid) -> Result<&SnippetRules> {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.0.entry(vault_id) {
+            e.insert(SnippetRules::load(store, vault_id)?);
+        }
+        Ok(&self.0[&vault_id])
+    }
+}
+
+fn limit(a: Option<Access>) -> Option<String> {
+    a.filter(|a| *a != Access::Edit)
+        .map(|a| a.as_str().to_string())
+}
+
+fn guard(store: &Store, e: &Entity<Snippet>, need: ItemUse) -> Result<()> {
+    Ok(labterm_core::acl::check_snippet(store, e, need)?)
+}
+
+fn guard_package(store: &Store, id: Option<Uuid>, need: ItemUse) -> Result<()> {
+    if let Some(id) = id {
+        let p = store.require::<SnippetPackage>(id)?;
+        labterm_core::acl::check_package(store, &p, need)?;
+    }
+    Ok(())
 }
 
 /// `{{name}}` placeholders, deduplicated, in first-appearance order.
@@ -126,6 +162,7 @@ fn card(e: labterm_core::model::Entity<Snippet>, targets: Vec<Uuid>) -> SnippetC
         vault_id: e.vault_id,
         variables: variables(&e.data.script),
         target_host_ids: targets,
+        access: None,
         label: e.data.label,
         script: e.data.script,
         package_id: e.data.package_id,
@@ -136,14 +173,16 @@ fn card(e: labterm_core::model::Entity<Snippet>, targets: Vec<Uuid>) -> SnippetC
     }
 }
 
-/// Target hosts per snippet in execution order; bindings whose host is gone
-/// are skipped.
+/// Target hosts per snippet in execution order; bindings whose host is gone,
+/// or hidden by the team's access rules, are skipped.
 fn targets_by_snippet(store: &Store, vault_id: Option<Uuid>) -> Result<HashMap<Uuid, Vec<Uuid>>> {
-    let hosts: HashSet<Uuid> = store
-        .list::<Host>(vault_id)?
-        .into_iter()
-        .map(|h| h.id)
-        .collect();
+    let mut visibility = crate::access::Visibility::default();
+    let mut hosts: HashSet<Uuid> = HashSet::new();
+    for h in store.list::<Host>(vault_id)? {
+        if visibility.host(store, &h)? {
+            hosts.insert(h.id);
+        }
+    }
     let mut bound = store.list::<HostSnippet>(vault_id)?;
     bound.sort_by_key(|b| b.data.sort_order);
     let mut out: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
@@ -164,19 +203,26 @@ fn card_with_targets(store: &Store, id: Uuid) -> Result<SnippetCard> {
     let targets = targets_by_snippet(store, Some(e.vault_id))?
         .remove(&id)
         .unwrap_or_default();
-    Ok(card(e, targets))
+    let access = limit(SnippetRules::load(store, e.vault_id)?.snippet(&e));
+    let mut c = card(e, targets);
+    c.access = access;
+    Ok(c)
 }
 
 pub fn list(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<SnippetCard>> {
     let mut targets = targets_by_snippet(store, vault_id)?;
-    let mut out: Vec<SnippetCard> = store
-        .list::<Snippet>(vault_id)?
-        .into_iter()
-        .map(|e| {
-            let t = targets.remove(&e.id).unwrap_or_default();
-            card(e, t)
-        })
-        .collect();
+    let mut rules = Rules::default();
+    let mut out: Vec<SnippetCard> = Vec::new();
+    for e in store.list::<Snippet>(vault_id)? {
+        let a = rules.of(store, e.vault_id)?.snippet(&e);
+        if a == Some(Access::None) {
+            continue;
+        }
+        let t = targets.remove(&e.id).unwrap_or_default();
+        let mut c = card(e, t);
+        c.access = limit(a);
+        out.push(c);
+    }
     out.sort_by(|a, b| {
         a.sort_order
             .cmp(&b.sort_order)
@@ -214,9 +260,10 @@ fn validate(store: &Store, form: &SnippetForm) -> Result<Snippet> {
 
 pub fn save(store: &Store, form: &SnippetForm) -> Result<SnippetCard> {
     let data = validate(store, form)?;
+    guard_package(store, form.package_id, ItemUse::Edit)?;
     let id = match form.id {
         Some(id) => {
-            store.require::<Snippet>(id)?;
+            guard(store, &store.require::<Snippet>(id)?, ItemUse::Edit)?;
             store.update(id, &data)?;
             id
         }
@@ -228,6 +275,7 @@ pub fn save(store: &Store, form: &SnippetForm) -> Result<SnippetCard> {
 /// Replace the snippet's target hosts. Duplicates collapse; order is kept.
 pub fn set_targets(store: &Store, snippet_id: Uuid, host_ids: &[Uuid]) -> Result<SnippetCard> {
     let snippet = store.require::<Snippet>(snippet_id)?;
+    guard(store, &snippet, ItemUse::Edit)?;
     let mut wanted: Vec<Uuid> = Vec::new();
     for &hid in host_ids {
         if wanted.contains(&hid) {
@@ -260,6 +308,7 @@ pub fn set_targets(store: &Store, snippet_id: Uuid, host_ids: &[Uuid]) -> Result
 /// Delete a snippet and every host binding / startup reference to it.
 pub fn delete(store: &Store, id: Uuid) -> Result<()> {
     let e = store.require::<Snippet>(id)?;
+    guard(store, &e, ItemUse::Edit)?;
     for hs in store.list::<HostSnippet>(Some(e.vault_id))? {
         if hs.data.snippet_id == id {
             store.delete(hs.id)?;
@@ -278,23 +327,44 @@ pub fn delete(store: &Store, id: Uuid) -> Result<()> {
 // ───────────────────────────── packages ─────────────────────────────
 
 pub fn packages(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<PackageNode>> {
+    let mut rules = Rules::default();
+    let all = store.list::<SnippetPackage>(vault_id)?;
+    let parents: HashMap<Uuid, Option<Uuid>> =
+        all.iter().map(|p| (p.id, p.data.parent_id)).collect();
+    // Counts and the path to them cover the snippets that show: a snippet
+    // rule can open one snippet in a hidden package.
     let mut counts: HashMap<Uuid, usize> = HashMap::new();
+    let mut on_path: HashSet<Uuid> = HashSet::new();
     for s in store.list::<Snippet>(vault_id)? {
+        if rules.of(store, s.vault_id)?.snippet(&s) == Some(Access::None) {
+            continue;
+        }
         if let Some(p) = s.data.package_id {
             *counts.entry(p).or_insert(0) += 1;
         }
+        let mut cursor = s.data.package_id;
+        while let Some(id) = cursor {
+            if !on_path.insert(id) {
+                break;
+            }
+            cursor = parents.get(&id).copied().flatten();
+        }
     }
-    let mut out: Vec<PackageNode> = store
-        .list::<SnippetPackage>(vault_id)?
-        .into_iter()
-        .map(|p| PackageNode {
+    let mut out = Vec::new();
+    for p in all {
+        let a = rules.of(store, p.vault_id)?.package(Some(p.id));
+        if a == Some(Access::None) && !on_path.contains(&p.id) {
+            continue;
+        }
+        out.push(PackageNode {
             id: p.id,
             vault_id: p.vault_id,
             snippet_count: counts.get(&p.id).copied().unwrap_or(0),
             label: p.data.label,
             parent_id: p.data.parent_id,
-        })
-        .collect();
+            access: limit(a),
+        });
+    }
     out.sort_by_key(|a| a.label.to_lowercase());
     Ok(out)
 }
@@ -326,6 +396,8 @@ pub fn save_package(
     if label.is_empty() {
         return Err(ClientError::invalid("package label is required"));
     }
+    guard_package(store, id, ItemUse::Edit)?;
+    guard_package(store, parent_id, ItemUse::Edit)?;
     if let Some(p) = parent_id {
         let parent = store.require::<SnippetPackage>(p)?;
         if parent.vault_id != vault_id {
@@ -360,6 +432,7 @@ pub fn save_package(
 /// Delete a package; its snippets and sub-packages move to the parent.
 pub fn delete_package(store: &Store, id: Uuid) -> Result<()> {
     let pkg = store.require::<SnippetPackage>(id)?;
+    labterm_core::acl::check_package(store, &pkg, ItemUse::Edit)?;
     let parent = pkg.data.parent_id;
     for mut s in store.list::<Snippet>(Some(pkg.vault_id))? {
         if s.data.package_id == Some(id) {
@@ -387,6 +460,7 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     if e.vault_id == vault_id {
         return Err(ClientError::invalid("snippet is already in this vault"));
     }
+    guard(store, &e, if mv { ItemUse::Edit } else { ItemUse::Read })?;
     let new_id = store.insert(
         vault_id,
         &Snippet {
@@ -412,8 +486,34 @@ pub fn copy_package_to_vault(
     if root.vault_id == vault_id {
         return Err(ClientError::invalid("package is already in this vault"));
     }
+    labterm_core::acl::check_package(store, &root, if mv { ItemUse::Edit } else { ItemUse::Read })?;
     let all_pkgs = store.list::<SnippetPackage>(Some(root.vault_id))?;
     let all_snips = store.list::<Snippet>(Some(root.vault_id))?;
+
+    // A stricter rule further down (a hidden sub-package or snippet) must not
+    // leave the vault with its parent: check the subtree before writing.
+    let need = if mv { ItemUse::Edit } else { ItemUse::Read };
+    let mut subtree: HashSet<Uuid> = HashSet::from([root.id]);
+    loop {
+        let before = subtree.len();
+        for p in &all_pkgs {
+            if p.data.parent_id.is_some_and(|q| subtree.contains(&q)) {
+                subtree.insert(p.id);
+            }
+        }
+        if subtree.len() == before {
+            break;
+        }
+    }
+    for p in all_pkgs.iter().filter(|p| subtree.contains(&p.id)) {
+        labterm_core::acl::check_package(store, p, need)?;
+    }
+    for s in all_snips
+        .iter()
+        .filter(|s| s.data.package_id.is_some_and(|p| subtree.contains(&p)))
+    {
+        guard(store, s, need)?;
+    }
 
     // Breadth-first over the subtree so parents are created before children.
     let mut mapping: HashMap<Uuid, Uuid> = HashMap::new();
@@ -516,6 +616,121 @@ mod tests {
         assert_eq!(script_to_send("a\r\nb"), "a\nb\n");
         assert_eq!(script_to_send("a\n"), "a\n");
         assert_eq!(script_to_paste("a\r\nb\n"), "a\nb");
+    }
+
+    #[test]
+    fn access_rules_limit_snippets_packages_and_targets() {
+        use labterm_proto::team::MyAclRule;
+        let s = store();
+        let v = Uuid::new_v4();
+        s.upsert_vault(
+            v,
+            LocalVaultKind::Team,
+            "Ops",
+            Some(Uuid::new_v4()),
+            VaultRole::Editor,
+            Some(&SymmetricKey::generate()),
+            1,
+        )
+        .unwrap();
+        let rule = |id: Uuid, kind: &str, mode: &str| MyAclRule {
+            vault_id: v,
+            entity_id: id,
+            entity_kind: kind.into(),
+            mode: mode.into(),
+        };
+        let pkg = |label: &str, parent: Option<Uuid>| {
+            save_package(&s, v, None, label, parent).unwrap().id
+        };
+        let ops = pkg("ops", None);
+        let secret = pkg("secret", None);
+        let snip = |label: &str, package_id: Option<Uuid>| {
+            save(
+                &s,
+                &SnippetForm {
+                    id: None,
+                    vault_id: v,
+                    label: label.into(),
+                    script: "uptime".into(),
+                    package_id,
+                    close_after_run: false,
+                    sort_order: 0,
+                },
+            )
+            .unwrap()
+            .id
+        };
+        let restart = snip("restart", Some(ops));
+        let wipe = snip("wipe", Some(secret));
+        let opened = snip("rotate", Some(secret));
+        let host = |label: &str| {
+            s.insert(
+                v,
+                &Host {
+                    label: label.into(),
+                    address: format!("{label}.example.com"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let web = host("web");
+        let db = host("db");
+        set_targets(&s, restart, &[web, db]).unwrap();
+
+        labterm_core::acl::remember(
+            &s,
+            &[
+                rule(ops, "snippet_package", "connect"),
+                rule(secret, "snippet_package", "none"),
+                rule(opened, "snippet", "read"),
+                rule(db, "host", "none"),
+            ],
+        )
+        .unwrap();
+
+        let cards = list(&s, Some(v)).unwrap();
+        let ids: Vec<Uuid> = cards.iter().map(|c| c.id).collect();
+        assert!(!ids.contains(&wipe));
+        let r = cards.iter().find(|c| c.id == restart).unwrap();
+        assert_eq!(r.access.as_deref(), Some("connect"));
+        // Hidden hosts leave the targets.
+        assert_eq!(r.target_host_ids, vec![web]);
+        assert_eq!(
+            cards
+                .iter()
+                .find(|c| c.id == opened)
+                .unwrap()
+                .access
+                .as_deref(),
+            Some("read")
+        );
+        // The hidden package stays as the path to the snippet a rule opens.
+        let packages = packages(&s, Some(v)).unwrap();
+        let p = packages.iter().find(|p| p.id == secret).unwrap();
+        assert_eq!(p.snippet_count, 1);
+
+        assert!(delete(&s, restart).is_err());
+        assert!(set_targets(&s, restart, &[web]).is_err());
+        assert!(delete(&s, opened).is_err());
+        assert!(delete_package(&s, ops).is_err());
+        let personal = s.local_vault().unwrap().id;
+        assert!(copy_to_vault(&s, restart, personal, false).is_err());
+        assert!(copy_to_vault(&s, opened, personal, false).is_ok());
+        // `secret` holds a hidden snippet: it cannot leave even when readable.
+        labterm_core::acl::remember(
+            &s,
+            &[
+                rule(secret, "snippet_package", "read"),
+                rule(wipe, "snippet", "none"),
+            ],
+        )
+        .unwrap();
+        assert!(copy_package_to_vault(&s, secret, personal, false).is_err());
+
+        labterm_core::acl::remember(&s, &[]).unwrap();
+        assert_eq!(list(&s, Some(v)).unwrap().len(), 3);
+        assert!(delete(&s, restart).is_ok());
     }
 
     #[test]

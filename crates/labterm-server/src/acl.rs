@@ -14,7 +14,14 @@ use uuid::Uuid;
 use crate::error::ApiResult;
 
 pub const MODES: &[&str] = &["none", "connect", "read", "edit"];
-pub const ENTITY_KINDS: &[&str] = &["group", "host", "ssh_key", "identity"];
+pub const ENTITY_KINDS: &[&str] = &[
+    "group",
+    "host",
+    "ssh_key",
+    "identity",
+    "snippet",
+    "snippet_package",
+];
 pub const PRINCIPAL_KINDS: &[&str] = &["role", "member", "group"];
 
 pub fn mode_rank(mode: &str) -> u8 {

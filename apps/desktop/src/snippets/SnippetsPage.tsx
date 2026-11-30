@@ -59,6 +59,7 @@ import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
 import {
   errorMessage,
   type HostCard,
+  type ItemAccess,
   type PackageNode,
   type SnippetCard,
   type SnippetForm,
@@ -397,6 +398,7 @@ function SnippetPanel({
   onRemoveTarget,
   onRun,
   onRunInTerminals,
+  locked,
 }: {
   snippet: SnippetCard;
   hosts: readonly HostCard[];
@@ -410,6 +412,8 @@ function SnippetPanel({
   onRemoveTarget: (hostId: Uuid) => void;
   onRun: () => void;
   onRunInTerminals: () => void;
+  /** Vault or team rules keep it from being changed. */
+  locked: boolean;
 }) {
   const pkg = packages.find((p) => p.id === snippet.packageId);
   const targets = snippet.targetHostIds
@@ -423,14 +427,14 @@ function SnippetPanel({
   return (
     <SidePanel
       title={snippet.label}
-      subtitle={pkg ? pkg.label : tr("No package")}
+      subtitle={withAccess(pkg ? pkg.label : tr("No package"), snippet)}
       onClose={onClose}
       actions={
         <>
-          <ToolIconButton title={tr("Edit")} onClick={onEdit}>
+          <ToolIconButton title={tr("Edit")} onClick={onEdit} disabled={locked}>
             <EditRoundedIcon fontSize="small" />
           </ToolIconButton>
-          <ToolIconButton title={tr("Delete")} onClick={onDelete}>
+          <ToolIconButton title={tr("Delete")} onClick={onDelete} disabled={locked}>
             <DeleteOutlineRoundedIcon fontSize="small" />
           </ToolIconButton>
         </>
@@ -457,24 +461,30 @@ function SnippetPanel({
       }
     >
       <SectionCard title={tr("Script")}>
-        <Box
-          component="pre"
-          sx={{
-            m: 0,
-            p: 1.5,
-            borderRadius: 1.5,
-            bgcolor: "surface.base",
-            fontFamily: monoFontFamily,
-            fontSize: 12,
-            lineHeight: 1.6,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-            maxHeight: 200,
-            overflow: "auto",
-          }}
-        >
-          {snippet.script}
-        </Box>
+        {snippet.access === "connect" ? (
+          <Typography variant="body2" color="text.secondary">
+            {tr("Your team's access rules let you run this snippet, not open it.")}
+          </Typography>
+        ) : (
+          <Box
+            component="pre"
+            sx={{
+              m: 0,
+              p: 1.5,
+              borderRadius: 1.5,
+              bgcolor: "surface.base",
+              fontFamily: monoFontFamily,
+              fontSize: 12,
+              lineHeight: 1.6,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              maxHeight: 200,
+              overflow: "auto",
+            }}
+          >
+            {snippet.script}
+          </Box>
+        )}
         {(snippet.variables.length > 0 || snippet.closeAfterRun) && (
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
             {snippet.variables.map((v) => (
@@ -494,7 +504,7 @@ function SnippetPanel({
             size="small"
             startIcon={<AddRoundedIcon />}
             onClick={onAddTargets}
-            disabled={busy}
+            disabled={busy || locked}
           >
             {tr("Add targets")}
           </Button>
@@ -546,7 +556,7 @@ function SnippetPanel({
                       size="small"
                       aria-label={tr("Remove {label}", { label: h.label })}
                       onClick={() => onRemoveTarget(h.id)}
-                      disabled={busy}
+                      disabled={busy || locked}
                       sx={{ opacity: 0, transition: "opacity 120ms" }}
                     >
                       <CloseRoundedIcon sx={{ fontSize: 16 }} />
@@ -611,6 +621,8 @@ export function SnippetsPage() {
   const lastRun = useLastRun(selectedId);
   const vaults = useVaults();
   const readOnly = vault.readOnly;
+  // Team rules can limit one snippet or package below the vault role.
+  const locked = (x: { access: ItemAccess | null }) => readOnly || x.access !== null;
 
   useCreateRequests(["snippet"], () => {
     if (!readOnly) setDialog({ kind: "edit", snippet: null });
@@ -683,7 +695,7 @@ export function SnippetsPage() {
     {
       label: tr("Edit"),
       icon: <EditRoundedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: locked(s),
       onClick: () => setDialog({ kind: "edit", snippet: s }),
       divider: true,
     },
@@ -691,19 +703,20 @@ export function SnippetsPage() {
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: locked(s),
       items: vaultTargets(s, true, ipc.snippetCopyToVault),
     },
     {
       label: tr("Copy to"),
       icon: <LibraryAddOutlinedIcon fontSize="small" />,
+      disabled: s.access === "connect",
       items: vaultTargets(s, false, ipc.snippetCopyToVault),
     },
     {
       label: tr("Delete"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
       danger: true,
-      disabled: readOnly,
+      disabled: locked(s),
       onClick: () => setDialog({ kind: "delete", snippet: s }),
     },
   ];
@@ -712,7 +725,7 @@ export function SnippetsPage() {
     {
       label: tr("Rename"),
       icon: <EditRoundedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: locked(p),
       onClick: () => setDialog({ kind: "package", pkg: p }),
       divider: true,
     },
@@ -720,19 +733,20 @@ export function SnippetsPage() {
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: locked(p),
       items: vaultTargets(p, true, ipc.snippetPackageCopyToVault),
     },
     {
       label: tr("Copy to"),
       icon: <LibraryAddOutlinedIcon fontSize="small" />,
+      disabled: p.access === "connect",
       items: vaultTargets(p, false, ipc.snippetPackageCopyToVault),
     },
     {
       label: tr("Delete"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
       danger: true,
-      disabled: readOnly,
+      disabled: locked(p),
       onClick: () => setDialog({ kind: "deletePackage", pkg: p }),
     },
   ];
@@ -869,7 +883,7 @@ export function SnippetsPage() {
                 selected={pkgFilter.kind === "pkg" && pkgFilter.id === p.id}
                 onClick={() => setPkgFilter({ kind: "pkg", id: p.id })}
                 onContextMenu={(e) => onPackageContext(e, p)}
-                sx={{ pr: 0.5, "&:hover .pkg-actions": { opacity: readOnly ? 0 : 1 } }}
+                sx={{ pr: 0.5, "&:hover .pkg-actions": { opacity: locked(p) ? 0 : 1 } }}
               >
                 <FolderRoundedIcon fontSize="small" sx={{ mr: 1, color: "text.secondary" }} />
                 <ListItemText primary={p.label} slotProps={{ primary: { noWrap: true } }} />
@@ -877,6 +891,7 @@ export function SnippetsPage() {
                   <IconButton
                     size="small"
                     aria-label={tr("Rename package")}
+                    disabled={locked(p)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setDialog({ kind: "package", pkg: p });
@@ -887,6 +902,7 @@ export function SnippetsPage() {
                   <IconButton
                     size="small"
                     aria-label={tr("Delete package")}
+                    disabled={locked(p)}
                     onClick={(e) => {
                       e.stopPropagation();
                       setDialog({ kind: "deletePackage", pkg: p });
@@ -996,7 +1012,7 @@ export function SnippetsPage() {
                       </Button>
                     }
                     actions={
-                      readOnly ? undefined : (
+                      locked(s) ? undefined : (
                         <>
                           <ToolIconButton
                             title={tr("Edit")}
@@ -1045,6 +1061,7 @@ export function SnippetsPage() {
             packages={pkgList}
             lastRun={lastRun}
             busy={op.isPending}
+            locked={locked(selected)}
             onClose={() => setSelectedId(null)}
             onEdit={() => setDialog({ kind: "edit", snippet: selected })}
             onDelete={() => setDialog({ kind: "delete", snippet: selected })}
@@ -1198,4 +1215,11 @@ export function SnippetsPage() {
       )}
     </Page>
   );
+}
+
+/** `label · Connect only` / `label · Read only` when team rules limit the snippet. */
+function withAccess(label: string, item: { access: ItemAccess | null }): string {
+  if (item.access === "connect") return `${label} · ${tr("Connect only")}`;
+  if (item.access === "read") return `${label} · ${tr("Read only")}`;
+  return label;
 }
