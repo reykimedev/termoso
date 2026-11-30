@@ -8,16 +8,17 @@
 //! version) is wrapped with the master key, so it can't be edited in the
 //! database file.
 //!
-//! Not here yet: syncing collections with the server, pins shared across the
-//! account's devices, resolution inside a collection, and rotation. See
-//! `docs/VAULT_POLICIES.md`.
+//! Not here yet: pins shared across the account's devices and resolution
+//! inside a collection. See `docs/VAULT_POLICIES.md`.
 
 use std::collections::HashMap;
 
 use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::grant::{KeyScope, open_scoped_key, seal_scoped_key};
 use labterm_crypto::keys::SymmetricKey;
-use labterm_crypto::memberlog::{LogBody, LogEntry, LogHead, LogState, RowKey, verify_log};
+use labterm_crypto::memberlog::{
+    LogBody, LogEntry, LogHead, LogState, RowKey, RowVersion, verify_log,
+};
 use labterm_crypto::signing::{AccountIdentity, AccountSigner};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,37 @@ pub struct NewCollection {
     pub entry: LogEntry,
     /// The collection key sealed from us to us (version 1).
     pub envelope: String,
+}
+
+/// A rotation a manager prepared and hasn't sent yet: the signed entry, the
+/// new key sealed to everyone who stays, every row re-encrypted.
+pub struct CollectionRotation {
+    /// Collection id.
+    pub id: Uuid,
+    /// Its vault.
+    pub vault_id: Uuid,
+    /// The new key version.
+    pub version: i32,
+    /// The signed `Rotate` entry.
+    pub entry: LogEntry,
+    /// `(user id, envelope)` per member who stays.
+    pub keys: Vec<(String, String)>,
+    /// Every live row under the new key, as pushed.
+    pub rows: Vec<labterm_proto::sync::EntityChange>,
+    /// The name sealed with the new key.
+    pub name: String,
+    key: SymmetricKey,
+}
+
+impl std::fmt::Debug for CollectionRotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollectionRotation")
+            .field("id", &self.id)
+            .field("version", &self.version)
+            .field("rows", &self.rows.len())
+            .field("keys", &self.keys.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A collection as this device sees it.
@@ -293,8 +325,8 @@ impl Store {
 
     /// Verify a collection's membership log as the server sent it and keep
     /// it. The first time, this pins the creator; later, the creator must
-    /// match the pin and the log must extend the head seen last. Keys older
-    /// than the log's version are dropped.
+    /// match the pin and the log must extend the head seen last. Keys and
+    /// local rows older than the log's version are dropped.
     pub fn apply_collection_log(
         &self,
         vault_id: Uuid,
@@ -331,6 +363,12 @@ impl Store {
         self.write_pin(id, &pin, entries)?;
         self.conn().execute(
             "DELETE FROM collection_keys WHERE collection_id = ?1 AND version < ?2",
+            params![id.to_string(), version],
+        )?;
+        // Rows under an older key are refused from now on; members get them
+        // again re-encrypted, and someone removed has no business with them.
+        self.conn().execute(
+            "DELETE FROM entities WHERE collection_id = ?1 AND key_version < ?2",
             params![id.to_string(), version],
         )?;
         let mut all = self.collection_keys();
@@ -426,6 +464,140 @@ impl Store {
             &key,
         )?;
         Ok((version, envelope))
+    }
+
+    /// Prepare a rotation of collection `id`: make the next key, seal it to
+    /// every log member except `leaving` (people the server suspended), and
+    /// re-encrypt every live row and the name under it. Nothing changes
+    /// locally until [`Store::finish_collection_rotation`]; local changes
+    /// must be pushed first so every row is on the server's version.
+    pub fn prepare_collection_rotation(
+        &self,
+        id: Uuid,
+        name: &str,
+        leaving: &[String],
+    ) -> Result<CollectionRotation> {
+        let state = self.collection_log(id)?.ok_or_else(|| {
+            CoreError::NotFound(format!("membership log of restricted group {id}"))
+        })?;
+        let vault_id = parse_uuid(&state.scope().vault_id)?;
+        let (old_key, old_version) = self.current_collection_key(vault_id, id)?;
+        if !self.dirty_collection_rows(id)?.is_empty() {
+            return Err(CoreError::Invalid(
+                "this group has changes that aren't synced yet; sync first".into(),
+            ));
+        }
+        let version = old_version + 1;
+        let key = SymmetricKey::generate();
+        let mut rows = Vec::new();
+        let mut listed = Vec::new();
+        for r in self.live_collection_rows(id)? {
+            if r.key_version != old_version || r.version < 1 {
+                return Err(CoreError::Invalid(format!(
+                    "item {} of the group isn't on the current key; sync first",
+                    r.id
+                )));
+            }
+            let old_aad = Aad::collection_entity(
+                &r.kind,
+                &r.id.to_string(),
+                &id.to_string(),
+                old_version as u64,
+            );
+            let plain = aead::decrypt_str(&old_key, &old_aad, &r.data)?;
+            let aad =
+                Aad::collection_entity(&r.kind, &r.id.to_string(), &id.to_string(), version as u64);
+            let mut change = r.to_change();
+            change.key_version = version;
+            change.data = aead::encrypt_str(&key, &aad, &plain)?;
+            listed.push(RowVersion {
+                id: r.id.to_string(),
+                version: r.version as u64 + 1,
+            });
+            rows.push(change);
+        }
+        let entry = self
+            .sign_collection_entries(
+                id,
+                vec![LogBody::Rotate {
+                    version: version as u64,
+                    rows: listed,
+                }],
+            )?
+            .pop()
+            .ok_or_else(|| CoreError::Invalid("rotation entry missing".into()))?;
+        let me = self.account_secrets()?.private_key;
+        let scope = scope(vault_id, id);
+        let mut keys = Vec::new();
+        for (user_id, m) in state.members() {
+            if leaving.contains(user_id) {
+                continue;
+            }
+            let envelope = seal_scoped_key(
+                &me,
+                &m.identity.box_public_key(),
+                &scope,
+                version as u64,
+                &key,
+            )?;
+            keys.push((user_id.clone(), envelope));
+        }
+        let name = aead::encrypt_str(&key, &name_aad(id, version), name)?;
+        Ok(CollectionRotation {
+            id,
+            vault_id,
+            version,
+            entry,
+            keys,
+            rows,
+            name,
+            key,
+        })
+    }
+
+    /// The server took `rotation`: keep the log it returned, switch to the
+    /// new key and keep the re-encrypted rows with their new versions. The
+    /// old key is dropped. If this never runs (a crash), the next sync gets
+    /// the key sealed to us and the rows from the server.
+    pub fn finish_collection_rotation(
+        &self,
+        rotation: CollectionRotation,
+        entries: &[LogEntry],
+        rows: &[(Uuid, i64, i64)],
+    ) -> Result<()> {
+        // Rows first: applying the log drops whatever is still on the old key.
+        let data: HashMap<Uuid, &str> = rotation
+            .rows
+            .iter()
+            .map(|c| (c.id, c.data.as_str()))
+            .collect();
+        for (row, version, seq) in rows {
+            let Some(ct) = data.get(row) else { continue };
+            self.conn().execute(
+                "UPDATE entities SET data = ?2, key_version = ?3, version = ?4, seq = ?5, dirty = 0
+                 WHERE id = ?1 AND collection_id = ?6",
+                params![
+                    row.to_string(),
+                    ct,
+                    rotation.version,
+                    version,
+                    seq,
+                    rotation.id.to_string()
+                ],
+            )?;
+        }
+        let state = self.apply_collection_log(rotation.vault_id, rotation.id, entries)?;
+        if to_i32(state.version())? != rotation.version {
+            return Err(CoreError::Invalid(
+                "the server's log doesn't end with this rotation".into(),
+            ));
+        }
+        self.store_collection_key(
+            rotation.id,
+            rotation.vault_id,
+            rotation.version,
+            rotation.key,
+        )
     }
 
     /// Collections of a vault this device knows.

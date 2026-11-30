@@ -1203,6 +1203,15 @@ impl ApiClient {
         self.post(&format!("collections/{id}/log"), req).await
     }
 
+    /// `POST /collections/{id}/rotate`.
+    pub async fn rotate_collection(
+        &self,
+        id: Uuid,
+        req: &labterm_proto::collection::RotateCollectionRequest,
+    ) -> Result<labterm_proto::collection::RotateCollectionResponse> {
+        self.post(&format!("collections/{id}/rotate"), req).await
+    }
+
     /// `GET /collections/{id}/keys`.
     pub async fn collection_keys(
         &self,

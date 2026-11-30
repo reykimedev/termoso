@@ -872,6 +872,87 @@ impl SyncEngine {
         .await
     }
 
+    /// Rotate the key of collection `id` after someone's access ended: push
+    /// and pull its rows, make the next key, seal it to every member who
+    /// stays, re-encrypt every row and the name, and send it all in one
+    /// request. Someone the log still names but who left the vault gets no
+    /// key; remove them first so the rotation clears what's owed.
+    pub async fn rotate_collection(&self, vault_id: Uuid, id: Uuid) -> Result<()> {
+        // No sync pass may push rows under the old key meanwhile.
+        let _guard = self.running.lock().await;
+        let mut report = SyncReport::default();
+        self.push_collection_into(id, &mut report).await?;
+        self.pull_collections_into(&[(vault_id, id)], &mut report)
+            .await?;
+        if let Some((row, code)) = report.errors.first() {
+            return Err(CoreError::Invalid(format!(
+                "item {row} of the group didn't sync ({code}); fix that before rotating"
+            )));
+        }
+        let log = self.api.collection_log(id).await?;
+        let entries: Vec<labterm_crypto::memberlog::LogEntry> = log
+            .entries
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<_, _>>()?;
+        self.store.apply_collection_log(vault_id, id, &entries)?;
+        let sealed_name = self
+            .api
+            .collections(vault_id)
+            .await?
+            .collections
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("restricted group {id}")))?
+            .name;
+        let name = self
+            .store
+            .open_collection_name(vault_id, id, &sealed_name)?;
+        let leaving: Vec<String> = log.suspended.iter().map(ToString::to_string).collect();
+        let rotation = self
+            .store
+            .prepare_collection_rotation(id, &name, &leaving)?;
+        let req = labterm_proto::collection::RotateCollectionRequest {
+            entry: serde_json::to_value(&rotation.entry)?,
+            keys: rotation
+                .keys
+                .iter()
+                .map(|(user, envelope)| {
+                    Ok(labterm_proto::collection::KeyGrant {
+                        user_id: user.parse().map_err(|_| {
+                            CoreError::Invalid(format!("log names a malformed account id {user}"))
+                        })?,
+                        version: rotation.version,
+                        envelope: envelope.clone(),
+                    })
+                })
+                .collect::<Result<_>>()?,
+            rows: rotation.rows.clone(),
+            name: rotation.name.clone(),
+            protocol: labterm_proto::sync::SYNC_PROTOCOL,
+        };
+        let resp = match self.api.rotate_collection(id, &req).await {
+            Err(CoreError::Api { status: 404, .. }) => {
+                return Err(CoreError::Invalid(
+                    "the sync server is too old to rotate restricted groups; update it first"
+                        .into(),
+                ));
+            }
+            r => r?,
+        };
+        let entries: Vec<labterm_crypto::memberlog::LogEntry> = resp
+            .entries
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<_, _>>()?;
+        let rows: Vec<(Uuid, i64, i64)> =
+            resp.rows.iter().map(|r| (r.id, r.version, r.seq)).collect();
+        self.store
+            .finish_collection_rotation(rotation, &entries, &rows)?;
+        self.emit(SyncEvent::EntitiesChanged { vault_id });
+        Ok(())
+    }
+
     /// Change what `user_id` may do in collection `id`.
     pub async fn set_collection_member_mode(
         &self,
