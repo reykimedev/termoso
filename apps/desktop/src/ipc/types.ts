@@ -2828,6 +2828,10 @@ export interface RestrictedGroup {
   /** You manage it. */
   manager: boolean;
   members: number;
+  /** Who took it over last after its managers left (name or email). */
+  taken_over_by: string | null;
+  /** You hold its key and every manager is gone: you can take it over. */
+  can_take_over: boolean;
 }
 
 /** What someone in a restricted group may do. */

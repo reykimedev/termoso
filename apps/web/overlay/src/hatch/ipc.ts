@@ -325,6 +325,7 @@ const commands: Record<string, Handler> = {
   restricted_groups: () => [],
   restricted_groups_orphaned_by: () => [],
   restricted_group_rotate: notInBrowser("Restricted groups"),
+  restricted_group_take_over: notInBrowser("Restricted groups"),
   restrict_group_plan: notInBrowser("Restricted groups"),
   restrict_group: notInBrowser("Restricted groups"),
   restricted_group_members: notInBrowser("Restricted groups"),

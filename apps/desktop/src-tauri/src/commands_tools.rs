@@ -2295,6 +2295,20 @@ pub async fn restricted_group_rotate<R: Runtime>(
     Ok(())
 }
 
+/// Take over a restricted group whose managers all left the vault.
+#[tauri::command]
+pub async fn restricted_group_take_over<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+) -> Result<()> {
+    signed_in_engine(&app)
+        .await?
+        .take_over_collection(vault_id, id)
+        .await?;
+    Ok(())
+}
+
 async fn signed_in_engine<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<std::sync::Arc<labterm_core::sync::SyncEngine>> {

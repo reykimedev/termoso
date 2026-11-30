@@ -158,6 +158,12 @@ pub enum LogBody {
         /// Every row the rotation re-encrypted.
         rows: Vec<RowVersion>,
     },
+    /// A member who isn't a manager makes themselves one, signed with their
+    /// own key. Only for a group whose managers all left the vault: the log
+    /// can't know that, so the server checks it, and every app shows the
+    /// takeover so a manager who is in fact still there notices. Owes a
+    /// rotation.
+    TakeOver,
 }
 
 impl LogBody {
@@ -206,6 +212,9 @@ impl LogBody {
                 for r in rows {
                     c.str(&r.id).u64(r.version);
                 }
+            }
+            LogBody::TakeOver => {
+                c.u8(11);
             }
         }
     }
@@ -306,6 +315,15 @@ pub enum RowKey {
     Ahead,
 }
 
+/// A member who took over a group without a manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeOver {
+    /// Position of the entry in the log.
+    pub seq: u64,
+    /// Account id of the member who took over.
+    pub user_id: String,
+}
+
 /// The collection's membership after replaying its log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogState {
@@ -317,6 +335,7 @@ pub struct LogState {
     version: u64,
     rotation_owed: bool,
     rotated_rows: Vec<RowVersion>,
+    takeovers: Vec<TakeOver>,
     head: LogHead,
 }
 
@@ -379,6 +398,7 @@ impl LogState {
             version: 1,
             rotation_owed: false,
             rotated_rows: Vec::new(),
+            takeovers: Vec::new(),
             head: LogHead {
                 seq: 0,
                 hash: entry.hash(),
@@ -415,17 +435,37 @@ impl LogState {
         if entry.seq != self.head.seq + 1 || entry.prev != self.head.hash {
             return Err(CryptoError::Log("entry doesn't follow the previous one"));
         }
-        let author = self
-            .members
-            .get(&entry.author)
-            .filter(|m| m.manager)
-            .ok_or(CryptoError::Log("entry isn't signed by a manager"))?;
+        let author = if matches!(entry.body, LogBody::TakeOver) {
+            // Signed by the member taking over, who isn't a manager yet.
+            self.members
+                .get(&entry.author)
+                .filter(|m| !m.manager)
+                .ok_or(CryptoError::Log(
+                    "only a member who isn't a manager can take over",
+                ))?
+        } else {
+            self.members
+                .get(&entry.author)
+                .filter(|m| m.manager)
+                .ok_or(CryptoError::Log("entry isn't signed by a manager"))?
+        };
         author
             .identity
             .verify(&entry.signed_bytes(), &entry.signature)?;
 
         let mut next = self.clone();
-        next.change(&entry.body)?;
+        if matches!(entry.body, LogBody::TakeOver) {
+            let m = next.member_mut(&entry.author)?;
+            m.manager = true;
+            m.mode = Mode::Edit;
+            next.rotation_owed = true;
+            next.takeovers.push(TakeOver {
+                seq: entry.seq,
+                user_id: entry.author.clone(),
+            });
+        } else {
+            next.change(&entry.body)?;
+        }
         next.head = LogHead {
             seq: entry.seq,
             hash: entry.hash(),
@@ -438,6 +478,10 @@ impl LogState {
         match body {
             LogBody::Create { .. } => {
                 return Err(CryptoError::Log("a collection is created only once"));
+            }
+            // Handled in `apply`, which checks who signed it.
+            LogBody::TakeOver => {
+                return Err(CryptoError::Log("a takeover needs its own signer check"));
             }
             LogBody::AddMember {
                 user_id,
@@ -577,6 +621,11 @@ impl LogState {
     /// Rows the last rotation re-encrypted.
     pub fn rotated_rows(&self) -> &[RowVersion] {
         &self.rotated_rows
+    }
+
+    /// Every takeover, oldest first.
+    pub fn takeovers(&self) -> &[TakeOver] {
+        &self.takeovers
     }
 
     /// The last entry applied.
@@ -937,5 +986,48 @@ mod tests {
             st.append("alice", &alice, LogBody::RemoveRule { subject: ops })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_member_takes_over_visibly_and_owes_a_rotation() {
+        let (mut log, mut st, alice, bob, _) = setup();
+        log.push(st.append("bob", &bob, LogBody::TakeOver).unwrap());
+        let replayed = verify_log(&scope(), &log, Some(alice.identity()), None).unwrap();
+        assert_eq!(replayed, st);
+        let bob_now = replayed.member("bob").unwrap();
+        assert!(bob_now.manager);
+        assert_eq!(bob_now.mode, Mode::Edit);
+        assert!(replayed.rotation_owed());
+        assert_eq!(
+            replayed.takeovers(),
+            &[TakeOver {
+                seq: 4,
+                user_id: "bob".into()
+            }]
+        );
+        // As a manager now, bob removes alice.
+        st.append(
+            "bob",
+            &bob,
+            LogBody::RemoveMember {
+                user_id: "alice".into(),
+            },
+        )
+        .unwrap();
+        assert!(st.member("alice").is_none());
+    }
+
+    #[test]
+    fn only_a_plain_member_can_take_over() {
+        let (_, mut st, alice, bob, _) = setup();
+        let before = st.clone();
+        // A manager already is one.
+        assert!(st.append("alice", &alice, LogBody::TakeOver).is_err());
+        // Someone outside the log can't.
+        assert!(st.append("mallory", &signer(), LogBody::TakeOver).is_err());
+        // Nor can a member's name with someone else's signature.
+        assert!(st.append("bob", &alice, LogBody::TakeOver).is_err());
+        assert_eq!(st, before);
+        assert!(st.append("bob", &bob, LogBody::TakeOver).is_ok());
     }
 }

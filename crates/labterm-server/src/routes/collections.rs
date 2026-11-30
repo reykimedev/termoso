@@ -283,6 +283,47 @@ async fn store_grants(
     Ok(())
 }
 
+/// A takeover is allowed only while no manager the log names can still act:
+/// each one left the vault (suspended) or is no longer an active member of
+/// it. The log can't know that, so this is the one rule the server adds; the
+/// apps show every takeover so a manager who is still around notices.
+async fn check_takeover(
+    tx: &mut Transaction<'_, Postgres>,
+    c: &Collection,
+    before: &LogState,
+    new: &[LogEntry],
+) -> ApiResult<()> {
+    let takeovers = new
+        .iter()
+        .filter(|e| matches!(e.body, LogBody::TakeOver))
+        .count();
+    if takeovers == 0 {
+        return Ok(());
+    }
+    if takeovers > 1 || !matches!(new.first().map(|e| &e.body), Some(LogBody::TakeOver)) {
+        return Err(Error::bad_request(
+            "A takeover comes first, once per request",
+        ));
+    }
+    for (user_id, m) in before.members() {
+        if !m.manager {
+            continue;
+        }
+        let user = user_uuid(user_id)?;
+        let gone = suspended(&mut **tx, c.id, user).await?
+            || vaults::access(&mut **tx, c.vault_id, user)
+                .await
+                .map(|a| a.pending)
+                .unwrap_or(true);
+        if !gone {
+            return Err(Error::forbidden(
+                "This group still has a manager; ask them instead",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn check_name(name: &str) -> ApiResult<()> {
     if name.len() > MAX_NAME_BYTES || unb64(name).is_err() {
         return Err(Error::bad_request("Malformed collection name"));
@@ -304,6 +345,7 @@ fn log_kinds(entries: &[LogEntry]) -> Vec<&'static str> {
             LogBody::SetRule { .. } => "set_rule",
             LogBody::RemoveRule { .. } => "remove_rule",
             LogBody::Rotate { .. } => "rotate",
+            LogBody::TakeOver => "take_over",
         })
         .collect()
 }
@@ -505,6 +547,11 @@ pub async fn append_log(
     }
     let mut all = parse_entries(&stored)?;
     let first_new = all.len();
+    if new.iter().any(|e| matches!(e.body, LogBody::TakeOver)) {
+        let before = verify_log(&scope(&c), &all, None, None)
+            .map_err(|e| Error::bad_request(e.to_string()))?;
+        check_takeover(&mut tx, &c, &before, &new).await?;
+    }
     all.extend(new.iter().cloned());
     let log =
         verify_log(&scope(&c), &all, None, None).map_err(|e| Error::bad_request(e.to_string()))?;

@@ -900,9 +900,48 @@ impl SyncEngine {
                 Vec::new()
             }
         };
+        // Who is in the vault, fetched only when a group needs it (a takeover
+        // to name, or one this account could make).
+        let mut vault_members: Option<Vec<labterm_proto::vault::VaultMember>> = None;
+        let me = self.store.account()?.map(|a| a.user_id.to_string());
+        let mut extra = std::collections::HashMap::new();
+        for c in &local {
+            let Some(state) = self.store.collection_log(c.id)? else {
+                continue;
+            };
+            let last = state.takeovers().last().map(|t| t.user_id.clone());
+            let could = c.unlocked
+                && !c.manager
+                && me.as_deref().is_some_and(|me| state.member(me).is_some());
+            if last.is_none() && !could {
+                continue;
+            }
+            if vault_members.is_none() {
+                vault_members = Some(match self.api.vault_members(vault_id).await {
+                    Ok(l) => l.members,
+                    Err(e) => {
+                        tracing::debug!(vault = %vault_id, "vault members for groups: {e}");
+                        Vec::new()
+                    }
+                });
+            }
+            let members = vault_members.as_deref().unwrap_or_default();
+            let taken_over_by = last.map(|id| {
+                members
+                    .iter()
+                    .find(|m| m.user_id.to_string() == id)
+                    .map(|m| m.display_name.clone().unwrap_or_else(|| m.email.clone()))
+                    .unwrap_or_else(|| "someone who left the vault".to_owned())
+            });
+            let can_take_over = could
+                && !members.is_empty()
+                && self.acting_managers(c.id, &state, members).await.is_empty();
+            extra.insert(c.id, (taken_over_by, can_take_over));
+        }
         let mut out: Vec<RestrictedGroup> = local
             .into_iter()
             .map(|c| {
+                let (taken_over_by, can_take_over) = extra.remove(&c.id).unwrap_or((None, false));
                 let name = listed
                     .iter()
                     .find(|l| l.id == c.id)
@@ -921,11 +960,79 @@ impl SyncEngine {
                     unlocked: c.unlocked,
                     manager: c.manager,
                     members: c.members,
+                    taken_over_by,
+                    can_take_over,
                 }
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         Ok(out)
+    }
+
+    /// Managers of a group who can still act on it: active members of the
+    /// vault whom the server hasn't suspended from the group. Without the
+    /// server's suspension list, everyone in the vault counts.
+    async fn acting_managers(
+        &self,
+        id: Uuid,
+        state: &labterm_crypto::memberlog::LogState,
+        vault_members: &[labterm_proto::vault::VaultMember],
+    ) -> Vec<String> {
+        let in_vault: Vec<String> = vault_members
+            .iter()
+            .filter(|m| !m.pending)
+            .map(|m| m.user_id.to_string())
+            .collect();
+        let here: Vec<String> = state
+            .members()
+            .iter()
+            .filter(|(id, m)| m.manager && in_vault.contains(id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if here.is_empty() {
+            return here;
+        }
+        // Someone added back to the vault stays suspended from the group
+        // until a manager re-adds them.
+        let suspended: Vec<String> = match self.api.collection_log(id).await {
+            Ok(log) => log.suspended.iter().map(ToString::to_string).collect(),
+            Err(e) => {
+                tracing::debug!(collection = %id, "group log for its managers: {e}");
+                Vec::new()
+            }
+        };
+        here.into_iter()
+            .filter(|id| !suspended.contains(id))
+            .collect()
+    }
+
+    /// Take over collection `id` after all its managers left the vault: sign
+    /// a takeover as a member who holds the key, and in the same request
+    /// remove the managers who left. Every app shows who took over, and the
+    /// group owes a rotation afterwards. The server refuses while any manager
+    /// can still act.
+    pub async fn take_over_collection(&self, vault_id: Uuid, id: Uuid) -> Result<()> {
+        use labterm_crypto::memberlog::LogBody;
+        let state = self.refresh_collection_log(vault_id, id).await?;
+        let members = self.api.vault_members(vault_id).await?.members;
+        if !self.acting_managers(id, &state, &members).await.is_empty() {
+            return Err(CoreError::Invalid(
+                "this group still has a manager; ask them instead".into(),
+            ));
+        }
+        let mut bodies = vec![LogBody::TakeOver];
+        bodies.extend(
+            state
+                .members()
+                .iter()
+                .filter(|(_, m)| m.manager)
+                .map(|(user_id, _)| LogBody::RemoveMember {
+                    user_id: user_id.clone(),
+                }),
+        );
+        let entries = self.store.sign_collection_entries(id, bodies)?;
+        self.send_collection_entries(vault_id, id, &entries, Vec::new())
+            .await
     }
 
     /// Restricted groups of `vault_id` that would have no manager left if
@@ -939,15 +1046,7 @@ impl SyncEngine {
         user_id: Uuid,
     ) -> Result<Vec<RestrictedGroup>> {
         let who = user_id.to_string();
-        let in_vault: Vec<String> = self
-            .api
-            .vault_members(vault_id)
-            .await?
-            .members
-            .iter()
-            .filter(|m| !m.pending)
-            .map(|m| m.user_id.to_string())
-            .collect();
+        let members = self.api.vault_members(vault_id).await?.members;
         let mut orphaned = Vec::new();
         for c in self.store.collections(vault_id)? {
             let Some(state) = self.store.collection_log(c.id)? else {
@@ -956,26 +1055,8 @@ impl SyncEngine {
             if !state.member(&who).is_some_and(|m| m.manager) {
                 continue;
             }
-            let others: Vec<&String> = state
-                .members()
-                .iter()
-                .filter(|(id, m)| m.manager && **id != who && in_vault.contains(id))
-                .map(|(id, _)| id)
-                .collect();
-            if others.is_empty() {
-                orphaned.push(c.id);
-                continue;
-            }
-            // Someone added back to the vault stays suspended from the group
-            // until a manager re-adds them, so they don't count either.
-            let suspended: Vec<String> = match self.api.collection_log(c.id).await {
-                Ok(log) => log.suspended.iter().map(ToString::to_string).collect(),
-                Err(e) => {
-                    tracing::debug!(collection = %c.id, "group log for the warning: {e}");
-                    Vec::new()
-                }
-            };
-            if others.iter().all(|id| suspended.contains(*id)) {
+            let acting = self.acting_managers(c.id, &state, &members).await;
+            if acting.iter().all(|id| *id == who) {
                 orphaned.push(c.id);
             }
         }
@@ -2021,6 +2102,12 @@ pub struct RestrictedGroup {
     pub manager: bool,
     /// People in it.
     pub members: usize,
+    /// Who took it over last, after its managers left: display name or
+    /// email. Stays visible so a manager who is in fact still there notices.
+    pub taken_over_by: Option<String>,
+    /// The signed-in account holds the key and every manager is gone, so it
+    /// can take the group over.
+    pub can_take_over: bool,
 }
 
 /// A person who is, or could be, in a restricted group, for the members

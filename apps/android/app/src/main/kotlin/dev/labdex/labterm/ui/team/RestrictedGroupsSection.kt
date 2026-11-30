@@ -61,6 +61,7 @@ fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String, canRestrict:
     var groups by remember { mutableStateOf<List<RestrictedGroupCard>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf<RestrictedGroupCard?>(null) }
+    var takingOver by remember { mutableStateOf<RestrictedGroupCard?>(null) }
     var busy by remember { mutableStateOf(false) }
     var restricting by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<RestrictedGroupCard?>(null) }
@@ -95,28 +96,41 @@ fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String, canRestrict:
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
+        if (groups.any { it.canTakeOver }) {
+            RowDivider()
+            Text(
+                stringResource(R.string.group_can_be_taken_over),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
         groups.forEach { g ->
             RowDivider()
             val tags = buildList {
                 add(stringResource(R.string.restricted_group_meta, g.members.toInt(), g.keyVersion.toLong()))
                 if (g.manager) add(stringResource(R.string.you_manage))
                 if (g.rotationOwed && !g.manager) add(stringResource(R.string.rotation_owed))
+                g.takenOverBy?.let { add(stringResource(R.string.taken_over_by, it)) }
             }
             ListRow(
                 title = groupLabel(g),
                 subtitle = tags.joinToString(" · "),
                 leading = { IconTile(Icons.Filled.Lock) },
                 modifier = if (g.unlocked) Modifier.clickable { open = g } else Modifier,
-                trailing = if (g.manager && g.rotationOwed) {
-                    {
-                        Button(
-                            onClick = { confirm = g },
-                            enabled = g.unlocked && !busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) { Text(stringResource(R.string.rotate_key)) }
+                trailing = when {
+                    g.manager && g.rotationOwed -> {
+                        {
+                            Button(
+                                onClick = { confirm = g },
+                                enabled = g.unlocked && !busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            ) { Text(stringResource(R.string.rotate_key)) }
+                        }
                     }
-                } else {
-                    null
+                    g.canTakeOver -> {
+                        { TextButton(onClick = { takingOver = g }, enabled = !busy) { Text(stringResource(R.string.take_over)) } }
+                    }
+                    else -> null
                 },
             )
         }
@@ -157,6 +171,25 @@ fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String, canRestrict:
         )
     }
 
+    takingOver?.let { g ->
+        ConfirmDialog(
+            title = stringResource(R.string.take_over_title, groupLabel(g)),
+            text = stringResource(R.string.take_over_text),
+            confirm = stringResource(R.string.take_over),
+            onConfirm = {
+                takingOver = null
+                busy = true
+                scope.launch {
+                    runCatching { shell.repo.write { takeOverRestrictedGroup(vaultId, g.id) } }
+                        .onSuccess { shell.notify(str(R.string.took_over_group)) }
+                        .onFailure { shell.notify(it.userMessage()) }
+                    busy = false
+                    reload++
+                }
+            },
+            onDismiss = { takingOver = null },
+        )
+    }
     confirm?.let { g ->
         ConfirmDialog(
             title = stringResource(R.string.rotate_group_key_title, groupLabel(g)),
