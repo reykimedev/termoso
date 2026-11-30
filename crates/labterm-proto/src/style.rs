@@ -96,6 +96,22 @@ pub fn normalize_icon(icon: Option<&str>) -> Result<Option<String>, &'static str
     Ok(Some(id))
 }
 
+/// Whether the server echoed back the colour and icon a client asked for. A
+/// server from before vault and team styles ignores both fields and answers
+/// with none, which must not look like success.
+pub fn saved_as_requested(
+    color: Option<&str>,
+    icon: Option<&str>,
+    saved_color: Option<&str>,
+    saved_icon: Option<&str>,
+) -> bool {
+    let same = |a: Result<Option<String>, &str>, b: Result<Option<String>, &str>| {
+        a.ok().flatten() == b.ok().flatten()
+    };
+    same(normalize_color(color), normalize_color(saved_color))
+        && same(normalize_icon(icon), normalize_icon(saved_icon))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +150,20 @@ mod tests {
             "A".repeat(40 * 1024)
         );
         assert!(normalize_icon(Some(&big)).is_err());
+    }
+
+    #[test]
+    fn saved_style_matches_request() {
+        let png = "custom:data:data:image/png;base64,AAECAw==";
+        assert!(saved_as_requested(
+            Some("#ABC"),
+            Some(png),
+            Some("#aabbcc"),
+            Some(png)
+        ));
+        assert!(saved_as_requested(None, Some(""), None, None));
+        // An old server drops both fields.
+        assert!(!saved_as_requested(None, Some(png), None, None));
+        assert!(!saved_as_requested(Some("#aabbcc"), None, None, None));
     }
 }

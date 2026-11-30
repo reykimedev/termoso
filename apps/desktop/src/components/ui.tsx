@@ -102,7 +102,8 @@ export function IconTile({
           flexShrink: 0,
           bgcolor: color ?? t.bg,
           color: color ? "#fff" : t.fg,
-          "& svg": { fontSize: Math.round(size * 0.5) },
+          // Custom images (1em wide) match the glyphs' size.
+          "& svg, & img": { fontSize: Math.round(size * 0.5) },
           fontWeight: 600,
           fontSize: Math.round(size * 0.42),
         },

@@ -8,7 +8,18 @@ export const MAX_CUSTOM_ICON_SVG_BYTES = 16 * 1024;
 export const MAX_CUSTOM_ICON_DATA_URL_LENGTH = 32 * 1024;
 export const CUSTOM_ICON_SIZE = 64;
 
-const IMAGE_MIME = /^image\/(?:png|jpeg|gif|webp|svg\+xml|x-icon|avif)$/i;
+const IMAGE_MIME =
+  /^image\/(?:png|x-png|apng|jpeg|pjpeg|gif|webp|svg\+xml|x-icon|vnd\.microsoft\.icon|bmp|x-bmp|avif)$/i;
+/**
+ * Windows takes a picked file's type from the registry, which often has none
+ * (or an alias) for `.ico`, `.svg`, `.webp` or `.avif`, so the name decides.
+ */
+const IMAGE_EXTENSION = /\.(?:png|apng|jpe?g|jfif|pjpeg|pjp|gif|webp|svgz?|ico|cur|bmp|avif)$/i;
+
+/** File types offered by the picker: MIME types plus extensions for Windows. */
+export const CUSTOM_ICON_ACCEPT =
+  "image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/x-icon,image/bmp,image/avif," +
+  ".png,.jpg,.jpeg,.jfif,.gif,.webp,.svg,.ico,.bmp,.avif";
 const DATA_URL =
   /^data:(image\/(?:png|jpeg|gif|webp|svg\+xml|x-icon|avif));base64,([a-z0-9+/]+={0,2})$/i;
 
@@ -33,6 +44,17 @@ export function customIconSource(value: string | null | undefined): string | nul
 
 export function isSupportedImageMime(mime: string): boolean {
   return IMAGE_MIME.test(mime.trim());
+}
+
+/** How a picked file is stored: SVG kept as is, any other image re-encoded, or null. */
+export function customIconFileKind(file: Pick<File, "name" | "type">): "svg" | "raster" | null {
+  const mime = file.type.trim().toLowerCase();
+  if (mime === "image/svg+xml") return "svg";
+  if (isSupportedImageMime(mime)) return "raster";
+  // An empty or generic type: trust the extension; the decoder still has the last word.
+  if (mime && mime !== "application/octet-stream") return null;
+  if (!IMAGE_EXTENSION.test(file.name)) return null;
+  return /\.svgz?$/i.test(file.name) ? "svg" : "raster";
 }
 
 export function isCustomIcon(value: string | null | undefined): boolean {
@@ -62,13 +84,14 @@ function loadImage(source: string): Promise<HTMLImageElement | null> {
  * intentionally kept as SVG so vector icons remain crisp at any display size.
  */
 export async function resizeCustomIconFile(file: File): Promise<string | null> {
-  if (!isSupportedImageMime(file.type) || file.size > MAX_CUSTOM_ICON_FILE_BYTES) {
-    return null;
-  }
-  if (file.type.toLowerCase() === "image/svg+xml") {
+  const kind = customIconFileKind(file);
+  if (!kind || file.size > MAX_CUSTOM_ICON_FILE_BYTES) return null;
+  if (kind === "svg") {
     if (file.size > MAX_CUSTOM_ICON_SVG_BYTES) return null;
     const dataUrl = await readFileAsDataUrl(file);
-    return dataUrl ? customIconFromDataUrl(dataUrl) : null;
+    // FileReader labels the data with the file's own (possibly empty) type.
+    const svg = dataUrl?.replace(/^data:[^;,]*;base64,/, "data:image/svg+xml;base64,");
+    return svg ? customIconFromDataUrl(svg) : null;
   }
 
   const objectUrl = URL.createObjectURL(file);
