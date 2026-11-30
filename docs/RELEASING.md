@@ -1,7 +1,7 @@
 # Releasing the desktop and Android apps
 
 Desktop and Android builds are produced by `.github/workflows/release.yml`,
-and a devel release of every commit on `main` by `.github/workflows/devel.yml`
+and devel releases of every commit on `main` by the `.github/workflows/devel-*.yml` workflows
 ([Devel releases](#devel-releases-every-commit-on-main)).
 Nothing is built on a developer machine and no private key ever leaves
 GitHub Actions. The keys live in GitHub environments that only a `v*` tag
@@ -236,36 +236,45 @@ installed) cross-builds the Intel one on an Apple Silicon machine.
 
 ## Devel releases (every commit on main)
 
-`.github/workflows/devel.yml` runs on every push to `main`, in stages that each
-need the one before, so a failed lint or test never builds or publishes
-anything:
+Every push to `main` runs CI (`.github/workflows/ci.yml`: fmt + clippy first,
+then the tests). When it passes, it starts one Devel workflow per client, so a
+failed lint or test never builds or publishes anything:
 
-1. **ci**: the whole of `ci.yml` (fmt + clippy first, then the tests), called
-   as a reusable workflow.
-2. **build**: Labterm Debug for Android (arm64 APK, signed with the debug key
-   from the `android-debug` environment), Labterm Dev for Linux x86_64
-   (AppImage, deb) and Windows x86_64 (NSIS) (macOS Apple Silicon is paused),
-   the server images (`server-images.yml`) and the Labterm Web images
-   (`web-images.yml`), each only when the commit changed them.
-3. **sign + publish**: the only job holding the dev updater key signs the
-   desktop updater artifacts and creates the prerelease **`devel-<build>`**
-   with the APK, the bundles, their `.sig` files, `SHA256SUMS.txt`, build
-   provenance attestations and the desktop `latest.json`. The newest 10 devel
-   releases are kept.
+| Workflow | Builds and publishes | When these changed |
+| --- | --- | --- |
+| `devel-android.yml` | Labterm Debug (arm64 APK, signed with the debug key from the `android-debug` environment) as the prerelease **`devel-<build>-android`**, and the Google Play testing track | `apps/android/`, the crates the app links (`labterm-mobile`, `-client`, `-core`, …) |
+| `devel-desktop.yml` | Labterm Dev for Linux x86_64 (AppImage, deb) and Windows x86_64 (NSIS) (macOS is paused) as the prerelease **`devel-<build>-desktop`**, with `.sig` files and `latest.json` | `apps/desktop/`, the crates the app links |
+| `devel-web.yml` | the Labterm Web images (`web-images.yml`) | `apps/web/`, `apps/desktop/` (the frontend it reuses), `deploy/web/`, the wasm and relay crates |
+| `devel-server.yml` | the server images (`server-images.yml`) | `crates/`, `web/`, `deploy/Dockerfile*` |
 
-Devel runs one at a time. A running build always finishes; while it runs, only
-the newest push waits and older queued pushes are dropped, so a burst of merges
-builds and releases the newest commit. `<build>` is 100 plus
-the workflow's run number, which keeps it above the builds the old
-per-channel workflows published.
+`Cargo.toml`, `Cargo.lock` and each workflow's own files count for every one
+of them. Each workflow compares against its last build (for Android and the
+desktop: the commit in its feed), not only the last commit, so a push whose
+run was dropped from the queue is still built by the next one. Every release
+has `SHA256SUMS.txt` and build provenance attestations; the newest 10 per
+client are kept. To rebuild every client without a change, run CI by hand on
+`main` (*Actions → CI → Run workflow*).
+
+Each client runs one build at a time and never waits on another client: a
+running build always finishes; while it runs, only the newest passing CI run
+waits and older ones are dropped, so a burst of merges builds the newest
+commit. `<build>` is CI's run number, shared by all clients, which keeps it
+above the builds of the former single `devel.yml` (100 + its run number).
+
+The desktop builds use the **`devel` Cargo profile** (`Cargo.toml`): release
+optimisations without LTO and with 16 codegen units. That roughly halves the
+compile on CI runners; stable releases keep the full `release` profile.
 
 **Installed builds follow the feeds baked into them**, and those now point into
 the newest devel release:
 
 | App | Feed | Points at |
 | --- | --- | --- |
-| Labterm Debug (Android) | `releases/download/android-debug-main/latest.json` | `apk` is an absolute URL into `devel-<build>` |
-| Labterm Dev (desktop) | `releases/download/desktop-dev/latest.json` | Tauri manifest with URLs into `devel-<build>` |
+| Labterm Debug (Android) | `releases/download/android-debug-main/latest.json` | `apk` is an absolute URL into `devel-<build>-android` |
+| Labterm Dev (desktop) | `releases/download/desktop-dev/latest.json` | Tauri manifest with URLs into `devel-<build>-desktop` |
+
+Each feed release also holds `build.json` (build number and commit), which
+tells the next Devel run what was published last.
 
 A feed only moves forward: a run that finishes after a newer one leaves it
 alone. When macOS is on again: macOS runners are often slow to start, so the
@@ -315,7 +324,7 @@ get each build as a normal Play update, with no Play Protect scan per
 sideloaded APK. The GitHub devel releases (Labterm Debug APK and its feed)
 stay as they are.
 
-- **Build.** `devel.yml`'s `play-bundle` job builds the release variant as an
+- **Build.** `devel-android.yml`'s `play-bundle` job builds the release variant as an
   AAB (`:app:bundleRelease`, arm64-v8a and armeabi-v7a) without a key. The
   release build has no in-app updater and no `REQUEST_INSTALL_PACKAGES`, both
   of which Play refuses.
@@ -358,7 +367,7 @@ a release, so the first one goes up by hand, before the secrets exist):
    as the upload key. Do this before the first upload: the app signing key
    cannot be changed afterwards.
 3. GitHub: `gh variable set PLAY_TRACK -R reykimedev/termoso --body alpha`, then
-   run Devel. Its `play` job only leaves a notice (no secrets yet); take the
+   run CI by hand on main (it starts Devel (Android)). Its `play` job only leaves a notice (no secrets yet); take the
    `devel-play-bundle` artifact, sign it
    (`jarsigner -keystore labterm-upload.jks labterm-unsigned.aab upload`), and
    upload it under **Closed testing**. Fill in what Play asks for under

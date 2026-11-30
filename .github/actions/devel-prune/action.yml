@@ -1,0 +1,20 @@
+name: Devel prune
+description: Keeps the newest 10 devel releases of one client (`devel-<build>-<suffix>`). Needs GH_TOKEN with contents write.
+inputs:
+  suffix:
+    description: Client suffix of the release tags (android, desktop)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SUFFIX: ${{ inputs.suffix }}
+        REPO: ${{ github.repository }}
+      run: |
+        gh api "repos/$REPO/releases?per_page=100" --paginate \
+          --jq ".[] | select(.prerelease and (.tag_name | test(\"^devel-[0-9]+-$SUFFIX\$\"))) | .tag_name" \
+          | sort -t- -k2 -n -r | tail -n +11 | while read -r old; do
+              echo "removing $old"
+              gh release delete "$old" --yes --cleanup-tag
+            done

@@ -120,7 +120,7 @@ deploy/
   .env.example          annotated server configuration
 docs/                   ARCHITECTURE, BUILDING, SELF_HOSTING, API_BRIDGE, RELEASING, IOS_SIDELOAD, SFTP_BENCHMARK
 scripts/check.sh        runs the same checks as CI, per component
-.github/workflows/      ci.yml (PRs, main, nightly), release.yml (tags), server-images.yml / web-images.yml (container images)
+.github/workflows/      ci.yml (PRs, main, nightly), devel-*.yml (per-client devel builds after CI on main), release.yml (tags), server-images.yml / web-images.yml (container images)
 ```
 
 ## Architecture in one screen

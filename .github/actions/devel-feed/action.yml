@@ -1,0 +1,48 @@
+name: Devel feed
+description: >-
+  Points an update feed release (its latest.json) at a newer devel build. A feed only moves forward:
+  a run that finishes after a newer one leaves it alone. Needs GH_TOKEN with contents write.
+inputs:
+  feed:
+    description: Feed release tag, e.g. android-debug-main
+    required: true
+  title:
+    description: Title of the feed release when it has to be created
+    required: true
+  file:
+    description: The new latest.json
+    required: true
+  build:
+    description: This build's number
+    required: true
+  current:
+    description: jq expression giving the build number of the feed's current latest.json
+    required: true
+  commit:
+    description: The commit this build is from (recorded in build.json; new feed releases are created on it)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        FEED: ${{ inputs.feed }}
+        TITLE: ${{ inputs.title }}
+        FILE: ${{ inputs.file }}
+        BUILD: ${{ inputs.build }}
+        CURRENT: ${{ inputs.current }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        cur=$(gh release download "$FEED" -p latest.json -O - 2>/dev/null | jq -r "$CURRENT" 2>/dev/null || echo 0)
+        if [ "$BUILD" -le "${cur:-0}" ]; then
+          echo "::notice::$FEED already at build $cur; left as is"
+          exit 0
+        fi
+        gh release view "$FEED" > /dev/null 2>&1 || gh release create "$FEED" --prerelease --latest=false \
+          --target "$COMMIT" --title "$TITLE" --notes "Update feed: latest.json points at the newest devel release."
+        dir=$(mktemp -d)
+        cp "$FILE" "$dir/latest.json"
+        # What the feed was built from, for devel-plan (a Tauri manifest has no room for it).
+        jq -n --argjson build "$BUILD" --arg commit "$COMMIT" '{build: $build, commit: $commit}' > "$dir/build.json"
+        gh release upload "$FEED" "$dir/latest.json" "$dir/build.json" --clobber
+        echo "$FEED → build $BUILD"

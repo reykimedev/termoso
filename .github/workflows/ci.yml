@@ -1,8 +1,11 @@
 name: CI
 
 on:
-  # Pushes to main run this workflow as the first stage of devel.yml, and `v*` tags as the first
-  # stage of release.yml; both build and publish only after it passes.
+  # Pushes to main: the gate of the Devel workflows (devel-android, devel-desktop, devel-web,
+  # devel-server.yml), which start when this run passed. `v*` tags call it as the first stage of
+  # release.yml. Nothing is built or published unless it passes.
+  push:
+    branches: [main]
   workflow_call:
   pull_request:
     # ready_for_review starts the heavy jobs that were skipped while the PR was a draft.
@@ -14,8 +17,8 @@ on:
 
 # A new push to a pull request cancels that PR's older queued or running CI, so scarce runners
 # go to the latest commit. Everything else gets a group of its own per run and is never cancelled:
-# tags, nightly and manual runs, and each devel.yml call for a push to main (every commit gets its
-# devel release, and finished jobs save their caches).
+# tags, nightly and manual runs, and each push to main (every commit gets its Devel gate, and
+# finished jobs save their caches).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -34,8 +37,8 @@ jobs:
   # - Pull requests: each job only when its paths changed. Shared Rust code and this workflow
   #   count for every Rust job. The heavy jobs (android, netbird, fuzz, image builds) also wait
   #   until the PR is ready for review.
-  # - Pushes to main (devel.yml): the light jobs; the heavy ones already ran on the PR, and the
-  #   images and the android build are built by devel.yml itself.
+  # - Pushes to main: the light jobs; the heavy ones already ran on the PR, and the images and the
+  #   android build are built by the Devel workflows themselves.
   # - Releases (release.yml, on tags and by hand): everything except android, which release.yml
   #   builds itself.
   # - Nightly: the heavy jobs, unless main has had no commit for a day; then nothing at all.
@@ -113,7 +116,7 @@ jobs:
                 echo "No commit on main for a day: nightly run skipped."
                 set_to false run $light $heavy
               else
-                # Images are built and published by devel.yml.
+                # Images are built and published by the Devel workflows.
                 set_to false $light web_images docker docker_backup; set_to true run android netbird fuzz
               fi ;;
             *) set_to true run $light $heavy ;;
@@ -367,7 +370,7 @@ jobs:
           -strict -summary -schema-location default -schema-location "$CRDS"
           /tmp/labterm-web.yaml
 
-  # Pull requests build both images; devel.yml publishes them from main (web-images.yml). Like
+  # Pull requests build both images; devel-web.yml publishes them from main (web-images.yml). Like
   # `docker`, the matrix always runs on a PR and only its steps skip, so required checks report.
   labterm-web-images:
     name: labterm web image (${{ matrix.target }})
@@ -680,7 +683,7 @@ jobs:
   # Build check for the server images on pull requests. Pushes to main and tags build and publish
   # them in server-images.yml. A skipped matrix job reports under its unexpanded name, which would
   # leave per-image required checks pending, so on a PR the matrix always runs and only its steps
-  # skip when no image input changed. PRs build amd64 only; arm64 is built on main (devel.yml),
+  # skip when no image input changed. PRs build amd64 only; arm64 is built on main (devel-server.yml),
   # and its legs stay here, empty, so their check names keep reporting. The backup image builds
   # only when deploy/Dockerfile.backup changed: its Rust build stage is the server's.
   docker:
