@@ -237,6 +237,7 @@ class AppContainer(context: Context) {
                 override fun onStart(owner: LifecycleOwner) {
                     if (backgroundLockDue()) _gated.value = true
                     backgroundedAt = 0L
+                    (_vault.value as? VaultState.Open)?.sessions?.onForeground()
                 }
             },
         )

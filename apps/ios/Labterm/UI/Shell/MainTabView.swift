@@ -3,6 +3,7 @@ import SwiftUI
 struct MainTabView: View {
     let repository: VaultRepository
     @Environment(AppContainer.self) private var container
+    @Environment(\.scenePhase) private var scenePhase
     @State private var vaults: VaultsModel
     @State private var settings: SettingsModel
     @State private var sessions: SessionStore
@@ -36,6 +37,9 @@ struct MainTabView: View {
         .task {
             settings.load()
             vaults.reload()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { sessions.reconnectDropped() }
         }
     }
 }
