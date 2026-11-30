@@ -309,7 +309,7 @@ function NetworkForm({
 
   return (
     <Stack spacing={2}>
-      <SectionCard title={tr("Network")}>
+      <SectionCard title={tr("Network")} help="vpnNetwork">
         <TextField
           value={label}
           onChange={(e) => setLabel(e.target.value)}
@@ -425,7 +425,7 @@ function NetworkForm({
         </Stack>
       </SectionCard>
       {network && !network.hasSetupKey && (
-        <SectionCard title={tr("This device")}>
+        <SectionCard title={tr("This device")} help="vpnSignIn">
           <TextField
             value={account}
             onChange={(e) => setAccount(e.target.value)}

@@ -50,6 +50,7 @@ import dev.labdex.labterm.core.TransportPeer
 import dev.labdex.labterm.core.TransportState
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -180,7 +181,7 @@ fun VpnNetworkScreen(
                 }
             }
 
-            SectionLabel(stringResource(R.string.vpn_this_device))
+            SectionLabel(stringResource(R.string.vpn_this_device), help = HelpTopic.VPN_SIGN_IN)
             SectionCard {
                 InfoRow(stringResource(R.string.vpn_address), d.ip, mono = true)
                 RowDivider()

@@ -101,6 +101,48 @@ export const HELP = {
       ),
     ],
   },
+  sshId: {
+    title: msg("SSH ID"),
+    body: [
+      msg(
+        "SSH ID publishes the public keys of all your signed-in devices at one address. A host that runs the command trusts each of those devices. Private keys never leave the devices.",
+      ),
+      msg(
+        "After you add a device or rotate keys, run the command on the host again so it gets the new list.",
+      ),
+    ],
+  },
+  vpnNetwork: {
+    title: msg("VPN networks"),
+    body: [
+      msg(
+        "Labterm joins the NetBird or Tailscale network itself, and only while a connection uses it. Nothing is installed, and the rest of this device keeps using its normal network.",
+      ),
+      msg("Pick the network in a host's or group's settings. Hosts without one connect as usual."),
+    ],
+  },
+  vpnSignIn: {
+    title: msg("Signing in to the network"),
+    body: [
+      msg(
+        "Each device signs in to the network provider in the browser, as you, the same way the provider's own app does.",
+      ),
+      msg(
+        "In a team vault every member signs in themselves. Setup keys aren't shared, because anyone holding one could add devices to the network.",
+      ),
+    ],
+  },
+  accessRules: {
+    title: msg("Access rules"),
+    body: [
+      msg(
+        "Rules decide what a role, a member or an IdP group sees in this vault: hidden, connect-only (use a host without seeing its password or key), read-only or editable.",
+      ),
+      msg(
+        "They keep a vault tidy, but they aren't encryption: every member holds the vault key. Put hosts that some people must never see in a separate vault.",
+      ),
+    ],
+  },
 } satisfies Record<string, HelpText>;
 
 export type HelpTopic = keyof typeof HELP;

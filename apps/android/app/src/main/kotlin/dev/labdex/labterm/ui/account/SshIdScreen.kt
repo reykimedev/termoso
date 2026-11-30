@@ -60,6 +60,7 @@ import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.EmptyState
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -406,7 +407,7 @@ private fun HandleSections(
         )
     }
 
-    SectionLabel(stringResource(R.string.allow_this_phone_on_a_server))
+    SectionLabel(stringResource(R.string.allow_this_phone_on_a_server), help = HelpTopic.SSH_ID)
     SectionCard {
         Column(Modifier.padding(16.dp)) {
             Text(

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.labdex.labterm.R
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
@@ -36,7 +37,7 @@ fun AclSection(shell: ShellViewModel, teamId: String, vaultId: String) {
         }.onSuccess { names = it }
     }
     val list = rules ?: return
-    SectionLabel(stringResource(R.string.group_and_host_access))
+    SectionLabel(stringResource(R.string.group_and_host_access), help = HelpTopic.ACCESS_RULES)
     SectionCard {
         Text(
             stringResource(R.string.acl_hint),
