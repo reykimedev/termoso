@@ -75,13 +75,21 @@ fun Modifier.groupRow(top: Boolean, bottom: Boolean): Modifier {
 
 /** Small uppercase-ish label above a section (“Groups”, “Hosts”). */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
-    )
+fun SectionLabel(text: String, modifier: Modifier = Modifier, help: HelpTopic? = null) {
+    if (help == null) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
+    // The button's touch target overlaps the padding so the label sits where it always does.
+    Row(modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HelpButton(help)
+    }
 }
 
 @Composable
@@ -145,8 +153,10 @@ fun ChevronRow(
     subtitle: String? = null,
     leading: (@Composable () -> Unit)? = null,
     badge: String? = null,
+    help: HelpTopic? = null,
 ) {
     ListRow(title = title, subtitle = subtitle, leading = leading, modifier = modifier) {
+        if (help != null) HelpButton(help)
         if (badge != null) {
             Text(badge, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(4.dp))
@@ -167,6 +177,7 @@ fun SwitchRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
+    help: HelpTopic? = null,
 ) {
     ListRow(
         title = title,
@@ -179,6 +190,7 @@ fun SwitchRow(
             onValueChange = onCheckedChange,
         ),
     ) {
+        if (help != null) HelpButton(help)
         LabtermSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

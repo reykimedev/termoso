@@ -106,6 +106,7 @@ export function SecurityPage({
     <>
       <SectionCard
         title={tr("Master password")}
+        help="masterPassword"
         description={tr(
           "The vault is always encrypted with a random key. A master password wraps that key so nobody can open Labterm without it — not even with access to your OS account.",
         )}
@@ -224,6 +225,7 @@ export function SecurityPage({
 
       <SectionCard
         title={tr("App Lock")}
+        help="appLock"
         description={tr(
           "Locking closes every connection, file panel and forwarding rule and drops the vault key from memory until the password is entered again.",
         )}
@@ -377,6 +379,7 @@ function SecurityKeysCard({
   return (
     <SectionCard
       title={tr("Security keys")}
+      help="unlockKey"
       description={tr(
         "Open the vault with a touch of a FIDO2 security key such as a YubiKey. Add a second key and keep it somewhere safe as a backup. Nothing is stored on the key, so it keeps working for SSH and websites.",
       )}

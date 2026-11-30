@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.labdex.labterm.R
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.FormField
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SecretField
 import dev.labdex.labterm.ui.components.SectionCard
@@ -98,6 +99,7 @@ fun Fido2GenerateScreen(shell: ShellViewModel, onClose: () -> Unit, onSaved: (St
         SectionCard {
             SwitchRow(
                 title = stringResource(R.string.require_touch),
+                help = HelpTopic.SSH_KEY_TOUCH,
                 subtitle = stringResource(R.string.every_signature_needs_a_tap_on_the_key),
                 checked = s.userPresence,
                 onCheckedChange = { v -> vm.update { it.copy(userPresence = v) } },
@@ -105,6 +107,7 @@ fun Fido2GenerateScreen(shell: ShellViewModel, onClose: () -> Unit, onSaved: (St
             RowDivider()
             SwitchRow(
                 title = stringResource(R.string.require_pin_on_every_use),
+                help = HelpTopic.SSH_KEY_PIN,
                 subtitle = stringResource(R.string.user_verification_the_pin_is_asked_on_every),
                 checked = s.userVerification,
                 onCheckedChange = { v -> vm.update { it.copy(userVerification = v) } },
@@ -112,6 +115,7 @@ fun Fido2GenerateScreen(shell: ShellViewModel, onClose: () -> Unit, onSaved: (St
             RowDivider()
             SwitchRow(
                 title = stringResource(R.string.resident_key),
+                help = HelpTopic.SSH_KEY_RESIDENT,
                 subtitle = when {
                     device?.residentKeys == false -> stringResource(R.string.this_security_key_cannot_store_resident_keys)
                     else -> stringResource(R.string.stored_on_the_key_itself_can_be_loaded)

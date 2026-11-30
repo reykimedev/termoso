@@ -302,6 +302,7 @@ function General({ s, update }: SectionProps) {
         />
         <SettingRow
           label={tr("Post-quantum key exchange")}
+          help="postQuantum"
           hint={tr(
             "Offers hybrid ML-KEM-768 + X25519 (mlkem768x25519-sha256) first; servers without it negotiate a classical exchange.",
           )}

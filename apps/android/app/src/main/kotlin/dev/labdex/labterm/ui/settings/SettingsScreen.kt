@@ -54,6 +54,7 @@ import dev.labdex.labterm.data.AppContainer
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.ChevronRow
 import dev.labdex.labterm.ui.components.ChoiceSheet
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -287,6 +288,7 @@ fun SettingsScreen(
                 RowDivider()
                 SwitchRow(
                     title = stringResource(R.string.post_quantum_key_exchange),
+                    help = HelpTopic.POST_QUANTUM,
                     subtitle = stringResource(R.string.prefer_ml_kem_hybrid_kex_when_the_server),
                     checked = settings.postQuantumKex,
                     onCheckedChange = { v -> set { it.copy(postQuantumKex = v) } },
@@ -350,6 +352,7 @@ fun SettingsScreen(
             SectionCard {
                 SwitchRow(
                     title = stringResource(R.string.app_lock),
+                    help = HelpTopic.APP_LOCK,
                     subtitle = if (appLock) {
                         stringResource(R.string.fingerprint_or_screen_lock_required_to_open_the)
                     } else {
@@ -395,6 +398,7 @@ fun SettingsScreen(
                 ChevronRow(
                     title = stringResource(R.string.security_keys),
                     subtitle = stringResource(R.string.use_your_security_key_to_open_labterm),
+                    help = HelpTopic.UNLOCK_KEY,
                     badge = if (securityKeys) stringResource(R.string.on) else stringResource(R.string.off),
                     modifier = Modifier.clickable { securityKeysDialog = true },
                 )

@@ -47,6 +47,8 @@ import dev.labdex.labterm.data.ReauthCancelled
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.FormField
+import dev.labdex.labterm.ui.components.HelpButton
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -271,6 +273,7 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
                         { v -> vm.update { it.copy(pin = v) } },
                         if (device?.pinSet == false) stringResource(R.string.security_key_pin_none_set) else stringResource(R.string.security_key_pin),
                         enabled = !s.working,
+                        leadingActions = { HelpButton(HelpTopic.ACCOUNT_KEY_PIN) },
                     )
                     Button(
                         onClick = vm::register,
