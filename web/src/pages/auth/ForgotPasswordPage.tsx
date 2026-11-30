@@ -1,8 +1,22 @@
 import { useState, type SubmitEvent } from "react";
 import { tr, trx } from "@/i18n";
-import { Alert, Button, Link, Stack, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Link,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router";
-import { errorMessage } from "@/api/client";
+import { ApiError, errorMessage } from "@/api/client";
+import { authApi } from "@/api/endpoints";
+import { formatDateTime } from "@/components/format";
 import { recoverAccount } from "@/auth/flows";
 import { monoFontFamily } from "@/theme/theme";
 import { AuthTitle, PasswordField, passwordProblem } from "./common";
@@ -21,6 +35,9 @@ export function ForgotPasswordPage() {
   const siteKey = info.data?.turnstile_site_key ?? null;
   const [captcha, setCaptcha] = useState<string | null>(null);
   const [captchaRound, setCaptchaRound] = useState(0);
+  // Security-keys-only accounts: the phrase works only after a waiting period.
+  const [readyAt, setReadyAt] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const words = phrase.trim().split(/\s+/).filter(Boolean);
   const phraseOk = words.length === 24;
@@ -49,7 +66,12 @@ export function ForgotPasswordPage() {
         },
       });
     } catch (err) {
-      setError(errorMessage(err));
+      const waiting =
+        err instanceof ApiError && err.code === "recovery_waiting"
+          ? (err.details as { ready_at?: string } | null)?.ready_at
+          : undefined;
+      if (waiting) setReadyAt(waiting);
+      else setError(errorMessage(err));
       setCaptcha(null);
       setCaptchaRound((n) => n + 1);
     } finally {
@@ -67,6 +89,14 @@ export function ForgotPasswordPage() {
       />
       <Stack spacing={2}>
         {error && <Alert severity="error">{error}</Alert>}
+        {readyAt && (
+          <Alert severity="info">
+            {tr(
+              "This account signs in with security keys only, so the recovery key works from {when} on. Come back then and enter it again. We emailed a code to cancel this, in case it wasn't you.",
+              { when: formatDateTime(readyAt) },
+            )}
+          </Alert>
+        )}
         <TextField
           label={tr("Email")}
           type="email"
@@ -126,6 +156,11 @@ export function ForgotPasswordPage() {
           </Link>
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
+          <Link component="button" type="button" onClick={() => setCancelOpen(true)}>
+            {tr("Got an email about a recovery you didn't start?")}
+          </Link>
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
           {trx("Lost the recovery key too?  {v1}  — the old encrypted data cannot be recovered.", {
             v1: (
               <Link component={RouterLink} to="/start-over">
@@ -135,6 +170,91 @@ export function ForgotPasswordPage() {
           })}
         </Typography>
       </Stack>
+      {/* Mounted only while open, so each opening starts from the typed email. */}
+      {cancelOpen && (
+        <CancelRecoveryDialog open email={email} onClose={() => setCancelOpen(false)} />
+      )}
     </form>
+  );
+}
+
+/** Cancel a waiting recovery with the code from the email, without signing in. */
+function CancelRecoveryDialog({
+  open,
+  email: initialEmail,
+  onClose,
+}: {
+  open: boolean;
+  email: string;
+  onClose: () => void;
+}) {
+  const [email, setEmail] = useState(initialEmail);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const cancel = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await authApi.recoveryCancel(email.trim(), code.trim());
+      setDone(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{tr("Cancel a recovery")}</DialogTitle>
+      <DialogContent sx={{ display: "grid", gap: 2 }}>
+        {done ? (
+          <Alert severity="success">
+            {tr("The recovery was cancelled. Your password and keys are unchanged.")}
+          </Alert>
+        ) : (
+          <>
+            {error && <Alert severity="error">{error}</Alert>}
+            <DialogContentText>
+              {tr(
+                "Enter the code from the email to stop the waiting recovery. You can also cancel it from any signed-in device.",
+              )}
+            </DialogContentText>
+            <TextField
+              label={tr("Email")}
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={busy}
+            />
+            <TextField
+              autoFocus
+              label={tr("Code from the email")}
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+            />
+          </>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onClose} color="inherit" disabled={busy}>
+          {done ? tr("Close") : tr("Back")}
+        </Button>
+        {!done && (
+          <Button
+            variant="contained"
+            color="error"
+            disabled={busy || email.trim() === "" || code.trim() === ""}
+            onClick={() => void cancel()}
+          >
+            {tr("Cancel recovery")}
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
   );
 }

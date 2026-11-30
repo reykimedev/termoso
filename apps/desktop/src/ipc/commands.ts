@@ -107,6 +107,8 @@ import type {
   LoginOutcome,
   MasterKeySource,
   MfaCredential,
+  MfaStatus,
+  WebauthnCredentialInfo,
   OpenTarget,
   PackageNode,
   PendingVaultKey,
@@ -813,6 +815,15 @@ export const accountSetCredentialSync = (on: boolean) =>
   invoke<AccountStatus>("account_set_credential_sync", { on });
 export const accountDevices = () => invoke<Device[]>("account_devices");
 export const accountDeviceRevoke = (id: Uuid) => invoke<null>("account_device_revoke", { id });
+export const accountMfaStatus = () => invoke<MfaStatus>("account_mfa_status");
+/** Adds a security key for account sign-in; `pin` only matters on the USB path, as for sign-in. */
+export const accountSecurityKeyAdd = (name: string, pin: string | null) =>
+  invoke<WebauthnCredentialInfo>("account_security_key_add", { name, pin });
+export const accountSecurityKeyDelete = (id: Uuid) =>
+  invoke<null>("account_security_key_delete", { id });
+export const accountSetSecurityKeysOnly = (enabled: boolean) =>
+  invoke<MfaStatus>("account_set_security_keys_only", { enabled });
+export const accountCancelRecoveryWait = () => invoke<null>("account_cancel_recovery_wait");
 export const accountReauthStart = (password: string) =>
   invoke<ReauthOutcome>("account_reauth_start", { password });
 export const accountReauthMfa = (credential: MfaCredential) =>

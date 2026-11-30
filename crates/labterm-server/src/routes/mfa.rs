@@ -366,7 +366,7 @@ pub async fn webauthn_delete(
         return Err(Error::not_found("Credential"));
     };
     if keys_only && users::hardware_key_count(&mut *tx, auth.user_id()).await? < MIN_KEYS {
-        return Err(Error::conflict(
+        return Err(keys_only_conflict(
             "Security keys only: the last two keys can't be removed. Add another key first, \
              or turn the setting off.",
         ));
@@ -414,9 +414,14 @@ fn is_synced(passkey: &webauthn_rs::prelude::Passkey) -> bool {
         .unwrap_or(false)
 }
 
+/// 409 with its own code, so clients can tell it from "already exists".
+fn keys_only_conflict(msg: &'static str) -> Error {
+    Error::new(axum::http::StatusCode::CONFLICT, "security_keys_only", msg)
+}
+
 async fn refuse_if_keys_only(state: &AppState, user_id: Uuid) -> ApiResult<()> {
     if users::keys_only(&state.db, user_id).await?.on {
-        return Err(Error::conflict(
+        return Err(keys_only_conflict(
             "This account uses security keys only; turn that off first",
         ));
     }

@@ -172,7 +172,32 @@ impl CreationOptions {
         self.pub_key_cred_params.iter().map(|p| p.alg).collect()
     }
 
-    fn resident(&self) -> bool {
+    /// The relying party's challenge.
+    pub fn challenge(&self) -> &[u8] {
+        &self.challenge.0
+    }
+
+    /// User handle the credential is minted for.
+    pub fn user_id(&self) -> &[u8] {
+        &self.user.id.0
+    }
+
+    /// User name (the account's email).
+    pub fn user_name(&self) -> &str {
+        &self.user.name
+    }
+
+    /// Credentials the account already has; a token holding one refuses.
+    pub fn excluded_credentials(&self) -> Vec<&[u8]> {
+        self.exclude_credentials
+            .iter()
+            .flatten()
+            .map(|d| d.id.0.as_slice())
+            .collect()
+    }
+
+    /// The relying party wants a discoverable (resident) credential.
+    pub fn resident(&self) -> bool {
         let s = self.authenticator_selection.clone().unwrap_or_default();
         s.require_resident_key == Some(true) || s.resident_key.as_deref() == Some("required")
     }
@@ -270,6 +295,31 @@ pub fn assertion_json(
             client_data_json: Bytes(client_data_json),
             signature: Bytes(signature),
             user_handle: user_handle.map(Bytes),
+        },
+    )
+}
+
+/// `RegisterPublicKeyCredential` JSON for a credential a platform API
+/// made over `client_data_json`, with `none` attestation: the relying
+/// party gets the attested credential in `auth_data` and no statement.
+pub fn registration_json(
+    credential_id: Vec<u8>,
+    auth_data: &[u8],
+    client_data_json: Vec<u8>,
+    transport: &'static str,
+) -> serde_json::Value {
+    use super::ctap::{bytes, encode, map, text};
+    let attestation_object = encode(&map(vec![
+        (text("fmt"), text("none")),
+        (text("attStmt"), map(vec![])),
+        (text("authData"), bytes(auth_data)),
+    ]));
+    credential_json(
+        credential_id,
+        AttestationResponse {
+            attestation_object: Bytes(attestation_object),
+            client_data_json: Bytes(client_data_json),
+            transports: vec![transport],
         },
     )
 }
@@ -456,5 +506,30 @@ mod tests {
         assert_eq!(o.rp_id("https://rp.example:8443").unwrap(), "rp.example");
         assert!(!o.requires_user_verification());
         assert!(o.resident());
+    }
+
+    #[test]
+    fn registration_json_carries_none_attestation() {
+        let v = registration_json(vec![1, 2, 3], &[9, 9], b"{}".to_vec(), "usb");
+        assert_eq!(v["id"], "AQID");
+        assert_eq!(v["type"], "public-key");
+        assert_eq!(v["response"]["transports"][0], "usb");
+        let raw = URL_SAFE_NO_PAD
+            .decode(v["response"]["attestationObject"].as_str().unwrap())
+            .unwrap();
+        let obj = super::super::ctap::decode(&raw).unwrap();
+        let ciborium::Value::Map(entries) = obj else {
+            panic!("attestation object is a map")
+        };
+        let get = |k: &str| {
+            entries
+                .iter()
+                .find(|(key, _)| key.as_text() == Some(k))
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        assert_eq!(get("fmt").as_text(), Some("none"));
+        assert_eq!(get("attStmt"), ciborium::Value::Map(vec![]));
+        assert_eq!(get("authData").as_bytes(), Some(&vec![9, 9]));
     }
 }

@@ -133,6 +133,8 @@ export const authApi = {
   deviceApproveResend: (approval_token: string) =>
     http.post<undefined>("/auth/device/approve/resend", { approval_token }, anon),
 
+  recoveryCancel: (email: string, code: string) =>
+    http.post<undefined>("/auth/recovery/cancel", { email, code }, anon),
   recoveryStart: (email: string, recovery_verifier: string, turnstile_token?: string) =>
     http.post<RecoveryStartResponse>(
       "/auth/recovery/start",
@@ -246,6 +248,9 @@ export const accountApi = {
       credential,
     }),
   webauthnDelete: (id: string) => http.delete<undefined>(`/account/mfa/webauthn/${id}`),
+  securityKeysOnly: (enabled: boolean) =>
+    http.put<MfaStatus>("/account/mfa/security-keys-only", { enabled }),
+  cancelRecoveryWait: () => http.delete<undefined>("/account/recovery-wait"),
 };
 
 export const teamsApi = {

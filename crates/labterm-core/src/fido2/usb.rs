@@ -444,6 +444,63 @@ pub fn webauthn_assert(
     ))
 }
 
+/// Mint an account security key for a relying party's WebAuthn creation
+/// `options` (registration `start`) on a plugged-in key, or through the
+/// Windows dialog: `RegisterPublicKeyCredential` JSON for its `finish`
+/// endpoint, with `none` attestation. Blocking: waits for the touch.
+pub fn webauthn_register(
+    options: &webauthn::CreationOptions,
+    origin: &str,
+    pin: Option<&str>,
+    device: Option<&str>,
+) -> std::result::Result<serde_json::Value, Fido2Error> {
+    if winhello::selected(device) {
+        return winhello::webauthn_register(options, origin);
+    }
+    let rp_id = options.rp_id(origin)?;
+    let (client_data_json, _) =
+        webauthn::client_data("webauthn.create", options.challenge(), origin);
+    let dev = open(device)?;
+    let user = PublicKeyCredentialUserEntity::new(
+        Some(options.user_id()),
+        Some(options.user_name()),
+        Some(options.user_name()),
+    );
+    // As for assertions, the library hashes clientDataJSON into clientDataHash.
+    let mut builder = MakeCredentialArgsBuilder::new(&rp_id, &client_data_json)
+        .key_type(webauthn_key_type(&options.algorithms()))
+        .user_entity(&user);
+    for id in options.excluded_credentials() {
+        builder = builder.exclude_authenticator(id);
+    }
+    if options.resident() {
+        builder = builder.resident_key();
+    }
+    builder = match pin {
+        Some(p) if !p.is_empty() => builder.pin(p),
+        _ if options.requires_user_verification() => return Err(Fido2Error::PinRequired),
+        _ => builder.without_pin_and_uv(),
+    };
+    let attestation: Attestation = dev
+        .make_credential_with_args(&builder.build())
+        .map_err(|e| Fido2Error::from_ctap(&e))?;
+    Ok(webauthn::registration_json(
+        attestation.credential_descriptor.id.clone(),
+        &attestation.auth_data,
+        client_data_json,
+        "usb",
+    ))
+}
+
+/// ES256 unless the relying party takes only EdDSA.
+fn webauthn_key_type(algorithms: &[i64]) -> CredentialSupportedKeyType {
+    if algorithms.contains(&-7) || !algorithms.contains(&-8) {
+        CredentialSupportedKeyType::Ecdsa256
+    } else {
+        CredentialSupportedKeyType::Ed25519
+    }
+}
+
 /// [`SkBackend`] over the plugged-in USB tokens.
 #[derive(Debug, Clone, Default)]
 pub struct UsbBackend {

@@ -955,6 +955,56 @@ async fn enroll_key(
     .await
 }
 
+/// A key added the way desktop clients add one (USB or the Windows dialog):
+/// `none` attestation around the token's authenticator data.
+#[tokio::test]
+async fn security_key_with_none_attestation_is_accepted() {
+    let Some(s) = server().await else { return };
+    let u = register(s, &unique_email("noneatt"), "pw-noneatt-1234567").await;
+    let (_, mut key) = soft_token();
+    let options = registration_options(s, u.token()).await;
+    let rp_id = options.rp_id(WEBAUTHN_ORIGIN).expect("rp id");
+    let (client_data_json, client_data_hash) =
+        webauthn::client_data("webauthn.create", options.challenge(), WEBAUTHN_ORIGIN);
+    let made = key
+        .make_credential_raw(
+            &labterm_core::fido2::ctap::MakeCredentialRequest {
+                rp_id: &rp_id,
+                rp_name: None,
+                user_id: options.user_id(),
+                user_name: options.user_name(),
+                user_display_name: options.user_name(),
+                algorithms: &options.algorithms(),
+                exclude: &[],
+                resident: options.resident(),
+                user_verification: options.requires_user_verification(),
+                client_data_hash,
+                hmac_secret: false,
+            },
+            Some(SOFT_PIN),
+        )
+        .expect("mint");
+    let credential = webauthn::registration_json(
+        made.credential().expect("attested").id,
+        &made.auth_data,
+        client_data_json,
+        "usb",
+    );
+    let info: WebauthnCredentialInfo = s
+        .json(
+            Method::POST,
+            "/account/mfa/webauthn/register/finish",
+            Some(u.token()),
+            Some(&WebauthnRegisterFinishRequest {
+                name: "Desktop key".into(),
+                credential,
+            }),
+        )
+        .await;
+    assert!(!info.synced);
+    assert_eq!(mfa_status(s, u.token()).await.webauthn_credentials.len(), 1);
+}
+
 /// Status and the error `code` of a refused call.
 async fn refused(resp: reqwest::Response) -> (StatusCode, serde_json::Value) {
     let st = resp.status();
@@ -1100,6 +1150,7 @@ async fn security_keys_only_refuses_every_other_way_in() {
     for path in ["/account/mfa/totp/setup", "/account/mfa/backup-codes"] {
         let (st, body) = refused(s.call(Method::POST, path, Some(&session), NOBODY).await).await;
         assert_eq!(st, StatusCode::CONFLICT, "{path}: {body}");
+        assert_eq!(body["code"], "security_keys_only", "{path}");
     }
     let (_, mut synced2) = {
         let t = SoftToken::new(Config {
@@ -1133,6 +1184,7 @@ async fn security_keys_only_refuses_every_other_way_in() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "security_keys_only");
     s.expect_status(
         Method::DELETE,
         &format!("/account/mfa/webauthn/{}", id_of("Phone")),

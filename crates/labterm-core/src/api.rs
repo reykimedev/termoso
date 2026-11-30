@@ -20,8 +20,8 @@ use labterm_proto::auth::{
     AuthResponse, Device, DeviceApproveRequest, DeviceApproveResendRequest, DeviceList,
     LoginFinishRequest, LoginStartRequest, LoginStartResponse, MfaCredential, MfaStatus,
     MfaVerifyRequest, ReauthFinishRequest, ReauthStartRequest, ReauthStartResponse,
-    RegisterFinishRequest, RegisterStartRequest, RegisterStartResponse, SsoResult,
-    SsoStartResponse, WebauthnChallengeRequest, WebauthnCredentialInfo,
+    RegisterFinishRequest, RegisterStartRequest, RegisterStartResponse, SecurityKeysOnlyRequest,
+    SsoResult, SsoStartResponse, WebauthnChallengeRequest, WebauthnCredentialInfo,
     WebauthnRegisterFinishRequest,
 };
 use labterm_proto::automation::{
@@ -569,6 +569,21 @@ impl ApiClient {
     /// `DELETE /account/mfa/webauthn/{id}`.
     pub async fn webauthn_delete(&self, id: Uuid) -> Result<()> {
         self.delete(&format!("account/mfa/webauthn/{id}")).await
+    }
+
+    /// `PUT /account/mfa/security-keys-only` — needs a fresh step-up.
+    pub async fn set_security_keys_only(&self, enabled: bool) -> Result<MfaStatus> {
+        self.put(
+            "account/mfa/security-keys-only",
+            &SecurityKeysOnlyRequest { enabled },
+        )
+        .await
+    }
+
+    /// `DELETE /account/recovery-wait` — cancel a waiting recovery-phrase
+    /// reset of this account.
+    pub async fn cancel_recovery_wait(&self) -> Result<()> {
+        self.delete("account/recovery-wait").await
     }
 
     // ───────────────────────────── SSH ID ─────────────────────────────

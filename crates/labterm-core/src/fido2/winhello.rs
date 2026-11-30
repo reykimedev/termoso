@@ -108,6 +108,40 @@ pub fn webauthn_assert(
     ))
 }
 
+/// Mint an account security key for a relying party's WebAuthn creation
+/// `options` through the Windows dialog: `RegisterPublicKeyCredential`
+/// JSON with `none` attestation.
+pub fn webauthn_register(
+    options: &super::webauthn::CreationOptions,
+    origin: &str,
+) -> std::result::Result<serde_json::Value, Fido2Error> {
+    let rp_id = options.rp_id(origin)?;
+    let (client_data_json, _) =
+        super::webauthn::client_data("webauthn.create", options.challenge(), origin);
+    let algorithms = options.algorithms();
+    let cose_alg = if algorithms.contains(&-7) || !algorithms.contains(&-8) {
+        -7
+    } else {
+        -8
+    };
+    let made = wh::make_credential(&wh::MakeCredential {
+        rp_id: &rp_id,
+        user_id: options.user_id(),
+        user_name: options.user_name(),
+        client_data: &client_data_json,
+        cose_alg,
+        resident: options.resident(),
+        user_verification: uv(options.requires_user_verification()),
+        hmac_secret: false,
+    })?;
+    Ok(super::webauthn::registration_json(
+        made.credential_id,
+        &made.auth_data,
+        client_data_json,
+        "usb",
+    ))
+}
+
 /// Create a credential through the Windows dialog and wrap it as an
 /// OpenSSH `sk-*` key.
 pub fn generate(opts: &GenerateOptions) -> Result<KeyMaterial> {

@@ -52,6 +52,7 @@ export const keys = {
   bookmarks: (id: Uuid) => ["logs", id, "bookmarks"] as const,
   account: ["account"] as const,
   devices: ["account", "devices"] as const,
+  mfa: ["account", "mfa"] as const,
   vaultMembers: (id: Uuid) => ["account", "vault-members", id] as const,
   teams: ["account", "teams"] as const,
   sshid: ["account", "sshid"] as const,
@@ -369,6 +370,8 @@ export const useAccount = () =>
   useQuery({ queryKey: keys.account, queryFn: ipc.accountStatus, staleTime: 5_000 });
 export const useDevices = (enabled: boolean) =>
   useQuery({ queryKey: keys.devices, queryFn: ipc.accountDevices, enabled });
+export const useMfaStatus = (enabled: boolean) =>
+  useQuery({ queryKey: keys.mfa, queryFn: ipc.accountMfaStatus, enabled });
 /** Members of a team vault; `null` (local / personal vault) asks nothing. */
 export const useVaultMembers = (vaultId: Uuid | null) =>
   useQuery({

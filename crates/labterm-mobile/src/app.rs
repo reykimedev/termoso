@@ -1853,6 +1853,17 @@ impl LabtermApp {
         RUNTIME.block_on(self.account.remove_security_key(id))
     }
 
+    /// Turn "security keys only" on or off; needs a fresh step-up
+    /// (`ReauthRequired` otherwise).
+    pub fn account_set_security_keys_only(&self, enabled: bool) -> Result<MfaCard> {
+        RUNTIME.block_on(self.account.set_security_keys_only(enabled))
+    }
+
+    /// Cancel a waiting recovery-phrase reset of this account.
+    pub fn account_cancel_recovery_wait(&self) -> Result<()> {
+        RUNTIME.block_on(self.account.cancel_recovery_wait())
+    }
+
     // ---- SSH ID -------------------------------------------------------
 
     /// Handle, published keys and this device's passkeys. Signed in, it

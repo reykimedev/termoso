@@ -204,6 +204,10 @@ class AccountManager(
 
     suspend fun removeSecurityKey(id: String) = withReauth { repo.read { accountRemoveSecurityKey(id) } }
 
+    suspend fun setSecurityKeysOnly(enabled: Boolean): MfaCard = withReauth { repo.read { accountSetSecurityKeysOnly(enabled) } }
+
+    suspend fun cancelRecoveryWait() = repo.read { accountCancelRecoveryWait() }
+
     // ---- step-up ----
 
     /**
