@@ -207,7 +207,7 @@ export type RestoreCommands = "type" | "run" | "never";
 
 export type TabTitle = "label" | "shell";
 /** Where terminal suggestions show; see `Settings.suggest_style` in the Tauri state. */
-export type SuggestStyle = "bar" | "strip" | "tab" | "popup";
+export type SuggestStyle = "bar" | "tab" | "popup";
 
 export interface UpdateInfo {
   currentVersion: string;

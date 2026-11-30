@@ -22,7 +22,7 @@ export interface KeyLike {
 /**
  * What a key does while suggestions exist for the pane; `null` sends it to
  * the shell. Only the popup styles take ↑ ↓, so shell history keeps working
- * with the bar and the strip.
+ * with the bar.
  */
 export function suggestKeyAction(
   style: SuggestStyle,
@@ -55,7 +55,7 @@ export function suggestKeyAction(
     return count === 1 ? { type: "accept", index: 0 } : { type: "open" };
   }
 
-  // bar / strip
+  // bar
   if (plain && ev.code === "Tab") return { type: "accept" };
   if (plain && ev.code === "Escape") return { type: "dismiss" };
   if (ev.altKey && !ev.shiftKey) {
@@ -63,7 +63,7 @@ export function suggestKeyAction(
     if (ev.code === "ArrowDown") return { type: "move", step: 1 };
     if (ev.code === "ArrowUp") return { type: "move", step: -1 };
     const digit = /^Digit([1-9])$/.exec(ev.code);
-    if (style === "bar" && digit) {
+    if (digit) {
       const index = Number(digit[1]) - 1;
       return index < count ? { type: "accept", index } : null;
     }

@@ -30,7 +30,6 @@ import {
 } from "./store";
 import { AutocompletePopup } from "./AutocompletePopup";
 import { SuggestBar } from "./SuggestBar";
-import { SuggestStrip } from "./SuggestStrip";
 import { ConnectionView } from "./ConnectionView";
 import { usePaneTheme } from "./useTerminalTheme";
 import { dismissControlHint, useMultiplayer } from "./multiplayer";
@@ -134,7 +133,6 @@ export function TerminalPane({ paneId }: Props) {
           }}
         />
         <AutocompletePopup paneId={paneId} />
-        <SuggestStrip paneId={paneId} theme={theme} />
         <RemoteControlHint paneId={paneId} />
         <TypingBadge paneId={paneId} />
         <ZmodemBar paneId={paneId} />

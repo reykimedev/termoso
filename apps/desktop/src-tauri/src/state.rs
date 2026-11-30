@@ -543,8 +543,8 @@ pub struct Settings {
     pub confirm_close_tab: bool,
     pub confirm_paste_multiline: bool,
     pub autocomplete: bool,
-    /// Where suggestions show: `bar` under the terminal, `strip` above the
-    /// prompt, `tab` (popup that opens on Tab) or `popup` (opens while typing).
+    /// Where suggestions show: `bar` under the terminal, `tab` (popup that
+    /// opens on Tab) or `popup` (opens while typing).
     pub suggest_style: String,
     /// Install the OSC 133 prompt markers into bash / zsh / fish after
     /// connecting: powers command history, autocomplete and prompt navigation.
@@ -794,12 +794,9 @@ impl Settings {
         if !matches!(self.tab_title.as_str(), "label" | "shell") {
             return Err(DesktopError::invalid("tabTitle must be label or shell"));
         }
-        if !matches!(
-            self.suggest_style.as_str(),
-            "bar" | "strip" | "tab" | "popup"
-        ) {
+        if !matches!(self.suggest_style.as_str(), "bar" | "tab" | "popup") {
             return Err(DesktopError::invalid(
-                "suggestStyle must be bar, strip, tab or popup",
+                "suggestStyle must be bar, tab or popup",
             ));
         }
         if !matches!(
@@ -1150,11 +1147,11 @@ mod tests {
     fn suggest_style_defaults_to_the_bar_and_must_be_known() {
         let mut s = Settings::default();
         assert_eq!(s.suggest_style, "bar");
-        for style in ["strip", "tab", "popup"] {
+        for style in ["tab", "popup"] {
             s.suggest_style = style.into();
             s.validate().unwrap();
         }
-        s.suggest_style = "sidebar".into();
+        s.suggest_style = "strip".into();
         assert!(s.validate().is_err());
         let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(old.suggest_style, "bar");

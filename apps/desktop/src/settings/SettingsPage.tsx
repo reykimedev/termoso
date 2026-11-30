@@ -884,7 +884,7 @@ function Terminal({ s, update }: SectionProps) {
         <SettingRow
           label={tr("Command suggestions")}
           hint={tr(
-            "Offline suggestions from ~500 commands, their options, paths, snippets and your encrypted history. Bar and strip: Tab inserts, Alt+↑ ↓ chooses, Alt+1…9 picks, ↑ ↓ stay with the shell. Popup: ↑ ↓ choose, Tab inserts. Esc hides. Can be paused per session from the terminal menu.",
+            "Offline suggestions from ~500 commands, their options, paths, snippets and your encrypted history. Bar: Tab inserts, Alt+↑ ↓ chooses, Alt+1…9 picks, ↑ ↓ stay with the shell. Popup: ↑ ↓ choose, Tab inserts. Esc hides. Can be paused per session from the terminal menu.",
           )}
           last
           control={
@@ -900,7 +900,6 @@ function Terminal({ s, update }: SectionProps) {
               sx={{ width: 200 }}
             >
               <MenuItem value="bar">{tr("Bar under the terminal")}</MenuItem>
-              <MenuItem value="strip">{tr("Strip above the prompt")}</MenuItem>
               <MenuItem value="tab">{tr("Popup on Tab")}</MenuItem>
               <MenuItem value="popup">{tr("Popup while typing")}</MenuItem>
               <MenuItem value="off">{tr("Off")}</MenuItem>

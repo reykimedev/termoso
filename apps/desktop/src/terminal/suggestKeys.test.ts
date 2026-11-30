@@ -11,8 +11,8 @@ const key = (code: string, mods: Partial<KeyLike> = {}): KeyLike => ({
 });
 
 describe("suggestKeyAction", () => {
-  it("lets arrows reach the shell with the bar and the strip", () => {
-    for (const style of ["bar", "strip"] as const) {
+  it("lets arrows reach the shell with the bar", () => {
+    for (const style of ["bar"] as const) {
       // Alt+← → switch tabs and must keep working.
       expect(suggestKeyAction(style, true, 3, key("ArrowRight", { altKey: true }))).toBeNull();
       expect(suggestKeyAction(style, true, 3, key("ArrowUp"))).toBeNull();
@@ -36,7 +36,7 @@ describe("suggestKeyAction", () => {
       index: 1,
     });
     expect(suggestKeyAction("bar", true, 3, key("Digit5", { altKey: true }))).toBeNull();
-    expect(suggestKeyAction("strip", true, 3, key("Digit2", { altKey: true }))).toBeNull();
+    expect(suggestKeyAction("popup", true, 3, key("Digit2", { altKey: true }))).toBeNull();
   });
 
   it("keeps today's popup keys", () => {
