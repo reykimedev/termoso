@@ -330,7 +330,9 @@ pub async fn reset_mfa(
         ));
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE users SET totp_secret = NULL, totp_enabled = false, updated_at = now() WHERE id = $1")
+    // Also ends "security keys only": the server owner is the last way back
+    // for an account whose keys are all gone.
+    sqlx::query("UPDATE users SET totp_secret = NULL, totp_enabled = false, security_keys_only = false, recovery_ready_at = NULL, recovery_cancel_hash = NULL, updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -354,6 +356,15 @@ pub async fn reset_mfa(
         Some(serde_json::json!({ "by": auth.user_id() })),
     )
     .await?;
+    let u = users::by_id(&state.db, id).await?;
+    users::notify(
+        &state,
+        &u.email,
+        "second factors reset",
+        "A server administrator removed every second factor and security key from your \
+         account and signed out all devices. If you didn't ask for this, contact them now.",
+    )
+    .await;
     events::publish(&state, Event::AccountUpdated { user_id: id })
         .await
         .map(NoContent::from)

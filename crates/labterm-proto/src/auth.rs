@@ -603,6 +603,35 @@ schema! {
         pub webauthn_credentials: Vec<WebauthnCredentialInfo>,
         /// Remaining backup codes.
         pub backup_codes_remaining: u32,
+        /// "Security keys only": sign-in and step-up take only a hardware
+        /// security key; TOTP, backup codes and email codes are refused.
+        #[serde(default)]
+        pub security_keys_only: bool,
+        /// A recovery-phrase reset is waiting (security-keys-only accounts):
+        /// it can be used from this time on, unless cancelled before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(with = "crate::timestamp::serde::option")]
+        pub recovery_ready_at: Option<OffsetDateTime>,
+    }
+}
+
+schema! {
+    /// `PUT /account/mfa/security-keys-only` (needs a fresh step-up).
+    pub struct SecurityKeysOnlyRequest {
+        /// Turn the setting on or off. On needs at least two hardware
+        /// security keys and deletes TOTP and backup codes.
+        pub enabled: bool,
+    }
+}
+
+schema! {
+    /// `POST /auth/recovery/cancel`: stop a waiting recovery-phrase reset
+    /// with the code from the email (no session needed).
+    pub struct RecoveryCancelRequest {
+        /// Email of the account.
+        pub email: String,
+        /// The cancel code from the email.
+        pub code: String,
     }
 }
 
@@ -620,6 +649,11 @@ schema! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[serde(with = "crate::timestamp::serde::option")]
         pub last_used_at: Option<OffsetDateTime>,
+        /// A synced passkey (backup eligible, for example in a phone's or
+        /// browser's password manager), not a hardware key. Refused while
+        /// the account is "security keys only".
+        #[serde(default)]
+        pub synced: bool,
     }
 }
 

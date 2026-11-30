@@ -95,11 +95,43 @@ credential asks for the key's PIN.
    with a real key.
 2. Server: the setting, the method filter, step-up with a key, synced-passkey refusal, the
    recovery waiting period, audit events. Plus tests for every refused path.
+   Done:
+   - `PUT /account/mfa/security-keys-only {enabled}` needs a fresh step-up. On needs two
+     hardware keys (synced passkeys don't count) and deletes TOTP and backup codes. Off clears a
+     waiting recovery. `GET /account/mfa` shows `security_keys_only`, `recovery_ready_at` and
+     `synced` per credential.
+   - While it is on:
+     - Sign-in offers only `webauthn`. TOTP, backup and email codes answer `403
+       security_keys_only`, and so does sending an email code.
+     - An assertion from a synced passkey (backup eligible) is refused, and so is adding one.
+     - TOTP setup and new backup codes answer `409`. Removing a key that would leave fewer than
+       two hardware keys answers `409`.
+     - Step-up never uses the email code: the password then the key, or the key alone for an
+       account without a password.
+     - The key touch approves a new device, also where a team policy demands email approval.
+   - Recovery phrase: `POST /auth/recovery/start` answers `403 recovery_waiting` with
+     `details.ready_at` (72 hours on), emails the user a cancel code and tells every device
+     (account event). The phrase works from `ready_at` for 7 days, then the wait starts over. A
+     successful reset ends the wait. The session it gives is stepped up, so new keys can be added
+     right away.
+   - Cancel: `DELETE /account/recovery-wait` from any signed-in device, or
+     `POST /auth/recovery/cancel {email, code}` with the emailed code.
+   - The admin `reset-mfa` also turns the setting off, clears a wait and emails the user.
+   - Audit events: `security_keys_only_enabled` / `_disabled`, `mfa_method_refused` (reason
+     `security_keys_only` or `synced_passkey`), `recovery_wait_started`,
+     `recovery_wait_cancelled`.
+   - If the server's WebAuthn is turned off, such an account can't sign in until an admin runs
+     `reset-mfa`.
 3. Clients: the setting under Account → Security, the "two keys first" flow, the waiting-period
    banner and its cancel button.
 4. Docs: `SECURITY.md`, ARCHITECTURE, threat model.
 
-## Open questions for Mike
+## Answers (Mike, 2026-11-29)
+
+All four as proposed: a 72-hour recovery wait; the key touch counts as team device approval; any
+hardware key with a PIN (no AAGUID allowlist); no server-wide or team-wide requirement yet.
+
+## Open questions for Mike (answered above)
 
 1. **Recovery key:** a waiting period (proposed 72 hours), or no recovery key at all while the
    setting is on (then a lost pair of keys means asking the server admin)?
