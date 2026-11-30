@@ -323,7 +323,11 @@ struct TerminalScreen: View {
             Button("Copy screen text") { UIPasteboard.general.string = session.visibleText.joined(separator: "\n") }
             Button("Send command to several sessions…") { commandSheet = true }
                 .accessibilityIdentifier("terminal.commandSheet")
-            Button("Reset text size") { fontScale = 1 }
+            if fontScale != 1 {
+                // Pinch zoom lasts until the app restarts; this makes it the default size.
+                Button("Keep this text size") { keepTextSize() }
+                Button("Reset text size") { fontScale = 1 }
+            }
         }
     }
 
@@ -346,6 +350,13 @@ struct TerminalScreen: View {
         if settings.settings?.hapticFeedback ?? true {
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.6)
         }
+    }
+
+    private func keepTextSize() {
+        let base = CGFloat(settings.settings?.terminalFontSize ?? 13)
+        let size = UInt32(max(8, min(32, (base * fontScale).rounded())))
+        settings.update { $0.terminalFontSize = size }
+        fontScale = 1
     }
 
     private func paste(into session: TerminalSession) {
