@@ -1,0 +1,22 @@
+[package]
+name = "labterm-ping"
+description = "One unprivileged ICMP echo (datagram ICMP socket, or IcmpSendEcho on Windows) for the reachability badge"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+
+# Both are already in the tree through tokio / mio.
+[target.'cfg(unix)'.dependencies]
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+
+[dev-dependencies]
+tokio = { workspace = true }

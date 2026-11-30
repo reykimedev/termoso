@@ -3,11 +3,14 @@
 //! on host rows and details that says whether the host answers right now
 //! and which way a connection would go.
 //!
-//! The check is the one the connect path runs ([`labterm_core::ssh::lan_check`]:
-//! LAN-only addresses that answer with the trusted host key), then, when
-//! the host isn't on this LAN and its network already runs on this device,
-//! a dial through the network that reads the SSH banner. It never starts a
-//! network, never restarts its idle timer and never logs in.
+//! The check only pings: first the LAN addresses the host's name resolves
+//! to here, then, when none answers and the host's network already runs on
+//! this device, the host through that network. It never opens a connection
+//! to the SSH server, because a check every [`TTL`] that drops off before
+//! logging in looks like a brute-force attack to guards such as CrowdSec,
+//! which then ban this device's address. It never starts a network and
+//! never restarts its idle timer. Whether a LAN address has the trusted
+//! host key is decided when connecting ([`labterm_core::ssh::lan_check`]).
 //!
 //! Lists call [`states`] on every refresh; it answers from a cache at once
 //! and checks in the background. Each host is checked at most once per
@@ -18,8 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use labterm_core::hostkey::KnownHosts;
-use labterm_core::ssh::{IpVersion, LanCheck, LanTarget, lan_report};
+use labterm_core::ssh::{IpVersion, lan_addresses};
 use labterm_core::store::Store;
 use serde::Serialize;
 use uuid::Uuid;
@@ -30,9 +32,11 @@ use crate::vpn::{self, VpnState};
 pub const TTL: Duration = Duration::from_secs(30);
 /// Checks running at once, across all hosts.
 pub const PARALLEL: usize = 4;
-/// Dial through the network: a host behind a running network answers well
+/// Ping through the network: a host behind a running network answers well
 /// within this.
 const VPN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Ping of one LAN address: on the same LAN an answer takes milliseconds.
+const LAN_PING_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// What the last check found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,7 +44,8 @@ const VPN_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum Reach {
     /// No result yet; the first check is running.
     Checking,
-    /// On this LAN with its trusted host key: a connection goes direct.
+    /// A LAN address of the host answers ping: a connection goes direct
+    /// (once the host key there matches).
     Lan,
     /// Not on this LAN; it answers through the running network.
     Vpn,
@@ -73,12 +78,13 @@ pub struct HostReach {
     /// The address that answered on the LAN (`192.0.2.10:22`).
     pub lan_address: Option<String>,
     /// A LAN address answered, but with another host key, so it was not
-    /// used (a different network on the same range).
+    /// used (a different network on the same range). Always false since the
+    /// badge only pings; kept for the shells until they drop it.
     pub lan_untrusted: bool,
     /// What the host's name resolved to on this network, LAN or not (empty:
     /// it didn't resolve), so the user sees why it isn't on this LAN.
     pub lan_resolved: Vec<String>,
-    /// Connect time through the network, for [`Reach::Vpn`].
+    /// Ping round trip through the network, for [`Reach::Vpn`].
     pub vpn_ms: Option<u64>,
     /// Why the host didn't answer, for [`Reach::Unreachable`].
     pub error: Option<String>,
@@ -126,10 +132,10 @@ static SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> =
 /// connection that goes another way first (gateway, jump hosts).
 struct Plan {
     key: Key,
-    lan: LanTarget,
+    ip_version: IpVersion,
 }
 
-fn plan(store: &Arc<Store>, host_id: Uuid, post_quantum_kex: bool) -> Option<Plan> {
+fn plan(store: &Arc<Store>, host_id: Uuid) -> Option<Plan> {
     let r = store.resolve_host(host_id).ok()?;
     let t = r.transport.as_ref()?;
     if !t.data.direct_first || r.gateway_id.is_some() || !r.chain.is_empty() {
@@ -140,7 +146,6 @@ fn plan(store: &Arc<Store>, host_id: Uuid, post_quantum_kex: bool) -> Option<Pla
         return None;
     }
     let port = r.port();
-    let known_hosts = KnownHosts::new(store.clone(), store.local_vault().ok()?.id);
     Some(Plan {
         key: Key {
             address: address.clone(),
@@ -148,23 +153,19 @@ fn plan(store: &Arc<Store>, host_id: Uuid, post_quantum_kex: bool) -> Option<Pla
             network: t.id,
             network_running: vpn::state(store, t.id) == VpnState::Connected,
         },
-        lan: LanTarget {
-            host: address,
-            port,
-            ip_version: IpVersion::parse(&r.host.data.ip_version),
-            known_hosts,
-            post_quantum_kex,
-        },
+        ip_version: IpVersion::parse(&r.host.data.ip_version),
     })
 }
 
 /// The badges for `host_ids` (hosts without one are left out), from the
 /// cache; stale or missing ones are checked in the background on `rt`, so
 /// this returns at once and the next call has the answer.
+/// `_post_quantum_kex` is unused since the check stopped doing key
+/// exchanges; the shells still pass it.
 pub fn states(
     store: &Arc<Store>,
     host_ids: &[Uuid],
-    post_quantum_kex: bool,
+    _post_quantum_kex: bool,
     rt: &tokio::runtime::Handle,
 ) -> Vec<HostReach> {
     let mut out = Vec::new();
@@ -172,7 +173,7 @@ pub fn states(
     {
         let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
         for &id in host_ids {
-            let Some(p) = plan(store, id, post_quantum_kex) else {
+            let Some(p) = plan(store, id) else {
                 continue;
             };
             let fresh = cache
@@ -242,20 +243,21 @@ pub fn recheck(host_id: Uuid) {
 }
 
 async fn check(p: &Plan) -> Found {
-    let report = lan_report(&p.lan).await;
-    let lan = report.check;
+    let (resolved, lan) = lan_addresses(&p.key.address, p.ip_version).await;
     let mut found = Found {
         state: Reach::VpnOff,
         lan_address: None,
-        lan_untrusted: lan == LanCheck::Untrusted,
-        lan_resolved: report.resolved.iter().map(|ip| ip.to_string()).collect(),
+        lan_untrusted: false,
+        lan_resolved: resolved.iter().map(|ip| ip.to_string()).collect(),
         vpn_ms: None,
         error: None,
     };
-    if let LanCheck::Trusted(addr) = lan {
-        found.state = Reach::Lan;
-        found.lan_address = Some(addr.to_string());
-        return found;
+    for ip in lan {
+        if labterm_ping::ping(ip, LAN_PING_TIMEOUT).await.is_ok() {
+            found.state = Reach::Lan;
+            found.lan_address = Some(std::net::SocketAddr::new(ip, p.key.port).to_string());
+            return found;
+        }
     }
     if !p.key.network_running {
         return found;

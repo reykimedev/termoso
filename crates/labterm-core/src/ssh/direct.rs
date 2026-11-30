@@ -127,6 +127,17 @@ async fn probe_addrs(addrs: Vec<SocketAddr>, t: &LanTarget) -> LanCheck {
     LanCheck::NoAnswer
 }
 
+/// What `host` resolves to right now (after the IP version filter), and
+/// which of those addresses are on this LAN. Touches nothing but the
+/// resolver: the reachability badge pings the LAN ones instead of opening
+/// an SSH connection every few seconds, which a brute-force guard such as
+/// CrowdSec would count against this machine.
+pub async fn lan_addresses(host: &str, ip_version: super::IpVersion) -> (Vec<IpAddr>, Vec<IpAddr>) {
+    let resolved = resolve(host, 0, ip_version).await;
+    let lan = lan_only(&resolved).iter().map(|a| a.ip()).collect();
+    (resolved.iter().map(|a| a.ip()).collect(), lan)
+}
+
 /// The name's addresses right now, through the system resolver: nothing is
 /// cached here, so a laptop that moved to another segment gets that
 /// segment's answer.

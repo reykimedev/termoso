@@ -130,3 +130,15 @@ func TestSearchList(t *testing.T) {
 		}
 	}
 }
+
+func TestNetbirdDNSIP(t *testing.T) {
+	for in, want := range map[string]string{
+		"100.112.0.70/16": "100.112.255.254",
+		"100.64.3.4/10":   "100.127.255.254",
+	} {
+		got, ok := netbirdDNSIP(in)
+		if !ok || got.String() != want {
+			t.Errorf("%s: got %v, want %s", in, got, want)
+		}
+	}
+}
