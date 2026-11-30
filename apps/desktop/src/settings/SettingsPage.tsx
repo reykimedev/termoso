@@ -8,6 +8,7 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  ListSubheader,
   MenuItem,
   Switch,
   TextField,
@@ -32,6 +33,7 @@ import {
   type SettingsPage as PageId,
   closeSettings,
   setSettingsPage,
+  setSettingsTeam,
   useNav,
 } from "@/app/navigation";
 import { EmptyState } from "@/components/EmptyState";
@@ -39,7 +41,8 @@ import { Page, PageBody } from "@/components/PageHeader";
 import { useSnackbar } from "@/components/Snackbar";
 import { Loading, Mono, SectionCard, SettingRow } from "@/components/ui";
 import * as ipc from "@/ipc/commands";
-import { useAppInfo, useSaveSettings, useSettings } from "@/ipc/hooks";
+import { useAccount, useAppInfo, useSaveSettings, useSettings, useTeams } from "@/ipc/hooks";
+import { TeamTile } from "@/team/VaultTile";
 import { useUpdatesEnabled } from "@/update/store";
 import { UpdatesCard } from "@/update/UpdatesCard";
 import { DebugLogCard } from "./DebugLogCard";
@@ -67,24 +70,50 @@ import {
 import { tr, trn, msg } from "@/i18n";
 import { fmtBytes } from "@/hosts/LocalCopiesSection";
 
-const ALL_PAGES: { id: PageId; label: string; icon: ReactNode }[] = [
-  { id: "account", label: msg("Account & sync"), icon: <PersonRoundedIcon /> },
-  { id: "team", label: msg("Team"), icon: <GroupsRoundedIcon /> },
-  { id: "vaults", label: msg("Vaults"), icon: <LockRoundedIcon /> },
-  { id: "sshid", label: msg("SSH ID"), icon: <FingerprintRoundedIcon /> },
-  { id: "security", label: msg("Security"), icon: <ShieldRoundedIcon /> },
-  { id: "general", label: msg("General"), icon: <TuneRoundedIcon /> },
-  { id: "terminal", label: msg("Terminal"), icon: <TerminalRoundedIcon /> },
-  { id: "keyboard", label: msg("Keyboard"), icon: <KeyboardRoundedIcon /> },
-  { id: "sftp", label: msg("SFTP"), icon: <FolderCopyRoundedIcon /> },
-  { id: "logs", label: msg("Session logs"), icon: <ArticleRoundedIcon /> },
-  { id: "updates", label: msg("Updates"), icon: <SystemUpdateAltRoundedIcon /> },
-  { id: "about", label: msg("About"), icon: <InfoOutlinedIcon /> },
+interface NavGroup {
+  title: string;
+  pages: { id: PageId; label: string; icon: ReactNode }[];
+}
+
+/** The settings sidebar in four groups: who you are, your teams, your vaults, this app. */
+const GROUPS: NavGroup[] = [
+  {
+    title: msg("Account"),
+    pages: [
+      { id: "account", label: msg("Account & sync"), icon: <PersonRoundedIcon /> },
+      { id: "sshid", label: msg("SSH ID"), icon: <FingerprintRoundedIcon /> },
+    ],
+  },
+  { title: msg("Teams"), pages: [{ id: "team", label: msg("Team"), icon: <GroupsRoundedIcon /> }] },
+  {
+    title: msg("Vaults"),
+    pages: [{ id: "vaults", label: msg("All vaults"), icon: <LockRoundedIcon /> }],
+  },
+  {
+    title: msg("App"),
+    pages: [
+      { id: "general", label: msg("General"), icon: <TuneRoundedIcon /> },
+      { id: "terminal", label: msg("Terminal"), icon: <TerminalRoundedIcon /> },
+      { id: "keyboard", label: msg("Keyboard"), icon: <KeyboardRoundedIcon /> },
+      { id: "security", label: msg("Security"), icon: <ShieldRoundedIcon /> },
+      { id: "sftp", label: msg("SFTP"), icon: <FolderCopyRoundedIcon /> },
+      { id: "logs", label: msg("Session logs"), icon: <ArticleRoundedIcon /> },
+      { id: "updates", label: msg("Updates"), icon: <SystemUpdateAltRoundedIcon /> },
+      { id: "about", label: msg("About"), icon: <InfoOutlinedIcon /> },
+    ],
+  },
 ];
+
+const ITEM_SX = { "& .MuiListItemIcon-root": { minWidth: 32, "& svg": { fontSize: 18 } } } as const;
+
 export function SettingsPage() {
   const page = useNav((s) => s.settingsPage);
+  const teamId = useNav((s) => s.settingsTeamId);
   const updatesEnabled = useUpdatesEnabled();
-  const pages = ALL_PAGES.filter((p) => updatesEnabled || p.id !== "updates");
+  const account = useAccount();
+  const teams = useTeams(Boolean(account.data?.account)).data ?? [];
+  // Without an explicit pick, the Team page shows the first team.
+  const shownTeam = teams.find((t) => t.id === teamId)?.id ?? teams[0]?.id ?? null;
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
       <Box
@@ -99,16 +128,50 @@ export function SettingsPage() {
         }}
       >
         <List dense disablePadding>
-          {pages.map((p) => (
-            <ListItemButton
-              key={p.id}
-              selected={page === p.id}
-              onClick={() => setSettingsPage(p.id)}
-              sx={{ "& .MuiListItemIcon-root": { minWidth: 32, "& svg": { fontSize: 18 } } }}
-            >
-              <ListItemIcon>{p.icon}</ListItemIcon>
-              <ListItemText primary={tr(p.label)} />
-            </ListItemButton>
+          {GROUPS.map((g) => (
+            <Box component="li" key={g.title} sx={{ listStyle: "none" }}>
+              <ListSubheader
+                disableSticky
+                sx={{ bgcolor: "transparent", lineHeight: "28px", fontSize: 11, px: 1 }}
+              >
+                {tr(g.title)}
+              </ListSubheader>
+              <List dense disablePadding>
+                {g.pages.flatMap((p) => {
+                  if (p.id === "updates" && !updatesEnabled) return [];
+                  // Each team is its own entry; "Team" stays for creating or joining one.
+                  if (p.id === "team" && teams.length > 0) {
+                    return teams.map((t) => (
+                      <ListItemButton
+                        key={`team-${t.id}`}
+                        selected={page === "team" && shownTeam === t.id}
+                        onClick={() => {
+                          setSettingsTeam(t.id);
+                          setSettingsPage("team");
+                        }}
+                        sx={ITEM_SX}
+                      >
+                        <ListItemIcon>
+                          <TeamTile team={t} size={20} />
+                        </ListItemIcon>
+                        <ListItemText primary={t.name} slotProps={{ primary: { noWrap: true } }} />
+                      </ListItemButton>
+                    ));
+                  }
+                  return [
+                    <ListItemButton
+                      key={p.id}
+                      selected={page === p.id}
+                      onClick={() => setSettingsPage(p.id)}
+                      sx={ITEM_SX}
+                    >
+                      <ListItemIcon>{p.icon}</ListItemIcon>
+                      <ListItemText primary={tr(p.label)} />
+                    </ListItemButton>,
+                  ];
+                })}
+              </List>
+            </Box>
           ))}
         </List>
       </Box>
