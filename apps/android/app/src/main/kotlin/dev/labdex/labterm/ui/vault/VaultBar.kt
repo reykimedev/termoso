@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,7 +82,7 @@ private fun initials(name: String): String {
  * Pinned: filled with a pin badge; unpinned: outlined.
  */
 @Composable
-fun VaultTile(v: VaultInfo, pinned: Boolean, active: Boolean, size: Dp = 40.dp) {
+fun VaultTile(v: VaultInfo, pinned: Boolean, active: Boolean, size: Dp = 40.dp, pinBadge: Boolean = pinned) {
     val color = tileColor(v)
     val shape = RoundedCornerShape(size * 0.28f)
     Box(Modifier.size(size + 6.dp), contentAlignment = Alignment.Center) {
@@ -125,7 +127,7 @@ fun VaultTile(v: VaultInfo, pinned: Boolean, active: Boolean, size: Dp = 40.dp) 
                 Icon(badge, contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.padding(2.dp))
             }
         }
-        if (pinned) {
+        if (pinBadge) {
             Icon(
                 Icons.Filled.PushPin,
                 contentDescription = null,
@@ -137,10 +139,11 @@ fun VaultTile(v: VaultInfo, pinned: Boolean, active: Boolean, size: Dp = 40.dp) 
 }
 
 /**
- * Full-width vault bar under a page title: pinned vaults first as filled
- * tiles, a divider, the other vaults outlined, then "All" for the switcher
- * sheet (search-free list with pin toggles). Shown on every page that
- * belongs to a vault.
+ * Vault bar under a page title. On Hosts and Tools it holds only the pinned
+ * vaults (filled tiles, no pin badges): the title is the switcher, so the bar
+ * leaves all its room to pins and hides when nothing is pinned. On
+ * Connections it filters sessions: "All", the pinned vaults, the filtered
+ * vault when it is not pinned, and "More" for any other vault.
  */
 @Composable
 fun VaultBar(
@@ -150,15 +153,17 @@ fun VaultBar(
     onPick: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** Filter mode (Connections): "All" clears the filter instead of opening the switcher. */
+    /** Filter mode (Connections): "All" clears the filter, "More" picks any vault. */
     onAll: (() -> Unit)? = null,
     /** Long press on a tile, and the gear in the switcher: the vault's settings page. */
     onEdit: ((String) -> Unit)? = null,
 ) {
     if (vaults.size < 2) return
-    val allActive = onAll != null && selectedId == null
-    var sheet by remember { mutableStateOf(false) }
+    val filter = onAll != null
     val (top, rest) = splitPinned(vaults, pinned)
+    if (!filter && top.isEmpty()) return
+    val extra = if (filter) rest.firstOrNull { it.id == selectedId } else null
+    var sheet by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
         HorizontalDivider()
         Row(
@@ -169,34 +174,18 @@ fun VaultBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            top.forEach { BarItem(it, true, it.id == selectedId, onPick, onEdit) }
-            if (top.isNotEmpty() && rest.isNotEmpty()) {
-                VerticalDivider(Modifier.height(40.dp).padding(horizontal = 4.dp).align(Alignment.CenterVertically))
+            if (onAll != null) {
+                IconItem(Icons.Filled.Apps, stringResource(R.string.vault_bar_all), active = selectedId == null, onClick = onAll)
             }
-            rest.forEach { BarItem(it, false, it.id == selectedId, onPick, onEdit) }
-            Column(
-                Modifier
-                    .width(64.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = if (onAll != null) Role.Tab else Role.Button) {
-                        if (onAll != null) onAll() else sheet = true
-                    }
-                    .semantics { selected = allActive }
-                    .padding(vertical = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .then(if (allActive) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(13.dp)) else Modifier)
-                        .padding(3.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Apps, contentDescription = null)
+            top.forEach { BarItem(it, true, it.id == selectedId, onPick, onEdit) }
+            if (extra != null) {
+                if (top.isNotEmpty()) {
+                    VerticalDivider(Modifier.height(36.dp).padding(horizontal = 4.dp).align(Alignment.CenterVertically))
                 }
-                Text(stringResource(R.string.vault_bar_all), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BarItem(extra, false, true, onPick, onEdit)
+            }
+            if (filter && rest.any { it.id != extra?.id }) {
+                IconItem(Icons.Filled.MoreHoriz, stringResource(R.string.more), active = false) { sheet = true }
             }
         }
         HorizontalDivider()
@@ -211,6 +200,33 @@ fun VaultBar(
             onEdit = onEdit,
             onDismiss = { sheet = false },
         )
+    }
+}
+
+/** "All" and "More" in filter mode: an icon in a neutral tile, labelled like a vault. */
+@Composable
+private fun IconItem(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .width(64.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { selected = active }
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(46.dp)
+                .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(13.dp)) else Modifier)
+                .padding(3.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -235,7 +251,7 @@ private fun BarItem(v: VaultInfo, pinned: Boolean, active: Boolean, onPick: (Str
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VaultTile(v, pinned = pinned, active = active, size = if (pinned) 40.dp else 34.dp)
+        VaultTile(v, pinned = pinned, active = active, size = 40.dp, pinBadge = false)
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,

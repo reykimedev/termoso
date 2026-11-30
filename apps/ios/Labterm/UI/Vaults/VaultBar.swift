@@ -18,6 +18,8 @@ struct VaultTile: View {
     let pinned: Bool
     let active: Bool
     var size: CGFloat = 40
+    /// The pin in the corner; off in the bar, where every tile is pinned.
+    var pinBadge = true
 
     private var color: Color {
         if let own = TileColors.color(vault.color) { return own }
@@ -77,7 +79,7 @@ struct VaultTile: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if pinned {
+            if pinned && pinBadge {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 10))
                     .rotationEffect(.degrees(30))
@@ -96,20 +98,18 @@ struct VaultTile: View {
     }
 }
 
-/// Full-width vault bar: pinned vaults first as filled tiles, a divider, the
-/// rest outlined. Tap switches the vault; long-press opens its settings or pins it.
+/// Vault bar: only the pinned vaults, as filled tiles without pin badges. The
+/// picker on the vault card switches to any vault, so the bar gives all its
+/// room to pins and hides when nothing is pinned. Tap switches the vault;
+/// long press opens its settings or unpins it.
 struct VaultBar: View {
     @Bindable var model: VaultsModel
 
     var body: some View {
-        if model.vaults.count > 1 {
+        if model.vaults.count > 1 && !model.pinnedVaults.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .bottom, spacing: 4) {
                     ForEach(model.pinnedVaults, id: \.id) { item($0, pinned: true) }
-                    if !model.pinnedVaults.isEmpty && !model.unpinnedVaults.isEmpty {
-                        Divider().frame(height: 40).padding(.horizontal, 4)
-                    }
-                    ForEach(model.unpinnedVaults, id: \.id) { item($0, pinned: false) }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
@@ -125,7 +125,7 @@ struct VaultBar: View {
             model.selectedVaultId = vault.id
         } label: {
             VStack(spacing: 2) {
-                VaultTile(vault: vault, pinned: pinned, active: active, size: pinned ? 40 : 34)
+                VaultTile(vault: vault, pinned: pinned, active: active, size: 40, pinBadge: false)
                 Text(vaultDisplayName(vault))
                     .font(.caption2.weight(active ? .semibold : .regular))
                     .foregroundStyle(active ? .primary : .secondary)
