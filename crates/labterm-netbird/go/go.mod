@@ -161,3 +161,11 @@ require (
 replace github.com/cloudflare/circl => codeberg.org/cunicu/circl v0.0.0-20230801113412-fec58fc7b5f6
 
 replace github.com/mailru/easyjson => github.com/netbirdio/easyjson v0.9.0
+
+// Patched copies of pion/stun with the GHSA-34rh-wp3j-6cxc fix (a short
+// XOR-MAPPED-ADDRESS from a peer or STUN server panics and kills the app).
+// Upstream fixed it only in v3.1.5, which needs pion/transport v4 that
+// NetBird does not use yet. Drop these once NetBird moves; see third_party/README.md.
+replace github.com/pion/stun/v3 => ./third_party/pion-stun-v3
+
+replace github.com/pion/stun/v2 => ./third_party/pion-stun-v2

@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use labterm_core::acl::VaultRules;
 use labterm_core::model::{
-    ColorScheme, Entity, Group, Host, HostChain, HostOverlay, HostSnippet, Identity, PfRule,
-    PortKnocking, Proxy, S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, Tag,
-    TelnetConfig, WebDavConfig,
+    ColorScheme, Entity, Group, Host, HostChain, HostOverlay, HostSnippet, Identity, KnownHost,
+    PfRule, PortKnocking, Proxy, S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, Tag,
+    TelnetConfig, Transport, WebDavConfig,
 };
 use labterm_core::store::{EntityFilter, LocalVaultKind, Store};
 use labterm_proto::entities::{OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST};
@@ -218,6 +218,107 @@ pub fn apply(store: &Store, req: &TransferRequest) -> Result<TransferResult> {
     })
 }
 
+/// Restrict a group: move it, its sub-groups and hosts into the restricted
+/// group `collection_id` of the same vault. Like a move to another vault they
+/// get new ids (the old ones become tombstones, which tells everyone else's
+/// apps to drop their copy), and what they use from the vault-wide part is
+/// copied in, so nothing in the restricted group points outside it. The
+/// group lands at the top level of the vault.
+///
+/// `collection_id` `None` previews restricting into a new group.
+pub fn restrict_plan(
+    store: &Store,
+    group_id: Uuid,
+    collection_id: Option<Uuid>,
+) -> Result<TransferPlan> {
+    let req = restrict_request(store, group_id)?;
+    // A new group holds nothing yet, so the preview copies everything in.
+    let into = collection_id.unwrap_or_else(Uuid::nil);
+    let mut t = Transfer::with_target(store, &req, Some(into), true)?;
+    if let Some(c) = collection_id {
+        t.check_restrict(c)?;
+    }
+    if t.blocked.is_empty() {
+        t.run()?;
+    }
+    Ok(t.into_plan())
+}
+
+/// Run [`restrict_plan`]. Refused as a whole when it has blockers; on an
+/// error halfway, the records written so far are removed again.
+pub fn restrict_apply(
+    store: &Store,
+    group_id: Uuid,
+    collection_id: Uuid,
+) -> Result<TransferResult> {
+    let req = restrict_request(store, group_id)?;
+    let mut t = Transfer::with_target(store, &req, Some(collection_id), false)?;
+    t.check_restrict(collection_id)?;
+    if let Some(b) = t.blocked.first() {
+        return Err(ClientError::invalid(blocker_message(b)));
+    }
+    let before: HashSet<Uuid> = vault_ids(store, req.vault_id)?;
+    if let Err(e) = t.run() {
+        for id in vault_ids(store, req.vault_id)?.difference(&before) {
+            let _ = store.delete(*id);
+        }
+        return Err(e);
+    }
+    let pairs = |list: &[Uuid]| -> Vec<IdPair> {
+        list.iter()
+            .map(|id| IdPair {
+                from: *id,
+                to: t.ids[id],
+            })
+            .collect()
+    };
+    let hosts = pairs(&t.hosts.iter().map(|h| h.id).collect::<Vec<_>>());
+    let groups = pairs(&t.groups.iter().map(|g| g.id).collect::<Vec<_>>());
+    Ok(TransferResult {
+        hosts,
+        groups,
+        plan: t.into_plan(),
+    })
+}
+
+/// Make a restricted group from `group_id`: create it on the server with you
+/// as its manager, move the group in while no sync pass runs, then sync.
+/// Refused before anything changes when the preview has blockers.
+pub async fn restrict_group(
+    engine: &labterm_core::sync::SyncEngine,
+    store: &Store,
+    group_id: Uuid,
+) -> Result<TransferResult> {
+    let g = store
+        .get::<Group>(group_id)?
+        .ok_or_else(|| ClientError::invalid("this group no longer exists"))?;
+    let plan = restrict_plan(store, group_id, None)?;
+    if let Some(b) = plan.blocked.first() {
+        return Err(ClientError::invalid(blocker_message(b)));
+    }
+    let collection_id = engine.create_collection(g.vault_id, &g.data.label).await?;
+    let result = engine
+        .paused(|| restrict_apply(store, group_id, collection_id))
+        .await?;
+    // The move is complete locally; a failed sync retries on the next pass.
+    let _ = engine.sync_once().await;
+    Ok(result)
+}
+
+fn restrict_request(store: &Store, group_id: Uuid) -> Result<TransferRequest> {
+    let g = store
+        .get::<Group>(group_id)?
+        .ok_or_else(|| ClientError::invalid("this group no longer exists"))?;
+    Ok(TransferRequest {
+        host_ids: Vec::new(),
+        group_ids: vec![group_id],
+        vault_id: g.vault_id,
+        group_id: None,
+        mode: TransferMode::Move,
+        with_credentials: true,
+    })
+}
+
 fn vault_ids(store: &Store, vault_id: Uuid) -> Result<HashSet<Uuid>> {
     Ok(store
         .rows(&EntityFilter {
@@ -253,6 +354,9 @@ fn blocker_message(b: &Blocked) -> String {
 struct Transfer<'a> {
     store: &'a Store,
     req: &'a TransferRequest,
+    /// Restrict: the items move into this restricted group of their own
+    /// vault instead of into another vault.
+    into: Option<Uuid>,
     dry: bool,
     src: Option<Uuid>,
     /// Groups that go, parents first.
@@ -272,9 +376,19 @@ struct Transfer<'a> {
 
 impl<'a> Transfer<'a> {
     fn new(store: &'a Store, req: &'a TransferRequest, dry: bool) -> Result<Self> {
+        Self::with_target(store, req, None, dry)
+    }
+
+    fn with_target(
+        store: &'a Store,
+        req: &'a TransferRequest,
+        into: Option<Uuid>,
+        dry: bool,
+    ) -> Result<Self> {
         let mut t = Self {
             store,
             req,
+            into,
             dry,
             src: None,
             groups: Vec::new(),
@@ -334,7 +448,7 @@ impl<'a> Transfer<'a> {
             }
         };
         self.src = Some(src);
-        if src == self.req.vault_id {
+        if src == self.req.vault_id && self.into.is_none() {
             self.block(None, "", Blocker::SameVault);
             return Ok(());
         }
@@ -418,7 +532,7 @@ impl<'a> Transfer<'a> {
         }
         if let Some(gid) = self.req.group_id {
             match store.get::<Group>(gid)? {
-                Some(g) if g.vault_id == self.req.vault_id => {
+                Some(g) if g.vault_id == self.req.vault_id && self.in_target(gid)? => {
                     if !VaultRules::load(store, g.vault_id)?.group_settings_open(g.id) {
                         self.block(Some(g.id), &g.data.label, Blocker::TargetReadOnly);
                     }
@@ -457,7 +571,13 @@ impl<'a> Transfer<'a> {
             .iter()
             .map(|g| (g.id, &g.data.label))
             .chain(self.hosts.iter().map(|h| (h.id, &h.data.label)))
-            .chain(self.req.group_id.iter().map(|g| (*g, &target.name)))
+            .chain(
+                self.req
+                    .group_id
+                    .iter()
+                    .filter(|_| self.into.is_none())
+                    .map(|g| (*g, &target.name)),
+            )
         {
             if store.row(id)?.is_some_and(|r| r.collection_id.is_some()) {
                 restricted.push((id, label.clone()));
@@ -465,6 +585,24 @@ impl<'a> Transfer<'a> {
         }
         for (id, label) in restricted {
             self.block(Some(id), &label, Blocker::Restricted);
+        }
+        Ok(())
+    }
+
+    /// Restrict only: you edit the restricted group and hold its key.
+    fn check_restrict(&mut self, collection_id: Uuid) -> Result<()> {
+        let store = self.store;
+        let ours = store
+            .collections(self.req.vault_id)?
+            .into_iter()
+            .find(|c| c.id == collection_id);
+        let can_edit = matches!(
+            store.my_collection_access(collection_id)?,
+            Some((labterm_core::labterm_crypto::memberlog::Mode::Edit, _))
+        );
+        if !ours.is_some_and(|c| c.unlocked) || !can_edit {
+            let name = store.vault(self.req.vault_id)?.name;
+            self.block(None, &name, Blocker::TargetReadOnly);
         }
         Ok(())
     }
@@ -542,7 +680,7 @@ impl<'a> Transfer<'a> {
             return Ok(None);
         };
         let label = self.label_of(id)?;
-        if row.vault_id == dst {
+        if row.vault_id == dst && row.collection_id == self.into {
             self.note(kind, id, label, DepAction::Reuse);
             self.done.insert(id, Some(id));
             return Ok(Some(id));
@@ -567,7 +705,7 @@ impl<'a> Transfer<'a> {
                 if self.dry {
                     Some(Uuid::nil())
                 } else {
-                    Some(keychain::copy_to_vault(store, id, dst, false)?.id)
+                    Some(keychain::copy_key_into(store, id, dst, self.into, false)?)
                 }
             }
             "identity" => {
@@ -585,7 +723,9 @@ impl<'a> Transfer<'a> {
                     if self.dry {
                         Some(Uuid::nil())
                     } else {
-                        Some(keychain::copy_identity_to_vault(store, id, dst, false)?.id)
+                        Some(keychain::copy_identity_into(
+                            store, id, dst, self.into, false,
+                        )?)
                     }
                 } else {
                     // An inline login belongs to its host or group: copied, not listed.
@@ -598,10 +738,16 @@ impl<'a> Transfer<'a> {
             }
             "snippet" => {
                 let s = store.require::<Snippet>(id)?;
-                let same = store
-                    .list::<Snippet>(Some(dst))?
-                    .into_iter()
-                    .find(|o| o.data.label == s.data.label && o.data.script == s.data.script);
+                let mut same = None;
+                for o in store.list::<Snippet>(Some(dst))? {
+                    if o.data.label == s.data.label
+                        && o.data.script == s.data.script
+                        && self.in_target(o.id)?
+                    {
+                        same = Some(o);
+                        break;
+                    }
+                }
                 if let Some(o) = same {
                     self.note(kind, id, label, DepAction::Reuse);
                     Some(o.id)
@@ -610,7 +756,10 @@ impl<'a> Transfer<'a> {
                     if self.dry {
                         Some(Uuid::nil())
                     } else {
-                        Some(snippets::copy_to_vault(store, id, dst, false)?.id)
+                        Some(match self.into {
+                            Some(c) => snippets::copy_into_collection(store, id, c)?,
+                            None => snippets::copy_to_vault(store, id, dst, false)?.id,
+                        })
                     }
                 }
             }
@@ -658,6 +807,13 @@ impl<'a> Transfer<'a> {
                     }
                 }
             }
+            // Restrict copies the VPN network too: nothing in a restricted group
+            // points outside it. Members sign in to the copy once.
+            "transport" if self.into.is_some() => {
+                let t = store.require::<Transport>(id)?;
+                self.note(kind, id, label, DepAction::Copy);
+                self.write(&t.data)?
+            }
             // VPN networks, OpenID providers and the like are set up per vault.
             _ => {
                 self.note(kind, id, label, DepAction::Unlink);
@@ -673,26 +829,43 @@ impl<'a> Transfer<'a> {
         if self.dry {
             return Ok(Some(Uuid::nil()));
         }
-        Ok(Some(self.store.insert(self.req.vault_id, data)?))
+        let id = Uuid::new_v4();
+        self.put(id, data)?;
+        Ok(Some(id))
     }
 
     fn put<T: labterm_core::model::Payload>(&self, id: Uuid, data: &T) -> Result<()> {
-        if !self.dry {
-            self.store.put_with_id(self.req.vault_id, id, data)?;
+        if self.dry {
+            return Ok(());
+        }
+        match self.into {
+            Some(c) => self
+                .store
+                .put_in_collection(self.req.vault_id, c, id, data)?,
+            None => self.store.put_with_id(self.req.vault_id, id, data)?,
         }
         Ok(())
+    }
+
+    /// Whether an item of the target vault is on the target's side: in the
+    /// restricted group when restricting, vault-wide otherwise.
+    fn in_target(&self, id: Uuid) -> Result<bool> {
+        Ok(self
+            .store
+            .row(id)?
+            .is_some_and(|r| r.collection_id == self.into))
     }
 
     fn certificate_of(&self, key: Option<Uuid>) -> Result<Option<Uuid>> {
         let Some(key) = key.filter(|k| !k.is_nil()) else {
             return Ok(None);
         };
-        Ok(self
-            .store
-            .list::<SshCertificate>(Some(self.req.vault_id))?
-            .into_iter()
-            .find(|c| c.data.ssh_key_id == Some(key))
-            .map(|c| c.id))
+        for c in self.store.list::<SshCertificate>(Some(self.req.vault_id))? {
+            if c.data.ssh_key_id == Some(key) && self.in_target(c.id)? {
+                return Ok(Some(c.id));
+            }
+        }
+        Ok(None)
     }
 
     fn scheme(&mut self, scheme: &Option<String>) -> Result<Option<String>> {
@@ -713,17 +886,17 @@ impl<'a> Transfer<'a> {
         let Some(src) = store.get::<Tag>(id)? else {
             return Ok(None);
         };
-        if src.vault_id == self.req.vault_id {
+        if src.vault_id == self.req.vault_id && self.in_target(id)? {
             return Ok(Some(id));
         }
         if self.tags.is_none() {
-            self.tags = Some(
-                store
-                    .list::<Tag>(Some(self.req.vault_id))?
-                    .into_iter()
-                    .map(|t| (t.data.label.to_lowercase(), t.id))
-                    .collect(),
-            );
+            let mut tags = HashMap::new();
+            for t in store.list::<Tag>(Some(self.req.vault_id))? {
+                if self.in_target(t.id)? {
+                    tags.insert(t.data.label.to_lowercase(), t.id);
+                }
+            }
+            self.tags = Some(tags);
         }
         let key = src.data.label.to_lowercase();
         if let Some(existing) = self.tags.as_ref().and_then(|m| m.get(&key)) {
@@ -938,6 +1111,39 @@ impl<'a> Transfer<'a> {
         Ok(())
     }
 
+    /// Restrict: pinned host keys of the moved hosts are copied into the
+    /// group, since only pins in the group (or your personal vault) count
+    /// for its hosts. The vault-wide pins stay for other hosts.
+    fn pins(&mut self) -> Result<()> {
+        if self.into.is_none() {
+            return Ok(());
+        }
+        let Some(src) = self.src else {
+            return Ok(());
+        };
+        let addresses: HashSet<String> = self
+            .hosts
+            .iter()
+            .map(|h| h.data.address.trim().to_ascii_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
+        for k in self.store.list::<KnownHost>(Some(src))? {
+            if self.in_target(k.id)? {
+                continue;
+            }
+            let name = k.data.hostname.to_ascii_lowercase();
+            let host = match name.strip_prefix('[').and_then(|r| r.split_once("]:")) {
+                Some((h, _)) => h.to_string(),
+                None => name,
+            };
+            if addresses.contains(&host) {
+                self.note("known_host", k.id, k.data.hostname.clone(), DepAction::Copy);
+                self.write(&k.data)?;
+            }
+        }
+        Ok(())
+    }
+
     fn run(&mut self) -> Result<()> {
         for g in self.groups.clone() {
             self.copy_group(&g)?;
@@ -945,6 +1151,7 @@ impl<'a> Transfer<'a> {
         for h in self.hosts.clone() {
             self.copy_host(&h)?;
         }
+        self.pins()?;
         if self.req.mode == TransferMode::Copy {
             return Ok(());
         }
@@ -969,7 +1176,7 @@ impl<'a> Transfer<'a> {
 #[cfg(test)]
 mod tests {
     use labterm_core::labterm_crypto::keys::SymmetricKey;
-    use labterm_core::model::{SshKey, Transport};
+    use labterm_core::model::SshKey;
     use labterm_proto::team::MyAclRule;
     use labterm_proto::vault::VaultRole;
 
@@ -1311,5 +1518,180 @@ mod tests {
                 .iter()
                 .any(|d| d.kind == "transport" && d.action == DepAction::Unlink)
         );
+    }
+
+    /// A team vault with a signed-in account and a restricted group in it.
+    fn restricted_setup() -> (Store, Uuid, Uuid) {
+        use labterm_core::labterm_crypto::keys::KeyPair;
+        use labterm_core::store::StoredAccount;
+        let s = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let key = KeyPair::generate();
+        let acc = StoredAccount {
+            server_url: "https://sync.example.com".into(),
+            user_id: Uuid::new_v4(),
+            email: "a@example.com".into(),
+            display_name: None,
+            avatar: None,
+            is_admin: false,
+            device_id: Uuid::new_v4(),
+            public_key: key.public_b64(),
+            key_version: 1,
+            history_cursor: 0,
+            logs_cursor: 0,
+            signed_in_at: time::OffsetDateTime::now_utc(),
+        };
+        s.save_account(&acc, "tok", &key).unwrap();
+        let team = vault(&s, LocalVaultKind::Team, VaultRole::Editor);
+        let c = s.create_collection(team).unwrap().id;
+        (s, team, c)
+    }
+
+    #[test]
+    fn restrict_moves_a_group_into_a_restricted_group_and_copies_what_it_uses() {
+        let (s, team, c) = restricted_setup();
+        let parent = s
+            .insert(
+                team,
+                &Group {
+                    label: "Sites".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let g = s
+            .insert(
+                team,
+                &Group {
+                    label: "Prod".into(),
+                    parent_id: Some(parent),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let h = host(&s, team, "db", Some(g), "pw");
+        // A shared proxy the host uses, and a pinned key for its address.
+        let proxy = s
+            .insert(
+                team,
+                &Proxy {
+                    kind: "socks5".into(),
+                    host: "bastion.example.com".into(),
+                    port: 1080,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cfg_id = s.require::<Host>(h).unwrap().data.ssh_config_id.unwrap();
+        let mut cfg = s.require::<SshConfig>(cfg_id).unwrap().data;
+        cfg.proxy_id = Some(proxy);
+        s.update(cfg_id, &cfg).unwrap();
+        let pin = s
+            .insert(
+                team,
+                &KnownHost {
+                    hostname: "db.example.com".into(),
+                    key_type: "ssh-ed25519".into(),
+                    public_key: "AAAA".into(),
+                    fingerprint: "SHA256:x".into(),
+                },
+            )
+            .unwrap();
+
+        let plan = restrict_plan(&s, g, None).unwrap();
+        assert!(plan.blocked.is_empty(), "{:?}", plan.blocked);
+        assert_eq!((plan.hosts, plan.groups), (1, 1));
+        assert!(
+            plan.dependencies
+                .iter()
+                .any(|d| d.kind == "proxy" && d.action == DepAction::Copy)
+        );
+        assert!(
+            plan.dependencies
+                .iter()
+                .any(|d| d.kind == "known_host" && d.id == pin)
+        );
+
+        let r = restrict_apply(&s, g, c).unwrap();
+        let (new_g, new_h) = (r.groups[0].to, r.hosts[0].to);
+        // The originals are gone; the copies live in the restricted group.
+        assert!(s.get::<Group>(g).unwrap().is_none());
+        assert!(s.get::<Host>(h).unwrap().is_none());
+        let in_c = |id: Uuid| s.row(id).unwrap().unwrap().collection_id == Some(c);
+        assert!(in_c(new_g) && in_c(new_h));
+        // Top level: nothing in the restricted group points outside it.
+        let ng = s.require::<Group>(new_g).unwrap();
+        assert_eq!(ng.data.parent_id, None);
+        let nh = s.require::<Host>(new_h).unwrap();
+        assert_eq!(nh.data.group_id, Some(new_g));
+        let ncfg = s
+            .require::<SshConfig>(nh.data.ssh_config_id.unwrap())
+            .unwrap();
+        assert!(in_c(ncfg.id));
+        let nproxy = ncfg.data.proxy_id.unwrap();
+        assert!(nproxy != proxy && in_c(nproxy));
+        let ident = s
+            .require::<Identity>(ncfg.data.identity_id.unwrap())
+            .unwrap();
+        assert!(in_c(ident.id) && in_c(ident.data.ssh_key_id.unwrap()));
+        // Shared items and the vault-wide pin stay for everyone else.
+        assert!(s.get::<Proxy>(proxy).unwrap().is_some());
+        assert!(!in_c(pin));
+        let pins: Vec<_> = s
+            .list::<KnownHost>(Some(team))
+            .unwrap()
+            .into_iter()
+            .filter(|k| k.data.hostname == "db.example.com")
+            .collect();
+        assert_eq!(pins.len(), 2);
+        assert!(pins.iter().any(|k| in_c(k.id)));
+        // The parent stays vault-wide.
+        assert!(s.get::<Group>(parent).unwrap().is_some() && !in_c(parent));
+
+        // A second restrict reuses what is already inside.
+        let g2 = s
+            .insert(
+                team,
+                &Group {
+                    label: "Stage".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let h2 = host(&s, team, "web", Some(g2), "pw");
+        let cfg2 = s.require::<Host>(h2).unwrap().data.ssh_config_id.unwrap();
+        let mut c2 = s.require::<SshConfig>(cfg2).unwrap().data;
+        c2.proxy_id = Some(nproxy);
+        s.update(cfg2, &c2).unwrap();
+        // A vault-wide host pointing into the group is refused elsewhere; here
+        // the copy simply reuses the group's own proxy.
+        let r2 = restrict_apply(&s, g2, c).unwrap();
+        let nh2 = s.require::<Host>(r2.hosts[0].to).unwrap();
+        let ncfg2 = s
+            .require::<SshConfig>(nh2.data.ssh_config_id.unwrap())
+            .unwrap();
+        assert_eq!(ncfg2.data.proxy_id, Some(nproxy));
+    }
+
+    #[test]
+    fn restrict_needs_edit_rights_in_the_restricted_group() {
+        let (s, team, _) = restricted_setup();
+        let g = s
+            .insert(
+                team,
+                &Group {
+                    label: "Prod".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // A group id that isn't one of ours.
+        let plan = restrict_plan(&s, g, Some(Uuid::new_v4())).unwrap();
+        assert!(
+            plan.blocked
+                .iter()
+                .any(|b| b.reason == Blocker::TargetReadOnly)
+        );
+        assert!(restrict_apply(&s, g, Uuid::new_v4()).is_err());
+        assert!(s.get::<Group>(g).unwrap().is_some());
     }
 }

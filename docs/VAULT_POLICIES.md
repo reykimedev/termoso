@@ -216,6 +216,24 @@ synced its items already. The Restrict dialog says so plainly and offers rotatin
 the hosts. The server sends clients without the key a "moved away" marker so honest clients drop
 their old copy (tidiness, not protection).
 
+- **How it's built:** Restrict reuses the move between vaults (`labterm-client` `vaultmove`). The
+  app creates the restricted group with you as its only manager, then, with sync paused, writes
+  the group, its sub-groups and hosts into it under new ids and deletes the originals. The
+  deletions sync as ordinary tombstones: that is the "moved away" marker, and nobody outside the
+  group gets the new rows. What the hosts use from the vault-wide part (configs, credentials,
+  keys and certificates, proxies, jump hosts, port knocking, VPN networks, snippets, tags, port
+  forwarding rules) is copied in, and so are host-key pins for the hosts' addresses, so nothing
+  in the group points outside it. The group lands at the top level of the vault.
+- The dialog previews all of that first and refuses before anything changes when you can't edit
+  the group or its hosts. A VPN network that was copied in is a new entry: members sign in to it
+  once.
+- **Members:** managers add people from the vault after comparing the short fingerprint of their
+  signing key out of band; each app shows its own under the vault's Restricted groups. They also
+  remove people, switch them between view and edit, and make them managers. The last manager
+  can't step down.
+- In the apps: desktop and Android. iOS shows restricted groups and rotates keys but has no
+  team screens yet; Labterm Web doesn't sync restricted groups yet (#232).
+
 ### Server
 
 - Tables: `collections` (id, vault, encrypted name, key_version, rotation_owed), `collection_keys`

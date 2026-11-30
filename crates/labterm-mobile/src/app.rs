@@ -44,8 +44,9 @@ use crate::team::{
     AccessRequestCard, AccessRequestsCard, AccessReviewCard, AccessReviewDetailCard,
     AccessReviewItemCard, AclRuleCard, AuditPage, AutomationCard, AutomationRunCard,
     BreakGlassCard, GatewayCard, InviteCard, InviteSent, PendingKeyCard, PermissionCard,
-    RestrictedGroupCard, RotationCard, TeamCard, TeamDataCard, TeamDevicesCard, TeamMemberCard,
-    TeamPoliciesCard, TeamRole, TeamRoleCard, VaultAccessDraft, VaultMemberCard,
+    RestrictedGroupCard, RestrictedMemberCard, RotationCard, TeamCard, TeamDataCard,
+    TeamDevicesCard, TeamMemberCard, TeamPoliciesCard, TeamRole, TeamRoleCard, VaultAccessDraft,
+    VaultMemberCard,
 };
 use crate::themes::TerminalTheme;
 
@@ -2214,6 +2215,74 @@ impl LabtermApp {
 
     pub fn rotate_restricted_group(&self, vault_id: String, id: String) -> Result<()> {
         RUNTIME.block_on(self.account.rotate_restricted_group(vault_id, id))
+    }
+
+    pub fn restrict_group(&self, group_id: String) -> Result<()> {
+        RUNTIME.block_on(self.account.restrict_group(group_id))
+    }
+
+    pub fn restricted_group_members(
+        &self,
+        vault_id: String,
+        id: String,
+    ) -> Result<Vec<RestrictedMemberCard>> {
+        RUNTIME.block_on(self.account.restricted_group_members(vault_id, id))
+    }
+
+    pub fn add_restricted_member(
+        &self,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        mode: String,
+        fingerprint: String,
+    ) -> Result<()> {
+        RUNTIME.block_on(self.account.add_restricted_member(
+            vault_id,
+            id,
+            user_id,
+            mode,
+            fingerprint,
+        ))
+    }
+
+    pub fn remove_restricted_member(
+        &self,
+        vault_id: String,
+        id: String,
+        user_id: String,
+    ) -> Result<()> {
+        RUNTIME.block_on(self.account.remove_restricted_member(vault_id, id, user_id))
+    }
+
+    pub fn set_restricted_member_mode(
+        &self,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        mode: String,
+    ) -> Result<()> {
+        RUNTIME.block_on(
+            self.account
+                .set_restricted_member_mode(vault_id, id, user_id, mode),
+        )
+    }
+
+    pub fn set_restricted_manager(
+        &self,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        manager: bool,
+    ) -> Result<()> {
+        RUNTIME.block_on(
+            self.account
+                .set_restricted_manager(vault_id, id, user_id, manager),
+        )
+    }
+
+    pub fn my_signing_fingerprint(&self) -> Result<String> {
+        RUNTIME.block_on(self.account.my_signing_fingerprint())
     }
 
     pub fn rotate_team_vault_key(&self, vault_id: String) -> Result<()> {

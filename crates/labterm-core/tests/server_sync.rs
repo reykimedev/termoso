@@ -1312,4 +1312,37 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
         a.store.get::<Host>(h).unwrap().unwrap().data.label,
         "db1-new"
     );
+
+    // Restrict: a vault-wide host both have synced moves in as a new row and
+    // the old one becomes a tombstone, so Bob's app drops its copy.
+    let shared = Uuid::new_v4();
+    a.store.put_with_id(vault, shared, &host("web1")).unwrap();
+    ea.sync_once().await.unwrap();
+    eb.sync_once().await.unwrap();
+    assert!(b.store.get::<Host>(shared).unwrap().is_some());
+    let moved = Uuid::new_v4();
+    ea.paused(|| {
+        a.store
+            .put_in_collection(vault, coll, moved, &host("web1"))
+            .unwrap();
+        a.store.delete(shared).unwrap();
+    })
+    .await;
+    let r = ea.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    eb.sync_once().await.unwrap();
+    assert!(b.store.get::<Host>(shared).unwrap().is_none());
+    assert!(b.store.get::<Host>(moved).unwrap().is_none());
+    assert_eq!(
+        a.store.get::<Host>(moved).unwrap().unwrap().data.label,
+        "web1"
+    );
+    assert_eq!(
+        ea.my_fingerprint().unwrap(),
+        a.store
+            .account_signer()
+            .unwrap()
+            .identity()
+            .short_fingerprint()
+    );
 }

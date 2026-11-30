@@ -474,6 +474,25 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     card_with_targets(store, new_id)
 }
 
+/// Copy a vault-wide snippet into restricted group `collection` of its own
+/// vault, outside any package (restricting a group copies the snippets its
+/// hosts run).
+pub(crate) fn copy_into_collection(store: &Store, id: Uuid, collection: Uuid) -> Result<Uuid> {
+    let e = store.require::<Snippet>(id)?;
+    guard(store, &e, ItemUse::Read)?;
+    let new_id = Uuid::new_v4();
+    store.put_in_collection(
+        e.vault_id,
+        collection,
+        new_id,
+        &Snippet {
+            package_id: None,
+            ..e.data.clone()
+        },
+    )?;
+    Ok(new_id)
+}
+
 /// Copy (or move) a package with its whole subtree (sub-packages and
 /// snippets) into `vault_id`, at the top level.
 pub fn copy_package_to_vault(

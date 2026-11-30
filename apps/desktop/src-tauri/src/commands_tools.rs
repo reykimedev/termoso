@@ -2281,6 +2281,118 @@ pub async fn restricted_group_rotate<R: Runtime>(
     Ok(())
 }
 
+async fn signed_in_engine<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<std::sync::Arc<labterm_core::sync::SyncEngine>> {
+    account::engine(app)
+        .await
+        .ok_or_else(|| DesktopError::invalid("sign in to manage restricted groups"))
+}
+
+/// Preview restricting a group: what moves in, what is copied in, what is
+/// refused.
+#[tauri::command]
+pub async fn restrict_group_plan(
+    state: State<'_, AppState>,
+    group_id: Uuid,
+) -> Result<labterm_client::vaultmove::TransferPlan> {
+    labterm_client::vaultmove::restrict_plan(&*state.store()?, group_id, None)
+}
+
+/// Turn a group into a restricted group with you as its manager.
+#[tauri::command]
+pub async fn restrict_group<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    group_id: Uuid,
+) -> Result<labterm_client::vaultmove::TransferResult> {
+    let engine = signed_in_engine(&app).await?;
+    let store = state.store()?;
+    let r = labterm_client::vaultmove::restrict_group(&engine, &store, group_id).await?;
+    let _ = app.emit(SYNC_EVENT, SyncNotice::VaultsChanged);
+    Ok(r)
+}
+
+/// Everyone who is, or could be, in a restricted group.
+#[tauri::command]
+pub async fn restricted_group_members<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+) -> Result<Vec<labterm_core::sync::CollectionCandidate>> {
+    Ok(signed_in_engine(&app)
+        .await?
+        .collection_candidates(vault_id, id)
+        .await?)
+}
+
+/// Add someone after comparing their fingerprint out of band.
+#[tauri::command]
+pub async fn restricted_group_add_member<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+    user_id: Uuid,
+    mode: labterm_crypto::memberlog::Mode,
+    fingerprint: String,
+) -> Result<()> {
+    signed_in_engine(&app)
+        .await?
+        .add_collection_member(vault_id, id, user_id, mode, &fingerprint)
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restricted_group_remove_member<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+    user_id: Uuid,
+) -> Result<()> {
+    signed_in_engine(&app)
+        .await?
+        .remove_collection_member(vault_id, id, user_id)
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restricted_group_set_mode<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+    user_id: Uuid,
+    mode: labterm_crypto::memberlog::Mode,
+) -> Result<()> {
+    signed_in_engine(&app)
+        .await?
+        .set_collection_member_mode(vault_id, id, user_id, mode)
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restricted_group_set_manager<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+    user_id: Uuid,
+    manager: bool,
+) -> Result<()> {
+    signed_in_engine(&app)
+        .await?
+        .set_collection_manager(vault_id, id, user_id, manager)
+        .await?;
+    Ok(())
+}
+
+/// Your own fingerprint, for teammates to compare before adding you.
+#[tauri::command]
+pub async fn my_signing_fingerprint<R: Runtime>(app: AppHandle<R>) -> Result<String> {
+    Ok(signed_in_engine(&app).await?.my_fingerprint()?)
+}
+
 // ───────────────────────────── multiplayer ─────────────────────────────
 
 #[tauri::command]

@@ -324,6 +324,14 @@ const commands: Record<string, Handler> = {
   // Restricted groups aren't synced in the browser yet, so none show and none owe a rotation.
   restricted_groups: () => [],
   restricted_group_rotate: notInBrowser("Restricted groups"),
+  restrict_group_plan: notInBrowser("Restricted groups"),
+  restrict_group: notInBrowser("Restricted groups"),
+  restricted_group_members: notInBrowser("Restricted groups"),
+  restricted_group_add_member: notInBrowser("Restricted groups"),
+  restricted_group_remove_member: notInBrowser("Restricted groups"),
+  restricted_group_set_mode: notInBrowser("Restricted groups"),
+  restricted_group_set_manager: notInBrowser("Restricted groups"),
+  my_signing_fingerprint: () => null,
   // access overview (policy viewer): worked out here, plus who is in a team vault
   vault_policy: (a) => policyview.vaultPolicy(a.vaultId),
   account_vault_members: async (a) =>

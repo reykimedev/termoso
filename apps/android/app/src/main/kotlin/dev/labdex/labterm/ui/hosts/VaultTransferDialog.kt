@@ -175,7 +175,7 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-private fun blockerText(reason: String): String = when (reason) {
+internal fun blockerText(reason: String): String = when (reason) {
     "same_vault" -> str(R.string.transfer_blocked_same_vault)
     "mixed_vaults" -> str(R.string.transfer_blocked_mixed_vaults)
     "target_locked" -> str(R.string.transfer_blocked_target_locked)
@@ -188,7 +188,7 @@ private fun blockerText(reason: String): String = when (reason) {
     else -> str(R.string.transfer_blocked_nothing)
 }
 
-private fun actionText(action: String): String = when (action) {
+internal fun actionText(action: String): String = when (action) {
     "copy" -> str(R.string.transfer_action_copy)
     "reuse" -> str(R.string.transfer_action_reuse)
     "move_along" -> str(R.string.transfer_action_move_along)
@@ -199,7 +199,7 @@ private fun actionText(action: String): String = when (action) {
     else -> str(R.string.transfer_action_breaks)
 }
 
-private fun kindText(kind: String): String = when (kind) {
+internal fun kindText(kind: String): String = when (kind) {
     "identity" -> str(R.string.transfer_kind_identity)
     "ssh_key" -> str(R.string.transfer_kind_key)
     "snippet" -> str(R.string.transfer_kind_snippet)
@@ -211,5 +211,6 @@ private fun kindText(kind: String): String = when (kind) {
     "tag" -> str(R.string.transfer_kind_tag)
     "pf_rule" -> str(R.string.transfer_kind_port_forwarding)
     "host_overlay" -> str(R.string.transfer_kind_overlay)
+    "known_host" -> str(R.string.transfer_kind_known_host)
     else -> kind
 }

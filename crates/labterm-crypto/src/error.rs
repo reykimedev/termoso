@@ -37,4 +37,7 @@ pub enum CryptoError {
     /// A membership log entry breaks the chain or the log's rules.
     #[error("membership log rejected: {0}")]
     Log(&'static str),
+    /// A login grant log entry, key list or checkpoint breaks the rules.
+    #[error("login grant rejected: {0}")]
+    Login(&'static str),
 }

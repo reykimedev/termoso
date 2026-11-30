@@ -82,6 +82,8 @@ import type {
   OidcKeyOptions,
   OidcProvider,
   RestrictedGroup,
+  RestrictedGroupMember,
+  RestrictedMode,
   VpnActivity,
   VpnDetails,
   VpnHostTest,
@@ -963,6 +965,34 @@ export const restrictedGroups = (vaultId: Uuid) =>
   invoke<RestrictedGroup[]>("restricted_groups", { vaultId });
 export const restrictedGroupRotate = (vaultId: Uuid, id: Uuid) =>
   invoke<null>("restricted_group_rotate", { vaultId, id });
+export const restrictGroupPlan = (groupId: Uuid) =>
+  invoke<TransferPlan>("restrict_group_plan", { groupId });
+export const restrictGroup = (groupId: Uuid) =>
+  invoke<TransferResult>("restrict_group", { groupId });
+export const restrictedGroupMembers = (vaultId: Uuid, id: Uuid) =>
+  invoke<RestrictedGroupMember[]>("restricted_group_members", { vaultId, id });
+export const restrictedGroupAddMember = (
+  vaultId: Uuid,
+  id: Uuid,
+  userId: Uuid,
+  mode: RestrictedMode,
+  fingerprint: string,
+) => invoke<null>("restricted_group_add_member", { vaultId, id, userId, mode, fingerprint });
+export const restrictedGroupRemoveMember = (vaultId: Uuid, id: Uuid, userId: Uuid) =>
+  invoke<null>("restricted_group_remove_member", { vaultId, id, userId });
+export const restrictedGroupSetMode = (
+  vaultId: Uuid,
+  id: Uuid,
+  userId: Uuid,
+  mode: RestrictedMode,
+) => invoke<null>("restricted_group_set_mode", { vaultId, id, userId, mode });
+export const restrictedGroupSetManager = (
+  vaultId: Uuid,
+  id: Uuid,
+  userId: Uuid,
+  manager: boolean,
+) => invoke<null>("restricted_group_set_manager", { vaultId, id, userId, manager });
+export const mySigningFingerprint = () => invoke<string>("my_signing_fingerprint");
 
 // ───────────────────────────── updates ─────────────────────────────
 

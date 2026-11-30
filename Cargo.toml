@@ -122,6 +122,13 @@ codegen-units = 1
 opt-level = 3
 strip = true
 
+# Devel desktop builds (devel-desktop.yml): optimised like release, but without LTO and with
+# parallel codegen, which roughly halves the compile on CI runners. Stable releases keep `release`.
+[profile.devel]
+inherits = "release"
+lto = false
+codegen-units = 16
+
 # Argon2 is unbearably slow unoptimised, even in tests (Labterm Web's lock key and backups).
 [profile.dev.package.argon2]
 opt-level = 3
