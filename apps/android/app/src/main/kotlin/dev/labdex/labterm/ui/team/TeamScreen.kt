@@ -431,9 +431,10 @@ fun TeamScreen(
         )
     }
     removing?.let { m ->
+        val warning = rememberOrphanWarning(shell, state.vaults.map { it.id }, m.userId, me = false)
         ConfirmDialog(
             title = stringResource(R.string.remove, m.displayName ?: m.email),
-            text = stringResource(R.string.they_lose_access_to_every_vault_of_this),
+            text = withWarning(stringResource(R.string.they_lose_access_to_every_vault_of_this), warning),
             confirm = stringResource(R.string.remove_2),
             onConfirm = { removing = null; vm.removeMember(m.userId) },
             onDismiss = { removing = null },
@@ -458,9 +459,10 @@ fun TeamScreen(
         )
     }
     if (leaving && team != null) {
+        val warning = rememberOrphanWarning(shell, state.vaults.map { it.id }, state.me?.userId, me = true)
         ConfirmDialog(
             title = stringResource(R.string.leave, team.name),
-            text = stringResource(R.string.its_vaults_disappear_from_this_device_an_admin),
+            text = withWarning(stringResource(R.string.its_vaults_disappear_from_this_device_an_admin), warning),
             confirm = stringResource(R.string.leave_2),
             onConfirm = {
                 leaving = false

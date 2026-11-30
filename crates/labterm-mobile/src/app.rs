@@ -2213,6 +2213,19 @@ impl LabtermApp {
         RUNTIME.block_on(self.account.restricted_groups(vault_id))
     }
 
+    /// Restricted groups that would have no manager left if `user_id` left
+    /// the vault. Blocks on the network: call off the main thread.
+    pub fn restricted_groups_orphaned_by(
+        &self,
+        vault_id: String,
+        user_id: String,
+    ) -> Result<Vec<RestrictedGroupCard>> {
+        RUNTIME.block_on(
+            self.account
+                .restricted_groups_orphaned_by(vault_id, user_id),
+        )
+    }
+
     pub fn rotate_restricted_group(&self, vault_id: String, id: String) -> Result<()> {
         RUNTIME.block_on(self.account.rotate_restricted_group(vault_id, id))
     }

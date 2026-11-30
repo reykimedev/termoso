@@ -963,6 +963,8 @@ export const teamVaultRotateKey = (vaultId: Uuid) =>
   invoke<null>("team_vault_rotate_key", { vaultId });
 export const restrictedGroups = (vaultId: Uuid) =>
   invoke<RestrictedGroup[]>("restricted_groups", { vaultId });
+export const restrictedGroupsOrphanedBy = (vaultId: Uuid, userId: Uuid) =>
+  invoke<RestrictedGroup[]>("restricted_groups_orphaned_by", { vaultId, userId });
 export const restrictedGroupRotate = (vaultId: Uuid, id: Uuid) =>
   invoke<null>("restricted_group_rotate", { vaultId, id });
 export const restrictGroupPlan = (groupId: Uuid) =>

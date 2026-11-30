@@ -887,8 +887,9 @@ impl SyncEngine {
 
     /// Restricted groups of `vault_id` this device has verified, with their
     /// names when the server is reachable and we hold the key. Who manages a
-    /// group and whether it owes a rotation come from the verified log, not
-    /// from the server's listing.
+    /// group comes from the verified log, not from the server's listing. A
+    /// rotation is owed when the log says so or the server does: only the
+    /// server knows who left the vault, and an extra rotation is harmless.
     pub async fn restricted_groups(&self, vault_id: Uuid) -> Result<Vec<RestrictedGroup>> {
         let local = self.store.collections(vault_id)?;
         let listed = match self.api.collections(vault_id).await {
@@ -915,7 +916,8 @@ impl SyncEngine {
                     id: c.id,
                     name,
                     key_version: c.version,
-                    rotation_owed: c.rotation_owed,
+                    rotation_owed: c.rotation_owed
+                        || listed.iter().any(|l| l.id == c.id && l.rotation_owed),
                     unlocked: c.unlocked,
                     manager: c.manager,
                     members: c.members,
@@ -924,6 +926,68 @@ impl SyncEngine {
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         Ok(out)
+    }
+
+    /// Restricted groups of `vault_id` that would have no manager left if
+    /// `user_id` left the vault: they manage it, and every other manager the
+    /// verified log names has already left the vault. Nobody could add
+    /// members or rotate such a group's key any more, so the clients warn
+    /// before removing them.
+    pub async fn groups_orphaned_by(
+        &self,
+        vault_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Vec<RestrictedGroup>> {
+        let who = user_id.to_string();
+        let in_vault: Vec<String> = self
+            .api
+            .vault_members(vault_id)
+            .await?
+            .members
+            .iter()
+            .filter(|m| !m.pending)
+            .map(|m| m.user_id.to_string())
+            .collect();
+        let mut orphaned = Vec::new();
+        for c in self.store.collections(vault_id)? {
+            let Some(state) = self.store.collection_log(c.id)? else {
+                continue;
+            };
+            if !state.member(&who).is_some_and(|m| m.manager) {
+                continue;
+            }
+            let others: Vec<&String> = state
+                .members()
+                .iter()
+                .filter(|(id, m)| m.manager && **id != who && in_vault.contains(id))
+                .map(|(id, _)| id)
+                .collect();
+            if others.is_empty() {
+                orphaned.push(c.id);
+                continue;
+            }
+            // Someone added back to the vault stays suspended from the group
+            // until a manager re-adds them, so they don't count either.
+            let suspended: Vec<String> = match self.api.collection_log(c.id).await {
+                Ok(log) => log.suspended.iter().map(ToString::to_string).collect(),
+                Err(e) => {
+                    tracing::debug!(collection = %c.id, "group log for the warning: {e}");
+                    Vec::new()
+                }
+            };
+            if others.iter().all(|id| suspended.contains(*id)) {
+                orphaned.push(c.id);
+            }
+        }
+        if orphaned.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .restricted_groups(vault_id)
+            .await?
+            .into_iter()
+            .filter(|g| orphaned.contains(&g.id))
+            .collect())
     }
 
     /// Rotate the key of collection `id` after someone's access ended: push

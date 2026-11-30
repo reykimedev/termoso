@@ -323,6 +323,7 @@ const commands: Record<string, Handler> = {
   acl_me: () => null,
   // Restricted groups aren't synced in the browser yet, so none show and none owe a rotation.
   restricted_groups: () => [],
+  restricted_groups_orphaned_by: () => [],
   restricted_group_rotate: notInBrowser("Restricted groups"),
   restrict_group_plan: notInBrowser("Restricted groups"),
   restrict_group: notInBrowser("Restricted groups"),

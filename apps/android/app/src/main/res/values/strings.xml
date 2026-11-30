@@ -2188,6 +2188,10 @@
     <string name="later">Later</string>
     <string name="locked_group">Locked group</string>
     <string name="restricted_groups">Restricted groups</string>
+    <string name="orphaned_group_me">You\'re the only manager of %1$s. Make someone else a manager first, or nobody can add people to it or rotate its key.</string>
+    <string name="orphaned_groups_me">You\'re the only manager of %1$d restricted groups. Make someone else a manager of each first, or nobody can add people to them or rotate their keys.</string>
+    <string name="orphaned_group">%1$s has no other manager. Make someone else a manager first, or nobody can add people to it or rotate its key.</string>
+    <string name="orphaned_groups">%1$d restricted groups have no other manager. Make someone else a manager of each first, or nobody can add people to them or rotate their keys.</string>
     <string name="restricted_groups_hint">Parts of this vault with their own key. Only the people in a group can read its hosts.</string>
     <string name="rotation_owed_one">Someone left %1$s. Rotate its key so they can\'t read what changes from now on.</string>
     <string name="rotation_owed_many">Someone left %1$d groups you manage. Rotate their keys so they can\'t read what changes from now on.</string>

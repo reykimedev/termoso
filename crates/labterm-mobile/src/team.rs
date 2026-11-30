@@ -1578,6 +1578,24 @@ impl AccountRuntime {
             .collect())
     }
 
+    /// Restricted groups that would have no manager left if `user_id` left
+    /// the vault, to warn before removing them.
+    pub async fn restricted_groups_orphaned_by(
+        self: &Arc<Self>,
+        vault_id: String,
+        user_id: String,
+    ) -> Result<Vec<RestrictedGroupCard>> {
+        let Some(engine) = self.engine().await else {
+            return Ok(Vec::new());
+        };
+        Ok(engine
+            .groups_orphaned_by(parse_id(&vault_id)?, parse_id(&user_id)?)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
     async fn signed_in_engine(&self) -> Result<Arc<labterm_core::sync::SyncEngine>> {
         self.engine()
             .await

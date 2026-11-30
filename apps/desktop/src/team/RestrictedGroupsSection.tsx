@@ -223,3 +223,60 @@ export function RotationOwedBanner() {
     </Alert>
   );
 }
+
+/**
+ * Inside a remove or leave dialog: restricted groups whose only remaining
+ * manager is the person leaving. Nobody could add people to them or rotate
+ * their keys afterwards, so this asks for another manager first.
+ */
+export function OrphanedGroupsWarning({
+  vaultIds,
+  userId,
+  me,
+  open,
+}: {
+  vaultIds: string[];
+  userId: string;
+  me: boolean;
+  open: boolean;
+}) {
+  const lists = useQueries({
+    queries: vaultIds.map((id) => ({
+      queryKey: ["account", "restricted-groups-orphaned", id, userId] as const,
+      queryFn: () => ipc.restrictedGroupsOrphanedBy(id, userId),
+      enabled: open && !IS_WEB,
+      staleTime: 0,
+    })),
+  });
+  const groups = lists.flatMap((l) => l.data ?? []);
+  const first = groups[0];
+  if (!open || !first) return null;
+  const one = groups.length === 1;
+  let text: string;
+  if (me) {
+    text = one
+      ? tr(
+          "You're the only manager of {name}. Make someone else a manager first, or nobody can add people to it or rotate its key.",
+          { name: groupLabel(first) },
+        )
+      : tr(
+          "You're the only manager of {count} restricted groups. Make someone else a manager of each first, or nobody can add people to them or rotate their keys.",
+          { count: groups.length },
+        );
+  } else {
+    text = one
+      ? tr(
+          "{name} has no other manager. Make someone else a manager first, or nobody can add people to it or rotate its key.",
+          { name: groupLabel(first) },
+        )
+      : tr(
+          "{count} restricted groups have no other manager. Make someone else a manager of each first, or nobody can add people to them or rotate their keys.",
+          { count: groups.length },
+        );
+  }
+  return (
+    <Alert severity="warning" sx={{ mt: 1.5 }}>
+      {text}
+    </Alert>
+  );
+}
