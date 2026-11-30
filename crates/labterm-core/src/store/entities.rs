@@ -15,6 +15,7 @@ use crate::error::{CoreError, Result};
 use crate::model::{
     AnyEntity, Entity, Group, Host, Identity, Payload, Proxy, ResolvedHost, S3Config, SerialConfig,
     SshCertificate, SshConfig, SshKey, Tag, TagHost, TelnetConfig, Transport, WebDavConfig,
+    WebLink,
 };
 
 /// Raw local row (ciphertext), as the sync engine sees it.
@@ -763,6 +764,56 @@ impl Store {
         Ok((ssh, username))
     }
 
+    /// A host's web links with those of its tags and groups merged in:
+    /// tags first (lowest priority first, the order SSH settings use), then
+    /// the group chain from the root, then the host itself.
+    fn web_links_of(
+        &self,
+        host: &Entity<Host>,
+        tag_ids: &[Uuid],
+        tags_all: &[Entity<Tag>],
+    ) -> Result<Vec<WebLink>> {
+        let mut out = Vec::new();
+        let mut tags: Vec<&Entity<Tag>> = tags_all
+            .iter()
+            .filter(|t| tag_ids.contains(&t.id) && !t.data.web_links.is_empty())
+            .collect();
+        // Same order as `defaults_layers`, reversed: the winner merges last.
+        tags.sort_by(|a, b| {
+            b.data
+                .priority
+                .cmp(&a.data.priority)
+                .then_with(|| {
+                    a.data
+                        .label
+                        .to_lowercase()
+                        .cmp(&b.data.label.to_lowercase())
+                })
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        for t in tags.iter().rev() {
+            merge_web_links(&mut out, &t.data.web_links);
+        }
+        let groups: Vec<Entity<Group>> = self.list(Some(host.vault_id))?;
+        let mut chain = Vec::new();
+        let mut cursor = host.data.group_id;
+        while let Some(gid) = cursor {
+            if chain.len() >= 64 {
+                break;
+            }
+            let Some(g) = groups.iter().find(|g| g.id == gid) else {
+                break;
+            };
+            chain.push(g);
+            cursor = g.data.parent_id;
+        }
+        for g in chain.iter().rev() {
+            merge_web_links(&mut out, &g.data.web_links);
+        }
+        merge_web_links(&mut out, &host.data.web_links);
+        Ok(out)
+    }
+
     /// Tags on a host: its `tag_ids` plus `tag_host` links, deduplicated.
     pub fn host_tag_ids(&self, host: &Entity<Host>) -> Result<Vec<Uuid>> {
         let links: Vec<Entity<TagHost>> = self.list(Some(host.vault_id))?;
@@ -920,6 +971,8 @@ impl Store {
         tags.sort();
         tags.dedup();
 
+        let web_links = self.web_links_of(&host, &tag_ids, &tags_all)?;
+
         let gateway_id = ssh.gateway_id;
         // `get_in` keeps this to the host's vault: a team's network is never
         // used for a personal host, nor the other way round.
@@ -938,6 +991,7 @@ impl Store {
             gateway_id,
             transport,
             chain,
+            web_links,
             telnet,
             serial,
             webdav,
@@ -1025,6 +1079,18 @@ fn merge_ssh(into: &mut SshConfig, from: &SshConfig) {
     }
     if !from.extra_options.is_empty() {
         into.extra_options = from.extra_options.clone();
+    }
+}
+
+/// Web links merge per scheme and port, not as a whole list: a host keeps
+/// the Proxmox link its tag gives it and adds its own. The nearer layer
+/// replaces a link with the same scheme and port; a hidden one removes it.
+pub fn merge_web_links(into: &mut Vec<WebLink>, from: &[WebLink]) {
+    for l in from {
+        into.retain(|e| !(e.scheme == l.scheme && e.port == l.port));
+        if !l.hidden {
+            into.push(l.clone());
+        }
     }
 }
 
@@ -1215,6 +1281,87 @@ mod tests {
             s.insert(v, &Host::default()),
             Err(CoreError::VaultLocked(_))
         ));
+    }
+
+    #[test]
+    fn web_links_merge_per_scheme_and_port() {
+        let s = store();
+        let v = s.local_vault().unwrap().id;
+        let link = |scheme: &str, port: u16, label: &str| WebLink {
+            label: label.into(),
+            scheme: scheme.into(),
+            port,
+            ..Default::default()
+        };
+        let tag = s
+            .insert(
+                v,
+                &Tag {
+                    label: "pve".into(),
+                    web_links: vec![
+                        link("https", 8006, "Proxmox"),
+                        link("http", 9100, "Exporter"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let root = s
+            .insert(
+                v,
+                &Group {
+                    label: "Lab".into(),
+                    web_links: vec![link("https", 8006, "PVE cluster")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let group = s
+            .insert(
+                v,
+                &Group {
+                    label: "Rack 1".into(),
+                    parent_id: Some(root),
+                    web_links: vec![link("http", 80, "IPMI")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let host = s
+            .insert(
+                v,
+                &Host {
+                    label: "pve1".into(),
+                    address: "pve1.example.com".into(),
+                    group_id: Some(group),
+                    tag_ids: vec![tag],
+                    web_links: vec![
+                        WebLink {
+                            hidden: true,
+                            ..link("http", 9100, "")
+                        },
+                        link("https", 443, "Grafana"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let r = s.resolve_host(host).unwrap();
+        let got: Vec<(&str, u16, &str)> = r
+            .web_links
+            .iter()
+            .map(|l| (l.scheme.as_str(), l.port, l.label.as_str()))
+            .collect();
+        // The group renames the tag's Proxmox link, the host hides the
+        // exporter and adds its own.
+        assert_eq!(
+            got,
+            vec![
+                ("https", 8006, "PVE cluster"),
+                ("http", 80, "IPMI"),
+                ("https", 443, "Grafana")
+            ]
+        );
     }
 
     #[test]

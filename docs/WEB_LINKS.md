@@ -1,0 +1,69 @@
+# Web links and the browser tab
+
+A host can list the web UIs that run on it (Proxmox on `https` 8006, a
+router on `http` 80). Labterm opens them in a browser tab of its own that
+goes the same way as the host's SSH connection: the LAN, the host's VPN
+network ([VPN_NETWORKS.md](VPN_NETWORKS.md)) or an SSH tunnel. The embedded
+VPN networks run inside Labterm only, so the system browser can't reach
+those hosts.
+
+Status: the data model and the shared proxy are built
+(`labterm_client::weblinks`, `labterm_client::webproxy`). The tab itself
+comes next on desktop and Android, then iOS.
+
+## Links
+
+A link is a scheme (`https` or `http`), a port, an optional path and label,
+and whether it goes through SSH (for UIs that listen on loopback only). It
+never holds an address: it always points at its host.
+
+Hosts, groups and tags each carry links. A host gets them merged per scheme
+and port, lowest first: tags (lowest priority first, as for SSH settings),
+then the group chain from the root, then the host. A nearer link with the
+same scheme and port replaces a farther one, and a hidden link removes it.
+So a tag `proxmox` can give every node its `https 8006` link, and one node
+can hide it.
+
+"Find web UIs" connects to common ports through the host's path, sends a
+plain `HEAD /`, and offers what answers (`http`, or `https` when the port
+answers with TLS). It never logs in.
+
+## The proxy
+
+The tab's web view uses a small HTTP proxy that Labterm runs for that tab:
+
+- It listens on `127.0.0.1` on a random port while the tab is open.
+- It serves one host: `CONNECT` and absolute-form `http://` requests to the
+  host's own name on the ports of its links. Anything else gets 403.
+  Origin-form requests (what a web page's `fetch` to the port sends) get
+  400, so other browsers' pages can't use it.
+- It dials the way the SSH connection would. With "connect directly on the
+  host's LAN" it only takes the LAN when the LAN address answers with the
+  host key Labterm trusts, so another network's `192.168.1.10` is never
+  taken for the host.
+- HTTPS stays end to end: the web view does TLS with the host and checks its
+  certificate. Plain HTTP is sent one request per connection.
+- Request heads are limited to 16 KiB and 15 s, connections to 64.
+- Each connection is logged with host, port, path, bytes and time, never
+  content.
+
+On Android any app, and on a shared computer any local user, can reach
+loopback ports. The scope keeps that to "this host's web ports while its
+tab is open".
+
+## Decisions
+
+- Certificates are never trusted on first use. A bad certificate stops the
+  page. A link can pin certificates (read over the host's verified SSH
+  connection, or pasted), and a vault can hold a team CA.
+- Cookies live in memory per vault and go when the vault locks or Labterm
+  quits. "Remember login on this device" keeps a link's cookies encrypted on
+  that device. Cookies never sync.
+- Logins are never filled in by themselves. "Fill login" comes with the
+  certificate work and only fills on verified HTTPS pages whose address
+  matches exactly.
+- Labterm Web has no browser tab: a browser page can't run the proxy, and a
+  relay that joined the VPN would see plaintext. Its web links say "Open on
+  desktop or phone".
+- On desktop the tab sits in the main window with the terminal tabs and
+  tiles.
