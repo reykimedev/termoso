@@ -135,10 +135,21 @@ export function HostList(p: HostCollectionProps) {
                 />
               </TableCell>
               <TableCell>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                  <Typography variant="body1" sx={{ fontWeight: 500 }} noWrap>
-                    {h.label || h.address}
-                  </Typography>
+                <Typography variant="body1" sx={{ fontWeight: 500 }} noWrap>
+                  {h.label || h.address}
+                </Typography>
+                {/* Badges on their own line under the name, so the name keeps the width. */}
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 1,
+                    mt: 0.25,
+                    minWidth: 0,
+                    "&:empty": { display: "none" },
+                  }}
+                >
                   {p.presence?.has(h.id) && (
                     <PresenceStack viewers={p.presence.get(h.id) ?? []} size={18} />
                   )}

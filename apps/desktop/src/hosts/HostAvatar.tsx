@@ -1,4 +1,4 @@
-import { Box } from "@mui/material";
+import { Box, type SxProps, type Theme } from "@mui/material";
 import CloudRoundedIcon from "@mui/icons-material/CloudRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
@@ -75,14 +75,31 @@ export function ProtocolGlyph({ protocol, ...props }: { protocol: GlyphProtocol 
   return <DnsRoundedIcon {...props} />;
 }
 
+/** Whether the host has a look of its own: a colour, a picked or custom icon, or a known OS. */
+export function hasHostLook(
+  host: Pick<HostCard, "icon" | "osName" | "color"> | null | undefined,
+): boolean {
+  if (!host) return false;
+  return !!host.color || !!hostIcon(host) || !!customIconSource(host.icon);
+}
+
 /**
  * Host tile: the user's colour if set, else brand-coloured with the distro
- * logo once the OS is known, neutral before.
+ * logo once the OS is known, neutral before. Sessions use it too, so a session
+ * looks like its host.
  */
-export function HostAvatar({ host, size = sizes.tile }: { host: HostCard; size?: number }) {
+export function HostAvatar({
+  host,
+  size = sizes.tile,
+  sx,
+}: {
+  host: HostCard;
+  size?: number;
+  sx?: SxProps<Theme>;
+}) {
   const icon = hostIcon(host);
   return (
-    <IconTile size={size} color={host.color ?? icon?.color}>
+    <IconTile size={size} color={host.color ?? icon?.color} sx={sx}>
       <HostGlyph osName={host.osName} icon={host.icon} protocol={host.protocol} />
     </IconTile>
   );

@@ -216,6 +216,9 @@ class TerminalSession(
     /** Set for a USB-UART console; a reconnect reopens the same adapter. */
     val serial: SerialTarget? = null,
     private val live: LiveBridge = LiveBridge(),
+    /** The saved host's icon and colour (`HostItem.icon` / `.color`), so the session looks like its host. */
+    val hostIcon: String? = null,
+    val hostColor: String? = null,
 ) : Targetable {
     /** Tab groups this session is in (several allowed); see [SessionManager.tabGroups]. */
     val tabGroupIds = MutableStateFlow<Set<String>>(emptySet())
@@ -370,6 +373,8 @@ class SessionManager(
                 host.osName,
                 rust,
                 bridge,
+                hostIcon = host.icon,
+                hostColor = host.color,
             ).also { it.hostInfo = info },
         )
     }

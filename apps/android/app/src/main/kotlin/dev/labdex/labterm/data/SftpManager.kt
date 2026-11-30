@@ -82,6 +82,9 @@ class SftpConnection(
      * idle) while still showing up in Connections.
      */
     val background: Boolean = false,
+    /** The saved host's icon and colour, like [TerminalSession.hostIcon]. */
+    val hostIcon: String? = null,
+    val hostColor: String? = null,
 ) {
     val protocol: FileProtocol = rust.protocol()
     val capabilities: FileCapabilities = rust.capabilities()
@@ -170,6 +173,8 @@ class SftpManager(
                 bridge = bridge,
                 cacheDir = cacheFor(rust.id()),
                 background = background,
+                hostIcon = host.icon,
+                hostColor = host.color,
             ),
         )
     }
@@ -196,6 +201,8 @@ class SftpManager(
                 bridge = bridge,
                 cacheDir = cacheFor(rust.id()),
                 background = background,
+                hostIcon = session.hostIcon,
+                hostColor = session.hostColor,
             ),
         )
     }

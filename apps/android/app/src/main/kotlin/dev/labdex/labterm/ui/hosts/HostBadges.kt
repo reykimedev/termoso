@@ -95,7 +95,6 @@ fun VpnBadge(vpn: HostVpnItem, state: TransportState, onClick: (() -> Unit)? = n
     val shape = RoundedCornerShape(999.dp)
     Row(
         Modifier
-            .padding(start = 6.dp)
             .clip(shape)
             .then(
                 if (vpn.inherited) {

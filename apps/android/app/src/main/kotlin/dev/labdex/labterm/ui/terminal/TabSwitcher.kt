@@ -103,7 +103,7 @@ fun TabSwitcherButton(
         when {
             state is SessionState.Connecting -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = fg)
             session.isView -> Icon(Icons.Filled.Groups, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
-            else -> HostAvatar(detected ?: session.savedOsName, size = 20)
+            else -> HostAvatar(detected ?: session.savedOsName, size = 20, icon = session.hostIcon, color = session.hostColor)
         }
         Text(
             session.label,
@@ -303,7 +303,7 @@ private fun TabCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (session.isView) Icon(Icons.Filled.Groups, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-            else HostAvatar(detected ?: session.savedOsName, size = 18)
+            else HostAvatar(detected ?: session.savedOsName, size = 18, icon = session.hostIcon, color = session.hostColor)
             Text(
                 session.label,
                 style = MaterialTheme.typography.bodyMedium,

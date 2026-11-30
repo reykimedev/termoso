@@ -554,7 +554,7 @@ private fun ActiveSessionRow(
         title = session.label,
         subtitle = subtitle,
         leading = {
-            if (session.isView) IconTile(Icons.Filled.Groups) else HostAvatar(detected ?: session.savedOsName)
+            if (session.isView) IconTile(Icons.Filled.Groups) else HostAvatar(detected ?: session.savedOsName, icon = session.hostIcon, color = session.hostColor)
         },
         trailing = {
             Box {
@@ -562,7 +562,7 @@ private fun ActiveSessionRow(
                 if (menu) ItemActionsSheet(
                     title = session.label,
                     subtitle = subtitle,
-                    leading = { if (session.isView) IconTile(Icons.Filled.Groups) else HostAvatar(detected ?: session.savedOsName) },
+                    leading = { if (session.isView) IconTile(Icons.Filled.Groups) else HostAvatar(detected ?: session.savedOsName, icon = session.hostIcon, color = session.hostColor) },
                     sections = listOf(
                         SheetSection(
                             stringResource(R.string.session_actions),

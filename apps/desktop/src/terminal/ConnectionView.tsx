@@ -125,7 +125,8 @@ export function ConnectionView({ pane }: { pane: Pane }) {
       : 0;
   const proto = paneProtocol(pane, host);
   const stepper = proto === "ssh" || proto === "mosh";
-  const brand = hostIcon(host)?.color;
+  // The host's own colour first, like its tile in the host list.
+  const brand = host?.color ?? hostIcon(host)?.color;
   const title = host?.label ?? pane.title;
   const address = pane.subtitle || (host ? hostTarget(host, proto) : "");
 

@@ -108,6 +108,8 @@ fun ListRow(
     subtitle: String? = null,
     leading: (@Composable () -> Unit)? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    /** Extra line(s) under the subtitle, e.g. a host's badges. */
+    below: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -138,6 +140,7 @@ fun ListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            below?.invoke()
         }
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))
