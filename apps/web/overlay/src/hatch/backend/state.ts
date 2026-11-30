@@ -63,6 +63,21 @@ export interface Ent<T = Record<string, unknown>> {
   data: T;
 }
 
+export interface SshIdDeviceKey {
+  keyType: "ed25519" | "ecdsa" | "rsa";
+  /** OpenSSH private key, unencrypted: the whole state is encrypted under the lock. */
+  privateKey: string;
+  /** `authorized_keys` line. */
+  publicKey: string;
+  fingerprint: string;
+  createdAt: string;
+}
+
+export interface SshIdLocal {
+  handle: string | null;
+  deviceKeys: SshIdDeviceKey[];
+}
+
 export interface State {
   settings: Record<string, unknown>;
   account: Account | null;
@@ -75,6 +90,8 @@ export interface State {
   aclRules?: MyAclRule[];
   /** Connections and commands on this device (history.ts); never synced. */
   history?: History;
+  /** SSH ID: this browser's own device keys (never synced) and the handle last seen. */
+  sshId?: SshIdLocal;
 }
 
 /** The device-only vault every Labterm install has; it never syncs. */

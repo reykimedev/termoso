@@ -74,3 +74,11 @@ that only dials the jump host. It runs a command and SFTP through the chain, and
 changed target key or an unpinned jump host is refused before anything is offered to that host,
 and that a jump host refusing the forward stops the connection.
 `node apps/web/e2e/jump-hosts.mjs /tmp/hatch-e2e/pkg`.
+
+## SSH ID
+
+`sshid.mjs` needs the Labterm server and the built app from the table above (no relay, SSH or
+mail). It makes an account, claims an SSH ID handle, re-authenticates and publishes the browser's
+Ed25519, ECDSA and RSA device keys, checks the public provisioning URL, adds and removes a public
+key, adds a security key with a virtual authenticator, rotates, deletes, and checks that sign-out
+forgets the device keys. `node apps/web/e2e/sshid.mjs`.
