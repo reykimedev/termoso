@@ -4703,6 +4703,7 @@ dependencies = [
  "labterm-crypto",
  "labterm-netbird",
  "labterm-oidc-cert",
+ "labterm-ping",
  "labterm-proto",
  "serde",
  "serde_json",
@@ -4918,6 +4919,15 @@ dependencies = [
  "tokio",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "labterm-ping"
+version = "0.12.1"
+dependencies = [
+ "socket2",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

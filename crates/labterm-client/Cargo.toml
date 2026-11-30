@@ -22,6 +22,7 @@ time = { workspace = true }
 zeroize = { workspace = true }
 labterm-oidc-cert = { workspace = true, optional = true, features = ["loopback", "rustls"] }
 labterm-netbird = { workspace = true, optional = true }
+labterm-ping = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
@@ -32,7 +33,7 @@ fido2 = ["labterm-core/fido2"]
 # OpenPubkey (opkssh) certificates: per-key OpenID sign-in before connecting.
 oidc-cert = ["dep:labterm-oidc-cert", "dep:tracing"]
 # VPN networks: the embedded NetBird client that dials hosts set to use one.
-vpn = ["dep:labterm-netbird", "dep:tracing", "dep:tokio"]
+vpn = ["dep:labterm-netbird", "dep:labterm-ping", "dep:tracing", "dep:tokio"]
 
 
 [dev-dependencies]

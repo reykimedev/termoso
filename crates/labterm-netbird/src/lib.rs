@@ -425,6 +425,9 @@ struct ProbeJson {
     banner: String,
     #[serde(default)]
     error: String,
+    /// From `tnb_reach`: nothing could be pinged (a Tailscale name).
+    #[serde(default)]
+    unsupported: bool,
 }
 
 /// Whether `cidr` ("192.0.2.0/24") contains `ip`.
@@ -677,11 +680,13 @@ impl Netbird {
         }
     }
 
-    /// The reachability badge's check: dial `host:port` through `network`
-    /// and read the SSH banner, but only when its peer already runs. It
-    /// never starts the network and doesn't restart its idle timer, so a
-    /// list that keeps checking can't keep the network up. `None` when the
-    /// peer isn't running; otherwise the connect time or the error.
+    /// The reachability badge's check: ping `host` through `network`, but
+    /// only when its peer already runs. It never opens a connection to the
+    /// host's server (an SSH firewall such as CrowdSec would count those as
+    /// an attack), never starts the network and doesn't restart its idle
+    /// timer, so a list that keeps checking can't keep the network up.
+    /// `None` when the peer isn't running or can't ping this host;
+    /// otherwise the round trip or the error.
     pub async fn probe_running(
         self: &Arc<Self>,
         network: Uuid,
@@ -697,13 +702,14 @@ impl Netbird {
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         let probe = tokio::task::spawn_blocking(move || {
             let lib = ffi::library(path.as_deref())?;
-            lib.probe(handle, &host_owned, port, ms)
+            lib.reach(handle, &host_owned, port, ms)
         })
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r)
         .and_then(|json| serde_json::from_str::<ProbeJson>(&json).map_err(|e| e.to_string()));
         Some(match probe {
+            Ok(p) if p.unsupported => return None,
             Ok(p) if p.error.is_empty() => Ok(p.connect_ms),
             Ok(p) => Err(p.error),
             Err(e) => Err(e),
@@ -826,7 +832,9 @@ impl Netbird {
                     .unwrap_or(""),
                 private_key: saved.as_deref().map(String::as_str).unwrap_or(""),
                 device_name,
-                log_level: "warn",
+                // Into the debug log (see ffi::on_log): enough to see ICE,
+                // relay and handshake changes when a tunnel stops working.
+                log_level: "info",
                 timeout_ms: self.start_timeout.as_millis() as u64,
             })
             .map_err(|e| CoreError::Invalid(e.to_string()))?,
