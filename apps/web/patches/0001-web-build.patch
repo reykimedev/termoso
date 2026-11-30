@@ -86,21 +86,6 @@ index 25864ab..1410c5d 100644
          userSelect: "none",
        }}
      >
-@@ -170,12 +172,12 @@ export function TopBar() {
-         }
-         label={vault.data ? vaultName(vault.data) : tr("Vaults")}
-       />
--      <TopTab
-+      {!phone && <TopTab
-         active={activeTabId === SFTP_TAB}
-         onClick={goToSftp}
-         icon={<FolderCopyRoundedIcon sx={{ fontSize: 16 }} />}
-         label={sftpCount > 0 ? tr("SFTP ({sftpCount})", { sftpCount }) : "SFTP"}
--      />
-+      />}
-       {tabs.length > 0 && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mx: 0.5 }} />}
-       <Box
-         data-tauri-drag-region
 @@ -263,12 +265,14 @@ export function TopBar() {
            </Tooltip>
          </Box>

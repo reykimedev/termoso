@@ -82,19 +82,11 @@ import {
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import WorkspacesRoundedIcon from "@mui/icons-material/WorkspacesRounded";
 import { useSnackbar } from "@/components/Snackbar";
-import { openSftpForSession, useSftp } from "@/sftp/store";
+import { openSftpForSession } from "@/sftp/store";
 import { useHosts } from "@/ipc/hooks";
-import { HostAvatar, hasHostLook } from "@/hosts/HostAvatar";
+import { HostAvatar, hasHostLook, hostIcon } from "@/hosts/HostAvatar";
 import { sizes } from "@/theme/theme";
-import {
-  NEW_TAB,
-  SERIAL_TAB,
-  SFTP_TAB,
-  goHome,
-  goToNewTab,
-  goToSerial,
-  goToSftp,
-} from "./navigation";
+import { NEW_TAB, SERIAL_TAB, goHome, goToNewTab, goToSerial, goToSftp } from "./navigation";
 import { AppMenuButton } from "./AppMenu";
 import { TeamBlock } from "./TeamBlock";
 import { WindowControls } from "./WindowControls";
@@ -115,7 +107,6 @@ import { tr, trn } from "@/i18n";
 export function TopBar() {
   const tabs = useTerminal((s) => s.tabs);
   const activeTabId = useTerminal((s) => s.activeTabId);
-  const sftpCount = useSftp((s) => s.order.length);
   const active = tabs.find((t) => t.id === activeTabId);
   const [dragging, setDragging] = useState<string | null>(null);
   // A pane dragged out of a split is over free tab-strip space: preview its new tab there.
@@ -192,13 +183,14 @@ export function TopBar() {
         }
         label={vault.data ? vaultName(vault.data) : tr("Vaults")}
       />
-      <TopTab
-        active={activeTabId === SFTP_TAB}
-        onClick={goToSftp}
-        icon={<FolderCopyRoundedIcon sx={{ fontSize: 16 }} />}
-        label={sftpCount > 0 ? tr("SFTP ({sftpCount})", { sftpCount }) : "SFTP"}
-      />
-      {tabs.length > 0 && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mx: 0.5 }} />}
+      {tabs.length > 0 && (
+        // Sets the session tabs apart from the vault tab.
+        <Divider
+          orientation="vertical"
+          flexItem
+          sx={{ my: 1, mx: 0.75, borderRightWidth: 2, borderColor: "text.disabled" }}
+        />
+      )}
       <Box
         data-tauri-drag-region
         // A pane dragged out of a split and dropped on free space becomes its own tab.
@@ -418,6 +410,8 @@ export function TerminalTopTab({
   const hostTile =
     pane.status === "connected" && paneHost && hasHostLook(paneHost) ? paneHost : null;
   const workspace = isWorkspaceTab(tab);
+  // Single-session tabs take their host's colour (own colour, else the OS brand colour).
+  const tint = workspace || !paneHost ? undefined : (paneHost.color ?? hostIcon(paneHost)?.color);
 
   const canSftp = pane.protocol === "ssh" && pane.status === "connected";
   const menuItems: MenuAction[] = [
@@ -691,13 +685,22 @@ export function TerminalTopTab({
           ) : pane.protocol === "local" ? (
             <TerminalRoundedIcon sx={{ fontSize: 16 }} />
           ) : hostTile ? (
-            <HostAvatar host={hostTile} size={18} sx={{ borderRadius: "5px" }} />
+            <HostAvatar
+              host={hostTile}
+              size={18}
+              // A ring keeps the tile visible on a tab filled with the same colour.
+              sx={{
+                borderRadius: "5px",
+                boxShadow: tint ? "0 0 0 1.5px rgba(255,255,255,0.85)" : "none",
+              }}
+            />
           ) : (
             <StatusDot status={pane.status} />
           )
         }
         label={title}
         accent={accent}
+        tint={tint}
         tooltip={
           myGroups.length > 0 ? `${title} · ${myGroups.map((g) => g.name).join(", ")}` : undefined
         }
@@ -766,6 +769,8 @@ interface TopTabProps {
   accent?: string;
   /** Tooltip text when it should say more than the label. */
   tooltip?: string;
+  /** Host colour of a session tab: a tint while inactive, the full colour while active. */
+  tint?: string;
 }
 
 interface DragHandlers {
@@ -847,7 +852,9 @@ function TopTab({
   fluid,
   accent,
   tooltip,
+  tint,
 }: TopTabProps) {
+  const fg = tint && active ? "#fff" : active ? "text.primary" : "text.secondary";
   return (
     <Tooltip
       title={editor ? "" : (tooltip ?? label)}
@@ -893,14 +900,34 @@ function TopTab({
                   ? "inset 0 0 0 1.5px var(--mui-palette-primary-main)"
                   : "none",
           bgcolor:
-            dropSide === "into" ? "action.selected" : active ? "surface.highest" : "transparent",
-          color: active ? "text.primary" : "text.secondary",
+            dropSide === "into"
+              ? "action.selected"
+              : tint
+                ? active
+                  ? tint
+                  : alpha(tint, 0.22)
+                : active
+                  ? "surface.highest"
+                  : "transparent",
+          // Session tabs without a host colour still get an outline, so they read as
+          // sessions next to the vault tab.
+          outline: fluid && !tint && !active ? "1px solid" : "none",
+          outlineColor: "border.light",
+          outlineOffset: -1,
+          color: fg,
           "&:hover": {
-            bgcolor: active ? "surface.highest" : "action.hover",
-            color: "text.primary",
+            bgcolor: tint
+              ? active
+                ? tint
+                : alpha(tint, 0.34)
+              : active
+                ? "surface.highest"
+                : "action.hover",
+            color: tint && active ? "#fff" : "text.primary",
           },
           "&:hover .tab-close": { opacity: 1 },
-          "& > svg": { color: active ? "text.primary" : "text.secondary" },
+          "& > svg": { color: fg },
+          "& .tab-close": { color: "inherit" },
         }}
       >
         {icon}
