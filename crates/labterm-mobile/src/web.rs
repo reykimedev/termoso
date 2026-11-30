@@ -410,8 +410,9 @@ impl WebTab {
         self.inner.conn.answer(prompt_id, answer)
     }
 
-    /// Close the proxy and the SSH connection it opened.
-    pub fn close(&self) {
+    /// Close the proxy and the SSH connection it opened. (Not `close`:
+    /// UniFFI's Kotlin objects already have `close()` from AutoCloseable.)
+    pub fn stop(&self) {
         self.inner.conn.cancel_prompts();
         self.inner.stopped.cancel();
         let live = self.inner.live.lock().expect("live poisoned").take();
@@ -424,6 +425,6 @@ impl WebTab {
 
 impl Drop for WebTab {
     fn drop(&mut self) {
-        self.close();
+        self.stop();
     }
 }

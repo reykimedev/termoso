@@ -170,7 +170,7 @@ class WebManager(private val repo: VaultRepository) {
             tab.view = null
             tab.context = null
         }
-        withContext(Dispatchers.IO) { runCatching { tab.rust.close() } }
+        withContext(Dispatchers.IO) { runCatching { tab.rust.stop() } }
         if (_tabs.value.isEmpty()) forgetSites()
     }
 
