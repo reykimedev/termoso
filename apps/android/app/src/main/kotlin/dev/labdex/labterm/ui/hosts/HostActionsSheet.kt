@@ -172,7 +172,7 @@ fun HostActionsSheet(
                         OpenSftpRow(
                             conn = c,
                             onOpen = then { onOpenSftp(c.id) },
-                            onClose = { shell.launch { shell.sftp.close(c.id) } },
+                            onClose = { shell.requestCloseSftp(listOf(c.id)) },
                         )
                     }
                     RowDivider()
@@ -181,7 +181,7 @@ fun HostActionsSheet(
                         closeConnectionsLabel(open),
                         tint = MaterialTheme.colorScheme.error,
                         onClick = then {
-                            shell.requestCloseSessions(sessions.map { it.id }) { shell.sftp.closeMany(sftp.map { it.id }) }
+                            shell.requestCloseSessions(sessions.map { it.id }) { shell.requestCloseSftp(sftp.map { it.id }) }
                         },
                     )
                 }

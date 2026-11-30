@@ -298,6 +298,7 @@ fun MainShell(
     VpnIdleStopNotices(shell.repo, snackbar)
     TunnelPromptHost(forwards)
     CloseSessionPrompt(shell)
+    CloseSftpPrompt(shell)
     ReauthHost(account)
     // A host behind a NetBird network this user has not signed in to yet: sign in, then connect.
     var netbirdSignIn by remember { mutableStateOf<Pair<dev.labdex.labterm.core.TransportItem, () -> Unit>?>(null) }
@@ -1049,6 +1050,19 @@ fun MainShell(
             }
         }
     }
+}
+
+/** Asks before closing file connections with running transfers; see [ShellViewModel.requestCloseSftp]. */
+@Composable
+private fun CloseSftpPrompt(shell: ShellViewModel) {
+    val pending = shell.pendingSftpClose.collectAsStateWithLifecycle().value ?: return
+    ConfirmDialog(
+        title = stringResource(R.string.disconnect_while_transferring),
+        text = pluralStringResource(R.plurals.transfers_will_stop, pending.transfers, pending.transfers),
+        confirm = stringResource(R.string.disconnect),
+        onConfirm = { shell.answerPendingSftpClose(true) },
+        onDismiss = { shell.answerPendingSftpClose(false) },
+    )
 }
 
 /** Asks before closing sessions that are still connected; see [ShellViewModel.requestCloseSessions]. */

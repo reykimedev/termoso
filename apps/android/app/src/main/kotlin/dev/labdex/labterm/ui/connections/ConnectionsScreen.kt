@@ -349,7 +349,7 @@ fun ConnectionsScreen(
                             onAddHost = { s.quick?.let { onAddHostFrom(quickTargetText(it)) } },
                             onClose = { shell.requestCloseSession(s.id) },
                             onCloseHost = { ids, sftpIds ->
-                                shell.requestCloseSessions(ids) { shell.sftp.closeMany(sftpIds) }
+                                shell.requestCloseSessions(ids) { shell.requestCloseSftp(sftpIds) }
                             },
                         )
                     }
@@ -375,9 +375,9 @@ fun ConnectionsScreen(
                             },
                             onEditHost = { c.hostId?.let(onEditHost) },
                             onAddHost = { c.quick?.let { onAddHostFrom(quickTargetText(it)) } },
-                            onClose = { scope.launch { shell.sftp.close(c.id) } },
+                            onClose = { shell.requestCloseSftp(listOf(c.id)) },
                             onCloseHost = { ids, sftpIds ->
-                                shell.requestCloseSessions(ids) { shell.sftp.closeMany(sftpIds) }
+                                shell.requestCloseSessions(ids) { shell.requestCloseSftp(sftpIds) }
                             },
                         )
                     }

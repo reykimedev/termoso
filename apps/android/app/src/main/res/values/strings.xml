@@ -1260,6 +1260,11 @@
         <item quantity="one">The session is still connected. Running processes in it will be terminated.</item>
         <item quantity="other">These sessions are still connected. Running processes in them will be terminated.</item>
     </plurals>
+    <string name="disconnect_while_transferring">Disconnect while transferring?</string>
+    <plurals name="transfers_will_stop">
+        <item quantity="one">%d transfer is still running and will stop. Its partial file is deleted.</item>
+        <item quantity="other">%d transfers are still running and will stop. Their partial files are deleted.</item>
+    </plurals>
     <plurals name="viewers_and_others">
         <item quantity="one">%1$s, %2$s and %3$d other</item>
         <item quantity="other">%1$s, %2$s and %3$d others</item>
