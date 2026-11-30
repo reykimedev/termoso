@@ -299,7 +299,8 @@ func nbDial(ctx context.Context, b nbNode, network, addr string, tr *dialTrace) 
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
 		tr.set(host, "address", "")
-		return c.Dial(ctx, network, addr)
+		conn, err := c.Dial(ctx, network, addr)
+		return conn, explainDial(c, addr, err)
 	}
 	name := strings.TrimSuffix(host, ".")
 	if strings.Contains(name, ".") || strings.HasSuffix(host, ".") {
@@ -379,11 +380,12 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 	}
 	tr.set(host, "nameserver", server.String())
 	for _, ip := range ips {
-		conn, derr := c.Dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		target := net.JoinHostPort(ip.String(), port)
+		conn, derr := c.Dial(ctx, network, target)
 		if derr == nil {
 			return conn, nil
 		}
-		err = derr
+		err = explainDial(c, target, derr)
 		if ctx.Err() != nil {
 			break
 		}
