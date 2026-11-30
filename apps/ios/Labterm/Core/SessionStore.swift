@@ -132,6 +132,16 @@ final class TerminalSession: Identifiable {
     var visibleText: [String] { handle?.visibleText() ?? [] }
     var typedLine: String? { handle?.typedLine() }
     var suggestions: [SuggestionItem] { handle?.suggestions() ?? [] }
+
+    func suggestionInsert(_ item: SuggestionItem) -> String? {
+        handle?.suggestionInsert(item: item)
+    }
+
+    /// Tap on a cell: moves the cursor there when it is on the line being typed.
+    func placeCursor(row: Int, col: Int) {
+        guard row >= 0, col >= 0 else { return }
+        _ = handle?.placeCursor(row: Int32(clamping: row), col: UInt32(clamping: col))
+    }
 }
 
 /// `SessionListener` for one session. The core calls these from its worker

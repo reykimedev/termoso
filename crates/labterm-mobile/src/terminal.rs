@@ -574,6 +574,96 @@ impl Emulator {
         self.input_span(from, cursor, false)
     }
 
+    /// Arrow presses (negative: left) that move the cursor to the cell at
+    /// `row`/`col` of the shown frame, for tap-to-place on a command line.
+    /// Only inside the input that started at `from`, up to the end of the
+    /// text after the cursor; a tap anywhere else, on the alternate screen
+    /// or while the application reads the mouse gives 0.
+    pub fn cursor_steps(&self, from: &InputMark, row: i32, col: usize) -> i32 {
+        if self
+            .mode()
+            .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+        {
+            return 0;
+        }
+        let grid = self.term.grid();
+        let history = grid.history_size() as i64;
+        let rows = i64::from(self.size.rows);
+        let cols = self.size.cols as usize;
+        let cursor = self.input_mark();
+        if cols == 0 || from.line > cursor.line || from.line < 0 {
+            return 0;
+        }
+        let row_at = |abs: i64| {
+            let visible = abs - history;
+            (-history..rows)
+                .contains(&visible)
+                .then(|| &grid[alacritty_terminal::index::Line(visible as i32)])
+        };
+        let wraps = |abs: i64| {
+            row_at(abs).is_some_and(|r| {
+                r[alacritty_terminal::index::Column(cols - 1)]
+                    .flags
+                    .contains(Flags::WRAPLINE)
+            })
+        };
+        // The input runs on through soft-wrapped rows after the cursor's.
+        let mut last = cursor.line;
+        while wraps(last) && row_at(last + 1).is_some() {
+            last += 1;
+        }
+        let text_end = |abs: i64| {
+            row_at(abs).map_or(0, |r| {
+                (0..cols)
+                    .rev()
+                    .find(|&c| r[alacritty_terminal::index::Column(c)].c != ' ')
+                    .map_or(0, |c| c + 1)
+            })
+        };
+        let target_line = history + i64::from(row) - grid.display_offset() as i64;
+        if target_line < from.line || target_line > last {
+            return 0;
+        }
+        let mut target_col = col.min(cols);
+        if target_line == from.line {
+            target_col = target_col.max(from.col);
+        }
+        if target_line == last {
+            let end = text_end(last).max(if last == cursor.line { cursor.col } else { 0 });
+            target_col = target_col.min(end);
+        }
+        // Characters from the start of the input to a spot; wide characters
+        // count once, rows ended by a real line break count their text and
+        // the break.
+        let index = |line: i64, col: usize| -> i64 {
+            let mut n = 0i64;
+            for abs in from.line..=line {
+                let Some(r) = row_at(abs) else { return n };
+                let start = if abs == from.line { from.col } else { 0 };
+                let end = if abs == line {
+                    col
+                } else if wraps(abs) {
+                    cols
+                } else {
+                    text_end(abs).max(start)
+                };
+                n += (start..end.min(cols))
+                    .filter(|&c| {
+                        !r[alacritty_terminal::index::Column(c)]
+                            .flags
+                            .contains(Flags::WIDE_CHAR_SPACER)
+                    })
+                    .count() as i64;
+                if abs != line && !wraps(abs) {
+                    n += 1;
+                }
+            }
+            n
+        };
+        let steps = index(target_line, target_col) - index(cursor.line, cursor.col);
+        steps.clamp(-4096, 4096) as i32
+    }
+
     fn input_span(&self, from: &InputMark, until: &InputMark, past_until: bool) -> Option<String> {
         if self.mode().contains(TermMode::ALT_SCREEN) || until.line < from.line {
             return None;
@@ -803,6 +893,53 @@ mod tests {
 
     fn emu() -> (Emulator, mpsc::UnboundedReceiver<TermSignal>) {
         Emulator::new(20, 5, 100, TerminalPalette::labterm_dark())
+    }
+
+    #[test]
+    fn cursor_steps_stay_inside_the_command_line() {
+        let (mut e, _rx) = emu();
+        e.feed(b"out\r\n$ ");
+        let from = e.input_mark();
+        e.feed(b"git status");
+        // Cursor at the end (row 1, col 12); tap on `s` of status (col 6).
+        assert_eq!(e.cursor_steps(&from, 1, 6), -6);
+        // On the prompt itself: as far left as the input goes.
+        assert_eq!(e.cursor_steps(&from, 1, 0), -10);
+        // Right of the text: the end, which is where the cursor is.
+        assert_eq!(e.cursor_steps(&from, 1, 18), 0);
+        // Output above the prompt and blank rows below: nothing.
+        assert_eq!(e.cursor_steps(&from, 0, 1), 0);
+        assert_eq!(e.cursor_steps(&from, 3, 1), 0);
+        // Cursor moved left (shell echoes ESC[D): tapping right goes back.
+        e.feed(b"\x1b[6D");
+        assert_eq!(e.cursor_steps(&from, 1, 18), 6);
+        assert_eq!(e.cursor_steps(&from, 1, 8), 2);
+    }
+
+    #[test]
+    fn cursor_steps_follow_wrapped_input() {
+        let (mut e, _rx) = emu();
+        e.feed(b"$ ");
+        let from = e.input_mark();
+        // 25 characters on a 20 column screen: wraps after 18.
+        e.feed(b"echo abcdefghijklmnopqrst");
+        assert_eq!(e.input_mark().line, from.line + 1);
+        // Tap at the start of the second row: 18 characters in, cursor at 25.
+        assert_eq!(e.cursor_steps(&from, 1, 0), -7);
+        // Back on the first row, at `a` (col 7, 5 characters in).
+        assert_eq!(e.cursor_steps(&from, 0, 7), -20);
+    }
+
+    #[test]
+    fn cursor_steps_off_in_full_screen_apps() {
+        let (mut e, _rx) = emu();
+        e.feed(b"$ ");
+        let from = e.input_mark();
+        e.feed(b"vim x");
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.cursor_steps(&from, 0, 0), 0);
+        e.feed(b"\x1b[?1049l\x1b[?1000h");
+        assert_eq!(e.cursor_steps(&from, 0, 2), 0);
     }
 
     #[test]

@@ -47,7 +47,10 @@ struct TerminalScreen: View {
                 // shell redrew its prompt each time.
                 if settings.settings?.autocomplete ?? true, !suggestions.isEmpty || keyboardShown {
                     SuggestionStrip(suggestions: suggestions) { item in
-                        session.send(text: item.insert)
+                        // The strip may be a few keystrokes old: the core works out what is
+                        // still missing from the line as it is now (nothing when it no longer fits).
+                        guard let text = session.suggestionInsert(item) else { return }
+                        session.send(text: text)
                         suggestions = []
                     }
                 }

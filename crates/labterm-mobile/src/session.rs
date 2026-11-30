@@ -1054,6 +1054,47 @@ impl SshSession {
         crate::autocomplete::finish(items, entries.map(|e| (&query, e)))
     }
 
+    /// What to type for a tapped suggestion, worked out against the line as
+    /// it is now (the strip may have been computed a few keystrokes ago).
+    /// `None` when it no longer fits: then the tap types nothing.
+    pub fn suggestion_insert(&self, item: SuggestionItem) -> Option<String> {
+        let line = self.inner.typed_line()?;
+        let (items, path) = Completer::offline(&self.inner.store, self.inner.vault_id, &line);
+        crate::autocomplete::insert_now(&items, path.as_ref(), &item)
+    }
+
+    /// Tap on the terminal at `row`/`col` of the shown frame: when that is
+    /// inside the command line being edited, move the cursor there with
+    /// arrow keys (what a shell's line editor understands). Returns whether
+    /// anything was sent.
+    pub fn place_cursor(&self, row: i32, col: u32) -> bool {
+        if self.inner.view.is_some() {
+            return false;
+        }
+        let Some(mark) = *self.inner.typed.lock().expect("typed poisoned") else {
+            return false;
+        };
+        let (steps, app_cursor) = {
+            let em = self.inner.emulator.lock().expect("emulator poisoned");
+            (
+                em.cursor_steps(&mark, row, col as usize),
+                em.mode()
+                    .contains(alacritty_terminal::term::TermMode::APP_CURSOR),
+            )
+        };
+        if steps == 0 {
+            return false;
+        }
+        let key = if steps < 0 {
+            SpecialKey::Left
+        } else {
+            SpecialKey::Right
+        };
+        let one = encode_key(key, KeyMods::default(), app_cursor);
+        self.write(one.repeat(steps.unsigned_abs() as usize));
+        true
+    }
+
     /// Visible screen as text (for copy / accessibility).
     pub fn visible_text(&self) -> Vec<String> {
         self.inner

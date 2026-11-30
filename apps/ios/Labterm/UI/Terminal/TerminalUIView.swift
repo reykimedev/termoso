@@ -78,7 +78,7 @@ final class TerminalUIView: UIView, UIKeyInput {
         accessibilityLabel = "Terminal"
         rebuildFonts()
 
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         addGestureRecognizer(tap)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
@@ -445,7 +445,11 @@ final class TerminalUIView: UIView, UIKeyInput {
 
     // MARK: Gestures
 
-    @objc private func handleTap() {
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        if cellSize.width > 0, cellSize.height > 0 {
+            let p = gesture.location(in: self)
+            session?.placeCursor(row: Int(p.y / cellSize.height), col: Int(p.x / cellSize.width))
+        }
         if !isFirstResponder {
             becomeFirstResponder()
         }
