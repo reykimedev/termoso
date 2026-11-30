@@ -1,5 +1,6 @@
 package dev.labdex.labterm.ui.team
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,17 +55,23 @@ private fun owed(list: List<RestrictedGroupCard>) = list.filter { it.manager && 
  * useless for anything changed later.
  */
 @Composable
-fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String) {
+fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String, canRestrict: Boolean = false) {
     val scope = rememberCoroutineScope()
     val revision by shell.repo.revision.collectAsState()
     var groups by remember { mutableStateOf<List<RestrictedGroupCard>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf<RestrictedGroupCard?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var restricting by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<RestrictedGroupCard?>(null) }
+    var fingerprint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(vaultId, reload, revision) {
         runCatching { shell.repo.read { restrictedGroups(vaultId) } }.onSuccess { groups = it }
     }
-    if (groups.isEmpty()) return
+    LaunchedEffect(Unit) {
+        runCatching { shell.repo.read { mySigningFingerprint() } }.onSuccess { fingerprint = it }
+    }
+    if (groups.isEmpty() && !canRestrict) return
     val owing = owed(groups)
 
     SectionLabel(stringResource(R.string.restricted_groups))
@@ -99,6 +106,7 @@ fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String) {
                 title = groupLabel(g),
                 subtitle = tags.joinToString(" · "),
                 leading = { IconTile(Icons.Filled.Lock) },
+                modifier = if (g.unlocked) Modifier.clickable { open = g } else Modifier,
                 trailing = if (g.manager && g.rotationOwed) {
                     {
                         Button(
@@ -112,6 +120,41 @@ fun RestrictedGroupsSection(shell: ShellViewModel, vaultId: String) {
                 },
             )
         }
+        if (canRestrict) {
+            RowDivider()
+            ListRow(
+                title = stringResource(R.string.restrict_a_group),
+                titleColor = MaterialTheme.colorScheme.primary,
+                leading = { IconTile(Icons.Filled.Lock, tint = MaterialTheme.colorScheme.primary) },
+                modifier = Modifier.clickable { restricting = true },
+            )
+        }
+    }
+    fingerprint?.let {
+        Text(
+            stringResource(R.string.your_fingerprint, it),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+
+    if (restricting) {
+        RestrictDialog(
+            shell = shell,
+            vaultId = vaultId,
+            onDismiss = { restricting = false },
+            onDone = { restricting = false; reload++ },
+        )
+    }
+    open?.let { g ->
+        RestrictedMembersDialog(
+            shell = shell,
+            vaultId = vaultId,
+            group = groups.firstOrNull { it.id == g.id } ?: g,
+            label = groupLabel(g),
+            onDismiss = { open = null; reload++ },
+        )
     }
 
     confirm?.let { g ->

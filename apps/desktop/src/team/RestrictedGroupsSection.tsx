@@ -10,6 +10,13 @@ import { errorMessage, type LocalVault, type RestrictedGroup } from "@/ipc/types
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/Snackbar";
 import { Section } from "./Section";
+import {
+  RestrictDialog,
+  RestrictedMembersDialog,
+  useMyFingerprint,
+} from "./RestrictedGroupDialogs";
+
+const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 export const restrictedGroupsKey = (vaultId: string) =>
   ["account", "restricted-groups", vaultId] as const;
@@ -38,6 +45,9 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
   const qc = useQueryClient();
   const snack = useSnackbar();
   const [confirm, setConfirm] = useState<RestrictedGroup | null>(null);
+  const [restricting, setRestricting] = useState(false);
+  const [open, setOpen] = useState<RestrictedGroup | null>(null);
+  const fingerprint = useMyFingerprint();
   const rotate = useMutation({
     mutationFn: (g: RestrictedGroup) => ipc.restrictedGroupRotate(vault.id, g.id),
     onSuccess: (_, g) => {
@@ -49,7 +59,9 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
   });
 
   const list = groups.data ?? [];
-  if (list.length === 0) return null;
+  // Labterm Web doesn't sync restricted groups yet (#232).
+  const canRestrict = !IS_WEB && vault.role !== "viewer";
+  if (list.length === 0 && !canRestrict) return null;
   const owed = owedRotations(list);
 
   return (
@@ -58,6 +70,13 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
       description={tr(
         "Parts of this vault with their own key. Only the people in a group can read its hosts.",
       )}
+      actions={
+        canRestrict ? (
+          <Button size="small" onClick={() => setRestricting(true)}>
+            {tr("Restrict a group")}
+          </Button>
+        ) : undefined
+      }
     >
       {owed.length > 0 && (
         <Alert severity="warning" sx={{ mb: 1.5 }}>
@@ -74,7 +93,17 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
       )}
       <Stack spacing={1}>
         {list.map((g) => (
-          <Box key={g.id} sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+          <Box
+            key={g.id}
+            role={g.unlocked ? "button" : undefined}
+            onClick={g.unlocked ? () => setOpen(g) : undefined}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1.25,
+              cursor: g.unlocked ? "pointer" : "default",
+            }}
+          >
             <LockRoundedIcon fontSize="small" color="action" />
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Typography variant="body2" noWrap>
@@ -97,7 +126,10 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
                 variant="contained"
                 color="warning"
                 disabled={!g.unlocked || rotate.isPending}
-                onClick={() => setConfirm(g)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirm(g);
+                }}
               >
                 {tr("Rotate key")}
               </Button>
@@ -105,6 +137,32 @@ export function RestrictedGroupsSection({ vault }: { vault: LocalVault }) {
           </Box>
         ))}
       </Stack>
+      {fingerprint.data && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+          {tr("Your fingerprint, for a manager adding you:")}{" "}
+          <Box component="span" sx={{ fontFamily: "monospace" }}>
+            {fingerprint.data}
+          </Box>
+        </Typography>
+      )}
+      {restricting && (
+        <RestrictDialog
+          vault={vault}
+          onClose={() => setRestricting(false)}
+          onDone={() => {
+            setRestricting(false);
+            void qc.invalidateQueries({ queryKey: restrictedGroupsKey(vault.id) });
+          }}
+        />
+      )}
+      {open && (
+        <RestrictedMembersDialog
+          vault={vault}
+          group={list.find((g) => g.id === open.id) ?? open}
+          label={groupLabel(open)}
+          onClose={() => setOpen(null)}
+        />
+      )}
       <ConfirmDialog
         open={confirm !== null}
         title={tr("Rotate the key of {name}?", { name: confirm ? groupLabel(confirm) : "" })}

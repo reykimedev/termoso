@@ -17,7 +17,7 @@ use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::grant::{KeyScope, open_scoped_key, seal_scoped_key};
 use labterm_crypto::keys::SymmetricKey;
 use labterm_crypto::memberlog::{
-    LogBody, LogEntry, LogHead, LogState, RowKey, RowVersion, verify_log,
+    LogBody, LogEntry, LogHead, LogState, Mode, RowKey, RowVersion, verify_log,
 };
 use labterm_crypto::signing::{AccountIdentity, AccountSigner};
 use rusqlite::{OptionalExtension, params};
@@ -602,6 +602,15 @@ impl Store {
             rotation.version,
             rotation.key,
         )
+    }
+
+    /// The signed-in account's place in a collection per its verified log:
+    /// `(mode, manager)`, or `None` when it isn't a member.
+    pub fn my_collection_access(&self, id: Uuid) -> Result<Option<(Mode, bool)>> {
+        let me = self.my_user_id()?;
+        Ok(self
+            .collection_log(id)?
+            .and_then(|s| s.member(&me).map(|m| (m.mode, m.manager))))
     }
 
     /// Collections of a vault this device knows.

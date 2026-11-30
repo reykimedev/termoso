@@ -63,7 +63,7 @@ export function VaultTransferDialog({
   );
 }
 
-const blockerText = (b: TransferBlocker): string =>
+export const blockerText = (b: TransferBlocker): string =>
   ({
     nothing: tr("Nothing to move."),
     same_vault: tr("Already in this vault."),
@@ -102,6 +102,7 @@ const kindText = (k: string): string =>
     tag: tr("Tag"),
     pf_rule: tr("Port forwarding"),
     host_overlay: tr("Personal overlay"),
+    known_host: tr("Known host"),
   })[k] ?? k;
 
 function Body({
@@ -289,7 +290,7 @@ function Body({
   );
 }
 
-function Dependencies({ deps }: { deps: TransferDependency[] }) {
+export function Dependencies({ deps }: { deps: TransferDependency[] }) {
   const byAction = new Map<TransferAction, TransferDependency[]>();
   for (const d of deps) byAction.set(d.action, [...(byAction.get(d.action) ?? []), d]);
   return (

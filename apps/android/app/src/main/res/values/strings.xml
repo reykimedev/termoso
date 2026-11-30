@@ -2199,4 +2199,27 @@
     <string name="group_key_rotated">Group key rotated</string>
     <string name="rotation_owed_banner_one">Someone left %1$s. Rotate its key.</string>
     <string name="rotation_owed_banner_many">Someone left %1$d restricted groups. Rotate their keys.</string>
+    <string name="restrict_a_group">Restrict a group</string>
+    <string name="restrict_intro">The group and everything in it get their own key. Only the people you add can read its hosts.</string>
+    <string name="restrict_warning">Everyone else in the vault loses these hosts, but their apps have synced them already. If that matters, change the passwords and keys on the hosts afterwards.</string>
+    <string name="restrict_note">The group moves to the top level of the vault and starts with only you in it. Add people next. What its hosts use from the rest of the vault is copied in, so a VPN network or key may appear twice.</string>
+    <string name="group_restricted">Group restricted</string>
+    <string name="restrict">Restrict</string>
+    <string name="someone_who_left">Someone who left the vault</string>
+    <string name="in_this_group">In this group</string>
+    <string name="manager">Manager</string>
+    <string name="left_the_vault">left the vault</string>
+    <string name="key_changed">key changed</string>
+    <string name="make_view_only">View only</string>
+    <string name="allow_editing">Can edit</string>
+    <string name="remove_member">Remove</string>
+    <string name="others_in_the_vault">Others in the vault</string>
+    <string name="no_key_yet">No key yet</string>
+    <string name="rotate_after_members">Someone\'s access ended. Rotate the group\'s key in the list once you\'re done here.</string>
+    <string name="add_person">Add %1$s</string>
+    <string name="compare_fingerprint_hint">Ask them for the fingerprint their app shows under Restricted groups in this vault\'s settings, over a channel you trust, and type it here. It must match:</string>
+    <string name="fingerprint_they_read">Fingerprint they read to you</string>
+    <string name="fingerprint_mismatch">Doesn\'t match. Don\'t add them.</string>
+    <string name="transfer_kind_known_host">Known host</string>
+    <string name="your_fingerprint">Your fingerprint, for a manager adding you: %1$s</string>
 </resources>
