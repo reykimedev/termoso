@@ -88,7 +88,13 @@ import {
   type Uuid,
   isDesktopError,
 } from "@/ipc/types";
-import { goToSettings, goToSettingsWith, useSettingsIntent } from "@/app/navigation";
+import {
+  goToSettings,
+  goToSettingsWith,
+  setSettingsTeam,
+  useNav,
+  useSettingsIntent,
+} from "@/app/navigation";
 import { IconPicker } from "@/hosts/IconPicker";
 import { TeamTile, VaultTile } from "./VaultTile";
 import { ActivityCard, ActivityLog } from "./ActivityLog";
@@ -108,7 +114,8 @@ export function TeamPage() {
   const account = useAccount();
   const signedIn = Boolean(account.data?.account);
   const teams = useTeams(signedIn);
-  const [selected, setSelected] = useState<Uuid | null>(null);
+  const selected = useNav((s) => s.settingsTeamId);
+  const setSelected = setSettingsTeam;
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
   const [inviting, setInviting] = useState(false);

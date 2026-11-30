@@ -2182,4 +2182,6 @@
     <string name="personal_vault_settings_hint">Encrypted with a key only your devices hold. Copy items to a team vault to share them.</string>
     <string name="local_vault_settings_hint">Stored on this phone only. Sign in to sync a Personal vault or share with a team.</string>
     <string name="icon_and_colour_hint">Shown on this vault\'s tile in every app</string>
+    <string name="settings_app">App</string>
+    <string name="vaults_count_pinned">%1$d vaults · %2$d pinned</string>
 </resources>

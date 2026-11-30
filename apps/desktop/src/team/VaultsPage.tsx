@@ -61,7 +61,13 @@ import {
   type VaultMember,
   type VaultRole,
 } from "@/ipc/types";
-import { closeSettings, goToSettings, goToSettingsWith, useSettingsIntent } from "@/app/navigation";
+import {
+  closeSettings,
+  goToSettings,
+  goToSettingsWith,
+  openTeamSettings,
+  useSettingsIntent,
+} from "@/app/navigation";
 import { selectVault, usePinnedVaults, vaultHint, vaultIcon, vaultName } from "@/app/vault";
 import { IconPicker } from "@/hosts/IconPicker";
 import { VaultTile, vaultGlyph } from "./VaultTile";
@@ -452,7 +458,7 @@ function VaultDetails({
         {team && (
           <Button
             size="small"
-            onClick={() => goToSettings("team")}
+            onClick={() => openTeamSettings(team.id)}
             sx={{ alignSelf: "flex-start", px: 0, minWidth: 0 }}
           >
             {tr("Team settings: {name}", { name: team.name })}

@@ -39,6 +39,8 @@ interface NavState {
   pendingVpnNetwork: Uuid | null;
   /** Host a new port-forwarding rule should be pre-filled with. */
   pendingForwardHost: Uuid | null;
+  /** Team shown by Settings → Teams (each team has its own entry in the settings sidebar). */
+  settingsTeamId: Uuid | null;
   /** Something the Team / Vaults settings page should open as soon as it shows. */
   pendingSettingsIntent: SettingsIntent | null;
   /** A file the OS opened with the app (Open with… / drop on the icon); the matching page imports it. */
@@ -72,6 +74,7 @@ export const navStore = createStore<NavState>({
   pendingEdit: null,
   pendingVpnNetwork: null,
   pendingForwardHost: null,
+  settingsTeamId: null,
   pendingSettingsIntent: null,
   pendingOpenFile: null,
 });
@@ -89,6 +92,15 @@ export function goToSettings(page?: SettingsPage) {
 
 export function closeSettings() {
   navStore.set((s) => (s.settingsOpen ? { ...s, settingsOpen: false } : s));
+}
+
+/** Settings → Teams → this team. */
+export function openTeamSettings(id: Uuid) {
+  navStore.set((s) => ({ ...s, settingsOpen: true, settingsPage: "team", settingsTeamId: id }));
+}
+
+export function setSettingsTeam(id: Uuid | null) {
+  navStore.set((s) => (s.settingsTeamId === id ? s : { ...s, settingsTeamId: id }));
 }
 
 export function setSettingsPage(page: SettingsPage) {

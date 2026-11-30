@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -90,7 +93,22 @@ private val lockDelays = listOf(
 
 private const val SOURCE_URL = "https://github.com/termoso/termoso"
 
-/** Settings tab: account/sync, appearance, terminal, security (app lock), about. */
+/** The app's own settings pages, in the order the settings home lists them. */
+val SETTINGS_SECTIONS = listOf("appearance", "terminal", "security", "files", "about")
+
+private fun sectionTitle(section: String): Int = when (section) {
+    "appearance" -> R.string.appearance
+    "terminal" -> R.string.terminal
+    "security" -> R.string.security
+    "files" -> R.string.files_integration
+    else -> R.string.about
+}
+
+/**
+ * Settings tab. The home lists the account (sync, backup), each team, all
+ * vaults and the app's own pages; each app page (appearance, terminal,
+ * security, files, about) opens on its own with [section].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -104,6 +122,13 @@ fun SettingsScreen(
     onTerminalAppearance: () -> Unit,
     onTerminalInput: () -> Unit,
     onLinux: () -> Unit,
+    /** null = the settings home; else one of [SETTINGS_SECTIONS], shown on its own page. */
+    section: String? = null,
+    onSection: (String) -> Unit = {},
+    onBack: () -> Unit = {},
+    onTeam: (String) -> Unit = {},
+    onTeams: () -> Unit = {},
+    onVaults: () -> Unit = {},
 ) {
     val settings by shell.repo.settings.collectAsStateWithLifecycle()
     val accountStatus by account.status.collectAsStateWithLifecycle()
@@ -175,7 +200,20 @@ fun SettingsScreen(
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.settings)) }) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(section?.let { sectionTitle(it) } ?: R.string.settings)) },
+                navigationIcon = {
+                    if (section != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
@@ -183,312 +221,325 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
-            Spacer(Modifier.height(8.dp))
-            SectionCard {
-                val card = accountStatus.account
-                if (card == null) {
-                    ChevronRow(
-                        title = "labdex cloud",
-                        subtitle = stringResource(R.string.free_forever_e2e_encrypted_sync_or_your_own),
-                        leading = { IconTile(Icons.Filled.Cloud) },
-                        modifier = Modifier.clickable(onClick = onSignIn),
-                    )
-                } else {
-                    val sync = accountStatus.sync
-                    ChevronRow(
-                        title = card.displayName ?: card.email,
-                        subtitle = card.serverUrl.removePrefix("https://").removePrefix("http://") + " · " +
-                            when (sync.state) {
-                                SyncState.IDLE -> if (sync.realtime) stringResource(R.string.synced_live) else stringResource(R.string.synced)
-                                SyncState.SYNCING -> stringResource(R.string.syncing_2)
-                                SyncState.OFFLINE -> stringResource(R.string.offline_2)
-                                SyncState.ERROR -> stringResource(R.string.sync_failed_2)
-                            },
-                        leading = {
-                            IconTile(
+            if (section == null) {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    val card = accountStatus.account
+                    if (card == null) {
+                        ChevronRow(
+                            title = "labdex cloud",
+                            subtitle = stringResource(R.string.free_forever_e2e_encrypted_sync_or_your_own),
+                            leading = { IconTile(Icons.Filled.Cloud) },
+                            modifier = Modifier.clickable(onClick = onSignIn),
+                        )
+                    } else {
+                        val sync = accountStatus.sync
+                        ChevronRow(
+                            title = card.displayName ?: card.email,
+                            subtitle = card.serverUrl.removePrefix("https://").removePrefix("http://") + " · " +
                                 when (sync.state) {
-                                    SyncState.OFFLINE -> Icons.Filled.CloudOff
-                                    SyncState.ERROR -> Icons.Filled.SyncProblem
-                                    else -> Icons.Filled.Cloud
+                                    SyncState.IDLE -> if (sync.realtime) stringResource(R.string.synced_live) else stringResource(R.string.synced)
+                                    SyncState.SYNCING -> stringResource(R.string.syncing_2)
+                                    SyncState.OFFLINE -> stringResource(R.string.offline_2)
+                                    SyncState.ERROR -> stringResource(R.string.sync_failed_2)
                                 },
-                                tint = when (sync.state) {
-                                    SyncState.ERROR -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.primary
-                                },
-                            )
-                        },
-                        modifier = Modifier.clickable(onClick = onAccount),
+                            leading = {
+                                IconTile(
+                                    when (sync.state) {
+                                        SyncState.OFFLINE -> Icons.Filled.CloudOff
+                                        SyncState.ERROR -> Icons.Filled.SyncProblem
+                                        else -> Icons.Filled.Cloud
+                                    },
+                                    tint = when (sync.state) {
+                                        SyncState.ERROR -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.primary
+                                    },
+                                )
+                            },
+                            modifier = Modifier.clickable(onClick = onAccount),
+                        )
+                    }
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.backup),
+                        subtitle = stringResource(R.string.backup_export_hint),
+                        leading = { IconTile(Icons.Filled.Backup) },
+                        modifier = Modifier.clickable(onClick = onBackup),
                     )
                 }
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.backup),
-                    subtitle = stringResource(R.string.backup_export_hint),
-                    leading = { IconTile(Icons.Filled.Backup) },
-                    modifier = Modifier.clickable(onClick = onBackup),
-                )
-            }
 
-            SectionLabel(stringResource(R.string.appearance))
-            SectionCard {
-                ChevronRow(
-                    title = stringResource(R.string.app_theme),
-                    badge = themes.firstOrNull { it.first == settings.appTheme }?.let { stringResource(it.second) } ?: settings.appTheme,
-                    modifier = Modifier.clickable { themePicker = true },
-                )
-                if (supportsDynamicColor) {
+                SettingsHome(shell = shell, account = account, onTeam = onTeam, onTeams = onTeams, onVaults = onVaults, onSection = onSection)
+            }
+            if (section == "appearance") {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    ChevronRow(
+                        title = stringResource(R.string.app_theme),
+                        badge = themes.firstOrNull { it.first == settings.appTheme }?.let { stringResource(it.second) } ?: settings.appTheme,
+                        modifier = Modifier.clickable { themePicker = true },
+                    )
+                    if (supportsDynamicColor) {
+                        RowDivider()
+                        SwitchRow(
+                            title = stringResource(R.string.dynamic_colors),
+                            subtitle = stringResource(R.string.follow_the_wallpaper_palette_material_you),
+                            checked = settings.dynamicColor,
+                            onCheckedChange = { on -> set { it.copy(dynamicColor = on) } },
+                        )
+                    }
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.terminal),
+                        subtitle = "${terminalTheme(settings.terminalTheme)?.name ?: settings.terminalTheme} · " +
+                            "${settings.terminalFontFamily} ${settings.terminalFontSize}",
+                        leading = { IconTile(Icons.Filled.Palette) },
+                        modifier = Modifier.clickable(onClick = onTerminalAppearance),
+                    )
+                }
+
+            }
+            if (section == "terminal") {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    ChevronRow(
+                        title = stringResource(R.string.keyboard_gestures),
+                        subtitle = stringResource(R.string.key_panel_rows_volume_buttons_physical_keyboard_swipes),
+                        leading = { IconTile(Icons.Filled.Keyboard) },
+                        modifier = Modifier.clickable(onClick = onTerminalInput),
+                    )
+                    RowDivider()
+                    val linux by container.linux.installed.collectAsStateWithLifecycle()
+                    ChevronRow(
+                        title = stringResource(R.string.linux_environment),
+                        subtitle = linux?.let { "${it.name} ${it.version}" } ?: stringResource(R.string.linux_environment_subtitle),
+                        leading = { IconTile(Icons.Filled.Terminal) },
+                        modifier = Modifier.clickable(onClick = onLinux),
+                    )
                     RowDivider()
                     SwitchRow(
-                        title = stringResource(R.string.dynamic_colors),
-                        subtitle = stringResource(R.string.follow_the_wallpaper_palette_material_you),
-                        checked = settings.dynamicColor,
-                        onCheckedChange = { on -> set { it.copy(dynamicColor = on) } },
-                    )
-                }
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.terminal),
-                    subtitle = "${terminalTheme(settings.terminalTheme)?.name ?: settings.terminalTheme} · " +
-                        "${settings.terminalFontFamily} ${settings.terminalFontSize}",
-                    leading = { IconTile(Icons.Filled.Palette) },
-                    modifier = Modifier.clickable(onClick = onTerminalAppearance),
-                )
-            }
-
-            SectionLabel(stringResource(R.string.terminal))
-            SectionCard {
-                ChevronRow(
-                    title = stringResource(R.string.keyboard_gestures),
-                    subtitle = stringResource(R.string.key_panel_rows_volume_buttons_physical_keyboard_swipes),
-                    leading = { IconTile(Icons.Filled.Keyboard) },
-                    modifier = Modifier.clickable(onClick = onTerminalInput),
-                )
-                RowDivider()
-                val linux by container.linux.installed.collectAsStateWithLifecycle()
-                ChevronRow(
-                    title = stringResource(R.string.linux_environment),
-                    subtitle = linux?.let { "${it.name} ${it.version}" } ?: stringResource(R.string.linux_environment_subtitle),
-                    leading = { IconTile(Icons.Filled.Terminal) },
-                    modifier = Modifier.clickable(onClick = onLinux),
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.detect_os),
-                    subtitle = stringResource(R.string.read_the_remote_os_after_connecting_to_show),
-                    checked = settings.detectOs,
-                    onCheckedChange = { v -> set { it.copy(detectOs = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.import_shell_history),
-                    subtitle = stringResource(R.string.show_the_host_s_own_command_history_in),
-                    checked = settings.importShellHistory,
-                    onCheckedChange = { v -> set { it.copy(importShellHistory = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.post_quantum_key_exchange),
-                    help = HelpTopic.POST_QUANTUM,
-                    subtitle = stringResource(R.string.prefer_ml_kem_hybrid_kex_when_the_server),
-                    checked = settings.postQuantumKex,
-                    onCheckedChange = { v -> set { it.copy(postQuantumKex = v) } },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.terminal_type),
-                    badge = settings.termType,
-                    modifier = Modifier.clickable { termTypePicker = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.scrollback),
-                    badge = stringResource(R.string.n_lines, settings.scrollbackLines.toInt()),
-                    modifier = Modifier.clickable { scrollbackPicker = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.keep_alive_interval),
-                    subtitle = stringResource(R.string.default_for_hosts_without_their_own_interval),
-                    badge = if (settings.keepAliveSeconds == 0u) stringResource(R.string.off) else stringResource(R.string.n_seconds_short, settings.keepAliveSeconds.toInt()),
-                    modifier = Modifier.clickable { keepAlivePicker = true },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.auto_reconnect),
-                    subtitle = stringResource(R.string.auto_reconnect_summary),
-                    checked = settings.autoReconnect,
-                    onCheckedChange = { v -> set { it.copy(autoReconnect = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.keep_screen_on),
-                    subtitle = stringResource(R.string.while_a_terminal_is_in_the_foreground),
-                    checked = settings.keepScreenOn,
-                    onCheckedChange = { v -> set { it.copy(keepScreenOn = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.confirm_close_session),
-                    subtitle = stringResource(R.string.confirm_close_session_summary),
-                    checked = settings.confirmCloseSession,
-                    onCheckedChange = { v -> set { it.copy(confirmCloseSession = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.haptic_feedback),
-                    checked = settings.hapticFeedback,
-                    onCheckedChange = { v -> set { it.copy(hapticFeedback = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.terminal_bell),
-                    subtitle = stringResource(R.string.vibrate_on_bel),
-                    checked = settings.terminalBell,
-                    onCheckedChange = { v -> set { it.copy(terminalBell = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.record_sessions),
-                    subtitle = stringResource(R.string.keep_what_the_remote_side_prints_in_the),
-                    checked = settings.recordSessions,
-                    onCheckedChange = { v -> set { it.copy(recordSessions = v) } },
-                )
-            }
-
-            SectionLabel(stringResource(R.string.security))
-            SectionCard {
-                SwitchRow(
-                    title = stringResource(R.string.app_lock),
-                    help = HelpTopic.APP_LOCK,
-                    subtitle = if (appLock) {
-                        stringResource(R.string.fingerprint_or_screen_lock_required_to_open_the)
-                    } else {
-                        stringResource(R.string.protect_the_vault_with_your_fingerprint_or_screen)
-                    },
-                    checked = appLock,
-                    enabled = !lockBusy,
-                    onCheckedChange = ::setAppLock,
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.lock_when_in_background),
-                    subtitle = stringResource(R.string.ask_again_after_leaving_the_app_sessions_keep),
-                    checked = settings.lockOnBackground,
-                    enabled = appLock || pinSet || securityKeys,
-                    onCheckedChange = { v -> set { it.copy(lockOnBackground = v) } },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.allow_screenshots),
-                    subtitle = stringResource(R.string.allow_screenshots_hint),
-                    checked = !appLock || settings.allowScreenshots,
-                    enabled = appLock,
-                    onCheckedChange = { v -> set { it.copy(allowScreenshots = v) } },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.lock_after),
-                    badge = lockDelays.firstOrNull { it.first == settings.lockAfterSeconds }?.let { stringResource(it.second) } ?: stringResource(R.string.n_seconds_short, settings.lockAfterSeconds.toLong()),
-                    modifier = Modifier.clickable(enabled = (appLock || pinSet || securityKeys) && settings.lockOnBackground) { delayPicker = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.app_pin_or_pattern),
-                    badge = when (container.appPin.kind?.takeIf { pinSet }) {
-                        AppPin.Kind.PIN -> stringResource(R.string.pin)
-                        AppPin.Kind.PATTERN -> stringResource(R.string.pattern)
-                        null -> stringResource(R.string.off)
-                    },
-                    modifier = Modifier.clickable { pinMenu = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.security_keys),
-                    subtitle = stringResource(R.string.use_your_security_key_to_open_labterm),
-                    help = HelpTopic.UNLOCK_KEY,
-                    badge = if (securityKeys) stringResource(R.string.on) else stringResource(R.string.off),
-                    modifier = Modifier.clickable { securityKeysDialog = true },
-                )
-                RowDivider()
-                SwitchRow(
-                    title = stringResource(R.string.remember_key_passphrases_in_memory),
-                    subtitle = stringResource(R.string.key_passphrases_kept_in_ram_until_vault_locked),
-                    checked = settings.cachePassphrases,
-                    onCheckedChange = { v -> set { it.copy(cachePassphrases = v) } },
-                )
-                RowDivider()
-                if (appLock || securityKeys) {
-                    ChevronRow(
-                        title = stringResource(R.string.lock_now),
-                        subtitle = stringResource(R.string.cover_the_app_until_you_authenticate_sessions_stay),
-                        leading = { IconTile(Icons.Filled.Fingerprint) },
-                        modifier = Modifier.clickable(onClick = container::gate),
+                        title = stringResource(R.string.detect_os),
+                        subtitle = stringResource(R.string.read_the_remote_os_after_connecting_to_show),
+                        checked = settings.detectOs,
+                        onCheckedChange = { v -> set { it.copy(detectOs = v) } },
                     )
                     RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.import_shell_history),
+                        subtitle = stringResource(R.string.show_the_host_s_own_command_history_in),
+                        checked = settings.importShellHistory,
+                        onCheckedChange = { v -> set { it.copy(importShellHistory = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.post_quantum_key_exchange),
+                        help = HelpTopic.POST_QUANTUM,
+                        subtitle = stringResource(R.string.prefer_ml_kem_hybrid_kex_when_the_server),
+                        checked = settings.postQuantumKex,
+                        onCheckedChange = { v -> set { it.copy(postQuantumKex = v) } },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.terminal_type),
+                        badge = settings.termType,
+                        modifier = Modifier.clickable { termTypePicker = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.scrollback),
+                        badge = stringResource(R.string.n_lines, settings.scrollbackLines.toInt()),
+                        modifier = Modifier.clickable { scrollbackPicker = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.keep_alive_interval),
+                        subtitle = stringResource(R.string.default_for_hosts_without_their_own_interval),
+                        badge = if (settings.keepAliveSeconds == 0u) stringResource(R.string.off) else stringResource(R.string.n_seconds_short, settings.keepAliveSeconds.toInt()),
+                        modifier = Modifier.clickable { keepAlivePicker = true },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.auto_reconnect),
+                        subtitle = stringResource(R.string.auto_reconnect_summary),
+                        checked = settings.autoReconnect,
+                        onCheckedChange = { v -> set { it.copy(autoReconnect = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.keep_screen_on),
+                        subtitle = stringResource(R.string.while_a_terminal_is_in_the_foreground),
+                        checked = settings.keepScreenOn,
+                        onCheckedChange = { v -> set { it.copy(keepScreenOn = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.confirm_close_session),
+                        subtitle = stringResource(R.string.confirm_close_session_summary),
+                        checked = settings.confirmCloseSession,
+                        onCheckedChange = { v -> set { it.copy(confirmCloseSession = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.haptic_feedback),
+                        checked = settings.hapticFeedback,
+                        onCheckedChange = { v -> set { it.copy(hapticFeedback = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.terminal_bell),
+                        subtitle = stringResource(R.string.vibrate_on_bel),
+                        checked = settings.terminalBell,
+                        onCheckedChange = { v -> set { it.copy(terminalBell = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.record_sessions),
+                        subtitle = stringResource(R.string.keep_what_the_remote_side_prints_in_the),
+                        checked = settings.recordSessions,
+                        onCheckedChange = { v -> set { it.copy(recordSessions = v) } },
+                    )
                 }
-                ChevronRow(
-                    title = stringResource(R.string.lock_vault_now),
-                    subtitle = stringResource(R.string.disconnects_every_session_and_closes_the_encrypted_database),
-                    leading = { IconTile(Icons.Filled.Lock) },
-                    modifier = Modifier.clickable(onClick = onLock),
-                )
-            }
 
-            SectionLabel(stringResource(R.string.files_integration))
-            SectionCard {
-                SwitchRow(
-                    title = stringResource(R.string.files_show_sftp_hosts_in_files),
-                    subtitle = stringResource(R.string.files_show_sftp_hosts_in_files_summary),
-                    checked = filesEnabled,
-                    onCheckedChange = container.files::setEnabled,
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.transfer_rate_limit),
-                    badge = rateLimitLabel(settings.transferRateLimitKib),
-                    modifier = Modifier.clickable { rateLimitPicker = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.local_copies),
-                    subtitle = stringResource(R.string.local_copies_settings_summary),
-                    badge = formatSize(copiesBytes),
-                    modifier = Modifier.clickable { clearCopies = true },
-                )
             }
+            if (section == "security") {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    SwitchRow(
+                        title = stringResource(R.string.app_lock),
+                        help = HelpTopic.APP_LOCK,
+                        subtitle = if (appLock) {
+                            stringResource(R.string.fingerprint_or_screen_lock_required_to_open_the)
+                        } else {
+                            stringResource(R.string.protect_the_vault_with_your_fingerprint_or_screen)
+                        },
+                        checked = appLock,
+                        enabled = !lockBusy,
+                        onCheckedChange = ::setAppLock,
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.lock_when_in_background),
+                        subtitle = stringResource(R.string.ask_again_after_leaving_the_app_sessions_keep),
+                        checked = settings.lockOnBackground,
+                        enabled = appLock || pinSet || securityKeys,
+                        onCheckedChange = { v -> set { it.copy(lockOnBackground = v) } },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.allow_screenshots),
+                        subtitle = stringResource(R.string.allow_screenshots_hint),
+                        checked = !appLock || settings.allowScreenshots,
+                        enabled = appLock,
+                        onCheckedChange = { v -> set { it.copy(allowScreenshots = v) } },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.lock_after),
+                        badge = lockDelays.firstOrNull { it.first == settings.lockAfterSeconds }?.let { stringResource(it.second) } ?: stringResource(R.string.n_seconds_short, settings.lockAfterSeconds.toLong()),
+                        modifier = Modifier.clickable(enabled = (appLock || pinSet || securityKeys) && settings.lockOnBackground) { delayPicker = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.app_pin_or_pattern),
+                        badge = when (container.appPin.kind?.takeIf { pinSet }) {
+                            AppPin.Kind.PIN -> stringResource(R.string.pin)
+                            AppPin.Kind.PATTERN -> stringResource(R.string.pattern)
+                            null -> stringResource(R.string.off)
+                        },
+                        modifier = Modifier.clickable { pinMenu = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.security_keys),
+                        subtitle = stringResource(R.string.use_your_security_key_to_open_labterm),
+                        help = HelpTopic.UNLOCK_KEY,
+                        badge = if (securityKeys) stringResource(R.string.on) else stringResource(R.string.off),
+                        modifier = Modifier.clickable { securityKeysDialog = true },
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.remember_key_passphrases_in_memory),
+                        subtitle = stringResource(R.string.key_passphrases_kept_in_ram_until_vault_locked),
+                        checked = settings.cachePassphrases,
+                        onCheckedChange = { v -> set { it.copy(cachePassphrases = v) } },
+                    )
+                    RowDivider()
+                    if (appLock || securityKeys) {
+                        ChevronRow(
+                            title = stringResource(R.string.lock_now),
+                            subtitle = stringResource(R.string.cover_the_app_until_you_authenticate_sessions_stay),
+                            leading = { IconTile(Icons.Filled.Fingerprint) },
+                            modifier = Modifier.clickable(onClick = container::gate),
+                        )
+                        RowDivider()
+                    }
+                    ChevronRow(
+                        title = stringResource(R.string.lock_vault_now),
+                        subtitle = stringResource(R.string.disconnects_every_session_and_closes_the_encrypted_database),
+                        leading = { IconTile(Icons.Filled.Lock) },
+                        modifier = Modifier.clickable(onClick = onLock),
+                    )
+                }
 
-            SectionLabel(stringResource(R.string.about))
-            SectionCard {
-                ListRow(
-                    title = stringResource(R.string.labterm_for_android),
-                    subtitle = stringResource(R.string.core, BuildConfig.VERSION_NAME, coreVersion()),
-                    leading = { IconTile(Icons.Filled.Info) },
-                )
-                DebugUpdateRow(onNotify = shell::notify)
-                DebugLogRow(onNotify = shell::notify)
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.privacy),
-                    subtitle = stringResource(R.string.no_telemetry_no_analytics_no_accounts_required),
-                    leading = { IconTile(Icons.Filled.Shield) },
-                    modifier = Modifier.clickable { privacy = true },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.source_code),
-                    subtitle = stringResource(R.string.agpl_licensed_on_github),
-                    leading = { IconTile(Icons.Filled.Code) },
-                    modifier = Modifier.clickable {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, SOURCE_URL.toUri())) }
-                            .onFailure { shell.notify(SOURCE_URL) }
-                    },
-                )
-                RowDivider()
-                ChevronRow(
-                    title = stringResource(R.string.open_source_licenses),
-                    leading = { IconTile(Icons.Filled.Gavel) },
-                    modifier = Modifier.clickable { licenses = true },
-                )
+            }
+            if (section == "files") {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    SwitchRow(
+                        title = stringResource(R.string.files_show_sftp_hosts_in_files),
+                        subtitle = stringResource(R.string.files_show_sftp_hosts_in_files_summary),
+                        checked = filesEnabled,
+                        onCheckedChange = container.files::setEnabled,
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.transfer_rate_limit),
+                        badge = rateLimitLabel(settings.transferRateLimitKib),
+                        modifier = Modifier.clickable { rateLimitPicker = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.local_copies),
+                        subtitle = stringResource(R.string.local_copies_settings_summary),
+                        badge = formatSize(copiesBytes),
+                        modifier = Modifier.clickable { clearCopies = true },
+                    )
+                }
+
+            }
+            if (section == "about") {
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    ListRow(
+                        title = stringResource(R.string.labterm_for_android),
+                        subtitle = stringResource(R.string.core, BuildConfig.VERSION_NAME, coreVersion()),
+                        leading = { IconTile(Icons.Filled.Info) },
+                    )
+                    DebugUpdateRow(onNotify = shell::notify)
+                    DebugLogRow(onNotify = shell::notify)
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.privacy),
+                        subtitle = stringResource(R.string.no_telemetry_no_analytics_no_accounts_required),
+                        leading = { IconTile(Icons.Filled.Shield) },
+                        modifier = Modifier.clickable { privacy = true },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.source_code),
+                        subtitle = stringResource(R.string.agpl_licensed_on_github),
+                        leading = { IconTile(Icons.Filled.Code) },
+                        modifier = Modifier.clickable {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, SOURCE_URL.toUri())) }
+                                .onFailure { shell.notify(SOURCE_URL) }
+                        },
+                    )
+                    RowDivider()
+                    ChevronRow(
+                        title = stringResource(R.string.open_source_licenses),
+                        leading = { IconTile(Icons.Filled.Gavel) },
+                        modifier = Modifier.clickable { licenses = true },
+                    )
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

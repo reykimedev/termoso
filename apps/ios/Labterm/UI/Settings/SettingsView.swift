@@ -1,25 +1,97 @@
 import SwiftUI
 import LabtermCore
 
+/// The app's own settings pages, in the order the settings home lists them.
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case appearance, terminal, ssh, security, about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: "Appearance"
+        case .terminal: "Terminal"
+        case .ssh: "SSH"
+        case .security: "Security"
+        case .about: "About"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .appearance: "paintpalette"
+        case .terminal: "terminal"
+        case .ssh: "key.horizontal"
+        case .security: "lock.shield"
+        case .about: "info.circle"
+        }
+    }
+}
+
+/// Settings home: the account, all vaults, then the app's own pages, each
+/// on a page of its own instead of one long form. iOS has no team screens
+/// yet, so there is no Teams group.
 struct SettingsView: View {
     @Environment(AppContainer.self) private var container
     let model: SettingsModel
+    @Bindable var vaults: VaultsModel
 
     var body: some View {
         NavigationStack {
             Form {
                 profileHeader
                 accountSection
-                appearanceSection
-                terminalSection
-                sshSection
-                securitySection
-                aboutSection
+                vaultsSection
+                appSection
             }
             .scrollContentBackground(.hidden)
             .pageBackground()
             .navigationTitle("Profile")
+            .navigationDestination(for: SettingsPage.self) { page in
+                Form { pageContent(page) }
+                    .scrollContentBackground(.hidden)
+                    .pageBackground()
+                    .navigationTitle(page.title)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             .task { model.load() }
+        }
+    }
+
+    private var vaultsSection: some View {
+        Section("Vaults") {
+            NavigationLink {
+                VaultsListView(model: vaults)
+            } label: {
+                LabeledContent {
+                    Text("\(vaults.vaults.count) · \(vaults.pinnedVaults.count) pinned")
+                } label: {
+                    Label("All vaults", systemImage: "lock.rectangle.stack")
+                }
+            }
+            .accessibilityIdentifier("settings.vaults")
+        }
+    }
+
+    private var appSection: some View {
+        Section("App") {
+            ForEach(SettingsPage.allCases) { page in
+                NavigationLink(value: page) {
+                    Label(page.title, systemImage: page.systemImage)
+                }
+                .accessibilityIdentifier("settings.page.\(page.rawValue)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pageContent(_ page: SettingsPage) -> some View {
+        switch page {
+        case .appearance: appearanceSection
+        case .terminal: terminalSection
+        case .ssh: sshSection
+        case .security: securitySection
+        case .about: aboutSection
         }
     }
 
