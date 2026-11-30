@@ -77,6 +77,8 @@ import {
   type WebDavForm,
 } from "@/ipc/types";
 import * as ipc from "@/ipc/commands";
+import { useQueryClient } from "@tanstack/react-query";
+import { CODING_AGENTS, agentOf, agentSnippetLabel, selectedAgent } from "./codingAgents";
 import { useActiveVault } from "@/app/vault";
 import { allTerminalThemes, canonicalThemeId, useCustomThemes } from "@/terminal/themes";
 import { monoFontFamily, sizes } from "@/theme/theme";
@@ -341,6 +343,36 @@ function HostEditor({
   const patch = (p: Partial<HostForm>) => {
     markEdited();
     setForm((f) => ({ ...f, ...p }));
+  };
+  const qc = useQueryClient();
+  /** Pick a coding agent to start on connect: reuse its startup snippet or create one. */
+  const pickAgent = async (agentId: string | null) => {
+    const list = snippets.data ?? [];
+    const agent = CODING_AGENTS.find((a) => a.id === agentId);
+    if (!agent) {
+      if (selectedAgent(list, form.startupSnippetId)) set("startupSnippetId", null);
+      return;
+    }
+    const existing = list.find((s) => agentOf(s)?.id === agent.id);
+    if (existing) {
+      set("startupSnippetId", existing.id);
+      return;
+    }
+    try {
+      const created = await ipc.snippetSave({
+        id: null,
+        vaultId,
+        label: agentSnippetLabel(agent),
+        script: agent.command,
+        packageId: null,
+        closeAfterRun: false,
+        sortOrder: 0,
+      });
+      await qc.invalidateQueries({ queryKey: ["snippets"] });
+      set("startupSnippetId", created.id);
+    } catch (e) {
+      snackbar.error(errorMessage(e));
+    }
   };
   const patchTelnet = (p: Partial<TelnetForm>) => {
     markEdited();
@@ -807,6 +839,25 @@ function HostEditor({
                 <>
                   <AgentForwardingRow value={form} onChange={patch} inherited={inh} />
                   <X11ForwardingRow value={form} onChange={patch} inherited={inh} />
+                  <Field
+                    label={tr("AI coding agent")}
+                    hint={tr("Starts the agent when the shell opens, through a startup snippet.")}
+                  >
+                    <TextField
+                      select
+                      value={selectedAgent(snippets.data ?? [], form.startupSnippetId)?.id ?? ""}
+                      onChange={(e) => void pickAgent(e.target.value || null)}
+                    >
+                      <MenuItem value="">
+                        <em>{tr("None")}</em>
+                      </MenuItem>
+                      {CODING_AGENTS.map((a) => (
+                        <MenuItem key={a.id} value={a.id}>
+                          {a.name}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                  </Field>
                   <Field
                     label={tr("Startup snippet")}
                     hint={tr("Runs right after the shell opens.")}
