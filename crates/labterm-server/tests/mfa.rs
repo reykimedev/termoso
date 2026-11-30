@@ -12,7 +12,8 @@ use labterm_core::fido2::webauthn::{self, CreationOptions, RequestOptions};
 use labterm_proto::auth::WebauthnCredentialInfo;
 use labterm_proto::auth::{
     AuthResponse, BackupCodes, MfaCredential, MfaMethod, MfaStatus, MfaVerifyRequest,
-    TotpCodeRequest, TotpSetupResponse, WebauthnChallengeRequest, WebauthnRegisterFinishRequest,
+    RecoveryCancelRequest, RecoveryStartRequest, SecurityKeysOnlyRequest, TotpCodeRequest,
+    TotpSetupResponse, WebauthnChallengeRequest, WebauthnRegisterFinishRequest,
 };
 use reqwest::{Method, StatusCode};
 use totp_rs::{Algorithm, Secret, Totp};
@@ -929,4 +930,299 @@ async fn team_members_expose_mfa_status_to_admins_only() {
     )
     .await;
     assert_eq!(members(carol.token()).await, expected_admin);
+}
+
+// ───────────────────────────── security keys only ─────────────────────────────
+
+async fn enroll_key(
+    s: &TestServer,
+    token: &str,
+    auth: &mut Authenticator<labterm_core::fido2::soft::Direct>,
+    name: &str,
+) -> reqwest::Response {
+    let options = registration_options(s, token).await;
+    let credential =
+        webauthn::register(auth, &options, WEBAUTHN_ORIGIN, "usb", Some(SOFT_PIN)).expect("mint");
+    s.call(
+        Method::POST,
+        "/account/mfa/webauthn/register/finish",
+        Some(token),
+        Some(&WebauthnRegisterFinishRequest {
+            name: name.into(),
+            credential,
+        }),
+    )
+    .await
+}
+
+/// Status and the error `code` of a refused call.
+async fn refused(resp: reqwest::Response) -> (StatusCode, serde_json::Value) {
+    let st = resp.status();
+    (st, resp.json().await.unwrap_or_default())
+}
+
+async fn keys_only(s: &TestServer, token: &str, enabled: bool) -> reqwest::Response {
+    s.call(
+        Method::PUT,
+        "/account/mfa/security-keys-only",
+        Some(token),
+        Some(&SecurityKeysOnlyRequest { enabled }),
+    )
+    .await
+}
+
+async fn recovery_start(s: &TestServer, u: &User) -> reqwest::Response {
+    s.call(
+        Method::POST,
+        "/auth/recovery/start",
+        None,
+        Some(&RecoveryStartRequest {
+            email: u.email.clone(),
+            recovery_verifier: u.recovery.verifier_b64().unwrap(),
+            turnstile_token: None,
+        }),
+    )
+    .await
+}
+
+/// "Security keys only" (docs/ACCOUNT_SECURITY_KEYS.md, step 2): turning it
+/// on, every second factor it refuses, the keys it keeps, the recovery wait.
+#[tokio::test]
+async fn security_keys_only_refuses_every_other_way_in() {
+    let Some(s) = server().await else { return };
+    let u = register(s, &unique_email("keysonly"), "pw-keysonly-1234567").await;
+    let (totp, backup) = enroll_totp(s, &u).await;
+    let (_, mut key1) = soft_token();
+    let (_, mut key2) = soft_token();
+    let synced_token = SoftToken::new(Config {
+        pin: Some(SOFT_PIN.into()),
+        synced: true,
+        ..Config::default()
+    });
+    let mut synced = Authenticator::open(synced_token.direct()).expect("opens");
+
+    // One hardware key is not enough, and a synced passkey doesn't count.
+    assert!(
+        enroll_key(s, u.token(), &mut key1, "Key 1")
+            .await
+            .status()
+            .is_success()
+    );
+    assert!(
+        enroll_key(s, u.token(), &mut synced, "Phone")
+            .await
+            .status()
+            .is_success()
+    );
+    let (st, body) = refused(keys_only(s, u.token(), true).await).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert!(!mfa_status(s, u.token()).await.security_keys_only);
+
+    // With two hardware keys it turns on and drops TOTP and backup codes.
+    assert!(
+        enroll_key(s, u.token(), &mut key2, "Key 2")
+            .await
+            .status()
+            .is_success()
+    );
+    let st: MfaStatus = keys_only(s, u.token(), true).await.json().await.unwrap();
+    assert!(st.security_keys_only);
+    assert!(!st.totp_enabled);
+    assert_eq!(st.backup_codes_remaining, 0);
+    let flags: Vec<(String, bool)> = st
+        .webauthn_credentials
+        .iter()
+        .map(|c| (c.name.clone(), c.synced))
+        .collect();
+    assert!(flags.contains(&("Phone".into(), true)));
+    assert!(flags.contains(&("Key 1".into(), false)));
+
+    // Sign-in offers only the key and refuses everything else.
+    let (mfa_token, methods) = login_to_mfa(s, &u).await;
+    assert_eq!(methods, vec![MfaMethod::Webauthn]);
+    for credential in [
+        MfaCredential::Totp { code: code(&totp) },
+        MfaCredential::BackupCode {
+            code: backup[0].clone(),
+        },
+        MfaCredential::Email {
+            code: "123456".into(),
+        },
+    ] {
+        let (st, body) = verify(s, &u, &mfa_token, credential).await.unwrap_err();
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(body.contains("security_keys_only"), "{body}");
+    }
+    let (st, body) = refused(
+        s.call(
+            Method::POST,
+            "/auth/mfa/email/send",
+            None,
+            Some(&WebauthnChallengeRequest {
+                mfa_token: mfa_token.clone(),
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+
+    // A synced passkey's valid assertion is refused too.
+    let request = assertion_options(s, &mfa_token).await;
+    let answer = webauthn::assert(&mut synced, &request, WEBAUTHN_ORIGIN, Some(SOFT_PIN))
+        .expect("synced passkey signs");
+    let (st, _) = verify(
+        s,
+        &u,
+        &mfa_token,
+        MfaCredential::Webauthn { credential: answer },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // A hardware key signs in.
+    let request = assertion_options(s, &mfa_token).await;
+    let answer =
+        webauthn::assert(&mut key1, &request, WEBAUTHN_ORIGIN, Some(SOFT_PIN)).expect("assert");
+    let session = session_token(
+        verify(
+            s,
+            &u,
+            &mfa_token,
+            MfaCredential::Webauthn { credential: answer },
+        )
+        .await
+        .expect("hardware key signs in"),
+    );
+
+    // No way back to the weaker factors while it is on.
+    for path in ["/account/mfa/totp/setup", "/account/mfa/backup-codes"] {
+        let (st, body) = refused(s.call(Method::POST, path, Some(&session), NOBODY).await).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{path}: {body}");
+    }
+    let (_, mut synced2) = {
+        let t = SoftToken::new(Config {
+            pin: Some(SOFT_PIN.into()),
+            synced: true,
+            ..Config::default()
+        });
+        let a = Authenticator::open(t.direct()).expect("opens");
+        (t, a)
+    };
+    let (st, body) = refused(enroll_key(s, &session, &mut synced2, "Laptop").await).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+
+    // The last two hardware keys stay; the synced passkey can go.
+    let st = mfa_status(s, &session).await;
+    let id_of = |name: &str| {
+        st.webauthn_credentials
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .id
+    };
+    let (status, body) = refused(
+        s.call(
+            Method::DELETE,
+            &format!("/account/mfa/webauthn/{}", id_of("Key 1")),
+            Some(&session),
+            NOBODY,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    s.expect_status(
+        Method::DELETE,
+        &format!("/account/mfa/webauthn/{}", id_of("Phone")),
+        Some(&session),
+        NOBODY,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(mfa_status(s, &session).await.webauthn_credentials.len(), 2);
+
+    // The recovery phrase starts a wait instead of signing in, and asking
+    // again doesn't move the time.
+    let (st, body) = refused(recovery_start(s, &u).await).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "recovery_waiting", "{body}");
+    let ready_at = body["details"]["ready_at"].clone();
+    assert!(ready_at.is_string());
+    let (_, again) = refused(recovery_start(s, &u).await).await;
+    assert_eq!(again["details"]["ready_at"], ready_at);
+    assert!(mfa_status(s, &session).await.recovery_ready_at.is_some());
+
+    // Any signed-in device cancels it.
+    s.expect_status(
+        Method::DELETE,
+        "/account/recovery-wait",
+        Some(&session),
+        NOBODY,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert!(mfa_status(s, &session).await.recovery_ready_at.is_none());
+
+    // So does the code from the email.
+    let (_, body) = refused(recovery_start(s, &u).await).await;
+    assert_eq!(body["code"], "recovery_waiting");
+    if s.mailpit.is_some() {
+        let mail = s.emailed_body(&u.email, "account recovery requested").await;
+        let code = mail
+            .rsplit("this code: ")
+            .next()
+            .and_then(|t| t.split_whitespace().next())
+            .expect("cancel code in the email")
+            .to_string();
+        s.expect_status(
+            Method::POST,
+            "/auth/recovery/cancel",
+            None,
+            Some(&RecoveryCancelRequest {
+                email: u.email.clone(),
+                code: "wrong-code".into(),
+            }),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        s.expect_status(
+            Method::POST,
+            "/auth/recovery/cancel",
+            None,
+            Some(&RecoveryCancelRequest {
+                email: u.email.clone(),
+                code,
+            }),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        assert!(mfa_status(s, &session).await.recovery_ready_at.is_none());
+        let (_, body) = refused(recovery_start(s, &u).await).await;
+        assert_eq!(body["code"], "recovery_waiting");
+    }
+
+    // Once the wait is over, the phrase works as before.
+    sqlx::query("UPDATE users SET recovery_ready_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(u.id())
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+    let resp = recovery_start(s, &u).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Turning it off (with a fresh step-up, which is a key now) brings the
+    // other methods back for new enrolment.
+    let st: MfaStatus = keys_only(s, &session, false).await.json().await.unwrap();
+    assert!(!st.security_keys_only);
+    assert!(st.recovery_ready_at.is_none());
+    s.expect_status(
+        Method::POST,
+        "/account/mfa/totp/setup",
+        Some(&session),
+        NOBODY,
+        StatusCode::OK,
+    )
+    .await;
 }
