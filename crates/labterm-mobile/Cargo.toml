@@ -20,7 +20,9 @@ labterm-crypto = { workspace = true }
 # Embedded NetBird: the Go library is only bundled in the Android app; elsewhere
 # a host set to use NetBird fails with "not available in this build".
 
-uniffi = { workspace = true }
+# 0.33 moved the scaffolding behind this default feature; without it
+# `#[uniffi::export]` emits no FFI symbols at all.
+uniffi = { workspace = true, features = ["macro-scaffolding"] }
 alacritty_terminal = { workspace = true }
 russh = { version = "0.65", features = ["rsa"] }
 
