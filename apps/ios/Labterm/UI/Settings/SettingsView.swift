@@ -97,6 +97,7 @@ struct SettingsView: View {
             Toggle("Terminal bell", isOn: model.binding(\.terminalBell, default: true))
             Toggle("Haptic feedback", isOn: model.binding(\.hapticFeedback, default: true))
             Toggle("Keep screen on", isOn: model.binding(\.keepScreenOn, default: true))
+            Toggle("Confirm before closing a session", isOn: model.binding(\.confirmCloseSession, default: true))
             Toggle("Autocomplete", isOn: model.binding(\.autocomplete, default: true))
         }
     }

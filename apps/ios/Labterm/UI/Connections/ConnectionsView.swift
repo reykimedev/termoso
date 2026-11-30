@@ -6,6 +6,7 @@ import LabtermCore
 struct ConnectionsView: View {
     @Bindable var store: SessionStore
     @State private var newConnection = false
+    @State private var confirmClose: TerminalSession?
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,16 @@ struct ConnectionsView: View {
             }
             .sheet(isPresented: $newConnection) {
                 NewConnectionSheet(store: store)
+            }
+            .alert(
+                "Close connected session?",
+                isPresented: Binding(get: { confirmClose != nil }, set: { if !$0 { confirmClose = nil } }),
+                presenting: confirmClose
+            ) { session in
+                Button("Close", role: .destructive) { store.remove(session) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("The session is still connected. Running processes in it will be terminated.")
             }
         }
     }
@@ -81,7 +92,9 @@ struct ConnectionsView: View {
                             store.reopen(session)
                         }
                     }
-                    Button("Remove", systemImage: "xmark", role: .destructive) { store.remove(session) }
+                    Button("Remove", systemImage: "xmark", role: .destructive) {
+                        if store.shouldConfirmClose(session) { confirmClose = session } else { store.remove(session) }
+                    }
                 }
             }
         } accessory: {

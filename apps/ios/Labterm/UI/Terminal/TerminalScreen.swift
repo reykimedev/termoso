@@ -22,6 +22,7 @@ struct TerminalScreen: View {
     @State private var showLongPress = false
     @State private var newSession = false
     @State private var commandSheet = false
+    @State private var confirmClose: TerminalSession?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -84,6 +85,12 @@ struct TerminalScreen: View {
                 Button("Clear screen (Ctrl+L)") { session.send(text: "l", mods: KeyMods(ctrl: true, alt: false, shift: false)) }
                 Button("Jump to bottom") { session.scrollToBottom() }
             }
+        }
+        .alert("Close connected session?", isPresented: confirmCloseShown, presenting: confirmClose) { session in
+            Button("Close", role: .destructive) { close(session) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The session is still connected. Running processes in it will be terminated.")
         }
         .onChange(of: store.active?.frameTick ?? 0) { _, _ in refreshSuggestions() }
         .onChange(of: store.active?.id) { _, _ in
@@ -160,8 +167,7 @@ struct TerminalScreen: View {
                     .lineLimit(1)
                 if active {
                     Button {
-                        store.remove(session)
-                        if store.sessions.isEmpty { dismiss() }
+                        requestClose(session)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
@@ -281,6 +287,23 @@ struct TerminalScreen: View {
 
     // MARK: Actions
 
+    private var confirmCloseShown: Binding<Bool> {
+        Binding(get: { confirmClose != nil }, set: { if !$0 { confirmClose = nil } })
+    }
+
+    private func requestClose(_ session: TerminalSession) {
+        if store.shouldConfirmClose(session) {
+            confirmClose = session
+        } else {
+            close(session)
+        }
+    }
+
+    private func close(_ session: TerminalSession) {
+        store.remove(session)
+        if store.sessions.isEmpty { dismiss() }
+    }
+
     @ViewBuilder
     private var moreActions: some View {
         if let session = store.active {
@@ -293,10 +316,7 @@ struct TerminalScreen: View {
                     store.reopen(session)
                 }
             }
-            Button("Close tab") {
-                store.remove(session)
-                if store.sessions.isEmpty { dismiss() }
-            }
+            Button("Close tab") { requestClose(session) }
             Button("Copy screen text") { UIPasteboard.general.string = session.visibleText.joined(separator: "\n") }
             Button("Send command to several sessions…") { commandSheet = true }
                 .accessibilityIdentifier("terminal.commandSheet")

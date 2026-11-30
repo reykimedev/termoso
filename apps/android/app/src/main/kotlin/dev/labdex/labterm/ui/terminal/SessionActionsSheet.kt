@@ -265,7 +265,7 @@ fun SessionActionsSheet(
                     Icons.Filled.Close,
                     stringResource(R.string.close_session),
                     tint = MaterialTheme.colorScheme.error,
-                    onClick = then { shell.launch { shell.sessions.close(session.id) } },
+                    onClick = then { shell.requestCloseSession(session.id) },
                 )
                 if (siblings.isNotEmpty()) {
                     RowDivider()
@@ -273,7 +273,7 @@ fun SessionActionsSheet(
                         Icons.Filled.PowerSettingsNew,
                         closeHostLabel(siblings.size + 1),
                         tint = MaterialTheme.colorScheme.error,
-                        onClick = then { shell.launch { shell.sessions.closeMany(siblings.map { it.id } + session.id) } },
+                        onClick = then { shell.requestCloseSessions(siblings.map { it.id } + session.id) },
                     )
                 }
                 if (sessions.size > 1) {
@@ -282,7 +282,7 @@ fun SessionActionsSheet(
                         Icons.Filled.PowerSettingsNew,
                         stringResource(R.string.close_all_sessions, sessions.size),
                         tint = MaterialTheme.colorScheme.error,
-                        onClick = then { shell.launch { shell.sessions.closeAll() } },
+                        onClick = then { shell.requestCloseSessions(sessions.map { it.id }) },
                     )
                 }
             }

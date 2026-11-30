@@ -127,6 +127,9 @@ pub struct MobileSettings {
     /// Keep the screen on while a terminal is in front.
     #[serde(default = "default_true")]
     pub keep_screen_on: bool,
+    /// Ask before closing a session that is still connected, like the desktop app.
+    #[serde(default = "default_true")]
+    pub confirm_close_session: bool,
     /// Seconds between SSH keepalives; 0 disables.
     #[serde(default = "default_keepalive")]
     pub keep_alive_seconds: u32,
@@ -235,6 +238,7 @@ impl Default for MobileSettings {
             auto_reconnect: true,
             haptic_feedback: true,
             keep_screen_on: true,
+            confirm_close_session: true,
             keep_alive_seconds: default_keepalive(),
             post_quantum_kex: true,
             detect_os: true,
@@ -347,6 +351,14 @@ mod tests {
         assert_eq!(s.terminal_theme, crate::themes::LABTERM_DARK);
         let s: MobileSettings = serde_json::from_str(r#"{"terminalTheme":"nord-dark"}"#).unwrap();
         assert_eq!(s.terminal_theme, "nord-dark");
+    }
+
+    #[test]
+    fn close_confirmation_is_on_for_saved_settings_too() {
+        assert!(MobileSettings::default().confirm_close_session);
+        // Settings saved before the field existed keep asking.
+        let s: MobileSettings = serde_json::from_str(r#"{"keepScreenOn":false}"#).unwrap();
+        assert!(s.confirm_close_session);
     }
 
     #[test]
