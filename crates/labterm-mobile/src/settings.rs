@@ -46,6 +46,12 @@ fn default_cursor_speed() -> String {
 fn default_hotkeys() -> String {
     "ctrl_shift".into()
 }
+fn default_terminal_keyboard() -> String {
+    "system".into()
+}
+fn default_keyboard_layout() -> String {
+    "us".into()
+}
 
 /// One button of a custom key-panel group. `action` is a small grammar the
 /// Android side parses: optional `ctrl+`/`alt+`/`shift+` prefixes, then
@@ -183,6 +189,17 @@ pub struct MobileSettings {
     /// keyboard is attached.
     #[serde(default)]
     pub hide_panel_with_keyboard: bool,
+    /// On-screen keyboard in the terminal: `system` (the phone's keyboard
+    /// app plus the key panel) or `labterm` (Labterm's own terminal keyboard,
+    /// drawn by the app; it never leaves the terminal screen).
+    #[serde(default = "default_terminal_keyboard")]
+    pub terminal_keyboard: String,
+    /// Letter layout of Labterm's terminal keyboard: `us` (QWERTY) or `ch` (Swiss QWERTZ).
+    #[serde(default = "default_keyboard_layout")]
+    pub keyboard_layout: String,
+    /// Hide the number/F-key row of Labterm's terminal keyboard (F-keys stay behind ⋯).
+    #[serde(default)]
+    pub keyboard_compact: bool,
     /// Suggestions strip above the key panel while typing at a prompt
     /// (commands, options, history, snippets, paths).
     #[serde(default = "default_true")]
@@ -250,6 +267,9 @@ impl Default for MobileSettings {
             shake_action: String::new(),
             hardware_hotkeys: default_hotkeys(),
             hide_panel_with_keyboard: false,
+            terminal_keyboard: default_terminal_keyboard(),
+            keyboard_layout: default_keyboard_layout(),
+            keyboard_compact: false,
             autocomplete: true,
             pinch_zoom: true,
             swipe_arrows: true,
@@ -286,6 +306,12 @@ impl MobileSettings {
             "disabled" | "ctrl" | "ctrl_shift"
         ) {
             s.hardware_hotkeys = default_hotkeys();
+        }
+        if !matches!(s.terminal_keyboard.as_str(), "system" | "labterm") {
+            s.terminal_keyboard = default_terminal_keyboard();
+        }
+        if !matches!(s.keyboard_layout.as_str(), "us" | "ch") {
+            s.keyboard_layout = default_keyboard_layout();
         }
         s.key_groups = sanitize_groups(std::mem::take(&mut s.key_groups));
         store.set_meta(SETTINGS_META, &serde_json::to_string(&s)?)?;
@@ -359,6 +385,10 @@ mod tests {
         assert_eq!(s.cursor_speed, "normal");
         assert!(!s.hide_panel_with_keyboard);
         assert!(s.key_groups.is_empty());
+        // Labterm's own keyboard is opt-in.
+        assert_eq!(s.terminal_keyboard, "system");
+        assert_eq!(s.keyboard_layout, "us");
+        assert!(!s.keyboard_compact);
     }
 
     #[test]
@@ -369,6 +399,8 @@ mod tests {
         assert!(s.record_sessions);
         assert_eq!(s.hardware_hotkeys, "ctrl_shift");
         assert!(s.key_groups.is_empty());
+        assert_eq!(s.terminal_keyboard, "system");
+        assert_eq!(s.keyboard_layout, "us");
     }
 
     #[test]

@@ -124,6 +124,43 @@ fun TerminalInputScreen(shell: ShellViewModel, onBack: () -> Unit) {
 
     SubScreen(stringResource(R.string.keyboard_gestures), onBack) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            item { SectionLabel(stringResource(R.string.terminal_keyboard)) }
+            item {
+                SectionCard {
+                    val own = settings.terminalKeyboard == "labterm"
+                    SwitchRow(
+                        title = stringResource(R.string.labterm_keyboard),
+                        subtitle = stringResource(R.string.labterm_keyboard_hint),
+                        checked = own,
+                        onCheckedChange = { v -> set { it.copy(terminalKeyboard = if (v) "labterm" else "system") } },
+                    )
+                    if (own) {
+                        RowDivider()
+                        Text(
+                            stringResource(R.string.letter_layout),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        )
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
+                            keyboardLayouts.forEachIndexed { i, (id, label) ->
+                                SegmentedButton(
+                                    selected = settings.keyboardLayout == id,
+                                    onClick = { set { it.copy(keyboardLayout = id) } },
+                                    shape = SegmentedButtonDefaults.itemShape(i, keyboardLayouts.size),
+                                ) { SegmentedLabel(stringResource(label)) }
+                            }
+                        }
+                        RowDivider()
+                        SwitchRow(
+                            title = stringResource(R.string.compact_keyboard),
+                            subtitle = stringResource(R.string.compact_keyboard_hint),
+                            checked = settings.keyboardCompact,
+                            onCheckedChange = { v -> set { it.copy(keyboardCompact = v) } },
+                        )
+                    }
+                }
+            }
+
             item { SectionLabel(stringResource(R.string.key_panel_rows)) }
             item {
                 SectionCard {
@@ -322,6 +359,11 @@ private fun shortcutHelp(mode: String): String {
     }
     return str(R.string.switch_session_t_new_n_clone_w_close, m, m, m, m, m)
 }
+
+private val keyboardLayouts = listOf(
+    "us" to R.string.layout_us,
+    "ch" to R.string.layout_swiss,
+)
 
 private val cursorSpeeds = listOf(
     "slow" to R.string.speed_slow,

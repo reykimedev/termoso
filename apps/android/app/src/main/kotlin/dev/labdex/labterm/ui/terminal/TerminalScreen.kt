@@ -55,6 +55,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardHide
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.filled.ArrowBackIosNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Groups
@@ -539,6 +545,10 @@ private fun ActiveSession(
     // The user can pull the panel back while a keyboard is attached; detaching resets that.
     var panelForced by remember(hardwareKeyboard) { mutableStateOf(false) }
     val panelCollapsed = settings.hidePanelWithKeyboard && hardwareKeyboard && !panelForced
+    // Labterm's own terminal keyboard (opt-in) stands in for the system one; a physical
+    // keyboard takes over as usual.
+    val ownKeyboard = settings.terminalKeyboard == "labterm" && !hardwareKeyboard
+    SideEffect { controller.inputView?.useSystemKeyboard = !ownKeyboard }
 
     var panelExpanded by gridShown
     var imeShown by remember { mutableStateOf(false) }
@@ -625,6 +635,15 @@ private fun ActiveSession(
     fun toggleIme() {
         val imm = context.getSystemService<InputMethodManager>()
         val input = controller.inputView
+        if (ownKeyboard) {
+            imeShown = !imeShown
+            if (imeShown) {
+                // Focus keeps hardware keys and the input view's other hooks working.
+                input?.requestFocus()
+                panelExpanded = false
+            }
+            return
+        }
         // Decide by what is on screen, not by our flag: a keyboard the system took away
         // (app switch, home and back) left `imeShown` true and the tap used to hide nothing.
         if (imeVisible) {
@@ -845,6 +864,8 @@ private fun ActiveSession(
     // it after a rotation or an app switch): follow the real inset so the flag stays honest
     // and the key grid never stands on top of the keyboard.
     LaunchedEffect(imeVisible) {
+        // Our own keyboard is not an IME: its visibility is `imeShown` alone.
+        if (ownKeyboard) return@LaunchedEffect
         if (imeVisible) {
             imeShown = true
             panelExpanded = false
@@ -852,11 +873,18 @@ private fun ActiveSession(
             imeShown = false
         }
     }
-    BackHandler(enabled = imeVisible || panelExpanded) {
+    BackHandler(enabled = imeVisible || panelExpanded || (ownKeyboard && imeShown)) {
         when {
             panelExpanded -> panelExpanded = false
             else -> hideIme()
         }
+    }
+
+    // The key grid also stands in for our keyboard: one or the other.
+    val ownKeyboardShown = ownKeyboard && imeShown && !panelExpanded
+    LaunchedEffect(ownKeyboard) {
+        // Leaving our keyboard (setting off, physical keyboard attached): follow the system one again.
+        if (!ownKeyboard) imeShown = imeVisible
     }
 
     Box(modifier) {
@@ -1000,15 +1028,34 @@ private fun ActiveSession(
                 items = suggestions,
                 // Hold the strip's height while typing is possible: showing and hiding it per
                 // keystroke resized the terminal, and the shell redrew its prompt each time.
-                reserve = autocompleteOn && (imeVisible || hardwareKeyboard),
+                reserve = (autocompleteOn && (imeVisible || hardwareKeyboard)) || ownKeyboardShown,
                 onPick = { item ->
                     suggestionInsert(item)?.let {
                         tap()
                         controller.sendText(it)
                     }
                 },
+                trailing = if (ownKeyboardShown) {
+                    {
+                        KeyboardTool(Icons.Filled.AutoAwesome, stringResource(R.string.ask_ai)) { tap(); askAi = true }
+                        KeyboardTool(Icons.Filled.Key, stringResource(R.string.password)) { tap(); hiddenInput = true }
+                        KeyboardTool(Icons.Filled.ContentPaste, stringResource(R.string.paste_2)) { tap(); paste() }
+                        KeyboardTool(Icons.Filled.KeyboardHide, stringResource(R.string.toggle_keyboard)) { tap(); hideIme() }
+                    }
+                } else {
+                    null
+                },
             )
-            KeyPanel(
+            if (ownKeyboardShown) {
+                TerminalKeyboard(
+                    controller = controller,
+                    layout = KbLayout.of(settings.keyboardLayout),
+                    compact = settings.keyboardCompact,
+                    onKeyPressed = ::tap,
+                    // The key grid takes the same room when it replaces this keyboard.
+                    modifier = Modifier.onSizeChanged { keyboardHeight = with(density) { it.height.toDp().value } },
+                )
+            } else KeyPanel(
                 controller = controller,
                 rows = keyRows,
                 expanded = panelExpanded,

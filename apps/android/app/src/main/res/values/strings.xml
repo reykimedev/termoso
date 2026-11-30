@@ -718,6 +718,14 @@
     <string name="volume_up">Volume up</string>
     <string name="volume_down">Volume down</string>
     <string name="bound_buttons_act_only_while_a_terminal_is">Bound buttons act only while a terminal is on screen; elsewhere they change the volume as usual.</string>
+    <string name="terminal_keyboard">Terminal keyboard</string>
+    <string name="labterm_keyboard">Labterm keyboard</string>
+    <string name="labterm_keyboard_hint">Use Labterm\'s own keyboard in the terminal instead of your keyboard app: esc, tab, ctrl, alt, arrows and F-keys on the keyboard itself. What you type in the terminal never passes through a keyboard app.</string>
+    <string name="letter_layout">Letter layout</string>
+    <string name="layout_us">US (QWERTY)</string>
+    <string name="layout_swiss">Swiss (QWERTZ)</string>
+    <string name="compact_keyboard">Compact keyboard</string>
+    <string name="compact_keyboard_hint">Hide the number row to leave more room for the terminal. F-keys stay behind ⋯.</string>
     <string name="physical_keyboard">Physical keyboard</string>
     <string name="app_shortcuts">App shortcuts</string>
     <string name="modifier_for_tabs_text_size_paste_and_the">Modifier for tabs, text size, paste and the key panel</string>
