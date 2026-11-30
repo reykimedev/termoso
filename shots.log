@@ -1,0 +1,302 @@
+screen 1080x2400
+Broadcasting: Intent { act=com.android.systemui.demo flg=0x400000 (has extras) }
+Broadcast completed: result=0
+
+FAIL setup: not found: 'Dynamic colors'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 192, in setup
+    if switch_state("Dynamic colors"):
+       ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 157, in switch_state
+    raise NotFound(f"not found: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Dynamic colors'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-quick-import: not found: 'Sort'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 199, in quick_import
+    host_list()
+    ~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 162, in host_list
+    wait("Sort")
+    ~~~~^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Sort'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-hosts: not found: re.compile('^Import \\d+ hosts?$'); screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 214, in hosts
+    scroll_to(IMPORT_BUTTON)
+    ~~~~~~~~~^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 93, in scroll_to
+    wait(label, 2, exact)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: re.compile('^Import \\d+ hosts?$'); screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-vault: not found: 'Back'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 222, in vault
+    vault_overview()
+    ~~~~~~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 171, in vault_overview
+    tap("Back")
+    ~~~^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Back'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-terminal: not found: 'Sort'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 227, in terminal
+    host_list()
+    ~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 162, in host_list
+    wait("Sort")
+    ~~~~^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Sort'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-session-menu: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 245, in session_menu
+    open_session()
+    ~~~~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 144, in open_session
+    tap("web-01", index=-1)
+    ~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-key-panel: not found: 'More keys'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 254, in key_panel
+    tap("More keys")
+    ~~~^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'More keys'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-hidden-input: not found: 'Password'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 260, in hidden_input
+    tap("Password")
+    ~~~^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Password'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-compose: not found: 'Cancel'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 266, in compose
+    tap("Cancel")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Cancel'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-gesture-overlay: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 287, in gesture_overlay
+    open_session()
+    ~~~~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 144, in open_session
+    tap("web-01", index=-1)
+    ~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['Quick connect', 'Connect', 'Ways to connect', 'Add host', 'Save a server with its credentials', 'Local terminal', 'A shell on this device', 'Serial (USB)', 'A console over a USB-UART adapter (OTG)', 'Files', 'SFTP / WebDAV', 'Join shared terminal', 'Open a join link somebody sent you', 'Connections', 'Hosts', 'Connections', 'Tools', 'Settings']
+ok   android-connections
+FAIL android-sftp: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Saved hosts', 'No SSH hosts yet', 'Add a host in Vaults, or type user@host above.', 'Back', 'Browse files']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 311, in sftp
+    tap("web-01")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'web-01'; screen shows: ['Quick connect', 'Connect', 'Saved hosts', 'No SSH hosts yet', 'Add a host in Vaults, or type user@host above.', 'Back', 'Browse files']
+     screen: ['Quick connect', 'Connect', 'Saved hosts', 'No SSH hosts yet', 'Add a host in Vaults, or type user@host above.', 'Back', 'Browse files']
+FAIL android-ai-agent: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 320, in ai_agent
+    host_list()
+    ~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 159, in host_list
+    nav("Vaults")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 64, in nav
+    tap(tab)
+    ~~~^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-keys: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 340, in keys
+    vault_overview()
+    ~~~~~~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 167, in vault_overview
+    nav("Vaults")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 64, in nav
+    tap(tab)
+    ~~~^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-pf-rule: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 361, in pf_rule
+    vault_overview()
+    ~~~~~~~~~~~~~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 167, in vault_overview
+    nav("Vaults")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 64, in nav
+    tap(tab)
+    ~~~^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Vaults'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+ok   android-settings
+FAIL android-gestures-settings: not found: 'Keyboard & gestures'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 399, in gestures
+    tap("Keyboard & gestures")
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Keyboard & gestures'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-linux-env: not found: 'Linux environment'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 408, in linux_env
+    tap("Linux environment")
+    ~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Linux environment'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-linux-shell: not found: 'Ubuntu 24.04 LTS'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 415, in linux_shell
+    tap("Ubuntu 24.04 LTS")
+    ~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Ubuntu 24.04 LTS'; screen shows: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['No hosts yet', 'Save a server with its credentials to connect in one tap. Everything stays in the encrypted vault.', 'Type IP address or hostname', 'Continue', 'Add host', 'LO', 'Local', 'Search', 'Tags', 'Sort', 'Add', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-pin: not found: 'App PIN / pattern'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 432, in pin
+    scroll_to("App PIN / pattern")
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 93, in scroll_to
+    wait(label, 2, exact)
+    ~~~~^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'App PIN / pattern'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+FAIL android-shade: not found: 'Cancel'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+Traceback (most recent call last):
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 469, in main
+    fn()
+    ~~^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/shots.py", line 442, in shade
+    tap("Cancel")
+    ~~~^^^^^^^^^^
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 96, in tap
+    hits = wait(label, timeout, exact)
+  File "/home/runner/work/termoso/termoso/scripts/screenshots/android/drive.py", line 86, in wait
+    raise NotFound(f"{'still there' if gone else 'not found'}: {label!r}; screen shows: {labels()}")
+drive.NotFound: not found: 'Cancel'; screen shows: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+     screen: ['labdex cloud', 'Free forever · E2E-encrypted sync · or your own server', 'Backup', 'Unlocked vaults in one password-protected file', 'Vaults', 'All vaults', '1 vaults · 0 pinned', 'App', 'Appearance', 'Terminal', 'Security', 'Files integration', 'About', 'Settings', 'Hosts', 'Connections', 'Tools', 'Settings']
+19 failed: setup android-quick-import android-hosts android-vault android-terminal android-session-menu android-key-panel android-hidden-input android-compose android-gesture-overlay android-sftp android-ai-agent android-keys android-pf-rule android-gestures-settings android-linux-env android-linux-shell android-pin android-shade
