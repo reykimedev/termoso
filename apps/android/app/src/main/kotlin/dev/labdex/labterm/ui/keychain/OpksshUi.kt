@@ -31,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.VaultInfo
 import dev.labdex.labterm.data.KeyExportBridge
@@ -40,6 +38,7 @@ import dev.labdex.labterm.data.KeyExportState
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
+import dev.labdex.labterm.ui.components.PageDialog
 import dev.labdex.labterm.ui.components.FormField
 import dev.labdex.labterm.ui.components.NewItemVaultPicker
 import dev.labdex.labterm.ui.components.SectionCard
@@ -188,7 +187,7 @@ fun OidcKeyChoiceDialog(
  */
 @Composable
 fun OidcProvidersDialog(repo: VaultRepository, vaultId: String, onNotify: (String) -> Unit, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    PageDialog(onDismissRequest = onDismiss) {
         OidcProvidersPage(repo, vaultId, onNotify, onBack = onDismiss)
     }
 }
