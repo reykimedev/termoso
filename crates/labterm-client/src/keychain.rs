@@ -781,8 +781,45 @@ fn delete_certificate(store: &Store, cert: &Entity<SshCertificate>) -> Result<()
 /// Copy (or move) a key together with its certificate into another vault.
 /// Moving detaches the original from its identities like `delete`.
 pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Result<KeyCard> {
+    let new_id = copy_key_into(store, id, vault_id, None, mv)?;
+    key_card(store, new_id)
+}
+
+/// The side of a vault a copy lands on: a restricted group, or vault-wide.
+fn on_side(store: &Store, id: Uuid, collection: Option<Uuid>) -> Result<bool> {
+    Ok(store
+        .row(id)?
+        .is_some_and(|r| r.collection_id == collection))
+}
+
+/// Store a new row on that side.
+fn insert_on<T: labterm_core::model::Payload>(
+    store: &Store,
+    vault_id: Uuid,
+    collection: Option<Uuid>,
+    data: &T,
+) -> Result<Uuid> {
+    Ok(match collection {
+        Some(c) => {
+            let id = Uuid::new_v4();
+            store.put_in_collection(vault_id, c, id, data)?;
+            id
+        }
+        None => store.insert(vault_id, data)?,
+    })
+}
+
+/// [`copy_to_vault`], or into restricted group `collection` of the key's own
+/// vault (restricting a group copies the keys its hosts use).
+pub(crate) fn copy_key_into(
+    store: &Store,
+    id: Uuid,
+    vault_id: Uuid,
+    collection: Option<Uuid>,
+    mv: bool,
+) -> Result<Uuid> {
     let e = store.require::<SshKey>(id)?;
-    if e.vault_id == vault_id {
+    if e.vault_id == vault_id && on_side(store, id, collection)? {
         return Err(ClientError::invalid("key is already in this vault"));
     }
     guard(store, e.vault_id, id, ItemUse::Read)?;
@@ -804,11 +841,13 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
             k.data.private_key == e.data.private_key
         }
     };
-    if let Some(existing) = store.list::<SshKey>(Some(vault_id))?.into_iter().find(same) {
-        if mv {
-            delete(store, id)?;
+    for k in store.list::<SshKey>(Some(vault_id))? {
+        if same(&k) && on_side(store, k.id, collection)? {
+            if mv {
+                delete(store, id)?;
+            }
+            return Ok(k.id);
         }
-        return key_card(store, existing.id);
     }
     let cert = certificate_of(store, &e)?;
     let mut data = e.data.clone();
@@ -816,10 +855,12 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     if let Some(o) = data.oidc.as_mut() {
         o.provider_id = None;
     }
-    let new_id = store.insert(vault_id, &data)?;
+    let new_id = insert_on(store, vault_id, collection, &data)?;
     if let Some(c) = cert {
-        store.insert(
+        insert_on(
+            store,
             vault_id,
+            collection,
             &SshCertificate {
                 ssh_key_id: Some(new_id),
                 ..c.data
@@ -829,7 +870,7 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     if mv {
         delete(store, id)?;
     }
-    key_card(store, new_id)
+    Ok(new_id)
 }
 
 /// Form for a new OpenID (opkssh) key.
@@ -1225,6 +1266,22 @@ pub fn copy_identity_to_vault(
     vault_id: Uuid,
     mv: bool,
 ) -> Result<IdentityCard> {
+    let new_id = copy_identity_into(store, id, vault_id, None, mv)?;
+    identities(store, Some(vault_id))?
+        .into_iter()
+        .find(|c| c.id == new_id)
+        .ok_or_else(|| ClientError::not_found(format!("identity {new_id}")))
+}
+
+/// [`copy_identity_to_vault`], or into restricted group `collection` of the
+/// identity's own vault.
+pub(crate) fn copy_identity_into(
+    store: &Store,
+    id: Uuid,
+    vault_id: Uuid,
+    collection: Option<Uuid>,
+    mv: bool,
+) -> Result<Uuid> {
     let e = store.require::<Identity>(id)?;
     if !e.data.is_visible {
         return Err(ClientError::invalid(
@@ -1235,7 +1292,7 @@ pub fn copy_identity_to_vault(
     if mv {
         guard(store, e.vault_id, id, ItemUse::Edit)?;
     }
-    if e.vault_id == vault_id {
+    if e.vault_id == vault_id && on_side(store, id, collection)? {
         return Err(ClientError::invalid("identity is already in this vault"));
     }
     let src_key = match e.data.ssh_key_id {
@@ -1243,7 +1300,7 @@ pub fn copy_identity_to_vault(
         None => None,
     };
     let new_key = match &src_key {
-        Some(k) => Some(copy_to_vault(store, k.id, vault_id, false)?.id),
+        Some(k) => Some(copy_key_into(store, k.id, vault_id, collection, false)?),
         None => None,
     };
     let new_cert = match (e.data.ssh_certificate_id, new_key) {
@@ -1257,14 +1314,19 @@ pub fn copy_identity_to_vault(
             && other.data.password == e.data.password
             && other.data.ssh_key_id == new_key
     };
-    let new_id = match store
-        .list::<Identity>(Some(vault_id))?
-        .into_iter()
-        .find(same)
-    {
-        Some(existing) => existing.id,
-        None => store.insert(
+    let mut existing = None;
+    for other in store.list::<Identity>(Some(vault_id))? {
+        if same(&other) && on_side(store, other.id, collection)? {
+            existing = Some(other.id);
+            break;
+        }
+    }
+    let new_id = match existing {
+        Some(existing) => existing,
+        None => insert_on(
+            store,
             vault_id,
+            collection,
             &Identity {
                 ssh_key_id: new_key,
                 ssh_certificate_id: new_cert,
@@ -1281,10 +1343,7 @@ pub fn copy_identity_to_vault(
             delete(store, k.id)?;
         }
     }
-    identities(store, Some(vault_id))?
-        .into_iter()
-        .find(|c| c.id == new_id)
-        .ok_or_else(|| ClientError::not_found(format!("identity {new_id}")))
+    Ok(new_id)
 }
 
 /// Turn every reference to `ident` from SSH / Telnet configs in its vault into

@@ -49,7 +49,7 @@ fn snake<T: serde::Serialize>(v: &T) -> String {
         .unwrap_or_default()
 }
 
-fn card(p: TransferPlan) -> TransferPlanCard {
+pub(crate) fn card(p: TransferPlan) -> TransferPlanCard {
     TransferPlanCard {
         source_vault_id: p.source_vault_id.map(|v| v.to_string()),
         target_vault_id: p.target_vault_id.to_string(),
@@ -143,5 +143,15 @@ impl LabtermApp {
             with_credentials,
         )?;
         Ok(card(vaultmove::apply(&self.store, &req)?.plan))
+    }
+
+    /// Preview restricting a group: what moves into the new restricted
+    /// group, what is copied in, what is refused.
+    pub fn restrict_group_plan(&self, group_id: String) -> Result<TransferPlanCard> {
+        Ok(card(vaultmove::restrict_plan(
+            &self.store,
+            parse_id(&group_id)?,
+            None,
+        )?))
     }
 }

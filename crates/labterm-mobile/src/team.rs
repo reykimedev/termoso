@@ -215,6 +215,34 @@ impl From<labterm_core::sync::RestrictedGroup> for RestrictedGroupCard {
     }
 }
 
+/// Someone who is, or could be, in a restricted group.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RestrictedMemberCard {
+    pub user_id: String,
+    /// While they're in the vault.
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    /// Short fingerprint to compare with them; `None` until their app
+    /// published a signing key.
+    pub fingerprint: Option<String>,
+    /// `read` or `edit` while they're in the group.
+    pub mode: Option<String>,
+    pub manager: bool,
+    /// They left the vault but the group still lists them.
+    pub left_vault: bool,
+    /// Their key changed since they were added.
+    pub key_changed: bool,
+}
+
+fn parse_mode(mode: &str) -> Result<labterm_crypto::memberlog::Mode> {
+    use labterm_crypto::memberlog::Mode;
+    match mode {
+        "read" => Ok(Mode::Read),
+        "edit" => Ok(Mode::Edit),
+        other => Err(MobileError::invalid(format!("unknown mode {other}"))),
+    }
+}
+
 /// Team-vault member waiting for their sealed copy of the vault key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PendingKeyCard {
@@ -1545,6 +1573,127 @@ impl AccountRuntime {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    async fn signed_in_engine(&self) -> Result<Arc<labterm_core::sync::SyncEngine>> {
+        self.engine()
+            .await
+            .ok_or_else(|| MobileError::invalid("not signed in"))
+    }
+
+    /// Turn a group into a restricted group with you as its manager.
+    pub async fn restrict_group(self: &Arc<Self>, group_id: String) -> Result<()> {
+        let engine = self.signed_in_engine().await?;
+        labterm_client::vaultmove::restrict_group(&engine, self.store(), parse_id(&group_id)?)
+            .await?;
+        self.notify_changed(SyncChange::Vaults);
+        Ok(())
+    }
+
+    pub async fn restricted_group_members(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+    ) -> Result<Vec<RestrictedMemberCard>> {
+        let list = self
+            .signed_in_engine()
+            .await?
+            .collection_candidates(parse_id(&vault_id)?, parse_id(&id)?)
+            .await?;
+        Ok(list
+            .into_iter()
+            .map(|c| RestrictedMemberCard {
+                user_id: c.user_id.to_string(),
+                email: c.email,
+                display_name: c.display_name,
+                fingerprint: c.fingerprint,
+                mode: c.mode.map(|m| match m {
+                    labterm_crypto::memberlog::Mode::Read => "read".to_string(),
+                    labterm_crypto::memberlog::Mode::Edit => "edit".to_string(),
+                }),
+                manager: c.manager,
+                left_vault: c.left_vault,
+                key_changed: c.key_changed,
+            })
+            .collect())
+    }
+
+    /// Add someone after comparing their fingerprint with them.
+    pub async fn add_restricted_member(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        mode: String,
+        fingerprint: String,
+    ) -> Result<()> {
+        self.signed_in_engine()
+            .await?
+            .add_collection_member(
+                parse_id(&vault_id)?,
+                parse_id(&id)?,
+                parse_id(&user_id)?,
+                parse_mode(&mode)?,
+                &fingerprint,
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn remove_restricted_member(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+        user_id: String,
+    ) -> Result<()> {
+        self.signed_in_engine()
+            .await?
+            .remove_collection_member(parse_id(&vault_id)?, parse_id(&id)?, parse_id(&user_id)?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_restricted_member_mode(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        mode: String,
+    ) -> Result<()> {
+        self.signed_in_engine()
+            .await?
+            .set_collection_member_mode(
+                parse_id(&vault_id)?,
+                parse_id(&id)?,
+                parse_id(&user_id)?,
+                parse_mode(&mode)?,
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_restricted_manager(
+        self: &Arc<Self>,
+        vault_id: String,
+        id: String,
+        user_id: String,
+        manager: bool,
+    ) -> Result<()> {
+        self.signed_in_engine()
+            .await?
+            .set_collection_manager(
+                parse_id(&vault_id)?,
+                parse_id(&id)?,
+                parse_id(&user_id)?,
+                manager,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Your own fingerprint, for a manager adding you to a restricted group.
+    pub async fn my_signing_fingerprint(self: &Arc<Self>) -> Result<String> {
+        Ok(self.signed_in_engine().await?.my_fingerprint()?)
     }
 
     /// Give a restricted group a new key that only its current members get.

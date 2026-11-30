@@ -2830,6 +2830,26 @@ export interface RestrictedGroup {
   members: number;
 }
 
+/** What someone in a restricted group may do. */
+export type RestrictedMode = "read" | "edit";
+
+/** Someone who is, or could be, in a restricted group. */
+export interface RestrictedGroupMember {
+  user_id: Uuid;
+  /** While they're in the vault. */
+  email: string | null;
+  display_name: string | null;
+  /** Short fingerprint to compare with them; null until their app published a key. */
+  fingerprint: string | null;
+  /** Their mode while they're in the group. */
+  mode: RestrictedMode | null;
+  manager: boolean;
+  /** They left the vault but the group still lists them: remove them, then rotate. */
+  left_vault: boolean;
+  /** Their key changed since they were added: compare again or remove them. */
+  key_changed: boolean;
+}
+
 export interface MyAclRule {
   vault_id: Uuid;
   entity_id: Uuid;

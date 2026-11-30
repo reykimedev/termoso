@@ -872,6 +872,19 @@ impl SyncEngine {
         .await
     }
 
+    /// Run `f` while no sync pass runs, so rows it writes and then moves
+    /// (for instance into a restricted group) are never pushed half done.
+    pub async fn paused<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _guard = self.running.lock().await;
+        f()
+    }
+
+    /// Short fingerprint of this account's signing key, for others to
+    /// compare before they add it to a restricted group.
+    pub fn my_fingerprint(&self) -> Result<String> {
+        Ok(self.store.account_signer()?.identity().short_fingerprint())
+    }
+
     /// Restricted groups of `vault_id` this device has verified, with their
     /// names when the server is reachable and we hold the key. Who manages a
     /// group and whether it owes a rotation come from the verified log, not
