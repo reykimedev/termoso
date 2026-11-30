@@ -203,12 +203,13 @@ pub async fn set_style<R: Runtime>(
         .update_team(
             team_id,
             &UpdateTeamRequest {
-                color: Some(color.unwrap_or_default()),
-                icon: Some(icon.unwrap_or_default()),
+                color: Some(color.clone().unwrap_or_default()),
+                icon: Some(icon.clone().unwrap_or_default()),
                 ..Default::default()
             },
         )
         .await?;
+    labterm_core::sync::check_style_saved(&color, &icon, &team.color, &team.icon)?;
     refresh(app).await?;
     Ok(team)
 }

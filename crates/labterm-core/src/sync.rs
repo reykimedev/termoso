@@ -1590,11 +1590,12 @@ impl SyncEngine {
                 &UpdateVaultRequest {
                     name: None,
                     session_logging: None,
-                    color: Some(color.unwrap_or_default()),
-                    icon: Some(icon.unwrap_or_default()),
+                    color: Some(color.clone().unwrap_or_default()),
+                    icon: Some(icon.clone().unwrap_or_default()),
                 },
             )
             .await?;
+        check_style_saved(&color, &icon, &v.color, &v.icon)?;
         self.store
             .set_vault_style(vault_id, v.color.as_deref(), v.icon.as_deref())?;
         self.emit(SyncEvent::VaultsChanged);
@@ -1985,6 +1986,28 @@ fn published_identity(
         .verify_binding(&m.user_id.to_string(), &proof)
         .ok()?;
     Some(identity)
+}
+
+/// Refuse a style change the server answered without saving (a server from
+/// before vault and team styles drops the fields silently).
+pub fn check_style_saved(
+    color: &Option<String>,
+    icon: &Option<String>,
+    saved_color: &Option<String>,
+    saved_icon: &Option<String>,
+) -> Result<()> {
+    if labterm_proto::style::saved_as_requested(
+        color.as_deref(),
+        icon.as_deref(),
+        saved_color.as_deref(),
+        saved_icon.as_deref(),
+    ) {
+        Ok(())
+    } else {
+        Err(CoreError::Invalid(
+            "the server did not save the colour or icon; it may need an update".into(),
+        ))
+    }
 }
 
 fn api_code(e: &CoreError) -> String {

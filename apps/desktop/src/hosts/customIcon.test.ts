@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  customIconFileKind,
   customIconFromDataUrl,
   customIconSource,
   isCustomIcon,
@@ -12,6 +13,20 @@ afterEach(() => {
 });
 
 describe("custom icons", () => {
+  it("tells image files apart by type, or by name when Windows gives no type", () => {
+    const kind = (name: string, type: string) => customIconFileKind({ name, type });
+    expect(kind("logo.png", "image/png")).toBe("raster");
+    expect(kind("logo.svg", "image/svg+xml")).toBe("svg");
+    expect(kind("app.ico", "image/vnd.microsoft.icon")).toBe("raster");
+    expect(kind("photo.jfif", "image/pjpeg")).toBe("raster");
+    expect(kind("app.ico", "")).toBe("raster");
+    expect(kind("logo.svg", "")).toBe("svg");
+    expect(kind("logo.webp", "application/octet-stream")).toBe("raster");
+    expect(kind("notes.txt", "")).toBeNull();
+    expect(kind("page.html", "text/html")).toBeNull();
+    expect(kind("logo.png", "text/html")).toBeNull();
+  });
+
   it("stores and reads supported embedded image data", () => {
     const stored = customIconFromDataUrl("data:image/png;base64,AAECAw==");
     expect(stored).toBe("custom:data:data:image/png;base64,AAECAw==");

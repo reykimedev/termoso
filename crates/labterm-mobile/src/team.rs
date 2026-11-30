@@ -1191,12 +1191,13 @@ impl AccountRuntime {
             .update_team(
                 parse_id(&team_id)?,
                 &UpdateTeamRequest {
-                    color: Some(color.unwrap_or_default()),
-                    icon: Some(icon.unwrap_or_default()),
+                    color: Some(color.clone().unwrap_or_default()),
+                    icon: Some(icon.clone().unwrap_or_default()),
                     ..Default::default()
                 },
             )
             .await?;
+        labterm_core::sync::check_style_saved(&color, &icon, &team.color, &team.icon)?;
         Ok(team.into())
     }
 
@@ -1218,18 +1219,20 @@ impl AccountRuntime {
                 .set_vault_style(id, color.as_deref(), icon.as_deref())?;
             return Ok(());
         }
-        self.api()
+        let v = self
+            .api()
             .await?
             .update_vault(
                 id,
                 &UpdateVaultRequest {
                     name: None,
                     session_logging: None,
-                    color: Some(color.unwrap_or_default()),
-                    icon: Some(icon.unwrap_or_default()),
+                    color: Some(color.clone().unwrap_or_default()),
+                    icon: Some(icon.clone().unwrap_or_default()),
                 },
             )
             .await?;
+        labterm_core::sync::check_style_saved(&color, &icon, &v.color, &v.icon)?;
         self.refresh_vaults().await
     }
 

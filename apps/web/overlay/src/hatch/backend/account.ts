@@ -745,6 +745,10 @@ export async function setVaultStyle(id: Uuid, color: string | null, icon: string
     color: color ?? "",
     icon: icon ?? "",
   });
+  // A server from before vault styles drops both fields and answers without them.
+  if ((icon?.trim() && !r.icon) || (color?.trim() && !r.color)) {
+    fail("invalid", "The server did not save the colour or icon; it may need an update");
+  }
   v.color = r.color ?? null;
   v.icon = r.icon ?? null;
   changed();

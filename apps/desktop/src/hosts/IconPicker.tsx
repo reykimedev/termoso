@@ -20,9 +20,10 @@ import { IconTile } from "@/components/ui";
 import { sizes } from "@/theme/theme";
 import { tr } from "@/i18n";
 import {
+  CUSTOM_ICON_ACCEPT,
+  customIconFileKind,
   customIconSource,
   isCustomIcon,
-  isSupportedImageMime,
   MAX_CUSTOM_ICON_FILE_BYTES,
   MAX_CUSTOM_ICON_SVG_BYTES,
   resizeCustomIconFile,
@@ -75,7 +76,8 @@ function CustomIconDialog({
       );
       return;
     }
-    if (file.type.toLowerCase() === "image/svg+xml" && file.size > MAX_CUSTOM_ICON_SVG_BYTES) {
+    const kind = customIconFileKind(file);
+    if (kind === "svg" && file.size > MAX_CUSTOM_ICON_SVG_BYTES) {
       setError(
         tr("SVG images must be smaller than {size}.", {
           size: formatLimit(MAX_CUSTOM_ICON_SVG_BYTES),
@@ -83,7 +85,7 @@ function CustomIconDialog({
       );
       return;
     }
-    if (!isSupportedImageMime(file.type)) {
+    if (!kind) {
       setError(tr("This image format is not supported."));
       return;
     }
@@ -142,7 +144,7 @@ function CustomIconDialog({
             ref={inputRef}
             hidden
             type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/x-icon,image/avif"
+            accept={CUSTOM_ICON_ACCEPT}
             onChange={(e) => {
               void onFile(e.target.files?.[0]);
               e.currentTarget.value = "";
