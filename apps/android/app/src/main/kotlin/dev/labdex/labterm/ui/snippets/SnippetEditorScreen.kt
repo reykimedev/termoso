@@ -85,8 +85,11 @@ data class SnippetEditorState(
     val working: Boolean = false,
     val done: Boolean = false,
     val error: String? = null,
+    /** A team access rule limits this snippet (`connect` or `read`): no changes. */
+    val access: String? = null,
 ) {
-    val canSave: Boolean get() = draft != null && draft.label.isNotBlank() && draft.script.isNotBlank() && !working
+    val limited: Boolean get() = access != null
+    val canSave: Boolean get() = draft != null && draft.label.isNotBlank() && draft.script.isNotBlank() && !working && !limited
 }
 
 /** New / edit snippet form over [SnippetDraft]; validation and persistence stay in Rust. */
@@ -107,8 +110,10 @@ class SnippetEditorViewModel(
         runCatching {
             repo.read {
                 val vaults = vaults().filter { !it.locked }
+                var access: String? = null
                 val draft = if (snippetId != null) {
                     val s = snippet(snippetId)
+                    access = s.access
                     SnippetDraft(
                         id = s.id,
                         vaultId = s.vaultId,
@@ -136,6 +141,7 @@ class SnippetEditorViewModel(
                     packages = snippetPackages(draft.vaultId),
                     hosts = hosts(draft.vaultId),
                     variables = snippetVariables(draft.script),
+                    access = access,
                 )
             }
         }.onSuccess { _state.value = it }
@@ -224,7 +230,7 @@ fun SnippetEditorScreen(
                 title = { Text(if (snippetId == null) stringResource(R.string.new_snippet) else s.draft?.label?.ifBlank { stringResource(R.string.edit_snippet) } ?: stringResource(R.string.edit_snippet)) },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close)) } },
                 actions = {
-                    if (snippetId != null) {
+                    if (snippetId != null && !s.limited) {
                         IconButton(onClick = { confirmDelete = true }, enabled = !s.working) {
                             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                         }
@@ -249,6 +255,14 @@ fun SnippetEditorScreen(
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (s.limited) {
+                Text(
+                    stringResource(if (s.access == "connect") R.string.item_access_connect else R.string.item_access_read) +
+                        " · " + stringResource(R.string.snippet_access_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             SectionCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (draft.id == null) NewItemVaultPicker(s.vaults, draft.vaultId, vm::setVault)

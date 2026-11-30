@@ -13,7 +13,8 @@
 //! Keys and credentials (identities) take their access from two places: a
 //! rule of their own, and the hosts and groups that use them (a key that a
 //! connect-only host uses is connect-only too). The strictest wins; see
-//! [`ItemRules`].
+//! [`ItemRules`]. Snippets take their own rule or their package's
+//! ([`SnippetRules`]).
 
 use std::collections::HashMap;
 
@@ -23,7 +24,8 @@ use uuid::Uuid;
 use crate::api::ApiClient;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Entity, Group, Host, Identity, S3Config, SshConfig, SshKey, TelnetConfig, WebDavConfig,
+    Entity, Group, Host, Identity, S3Config, Snippet, SnippetPackage, SshConfig, SshKey,
+    TelnetConfig, WebDavConfig,
 };
 use crate::store::{LocalVaultKind, Store};
 
@@ -432,6 +434,103 @@ pub fn check_credentials(store: &Store, r: &crate::model::ResolvedHost) -> Resul
         }
     }
     Ok(())
+}
+
+/// Rules on the snippets and snippet packages of one team vault: a
+/// snippet's own rule, else the nearest package rule up the tree. `none`
+/// hides, `connect` runs without opening or changing it, `read` opens
+/// without changing it.
+pub struct SnippetRules {
+    modes: HashMap<Uuid, Access>,
+    parents: HashMap<Uuid, Option<Uuid>>,
+}
+
+impl SnippetRules {
+    /// Load the rules and the package tree of `vault_id`.
+    pub fn load(store: &Store, vault_id: Uuid) -> Result<Self> {
+        let team = store
+            .vault(vault_id)
+            .is_ok_and(|v| v.kind == LocalVaultKind::Team);
+        if !team {
+            return Ok(Self::open());
+        }
+        let modes: HashMap<Uuid, Access> = cached(store)?
+            .into_iter()
+            .filter(|r| {
+                r.vault_id == vault_id
+                    && matches!(r.entity_kind.as_str(), "snippet" | "snippet_package")
+            })
+            .map(|r| (r.entity_id, Access::parse(&r.mode)))
+            .collect();
+        let parents = if modes.is_empty() {
+            HashMap::new()
+        } else {
+            store
+                .list::<SnippetPackage>(Some(vault_id))?
+                .into_iter()
+                .map(|p| (p.id, p.data.parent_id))
+                .collect()
+        };
+        Ok(Self { modes, parents })
+    }
+
+    /// No rules (personal and local vaults).
+    pub fn open() -> Self {
+        Self {
+            modes: HashMap::new(),
+            parents: HashMap::new(),
+        }
+    }
+
+    /// The nearest rule from `package_id` up to the root.
+    pub fn package(&self, package_id: Option<Uuid>) -> Option<Access> {
+        let mut cursor = package_id;
+        for _ in 0..64 {
+            let id = cursor?;
+            if let Some(m) = self.modes.get(&id) {
+                return Some(*m);
+            }
+            cursor = self.parents.get(&id).copied().flatten();
+        }
+        None
+    }
+
+    /// A snippet's access: its own rule, else the nearest package rule.
+    pub fn snippet(&self, s: &Entity<Snippet>) -> Option<Access> {
+        self.modes
+            .get(&s.id)
+            .copied()
+            .or_else(|| self.package(s.data.package_id))
+    }
+}
+
+/// Refuse `need` on a snippet: `Read` opens its script in the editor,
+/// `Edit` changes, moves or deletes it.
+pub fn check_snippet(store: &Store, s: &Entity<Snippet>, need: ItemUse) -> Result<()> {
+    let a = SnippetRules::load(store, s.vault_id)?.snippet(s);
+    check_access(a, need)
+}
+
+/// Refuse `need` on a snippet package: `Read` copies it with its
+/// snippets, `Edit` changes it or what's inside.
+pub fn check_package(store: &Store, p: &Entity<SnippetPackage>, need: ItemUse) -> Result<()> {
+    let a = SnippetRules::load(store, p.vault_id)?.package(Some(p.id));
+    check_access(a, need)
+}
+
+fn check_access(a: Option<Access>, need: ItemUse) -> Result<()> {
+    let ok = matches!(
+        (a, need),
+        (None | Some(Access::Edit), _) | (Some(Access::Read), ItemUse::Read)
+    );
+    if ok {
+        return Ok(());
+    }
+    Err(CoreError::Invalid(match (a, need) {
+        (Some(Access::None), _) => "your team's access rules hide this item from you".into(),
+        (_, ItemUse::Read) => "your access to this item lets you use it, not open it".into(),
+        (_, ItemUse::Edit) => "your access to this item doesn't let you change it".into(),
+    }))
 }
 
 #[cfg(test)]

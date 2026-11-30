@@ -75,6 +75,34 @@ export function checkConnect(h: Ent<Host>) {
   if (!hostVisible(h)) fail("invalid", "Your team's access rules hide this host from you.");
 }
 
+/** `host`, `[host]:port` or `[host]` → `host`, lowercased. */
+function pinAddress(hostname: string): string {
+  const h = hostname.trim();
+  return (h.startsWith("[") ? (h.slice(1).split("]")[0] ?? "") : h).toLowerCase();
+}
+
+/**
+ * A filter for pinned host keys, as `KnownHostsFilter`: an entry of a team vault is left out when
+ * its address belongs only to hosts the rules hide in that vault.
+ */
+export function pinFilter(): (vaultId: Uuid, hostname: string) => boolean {
+  const hidden = new Map<Uuid, Set<string>>();
+  const hiddenIn = (vaultId: Uuid) => {
+    let out = hidden.get(vaultId);
+    if (out) return out;
+    const shown = new Set<string>();
+    out = new Set<string>();
+    for (const h of list<Host>("host", vaultId)) {
+      const addr = h.data.address.trim().toLowerCase();
+      (hostVisible(h) ? shown : out).add(addr);
+    }
+    for (const a of shown) out.delete(a);
+    hidden.set(vaultId, out);
+    return out;
+  };
+  return (vaultId, hostname) => !hiddenIn(vaultId).has(pinAddress(hostname));
+}
+
 /** Groups that show: not hidden by a rule, or holding a host that shows. */
 export function visibleGroups(groups: Ent<Group>[], visibleHosts: Ent<Host>[]): Set<Uuid> {
   const parent = new Map(groups.map((g) => [g.id, g.data.parent_id ?? null]));
@@ -193,6 +221,48 @@ export function checkCredentials(items: (Ent<unknown> | null | undefined)[]) {
   }
 }
 
+/**
+ * Snippet rules of a vault, as `SnippetRules`: a snippet's own rule, else the nearest rule of its
+ * package or a parent package. `connect` runs a snippet without opening it, `read` opens it.
+ */
+export function snippetRules(vaultId: Uuid) {
+  const modes = new Map<Uuid, Access>();
+  if (isTeam(vaultId))
+    for (const r of s().aclRules ?? [])
+      if (
+        r.vault_id === vaultId &&
+        (r.entity_kind === "snippet" || r.entity_kind === "snippet_package")
+      )
+        modes.set(r.entity_id, parse(r.mode));
+  const parents = new Map<Uuid, Uuid | null>();
+  if (modes.size)
+    for (const p of list<{ parent_id?: Uuid | null }>("snippet_package", vaultId))
+      parents.set(p.id, p.data.parent_id ?? null);
+  const pkg = (id: Uuid | null | undefined): Access | null => {
+    let cursor = id ?? null;
+    for (let hops = 0; cursor && hops < 64; hops++) {
+      const m = modes.get(cursor);
+      if (m) return m;
+      cursor = parents.get(cursor) ?? null;
+    }
+    return null;
+  };
+  return {
+    pkg,
+    snippet: (id: Uuid, packageId: Uuid | null | undefined): Access | null =>
+      modes.get(id) ?? pkg(packageId),
+  };
+}
+
+/** Refuse opening (`read`) or changing (`edit`) a snippet or package below that access. */
+export function checkSnippetUse(a: Access | null, need: "read" | "edit") {
+  if (!a || a === "edit") return;
+  if (a === "none") fail("invalid", "Your team's access rules hide this item from you.");
+  if (need === "read" && a === "connect")
+    fail("invalid", "Your access to this item lets you use it, not open it.");
+  if (need === "edit") fail("invalid", "Your access to this item doesn't let you change it.");
+}
+
 /** Ids a backup of `vaultId` leaves out (labterm-client `backup_excluded`). */
 export function backupExcluded(vaultId: Uuid): Set<Uuid> {
   const out = new Set<Uuid>();
@@ -225,10 +295,17 @@ export function backupExcluded(vaultId: Uuid): Set<Uuid> {
       if (d.ssh_config_id) out.add(d.ssh_config_id);
       if (d.telnet_config_id) out.add(d.telnet_config_id);
     }
+  // Snippets the member may only run, with their host links.
+  const snips = snippetRules(vaultId);
+  for (const sn of list<Rec>("snippet", vaultId)) {
+    const a = snips.snippet(sn.id, sn.data.package_id);
+    if (a === "none" || a === "connect") out.add(sn.id);
+  }
   for (const kind of ["pf_rule", "host_snippet", "tag_host"])
     for (const l of list<Rec>(kind, vaultId)) {
       const host = l.data.host_id;
-      if (host && out.has(host)) out.add(l.id);
+      const snippet = l.data.snippet_id;
+      if ((host && out.has(host)) || (snippet && out.has(snippet))) out.add(l.id);
     }
   const items = itemRules(vaultId);
   for (const [id, a] of items) if (closed(a)) out.add(id);

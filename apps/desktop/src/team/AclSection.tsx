@@ -26,7 +26,15 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tr } from "@/i18n";
 import * as ipc from "@/ipc/commands";
-import { useGroups, useHosts, useIdentities, useSshKeys, useVaultMembers } from "@/ipc/hooks";
+import {
+  useGroups,
+  useHosts,
+  useIdentities,
+  usePackages,
+  useSnippets,
+  useSshKeys,
+  useVaultMembers,
+} from "@/ipc/hooks";
 import { errorMessage, type Team, type LocalVault } from "@/ipc/types";
 import type { AclEntityKind, AclMode, AclPrincipalKind, EntityAclRule } from "@/ipc/types";
 import { Loading } from "@/components/ui";
@@ -51,6 +59,8 @@ const KIND_LABEL: Record<AclEntityKind, () => string> = {
   host: () => tr("Host"),
   ssh_key: () => tr("Key"),
   identity: () => tr("Credential"),
+  snippet: () => tr("Snippet"),
+  snippet_package: () => tr("Snippet package"),
 };
 
 /** Labels of the items rules can target, by kind. */
@@ -59,19 +69,22 @@ function useRuleTargets(vaultId: string | null) {
   const groups = useGroups(vaultId);
   const keys = useSshKeys(vaultId);
   const identities = useIdentities(vaultId);
+  const snippets = useSnippets(vaultId);
+  const packages = usePackages(vaultId);
+  const lists: Record<AclEntityKind, { id: string; label: string }[] | undefined> = {
+    host: hosts.data,
+    group: groups.data,
+    ssh_key: keys.data,
+    identity: identities.data,
+    snippet: snippets.data,
+    snippet_package: packages.data,
+  };
   const of = (kind: AclEntityKind): { id: string; label: string }[] =>
-    (kind === "host"
-      ? hosts.data
-      : kind === "group"
-        ? groups.data
-        : kind === "ssh_key"
-          ? keys.data
-          : identities.data
-    )?.map((x) => ({ id: x.id, label: x.label })) ?? [];
+    lists[kind]?.map((x) => ({ id: x.id, label: x.label })) ?? [];
   return of;
 }
 
-/** Access rules on groups, hosts, keys and credentials of a team vault, picked by name (the desktop holds the vault key). */
+/** Access rules on groups, hosts, keys, credentials and snippets of a team vault, picked by name (the desktop holds the vault key). */
 export function AclSection({ vault, team }: { vault: LocalVault; team: Team }) {
   const qc = useQueryClient();
   const snack = useSnackbar();
@@ -348,6 +361,8 @@ function AddRuleDialog({
             <MenuItem value="host">{tr("Host")}</MenuItem>
             <MenuItem value="ssh_key">{tr("Key")}</MenuItem>
             <MenuItem value="identity">{tr("Credential")}</MenuItem>
+            <MenuItem value="snippet_package">{tr("Snippet package (and what's inside)")}</MenuItem>
+            <MenuItem value="snippet">{tr("Snippet")}</MenuItem>
           </TextField>
           <TextField
             select

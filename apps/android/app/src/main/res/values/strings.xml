@@ -1657,6 +1657,7 @@
     <string name="item_access_connect_hint">Your team lets you connect with it, not export, copy or change it.</string>
     <string name="item_access_read">Read only</string>
     <string name="item_access_read_hint">Your team lets you see it, not change it.</string>
+    <string name="snippet_access_hint">Your team lets you run this snippet, not change it.</string>
     <string name="no_acl_rules">No rules</string>
     <string name="acl_hidden">Hidden</string>
     <string name="acl_connect">Connect only</string>

@@ -554,11 +554,14 @@ fn validate(draft: &PfRuleDraft) -> Result<(PfRule, Uuid)> {
 pub(crate) fn rules(store: &Store, vault_id: &Option<String>) -> Result<Vec<PfRuleItem>> {
     let vault = parse_opt_id(vault_id)?;
     let hosts = store.list::<Host>(vault)?;
-    let mut out = store
-        .list::<PfRule>(vault)?
-        .iter()
-        .map(|e| item(e, &hosts))
-        .collect::<Result<Vec<_>>>()?;
+    let mut vis = labterm_client::access::Visibility::default();
+    let mut out = Vec::new();
+    for e in store.list::<PfRule>(vault)? {
+        // A rule of a host the team rules hide stays hidden with it.
+        if vis.forward(store, &e)? {
+            out.push(item(&e, &hosts)?);
+        }
+    }
     out.sort_by_key(|r| {
         (
             r.label.is_empty(),
@@ -585,10 +588,12 @@ pub(crate) fn save(store: &Store, draft: &PfRuleDraft) -> Result<PfRuleItem> {
     if host.data.ssh_config_id.is_none() && host.data.telnet_config_id.is_some() {
         return Err(MobileError::invalid("telnet hosts cannot forward ports"));
     }
+    labterm_client::access::check_forward(store, host.id)?;
     let id = match &draft.id {
         Some(id) => {
             let id = parse_id(id)?;
-            store.require::<PfRule>(id)?;
+            let old = store.require::<PfRule>(id)?;
+            labterm_client::access::check_forward(store, old.data.host_id)?;
             store.update(id, &data)?;
             id
         }
@@ -599,6 +604,7 @@ pub(crate) fn save(store: &Store, draft: &PfRuleDraft) -> Result<PfRuleItem> {
 
 pub(crate) fn duplicate(store: &Store, id: Uuid) -> Result<PfRuleItem> {
     let src = store.require::<PfRule>(id)?;
+    labterm_client::access::check_forward(store, src.data.host_id)?;
     let mut data = src.data.clone();
     if !data.label.is_empty() {
         data.label = format!("{} copy", data.label);
@@ -608,7 +614,8 @@ pub(crate) fn duplicate(store: &Store, id: Uuid) -> Result<PfRuleItem> {
 }
 
 pub(crate) fn delete(store: &Store, id: Uuid) -> Result<()> {
-    store.require::<PfRule>(id)?;
+    let e = store.require::<PfRule>(id)?;
+    labterm_client::access::check_forward(store, e.data.host_id)?;
     store.delete(id)?;
     Ok(())
 }

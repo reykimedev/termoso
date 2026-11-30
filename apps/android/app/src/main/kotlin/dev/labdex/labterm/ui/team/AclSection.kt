@@ -20,7 +20,7 @@ import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.core.AclRuleCard
 
-/** Read-only list of the vault's access rules on groups, hosts, keys and credentials, resolved to local names.
+/** Read-only list of the vault's access rules on groups, hosts, keys, credentials and snippets, resolved to local names.
  *  Rules are edited in the web cabinet and the desktop app. */
 @Composable
 fun AclSection(shell: ShellViewModel, teamId: String, vaultId: String) {
@@ -31,7 +31,8 @@ fun AclSection(shell: ShellViewModel, teamId: String, vaultId: String) {
         runCatching {
             shell.repo.read {
                 hosts(vaultId).associate { it.id to it.label } + groups(vaultId).associate { it.id to it.label } +
-                    keys(vaultId).associate { it.id to it.label } + identities(vaultId).associate { it.id to it.label }
+                    keys(vaultId).associate { it.id to it.label } + identities(vaultId).associate { it.id to it.label } +
+                    snippets(vaultId).associate { it.id to it.label } + snippetPackages(vaultId).associate { it.id to it.label }
             }
         }.onSuccess { names = it }
     }

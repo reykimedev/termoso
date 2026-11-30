@@ -51,6 +51,25 @@ Keys and credentials (#204):
   port forwards and links), hidden groups, and keys and credentials below `read` stay out. The CSV
   export writes passwords only of credentials the member may read.
 
+Snippets, port forwards and known hosts (#205):
+
+- Rules can target `snippet` and `snippet_package`. A snippet takes its own rule, else the nearest
+  rule of its package or a parent package. The server refuses writes on a directly ruled snippet
+  or package below `edit`.
+- `none`: the snippet is left out of lists; a hidden package stays only as the path to a snippet a
+  rule of its own opens, and counts only the snippets that show.
+- `connect`: the snippet runs (on its targets or in open terminals) but its script stays closed:
+  no editor, duplicate, copy or move, and backups leave it out.
+- `read`: the script shows, nothing can be changed. Copying a package checks everything inside it,
+  so a hidden snippet never leaves with its package.
+- Snippet targets leave out hosts the rules hide.
+- Port forward rules follow their host: rules of hidden hosts are left out, and creating, changing,
+  duplicating, copying, moving or deleting a rule needs the host's settings open. A connect-only
+  host still starts its rules.
+- Known hosts: a pinned host key of a team vault is left out of the list when its address belongs
+  only to hosts the rules hide in that vault.
+- Jump hosts: a hidden host can still be a jump host for a host that shows (a hidden bastion is
+  the usual setup); the chain shows by its own label.
 
 - On sync, each client fetches `GET /acl/me` and caches it in the encrypted store, like team
   policies (`labterm-core/src/policy.rs`), so rules hold offline.

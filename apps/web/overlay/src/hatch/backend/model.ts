@@ -1246,15 +1246,18 @@ export function keyRememberPassphrase(id: Uuid, passphrase: string | null) {
 // ── known hosts ───────────────────────────────────────────────────────────
 
 export function knownHostCards() {
-  return list<KnownHost>("known_host").map((k) => ({
-    id: k.id,
-    vaultId: k.vaultId,
-    hostname: k.data.hostname,
-    keyType: k.data.key_type,
-    fingerprint: k.data.fingerprint,
-    publicKey: k.data.public_key,
-    updatedAt: k.updatedAt,
-  }));
+  const shown = acl.pinFilter();
+  return list<KnownHost>("known_host")
+    .filter((k) => shown(k.vaultId, k.data.hostname))
+    .map((k) => ({
+      id: k.id,
+      vaultId: k.vaultId,
+      hostname: k.data.hostname,
+      keyType: k.data.key_type,
+      fingerprint: k.data.fingerprint,
+      publicKey: k.data.public_key,
+      updatedAt: k.updatedAt,
+    }));
 }
 
 /**

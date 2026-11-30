@@ -439,9 +439,15 @@ fn host_labels(store: &Store, vault_id: Option<Uuid>) -> Result<HashMap<Uuid, St
 }
 
 pub fn rules(state: &AppState, vault_id: Option<Uuid>) -> Result<Vec<PfRuleCard>> {
-    let hosts = host_labels(&*state.store()?, vault_id)?;
+    let store = state.store()?;
+    let hosts = host_labels(&store, vault_id)?;
+    let mut vis = labterm_client::access::Visibility::default();
     let mut out = Vec::new();
-    for e in state.store()?.list::<PfRule>(vault_id)? {
+    for e in store.list::<PfRule>(vault_id)? {
+        // A rule of a host the team rules hide stays hidden with it.
+        if !vis.forward(&store, &e)? {
+            continue;
+        }
         out.push(card(&state.forwards, &e, &hosts)?);
     }
     out.sort_by_key(|a| a.label.to_lowercase());
@@ -463,9 +469,11 @@ pub fn save(state: &AppState, form: &PfRuleForm) -> Result<PfRuleCard> {
     if host.data.ssh_config_id.is_none() && host.data.telnet_config_id.is_some() {
         return Err(DesktopError::invalid("telnet hosts cannot forward ports"));
     }
+    labterm_client::access::check_forward(&*state.store()?, host.id)?;
     let id = match form.id {
         Some(id) => {
-            state.store()?.require::<PfRule>(id)?;
+            let old = state.store()?.require::<PfRule>(id)?;
+            labterm_client::access::check_forward(&*state.store()?, old.data.host_id)?;
             state.store()?.update(id, &data)?;
             id
         }
@@ -477,6 +485,7 @@ pub fn save(state: &AppState, form: &PfRuleForm) -> Result<PfRuleCard> {
 /// Duplicate a rule next to the original ("<label> copy"), not running.
 pub fn duplicate(state: &AppState, id: Uuid) -> Result<PfRuleCard> {
     let src = state.store()?.require::<PfRule>(id)?;
+    labterm_client::access::check_forward(&*state.store()?, src.data.host_id)?;
     let mut data = src.data.clone();
     if !data.label.is_empty() {
         data.label = format!("{} copy", data.label);
@@ -495,6 +504,8 @@ pub fn copy_to_vault(state: &AppState, id: Uuid, vault_id: Uuid) -> Result<PfRul
     if src.vault_id == vault_id {
         return Err(DesktopError::invalid("rule is already in that vault"));
     }
+    // Copying hands the rule's host on, so it needs the host's settings.
+    labterm_client::access::check_forward(&*state.store()?, src.data.host_id)?;
     let vault = state.store()?.vault(vault_id)?;
     if !vault.unlocked {
         return Err(DesktopError::invalid("target vault is locked"));
@@ -538,9 +549,10 @@ pub async fn move_to_vault<R: Runtime>(
 }
 
 pub async fn delete<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<()> {
-    stop(app, id).await?;
     let state = app.state::<AppState>();
-    state.store()?.require::<PfRule>(id)?;
+    let e = state.store()?.require::<PfRule>(id)?;
+    labterm_client::access::check_forward(&*state.store()?, e.data.host_id)?;
+    stop(app, id).await?;
     state.store()?.delete(id)?;
     state
         .forwards

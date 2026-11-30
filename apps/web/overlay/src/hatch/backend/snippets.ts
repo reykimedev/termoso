@@ -2,8 +2,10 @@
 // host, packages as a tree, copy to another vault, and running a snippet in open terminals or
 // quietly (an exec channel per host, no terminal).
 import { emit } from "@tauri-apps/api/event";
+import * as acl from "./acl";
 import { asDesktopError, fail } from "./errors";
 import * as st from "./state";
+import type { Host } from "./model";
 import type { Ent, Uuid } from "./state";
 import * as term from "./terminal";
 import { w } from "./wasm";
@@ -99,8 +101,29 @@ export function toPaste(script: string): string {
   return script.replace(/\r\n/g, "\n").replace(/\n+$/, "");
 }
 
+/** Rules per vault, loaded once per list. */
+function rulesCache() {
+  const cache = new Map<Uuid, ReturnType<typeof acl.snippetRules>>();
+  return (vaultId: Uuid) => {
+    let r = cache.get(vaultId);
+    if (!r) cache.set(vaultId, (r = acl.snippetRules(vaultId)));
+    return r;
+  };
+}
+
+const accessOf = (e: Ent<Snippet>) => acl.snippetRules(e.vaultId).snippet(e.id, e.data.package_id);
+
+/** Shown on cards: `connect` / `read`, null = vault access. */
+const limit = (a: acl.Access | null) => (a === "connect" || a === "read" ? a : null);
+
 function targetsBySnippet(vaultId: Uuid | null): Map<Uuid, Uuid[]> {
-  const hosts = new Set(st.list("host", vaultId).map((h) => h.id));
+  // Hosts the team rules hide leave the targets.
+  const hosts = new Set(
+    st
+      .list<Host>("host", vaultId)
+      .filter(acl.hostVisible)
+      .map((h) => h.id),
+  );
   const bound = st
     .list<HostSnippet>("host_snippet", vaultId)
     .sort((a, b) => (a.data.sort_order ?? 0) - (b.data.sort_order ?? 0));
@@ -114,7 +137,7 @@ function targetsBySnippet(vaultId: Uuid | null): Map<Uuid, Uuid[]> {
   return out;
 }
 
-function card(e: Ent<Snippet>, targets: Uuid[]) {
+function card(e: Ent<Snippet>, targets: Uuid[], access: acl.Access | null) {
   return {
     id: e.id,
     vaultId: e.vaultId,
@@ -125,6 +148,7 @@ function card(e: Ent<Snippet>, targets: Uuid[]) {
     sortOrder: e.data.sort_order ?? 0,
     variables: variables(e.data.script),
     targetHostIds: targets,
+    access: limit(access),
     updatedAt: e.updatedAt,
     dirty: e.dirty,
   };
@@ -132,14 +156,18 @@ function card(e: Ent<Snippet>, targets: Uuid[]) {
 
 function cardOf(id: Uuid) {
   const e = st.require<Snippet>(id, "snippet");
-  return card(e, targetsBySnippet(e.vaultId).get(id) ?? []);
+  return card(e, targetsBySnippet(e.vaultId).get(id) ?? [], accessOf(e));
 }
 
 export function list(vaultId: Uuid | null) {
   const targets = targetsBySnippet(vaultId);
+  const rules = rulesCache();
   return st
     .list<Snippet>("snippet", vaultId)
-    .map((e) => card(e, targets.get(e.id) ?? []))
+    .flatMap((e) => {
+      const a = rules(e.vaultId).snippet(e.id, e.data.package_id);
+      return a === "none" ? [] : [card(e, targets.get(e.id) ?? [], a)];
+    })
     .sort(
       (a, b) =>
         a.sortOrder - b.sortOrder || a.label.toLowerCase().localeCompare(b.label.toLowerCase()),
@@ -155,8 +183,10 @@ export function save(f: SnippetForm) {
   if (f.packageId) {
     const p = st.require<SnippetPackage>(f.packageId, "snippet_package");
     if (p.vaultId !== f.vaultId) fail("invalid", "package belongs to another vault");
+    acl.checkSnippetUse(acl.snippetRules(p.vaultId).pkg(p.id), "edit");
   }
   const prev = f.id ? st.require<Snippet>(f.id, "snippet") : null;
+  if (prev) acl.checkSnippetUse(accessOf(prev), "edit");
   const data: Snippet = {
     ...(prev?.data ?? {}),
     label,
@@ -172,6 +202,7 @@ export function save(f: SnippetForm) {
 /** Replaces the snippet's target hosts; duplicates collapse, order is kept. */
 export function setTargets(id: Uuid, hostIds: Uuid[]) {
   const snip = st.require<Snippet>(id, "snippet");
+  acl.checkSnippetUse(accessOf(snip), "edit");
   const wanted: Uuid[] = [];
   for (const hid of hostIds) {
     if (wanted.includes(hid)) continue;
@@ -194,6 +225,7 @@ export function setTargets(id: Uuid, hostIds: Uuid[]) {
 /** Deletes a snippet with its host bindings and startup references. */
 export function remove(id: Uuid) {
   const e = st.require<Snippet>(id, "snippet");
+  acl.checkSnippetUse(accessOf(e), "edit");
   for (const hs of st.list<HostSnippet>("host_snippet", e.vaultId))
     if (hs.data.snippet_id === id) st.remove(hs.id);
   for (const h of st.list<HostRef>("host", e.vaultId))
@@ -206,20 +238,38 @@ export function remove(id: Uuid) {
 // ── packages ────────────────────────────────────────────────────────────
 
 export function packages(vaultId: Uuid | null) {
+  const rules = rulesCache();
+  const all = st.list<SnippetPackage>("snippet_package", vaultId);
+  const parent = new Map(all.map((p) => [p.id, p.data.parent_id ?? null]));
+  // Counts and the path to them cover the snippets that show: a snippet rule can open one
+  // snippet in a hidden package.
   const counts = new Map<Uuid, number>();
+  const onPath = new Set<Uuid>();
   for (const sn of st.list<Snippet>("snippet", vaultId)) {
+    if (rules(sn.vaultId).snippet(sn.id, sn.data.package_id) === "none") continue;
     const p = sn.data.package_id;
     if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+    let cursor = p ?? null;
+    while (cursor && !onPath.has(cursor)) {
+      onPath.add(cursor);
+      cursor = parent.get(cursor) ?? null;
+    }
   }
-  return st
-    .list<SnippetPackage>("snippet_package", vaultId)
-    .map((p) => ({
-      id: p.id,
-      vaultId: p.vaultId,
-      label: p.data.label,
-      parentId: p.data.parent_id ?? null,
-      snippetCount: counts.get(p.id) ?? 0,
-    }))
+  return all
+    .flatMap((p) => {
+      const a = rules(p.vaultId).pkg(p.id);
+      if (a === "none" && !onPath.has(p.id)) return [];
+      return [
+        {
+          id: p.id,
+          vaultId: p.vaultId,
+          label: p.data.label,
+          parentId: p.data.parent_id ?? null,
+          snippetCount: counts.get(p.id) ?? 0,
+          access: limit(a),
+        },
+      ];
+    })
     .sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
 }
 
@@ -252,8 +302,12 @@ export function savePackage(a: {
     if (parent.vaultId !== a.vaultId) fail("invalid", "parent belongs to another vault");
     if (a.id && isDescendant(a.parentId, a.id))
       fail("invalid", "a package cannot be moved into itself");
+    acl.checkSnippetUse(acl.snippetRules(parent.vaultId).pkg(parent.id), "edit");
   }
-  if (a.id) st.require(a.id, "snippet_package");
+  if (a.id) {
+    const prev = st.require(a.id, "snippet_package");
+    acl.checkSnippetUse(acl.snippetRules(prev.vaultId).pkg(prev.id), "edit");
+  }
   const e = st.put<SnippetPackage>("snippet_package", a.vaultId, a.id ?? null, {
     label,
     parent_id: a.parentId ?? null,
@@ -264,6 +318,7 @@ export function savePackage(a: {
 /** Deletes a package; its snippets and sub-packages move to its parent. */
 export function removePackage(id: Uuid) {
   const pkg = st.require<SnippetPackage>(id, "snippet_package");
+  acl.checkSnippetUse(acl.snippetRules(pkg.vaultId).pkg(pkg.id), "edit");
   const parent = pkg.data.parent_id ?? null;
   for (const sn of st.list<Snippet>("snippet", pkg.vaultId))
     if (sn.data.package_id === id)
@@ -281,6 +336,7 @@ export function removePackage(id: Uuid) {
 export function copyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = st.require<Snippet>(id, "snippet");
   if (e.vaultId === vaultId) fail("invalid", "snippet is already in this vault");
+  acl.checkSnippetUse(accessOf(e), mv ? "edit" : "read");
   const copy = st.put<Snippet>("snippet", vaultId, null, { ...e.data, package_id: null });
   if (mv) remove(id);
   return cardOf(copy.id);
@@ -291,6 +347,23 @@ export function copyPackageToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const root = st.require<SnippetPackage>(id, "snippet_package");
   if (root.vaultId === vaultId) fail("invalid", "package is already in this vault");
   const pkgs = st.list<SnippetPackage>("snippet_package", root.vaultId);
+  // A stricter rule further down (a hidden sub-package or snippet) must not leave the vault with
+  // its parent: check the subtree before writing.
+  const need = mv ? "edit" : "read";
+  const rules = acl.snippetRules(root.vaultId);
+  const subtree = new Set<Uuid>([root.id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of pkgs)
+      if (p.data.parent_id && subtree.has(p.data.parent_id) && !subtree.has(p.id)) {
+        subtree.add(p.id);
+        grew = true;
+      }
+  }
+  for (const p of subtree) acl.checkSnippetUse(rules.pkg(p), need);
+  for (const sn of st.list<Snippet>("snippet", root.vaultId))
+    if (sn.data.package_id && subtree.has(sn.data.package_id))
+      acl.checkSnippetUse(rules.snippet(sn.id, sn.data.package_id), need);
   const mapping = new Map<Uuid, Uuid>();
   // Breadth first, so parents exist before their children.
   let queue: [Uuid, Uuid | null][] = [[root.id, null]];

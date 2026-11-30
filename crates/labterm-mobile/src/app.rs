@@ -1400,8 +1400,14 @@ impl LabtermApp {
 
     pub fn known_hosts(&self) -> Result<Vec<KnownHostItem>> {
         let kh = KnownHosts::new(self.store.clone(), self.store.local_vault()?.id);
-        Ok(kh
-            .all()?
+        let mut filter = labterm_client::access::KnownHostsFilter::default();
+        let mut entries = Vec::new();
+        for e in kh.all()? {
+            if filter.visible(&self.store, &e)? {
+                entries.push(e);
+            }
+        }
+        Ok(entries
             .into_iter()
             .map(|e| KnownHostItem {
                 id: e.id.to_string(),

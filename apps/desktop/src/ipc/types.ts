@@ -1513,6 +1513,8 @@ export interface SnippetCard {
   variables: string[];
   /** Hosts the snippet is configured to run on, in execution order. */
   targetHostIds: Uuid[];
+  /** Limit from the team's access rules (`connect` = run only); null = vault access. */
+  access: ItemAccess | null;
   updatedAt: string;
   dirty: boolean;
 }
@@ -1533,6 +1535,8 @@ export interface PackageNode {
   label: string;
   parentId: Uuid | null;
   snippetCount: number;
+  /** Like `SnippetCard.access`, for the package and what's inside. */
+  access: ItemAccess | null;
 }
 
 export interface RunResult {
@@ -2784,7 +2788,8 @@ export interface TeamIdpResponse {
 
 export type AclMode = "none" | "connect" | "read" | "edit";
 export type AclPrincipalKind = "role" | "member" | "group";
-export type AclEntityKind = "host" | "group" | "ssh_key" | "identity";
+export type AclEntityKind =
+  "host" | "group" | "ssh_key" | "identity" | "snippet" | "snippet_package";
 
 export interface EntityAclRule {
   id: Uuid;

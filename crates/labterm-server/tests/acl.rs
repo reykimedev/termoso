@@ -283,8 +283,9 @@ async fn entity_acl_is_resolved_and_enforced() {
     )
     .await;
 
-    // Keys and credentials carry rules of their own, enforced like hosts.
-    for kind in ["ssh_key", "identity"] {
+    // Keys, credentials, snippets and packages carry rules of their own,
+    // enforced like hosts.
+    for kind in ["ssh_key", "identity", "snippet", "snippet_package"] {
         let id = Uuid::new_v4();
         let item = |u: &User, base: Option<i64>, label: &str| EntityChange {
             secret_rotated_at: None,

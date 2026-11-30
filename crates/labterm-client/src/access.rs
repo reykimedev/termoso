@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use labterm_core::acl::{Access, ItemRules, VaultRules};
-use labterm_core::model::{Entity, Group, Host};
+use labterm_core::model::{Entity, Group, Host, KnownHost, PfRule};
 use labterm_core::store::Store;
 use uuid::Uuid;
 
@@ -60,6 +60,70 @@ impl Visibility {
     }
 }
 
+impl Visibility {
+    /// A port forward rule follows its host: it shows when the host shows.
+    pub fn forward(&mut self, store: &Store, rule: &Entity<PfRule>) -> Result<bool> {
+        match store.get::<Host>(rule.data.host_id)? {
+            Some(h) => self.host(store, &h),
+            None => Ok(true),
+        }
+    }
+}
+
+/// Refuse to create, change, copy or delete a port forward rule when the
+/// member may not open its host's settings: a rule is part of the host's
+/// setup. Starting a rule only needs connect access.
+pub fn check_forward(store: &Store, host_id: Uuid) -> Result<()> {
+    if let Some(host) = store.get::<Host>(host_id)? {
+        labterm_core::acl::check_host_settings(store, &host)?;
+    }
+    Ok(())
+}
+
+/// Hides pinned host keys that would give away hidden hosts: an entry of a
+/// team vault is left out when its address belongs only to hosts the rules
+/// hide in that vault.
+#[derive(Default)]
+pub struct KnownHostsFilter {
+    hidden: HashMap<Uuid, HashSet<String>>,
+}
+
+/// `host`, `[host]:port` or `[host]` → `host`, lowercased.
+fn known_host_address(hostname: &str) -> String {
+    let h = hostname.trim();
+    let h = match h.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(rest),
+        None => h,
+    };
+    h.to_ascii_lowercase()
+}
+
+impl KnownHostsFilter {
+    fn hidden(&mut self, store: &Store, vault_id: Uuid) -> Result<&HashSet<String>> {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.hidden.entry(vault_id) {
+            let rules = VaultRules::load(store, vault_id)?;
+            let mut hidden = HashSet::new();
+            let mut shown = HashSet::new();
+            for h in store.list::<Host>(Some(vault_id))? {
+                let addr = h.data.address.trim().to_ascii_lowercase();
+                if rules.host_visible(&h) {
+                    shown.insert(addr);
+                } else {
+                    hidden.insert(addr);
+                }
+            }
+            hidden.retain(|a| !shown.contains(a));
+            e.insert(hidden);
+        }
+        Ok(&self.hidden[&vault_id])
+    }
+
+    pub fn visible(&mut self, store: &Store, entry: &Entity<KnownHost>) -> Result<bool> {
+        let addr = known_host_address(&entry.data.hostname);
+        Ok(!self.hidden(store, entry.vault_id)?.contains(&addr))
+    }
+}
+
 /// Key and credential rules per vault, loaded once per list.
 #[derive(Default)]
 pub struct Items {
@@ -97,10 +161,11 @@ impl Items {
 
 /// Ids a backup of `vault_id` leaves out: hosts the member may not read
 /// (with their settings, port forwards, snippet and tag links), groups the
-/// rules hide, and keys and credentials whose secrets the member may not
-/// read (with their certificates). Empty outside team vaults with rules.
+/// rules hide, keys and credentials whose secrets the member may not read
+/// (with their certificates), and snippets the member may only run. Empty
+/// outside team vaults with rules.
 pub fn backup_excluded(store: &Store, vault_id: Uuid) -> Result<HashSet<Uuid>> {
-    use labterm_core::model::{HostSnippet, Identity, PfRule, SshCertificate, SshKey, TagHost};
+    use labterm_core::model::{HostSnippet, Identity, Snippet, SshCertificate, SshKey, TagHost};
     let hosts_rules = VaultRules::load(store, vault_id)?;
     let items = ItemRules::load(store, vault_id)?;
     let mut out = HashSet::new();
@@ -143,8 +208,18 @@ pub fn backup_excluded(store: &Store, vault_id: Uuid) -> Result<HashSet<Uuid>> {
             out.insert(r.id);
         }
     }
+    // Snippets whose script the member may not open, with their host links.
+    let snippet_rules = labterm_core::acl::SnippetRules::load(store, vault_id)?;
+    for sn in store.list::<Snippet>(v)? {
+        if matches!(
+            snippet_rules.snippet(&sn),
+            Some(Access::None | Access::Connect)
+        ) {
+            out.insert(sn.id);
+        }
+    }
     for l in store.list::<HostSnippet>(v)? {
-        if out.contains(&l.data.host_id) {
+        if out.contains(&l.data.host_id) || out.contains(&l.data.snippet_id) {
             out.insert(l.id);
         }
     }
@@ -284,5 +359,113 @@ mod tests {
         labterm_core::acl::remember(&s, &[]).unwrap();
         assert!(host_form(&s, web).is_ok());
         assert_eq!(crate::hosts::cards(&s, Some(v)).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn forwards_and_known_hosts_follow_their_host() {
+        let s = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let v = Uuid::new_v4();
+        s.upsert_vault(
+            v,
+            LocalVaultKind::Team,
+            "Ops",
+            Some(Uuid::new_v4()),
+            VaultRole::Editor,
+            Some(&SymmetricKey::generate()),
+            1,
+        )
+        .unwrap();
+        let host = |label: &str, address: &str| {
+            s.insert(
+                v,
+                &Host {
+                    label: label.into(),
+                    address: address.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let db = host("db", "db.example.com");
+        let web = host("web", "web.example.com");
+        // Two hosts on one address: the visible one keeps its pin listed.
+        host("shared-hidden", "192.0.2.10");
+        host("shared-open", "192.0.2.10");
+        let fwd = |host_id: Uuid| {
+            s.insert(
+                v,
+                &PfRule {
+                    label: "pg".into(),
+                    host_id,
+                    kind: "local".into(),
+                    local_port: 5432,
+                    remote_host: "localhost".into(),
+                    remote_port: 5432,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let db_fwd = fwd(db);
+        let web_fwd = fwd(web);
+        let pin = |hostname: &str| {
+            s.insert(
+                v,
+                &KnownHost {
+                    hostname: hostname.into(),
+                    key_type: "ssh-ed25519".into(),
+                    public_key: "AAAA".into(),
+                    fingerprint: String::new(),
+                },
+            )
+            .unwrap()
+        };
+        let db_pin = pin("[db.example.com]:2222");
+        let web_pin = pin("web.example.com");
+        let shared_pin = pin("192.0.2.10");
+
+        let hidden_shared = s
+            .list::<Host>(Some(v))
+            .unwrap()
+            .into_iter()
+            .find(|h| h.data.label == "shared-hidden")
+            .unwrap()
+            .id;
+        labterm_core::acl::remember(
+            &s,
+            &[
+                rule(v, db, "host", "none"),
+                rule(v, hidden_shared, "host", "none"),
+                rule(v, web, "host", "connect"),
+            ],
+        )
+        .unwrap();
+
+        let mut vis = Visibility::default();
+        let shown = |vis: &mut Visibility, id: Uuid| {
+            vis.forward(&s, &s.require::<PfRule>(id).unwrap()).unwrap()
+        };
+        assert!(!shown(&mut vis, db_fwd));
+        assert!(shown(&mut vis, web_fwd));
+        // Connect access runs a rule but does not change it.
+        assert!(check_forward(&s, web).is_err());
+        assert!(check_forward(&s, db).is_err());
+
+        let mut kh = KnownHostsFilter::default();
+        let mut listed = |id: Uuid| {
+            kh.visible(&s, &s.require::<KnownHost>(id).unwrap())
+                .unwrap()
+        };
+        assert!(!listed(db_pin));
+        assert!(listed(web_pin));
+        assert!(listed(shared_pin));
+
+        labterm_core::acl::remember(&s, &[]).unwrap();
+        assert!(check_forward(&s, web).is_ok());
+        assert!(
+            Visibility::default()
+                .forward(&s, &s.require::<PfRule>(db_fwd).unwrap())
+                .unwrap()
+        );
     }
 }

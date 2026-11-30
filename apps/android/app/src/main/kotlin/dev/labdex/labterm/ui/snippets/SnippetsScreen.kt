@@ -299,17 +299,28 @@ private sealed interface VaultTransfer {
     data class Package(val pkg: SnippetPackageItem, override val move: Boolean) : VaultTransfer
 }
 
-/** Copy/Move to vault entries for a quick menu; none when there is no other vault. */
+/**
+ * Copy/Move to vault entries for a quick menu; none when there is no other vault. Team rules
+ * (`access`) close moving below edit and copying for run-only items.
+ */
 @Composable
-private fun transferActions(onTransfer: ((move: Boolean) -> Unit)?): List<SheetAction> =
+private fun transferActions(onTransfer: ((move: Boolean) -> Unit)?, access: String?): List<SheetAction> =
     if (onTransfer == null) {
         emptyList()
     } else {
         listOf(
-            SheetAction(Icons.Filled.LibraryAdd, stringResource(R.string.copy_to_vault)) { onTransfer(false) },
-            SheetAction(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.move_to_vault)) { onTransfer(true) },
+            SheetAction(Icons.Filled.LibraryAdd, stringResource(R.string.copy_to_vault), enabled = access != "connect") { onTransfer(false) },
+            SheetAction(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.move_to_vault), enabled = access == null) { onTransfer(true) },
         )
     }
+
+/** "Connect only" / "Read only" when a team rule limits the item. */
+@Composable
+private fun accessLabel(access: String?): String? = when (access) {
+    "connect" -> stringResource(R.string.item_access_connect)
+    "read" -> stringResource(R.string.item_access_read)
+    else -> null
+}
 
 @Composable
 private fun PackageRow(
@@ -322,6 +333,7 @@ private fun PackageRow(
     var menu by remember { mutableStateOf(false) }
     ChevronRow(
         title = pkg.label,
+        subtitle = accessLabel(pkg.access),
         badge = pkg.snippetCount.toString(),
         leading = { IconTile(Icons.Filled.Folder) },
         modifier = Modifier.itemClicks(onClick = onOpen, onMenu = { menu = true }),
@@ -336,10 +348,10 @@ private fun PackageRow(
                     stringResource(R.string.packages),
                     listOf(
                         SheetAction(Icons.Filled.FolderOpen, stringResource(R.string.open), onClick = onOpen),
-                        SheetAction(Icons.Filled.Edit, stringResource(R.string.rename), onClick = onRename),
-                    ) + transferActions(onTransfer),
+                        SheetAction(Icons.Filled.Edit, stringResource(R.string.rename), enabled = pkg.access == null, onClick = onRename),
+                    ) + transferActions(onTransfer, pkg.access),
                 ),
-                SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true, onClick = onDelete))),
+                SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true, enabled = pkg.access == null, onClick = onDelete))),
             ),
             onClose = { menu = false },
         )
@@ -357,11 +369,13 @@ private fun SnippetRow(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    // Connect only: run it, the script stays closed.
+    val runOnly = snippet.access == "connect"
     ListRow(
         title = snippet.label,
         subtitle = snippetSubtitle(snippet),
         leading = { IconTile(Icons.Filled.Code) },
-        modifier = Modifier.itemClicks(onClick = onEdit, onMenu = { menu = true }),
+        modifier = Modifier.itemClicks(onClick = if (runOnly) onRun else onEdit, onMenu = { menu = true }),
     ) {
         IconButton(onClick = onRun) { Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.run), tint = MaterialTheme.colorScheme.primary) }
         ItemMoreButton({ menu = true })
@@ -382,11 +396,11 @@ private fun SnippetRow(
                 SheetSection(
                     stringResource(R.string.snippets),
                     listOf(
-                        SheetAction(Icons.Filled.Edit, stringResource(R.string.edit), onClick = onEdit),
-                        SheetAction(Icons.Filled.ContentCopy, stringResource(R.string.duplicate), onClick = onDuplicate),
-                    ) + transferActions(onTransfer),
+                        SheetAction(Icons.Filled.Edit, stringResource(if (snippet.access == null) R.string.edit else R.string.open), enabled = !runOnly, onClick = onEdit),
+                        SheetAction(Icons.Filled.ContentCopy, stringResource(R.string.duplicate), enabled = !runOnly, onClick = onDuplicate),
+                    ) + transferActions(onTransfer, snippet.access),
                 ),
-                SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true, onClick = onDelete))),
+                SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true, enabled = snippet.access == null, onClick = onDelete))),
             ),
             onClose = { menu = false },
         )
@@ -395,6 +409,7 @@ private fun SnippetRow(
 
 /** First script line plus the badges Termius shows: variable count, close-after-run. */
 fun snippetSubtitle(snippet: SnippetItem): String {
+    if (snippet.access == "connect") return str(R.string.item_access_connect)
     val first = snippet.script.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
     val extras = buildList {
         if (snippet.variables.isNotEmpty()) add(plural(R.plurals.n_vars, snippet.variables.size, snippet.variables.size))

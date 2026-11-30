@@ -52,11 +52,13 @@ fn card(e: labterm_core::model::Entity<KnownHost>) -> KnownHostCard {
 }
 
 pub fn list(store: &Store) -> Result<Vec<KnownHostCard>> {
-    let mut out: Vec<KnownHostCard> = store
-        .list::<KnownHost>(None)?
-        .into_iter()
-        .map(card)
-        .collect();
+    let mut filter = labterm_client::access::KnownHostsFilter::default();
+    let mut out = Vec::new();
+    for e in store.list::<KnownHost>(None)? {
+        if filter.visible(store, &e)? {
+            out.push(card(e));
+        }
+    }
     out.sort_by(|a, b| {
         a.hostname
             .cmp(&b.hostname)

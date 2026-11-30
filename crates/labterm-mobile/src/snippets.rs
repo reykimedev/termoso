@@ -28,6 +28,9 @@ pub struct SnippetItem {
     pub variables: Vec<String>,
     /// Hosts the snippet is meant to run on (desktop "targets").
     pub target_host_ids: Vec<String>,
+    /// Limit from the team's access rules: `connect` (run only) or `read`;
+    /// `None` = vault access.
+    pub access: Option<String>,
     pub updated_at: i64,
 }
 
@@ -42,6 +45,7 @@ impl From<SnippetCard> for SnippetItem {
             close_after_run: c.close_after_run,
             variables: c.variables,
             target_host_ids: c.target_host_ids.iter().map(ToString::to_string).collect(),
+            access: c.access,
             updated_at: millis(c.updated_at),
         }
     }
@@ -66,6 +70,8 @@ pub struct SnippetPackageItem {
     pub label: String,
     pub parent_id: Option<String>,
     pub snippet_count: u32,
+    /// Like [`SnippetItem::access`], for the package and what's inside.
+    pub access: Option<String>,
 }
 
 impl From<PackageNode> for SnippetPackageItem {
@@ -76,6 +82,7 @@ impl From<PackageNode> for SnippetPackageItem {
             label: p.label,
             parent_id: p.parent_id.map(|p| p.to_string()),
             snippet_count: p.snippet_count as u32,
+            access: p.access,
         }
     }
 }
@@ -123,6 +130,8 @@ pub(crate) fn save(store: &Store, draft: &SnippetDraft) -> Result<SnippetItem> {
 /// Copy a snippet within its vault; the copy keeps package and targets.
 pub(crate) fn duplicate(store: &Store, id: Uuid) -> Result<SnippetItem> {
     let src = store.require::<Snippet>(id)?;
+    // A copy carries the script, so it needs the script to be open.
+    labterm_core::acl::check_snippet(store, &src, labterm_core::acl::ItemUse::Read)?;
     let targets = core::list(store, Some(src.vault_id))?
         .into_iter()
         .find(|s| s.id == id)
