@@ -332,8 +332,8 @@ async fn boot() -> Option<TestServer> {
         redis_prefix: format!("{db_name}:"),
         trust_proxy: true,
         master_key: master_key.clone(),
-        admin_emails: "admin@test.local".into(),
-        owner_email: "admin@test.local".into(),
+        admin_emails: admin_email().into(),
+        owner_email: admin_email().into(),
         android_app_links: format!("dev.labdex.labterm.debug={}", ANDROID_DEBUG_FINGERPRINT),
         swagger_ui: true,
         s3,
@@ -1080,12 +1080,20 @@ pub async fn approve_device(server: &TestServer, email: &str, resp: AuthResponse
 
 static ADMIN: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
 
+/// The bootstrap admin's address, unique per test process: every process
+/// registers its own admin, and they all mail the same Mailpit, so a shared
+/// address could hand one process another's verification code.
+pub fn admin_email() -> &'static str {
+    static EMAIL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EMAIL.get_or_init(|| format!("admin-{}@test.local", Uuid::new_v4().simple()))
+}
+
 /// Token of the bootstrap admin (`admin_emails` in the test config). The
 /// account is registered on first use and shared by the whole test binary.
 pub async fn admin_token(server: &TestServer) -> String {
     ADMIN
         .get_or_init(|| async {
-            register(server, "admin@test.local", "pw-admin-1234567")
+            register(server, admin_email(), "pw-admin-1234567")
                 .await
                 .token()
                 .to_string()

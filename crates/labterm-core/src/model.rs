@@ -117,6 +117,10 @@ pub struct ResolvedHost {
     pub transport: Option<Entity<Transport>>,
     /// Jump hosts in order (each already resolved one level).
     pub chain: Vec<Entity<Host>>,
+    /// Web UIs with those of the host's tags and groups merged in (see
+    /// `Host::web_links`); hidden ones are already dropped.
+    #[serde(default)]
+    pub web_links: Vec<WebLink>,
     /// Telnet config when the host is a telnet target.
     pub telnet: Option<TelnetConfig>,
     /// Serial line settings when the host is a local serial device.

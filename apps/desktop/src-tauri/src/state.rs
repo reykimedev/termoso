@@ -543,6 +543,9 @@ pub struct Settings {
     pub confirm_close_tab: bool,
     pub confirm_paste_multiline: bool,
     pub autocomplete: bool,
+    /// Where suggestions show: `bar` under the terminal, `tab` (popup that
+    /// opens on Tab) or `popup` (opens while typing).
+    pub suggest_style: String,
     /// Install the OSC 133 prompt markers into bash / zsh / fish after
     /// connecting: powers command history, autocomplete and prompt navigation.
     pub shell_integration: bool,
@@ -680,6 +683,7 @@ impl Default for Settings {
             confirm_close_tab: true,
             confirm_paste_multiline: true,
             autocomplete: true,
+            suggest_style: "bar".into(),
             shell_integration: true,
             triggers: Vec::new(),
             restore_commands: "type".into(),
@@ -789,6 +793,11 @@ impl Settings {
         }
         if !matches!(self.tab_title.as_str(), "label" | "shell") {
             return Err(DesktopError::invalid("tabTitle must be label or shell"));
+        }
+        if !matches!(self.suggest_style.as_str(), "bar" | "tab" | "popup") {
+            return Err(DesktopError::invalid(
+                "suggestStyle must be bar, tab or popup",
+            ));
         }
         if !matches!(
             self.update_check.as_str(),
@@ -1132,6 +1141,20 @@ mod tests {
         // Settings saved before the option existed load with the default.
         let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(old.tab_title, "label");
+    }
+
+    #[test]
+    fn suggest_style_defaults_to_the_bar_and_must_be_known() {
+        let mut s = Settings::default();
+        assert_eq!(s.suggest_style, "bar");
+        for style in ["tab", "popup"] {
+            s.suggest_style = style.into();
+            s.validate().unwrap();
+        }
+        s.suggest_style = "strip".into();
+        assert!(s.validate().is_err());
+        let old: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(old.suggest_style, "bar");
     }
 
     #[test]

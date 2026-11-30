@@ -71,6 +71,7 @@ pub fn router(state: AppState) -> Router {
             post(auth::device_approve_resend),
         )
         .route("/auth/recovery/start", post(auth::recovery_start))
+        .route("/auth/recovery/cancel", post(auth::recovery_cancel))
         .route("/auth/password/start", post(auth::password_start))
         .route("/auth/password/finish", post(auth::password_finish))
         .route("/auth/logout", post(auth::logout))
@@ -176,6 +177,11 @@ pub fn router(state: AppState) -> Router {
             post(mfa::webauthn_register_finish),
         )
         .route("/account/mfa/webauthn/{id}", delete(mfa::webauthn_delete))
+        .route(
+            "/account/mfa/security-keys-only",
+            put(mfa::security_keys_only),
+        )
+        .route("/account/recovery-wait", delete(auth::recovery_wait_cancel))
         // teams
         .route("/teams", get(teams::list).post(teams::create))
         .route(

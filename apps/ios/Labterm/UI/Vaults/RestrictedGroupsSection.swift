@@ -10,6 +10,7 @@ struct RestrictedGroupsSection: View {
 
     @State private var groups: [RestrictedGroupCard] = []
     @State private var confirm: RestrictedGroupCard?
+    @State private var takingOver: RestrictedGroupCard?
     @State private var busy = false
     @State private var failure: String?
 
@@ -34,6 +35,14 @@ struct RestrictedGroupsSection: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                     }
+                    if groups.contains(where: { $0.canTakeOver }) {
+                        RowDivider(inset: 0)
+                        Text("A group you're in has no manager left in this vault. You can take it over to add people and rotate its key.")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
                     ForEach(groups, id: \.id) { g in
                         RowDivider()
                         CardRow(title: label(g), subtitle: subtitle(g)) {
@@ -46,6 +55,12 @@ struct RestrictedGroupsSection: View {
                                     .controlSize(.small)
                                     .disabled(!g.unlocked || busy)
                                     .accessibilityIdentifier("restrictedGroup.rotate")
+                            } else if g.canTakeOver {
+                                Button("Take over") { takingOver = g }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(busy)
+                                    .accessibilityIdentifier("restrictedGroup.takeOver")
                             }
                         }
                     }
@@ -71,6 +86,16 @@ struct RestrictedGroupsSection: View {
         } message: { _ in
             Text("Everything in the group is re-encrypted with a new key and sealed to the people still in it. Whoever left keeps only what they could already read.")
         }
+        .confirmationDialog(
+            takingOver.map { "Take over \(label($0))?" } ?? "",
+            isPresented: Binding(get: { takingOver != nil }, set: { if !$0 { takingOver = nil } }),
+            titleVisibility: .visible,
+            presenting: takingOver
+        ) { g in
+            Button("Take over") { takeOver(g) }
+        } message: { _ in
+            Text("Every manager of this group has left the vault. You become its manager, and the managers who left are taken out of it. Everyone in the group sees that you took it over. Rotate its key afterwards.")
+        }
     }
 
     private var owedText: String? {
@@ -87,6 +112,7 @@ struct RestrictedGroupsSection: View {
         var parts = ["\(g.members) people · key version \(g.keyVersion)"]
         if g.manager { parts.append("You manage") }
         if g.rotationOwed && !g.manager { parts.append("Rotation owed") }
+        if let who = g.takenOverBy { parts.append("Taken over by \(who) after its managers left") }
         return parts.joined(separator: " · ")
     }
 
@@ -96,6 +122,27 @@ struct RestrictedGroupsSection: View {
         // Reads the names from the server: off the main actor.
         let result = await Task.detached { try? app.restrictedGroups(vaultId: id) }.value
         if let result { groups = result }
+    }
+
+    private func takeOver(_ g: RestrictedGroupCard) {
+        takingOver = nil
+        busy = true
+        let app = model.repository.app
+        let vaultId = vaultId
+        let groupId = g.id
+        Task {
+            let message: String? = await Task.detached {
+                do {
+                    try app.takeOverRestrictedGroup(vaultId: vaultId, id: groupId)
+                    return nil
+                } catch {
+                    return userMessage(for: error)
+                }
+            }.value
+            failure = message
+            busy = false
+            await load()
+        }
     }
 
     private func rotate(_ g: RestrictedGroupCard) {

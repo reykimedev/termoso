@@ -11,6 +11,8 @@ use webauthn_rs::prelude::{
     CreationChallengeResponse, PasskeyRegistration, RegisterPublicKeyCredential,
 };
 
+use sqlx::AssertSqlSafe;
+
 use crate::codes;
 use crate::error::{ApiResult, Error, NoContent};
 use crate::events::{self, Event};
@@ -28,31 +30,38 @@ const BACKUP_CODE_COUNT: usize = 10;
 #[utoipa::path(get, path = "/api/v1/account/mfa", tag = "mfa", responses((status = 200, body = MfaStatus)))]
 pub async fn status(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<MfaStatus>> {
     let u = users::by_id(&state.db, auth.user_id()).await?;
-    let creds: Vec<(Uuid, String, OffsetDateTime, Option<OffsetDateTime>)> = sqlx::query_as(
-        "SELECT id, name, created_at, last_used_at FROM webauthn_credentials WHERE user_id = $1 ORDER BY created_at",
-    )
-    .bind(u.id)
-    .fetch_all(&state.db)
-    .await?;
+    let creds: Vec<(Uuid, String, OffsetDateTime, Option<OffsetDateTime>, bool)> =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT id, name, created_at, last_used_at, {} FROM webauthn_credentials
+             WHERE user_id = $1 ORDER BY created_at",
+            users::SYNCED_SQL
+        )))
+        .bind(u.id)
+        .fetch_all(&state.db)
+        .await?;
     let (remaining,): (i64,) =
         sqlx::query_as("SELECT count(*) FROM backup_codes WHERE user_id = $1 AND used_at IS NULL")
             .bind(u.id)
             .fetch_one(&state.db)
             .await?;
+    let ko = users::keys_only(&state.db, u.id).await?;
     Ok(Json(MfaStatus {
         totp_enabled: u.totp_enabled,
         webauthn_credentials: creds
             .into_iter()
             .map(
-                |(id, name, created_at, last_used_at)| WebauthnCredentialInfo {
+                |(id, name, created_at, last_used_at, synced)| WebauthnCredentialInfo {
                     id,
                     name,
                     created_at,
                     last_used_at,
+                    synced,
                 },
             )
             .collect(),
         backup_codes_remaining: remaining as u32,
+        security_keys_only: ko.on,
+        recovery_ready_at: ko.recovery_ready_at,
     }))
 }
 
@@ -64,6 +73,7 @@ pub async fn totp_setup(
     StepUp(auth): StepUp,
 ) -> ApiResult<Json<TotpSetupResponse>> {
     let u = users::by_id(&state.db, auth.user_id()).await?;
+    refuse_if_keys_only(&state, u.id).await?;
     if u.totp_enabled {
         return Err(Error::conflict("TOTP is already enabled"));
     }
@@ -211,6 +221,7 @@ pub async fn backup_codes(
     StepUp(auth): StepUp,
 ) -> ApiResult<Json<BackupCodes>> {
     let u = users::by_id(&state.db, auth.user_id()).await?;
+    refuse_if_keys_only(&state, u.id).await?;
     if !users::mfa_enabled(&state, &u).await? {
         return Err(Error::bad_request("Enable a second factor first"));
     }
@@ -291,6 +302,11 @@ pub async fn webauthn_register_finish(
     let passkey = webauthn
         .finish_passkey_registration(&cred, &reg_state)
         .map_err(|e| Error::bad_request(format!("WebAuthn registration rejected: {e}")))?;
+    if is_synced(&passkey) && users::keys_only(&state.db, u.id).await?.on {
+        return Err(Error::bad_request(
+            "This account uses hardware security keys only; a synced passkey can't be added",
+        ));
+    }
     let had_mfa = users::mfa_enabled(&state, &u).await?;
     let id = Uuid::new_v4();
     let (created_at,): (OffsetDateTime,) = sqlx::query_as(
@@ -321,6 +337,7 @@ pub async fn webauthn_register_finish(
         name: name.to_string(),
         created_at,
         last_used_at: None,
+        synced: is_synced(&passkey),
     }))
 }
 
@@ -331,16 +348,30 @@ pub async fn webauthn_delete(
     StepUp(auth): StepUp,
     Path(id): Path<Uuid>,
 ) -> ApiResult<NoContent> {
+    let mut tx = state.db.begin().await?;
+    // Serialises with turning "security keys only" on for this user.
+    let (keys_only,): (bool,) =
+        sqlx::query_as("SELECT security_keys_only FROM users WHERE id = $1 FOR UPDATE")
+            .bind(auth.user_id())
+            .fetch_one(&mut *tx)
+            .await?;
     let row: Option<(String,)> = sqlx::query_as(
         "DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2 RETURNING name",
     )
     .bind(id)
     .bind(auth.user_id())
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((name,)) = row else {
         return Err(Error::not_found("Credential"));
     };
+    if keys_only && users::hardware_key_count(&mut *tx, auth.user_id()).await? < MIN_KEYS {
+        return Err(Error::conflict(
+            "Security keys only: the last two keys can't be removed. Add another key first, \
+             or turn the setting off.",
+        ));
+    }
+    tx.commit().await?;
     cleanup_backup_codes_if_no_mfa(&state, auth.user_id()).await?;
     users::security_event(
         &state,
@@ -368,4 +399,99 @@ pub async fn webauthn_delete(
     )
     .await
     .map(NoContent::from)
+}
+
+// ───────────────────────────── security keys only ─────────────────────────────
+
+/// Hardware keys an account needs before (and keeps while) "security keys
+/// only" is on, so a lost key never locks the owner out.
+const MIN_KEYS: i64 = 2;
+
+fn is_synced(passkey: &webauthn_rs::prelude::Passkey) -> bool {
+    serde_json::to_value(passkey)
+        .ok()
+        .and_then(|v| v["cred"]["backup_eligible"].as_bool())
+        .unwrap_or(false)
+}
+
+async fn refuse_if_keys_only(state: &AppState, user_id: Uuid) -> ApiResult<()> {
+    if users::keys_only(&state.db, user_id).await?.on {
+        return Err(Error::conflict(
+            "This account uses security keys only; turn that off first",
+        ));
+    }
+    Ok(())
+}
+
+/// Turn "security keys only" on or off. Needs a fresh step-up; while the
+/// setting is on, a step-up is a security key, so turning it off needs one.
+/// On needs two hardware keys and deletes TOTP and backup codes.
+#[utoipa::path(put, path = "/api/v1/account/mfa/security-keys-only", tag = "mfa",
+    request_body = SecurityKeysOnlyRequest, responses((status = 200, body = MfaStatus)))]
+pub async fn security_keys_only(
+    State(state): State<AppState>,
+    StepUp(auth): StepUp,
+    Body(req): Body<SecurityKeysOnlyRequest>,
+) -> ApiResult<Json<MfaStatus>> {
+    let user_id = auth.user_id();
+    let mut tx = state.db.begin().await?;
+    let (was,): (bool,) =
+        sqlx::query_as("SELECT security_keys_only FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if was == req.enabled {
+        tx.commit().await?;
+        return status(State(state), auth).await;
+    }
+    if req.enabled {
+        if state.webauthn.is_none() {
+            return Err(Error::feature_disabled("WebAuthn"));
+        }
+        if users::hardware_key_count(&mut *tx, user_id).await? < MIN_KEYS {
+            return Err(Error::bad_request(
+                "Add at least two hardware security keys first, so a lost key doesn't lock you out",
+            ));
+        }
+        sqlx::query("UPDATE users SET security_keys_only = true, totp_secret = NULL, totp_enabled = false, updated_at = now() WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM backup_codes WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE users SET security_keys_only = false, recovery_ready_at = NULL, recovery_cancel_hash = NULL, updated_at = now() WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    let (event, text) = if req.enabled {
+        (
+            "security_keys_only_enabled",
+            "Your account now signs in with a security key only. Authenticator codes, backup \
+             codes and email codes no longer work, and the recovery phrase waits 72 hours.",
+        )
+    } else {
+        (
+            "security_keys_only_disabled",
+            "\"Security keys only\" was turned off for your account.",
+        )
+    };
+    users::security_event(
+        &state,
+        user_id,
+        event,
+        Some(auth.device_id()),
+        auth.ip.as_deref(),
+        auth.user_agent.as_deref(),
+        None,
+    )
+    .await?;
+    let u = users::by_id(&state.db, user_id).await?;
+    users::notify(&state, &u.email, "sign-in settings changed", text).await;
+    events::publish(&state, Event::AccountUpdated { user_id }).await?;
+    status(State(state), auth).await
 }

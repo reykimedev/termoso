@@ -23,6 +23,7 @@ import * as pins from "./backend/pins";
 import * as policyview from "./backend/policyview";
 import * as vpn from "./backend/vpn";
 import * as webauthn from "./backend/webauthn";
+import * as sshid from "./backend/sshid";
 import { defaultSettings } from "./backend/settings";
 import * as snippets from "./backend/snippets";
 import * as st from "./backend/state";
@@ -316,6 +317,24 @@ const commands: Record<string, Handler> = {
     const r = await account.authed<{ devices?: unknown[] } | unknown[]>("GET", "account/devices");
     return Array.isArray(r) ? r : (r.devices ?? []);
   },
+  account_device_revoke: (a) => account.revokeDevice(a.id),
+  // step-up before sensitive account changes (SSH ID, devices), as on the desktop
+  account_reauth_start: (a) => account.reauthStart(String(a.password ?? "")),
+  account_reauth_mfa: (a) => account.reauthMfa(a.credential),
+  account_reauth_email_code: (a) => account.reauthEmailCode(String(a.code ?? "")),
+  account_reauth_mfa_email_send: () => account.reauthMfaEmailSend(),
+  account_reauth_webauthn_challenge: () => account.reauthWebauthnChallenge(),
+  account_reauth_cancel: () => account.reauthCancel(),
+  // SSH ID: this browser's own device keys, published under the account's handle
+  sshid_view: () => sshid.view(),
+  sshid_create: (a) => sshid.create(String(a.handle ?? "")),
+  sshid_delete: () => sshid.remove(),
+  sshid_publish: () => sshid.publishNow(),
+  sshid_rotate: () => sshid.rotate(),
+  sshid_add_fido2: (a) => sshid.addFido2(a.form),
+  sshid_add_public_key: (a) => sshid.addPublicKey(String(a.label ?? ""), String(a.publicKey ?? "")),
+  sshid_remove_key: (a) => sshid.removeKey(a.id),
+  sshid_remove_device: (a) => sshid.removeDevice(a.deviceId),
   account_register: (a) => account.register(a.form),
   // single sign-on: the provider opens in a new tab and the server's flow is polled
   account_sso_discover: (a) =>
@@ -330,6 +349,7 @@ const commands: Record<string, Handler> = {
   restricted_groups: () => [],
   restricted_groups_orphaned_by: () => [],
   restricted_group_rotate: notInBrowser("Restricted groups"),
+  restricted_group_take_over: notInBrowser("Restricted groups"),
   restrict_group_plan: notInBrowser("Restricted groups"),
   restrict_group: notInBrowser("Restricted groups"),
   restricted_group_members: notInBrowser("Restricted groups"),

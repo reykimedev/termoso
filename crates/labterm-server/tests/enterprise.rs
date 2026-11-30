@@ -165,7 +165,7 @@ async fn home_team_and_sso_only() {
     )
     .await;
     // Bootstrap admins keep password access.
-    let _ = login(s, "admin@test.local", "pw-admin-1234567").await;
+    let _ = login(s, admin_email(), "pw-admin-1234567").await;
 
     // Restore the shared server settings.
     let _: ServerSettings = s

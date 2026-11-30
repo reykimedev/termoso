@@ -118,6 +118,9 @@ pub struct Config {
     /// Answer every NFC request with `9100` first (still working) so the
     /// client has to poll `NFCCTAP_GETRESPONSE`.
     pub nfc_processing: bool,
+    /// Act like a synced passkey: set the backup-eligible and backed-up
+    /// flags (BE, BS) in authenticator data.
+    pub synced: bool,
 }
 
 impl Default for Config {
@@ -131,6 +134,7 @@ impl Default for Config {
             touch: Touch::Accept,
             nfc_extended_length: false,
             nfc_processing: false,
+            synced: false,
         }
     }
 }
@@ -548,6 +552,9 @@ impl State {
         if verified {
             flags |= 0x04;
         }
+        if self.config.synced {
+            flags |= 0x08 | 0x10;
+        }
         if hmac_secret {
             flags |= 0x80;
         }
@@ -626,6 +633,9 @@ impl State {
         }
         if verified {
             flags |= 0x04;
+        }
+        if self.config.synced {
+            flags |= 0x08 | 0x10;
         }
         // hmac-secret: decrypt the salt, HMAC it with the credential's
         // CredRandom, return it encrypted under the same shared secret.

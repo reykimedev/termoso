@@ -1321,7 +1321,7 @@ async fn admin_endpoints_require_admin() {
     )
     .await;
 
-    let admin = register(s, "admin@test.local", "pw-admin-1234567").await;
+    let admin = register(s, admin_email(), "pw-admin-1234567").await;
     assert!(admin.session.user.is_admin);
     let stats: serde_json::Value = s
         .json(Method::GET, "/admin/stats", Some(admin.token()), NOBODY)

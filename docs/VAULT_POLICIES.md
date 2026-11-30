@@ -216,6 +216,16 @@ including the server. Collection keys use authenticated, bound envelopes instead
   restricted groups where they are the last manager still in the vault (other managers who left
   or are suspended don't count) and ask to make someone else a manager first. It is a warning,
   not a block.
+- **Taking over a group without a manager (#190):** when every manager the log names has left
+  the vault (suspended, or no longer an active vault member), a member who still holds the key
+  can sign a `TakeOver` entry with their own key. It is the one entry a non-manager may sign: it
+  makes the signer a manager with edit and owes a rotation. In the same request the app removes
+  the managers who left, so nothing waits on them. The log can't know who left the vault, so the
+  server checks it: it accepts a takeover only as the first entry of a request, once, and only
+  while no manager can still act. Every app shows "Taken over by …" on the group from then on.
+- Residual risk: a server that lies about who left could let a member who colludes with it take a
+  group over, and then rotate the real managers out. Members already hold the key, so it can't
+  read anything new, and the takeover stays visible in the signed log and in every app.
 
 ### Restricting an existing group (R8)
 

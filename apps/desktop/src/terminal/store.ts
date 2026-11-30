@@ -12,6 +12,7 @@ import {
   type TabGroup,
 } from "./commandTargets";
 import { layoutIndependentInput } from "./layoutKeys";
+import { suggestKeyAction } from "./suggestKeys";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Terminal, type IBuffer, type IDisposable } from "@xterm/xterm";
 import type { QueryClient } from "@tanstack/react-query";
@@ -35,6 +36,7 @@ import type {
   SessionInfo,
   Settings,
   SshAlgorithms,
+  SuggestStyle,
   TabViewMode,
   Uuid,
 } from "@/ipc/types";
@@ -219,6 +221,8 @@ export interface SuggestState {
   /** Open upwards — the cursor is near the bottom of the pane. */
   above: boolean;
   paneWidth: number;
+  /** Shown to the user. Always true except for the `tab` style before Tab is pressed. */
+  open: boolean;
 }
 
 export interface TerminalTab {
@@ -1351,6 +1355,10 @@ function loadSnippets() {
 // ───────────────────────────── suggestions ─────────────────────────────
 
 const SUGGEST_DEBOUNCE_MS = 40;
+
+export function suggestStyle(): SuggestStyle {
+  return currentSettings?.suggestStyle ?? "bar";
+}
 const POPUP_HEIGHT = 240;
 
 export function autocompleteOn(paneId: Uuid, s: TerminalState = terminalStore.get()): boolean {
@@ -1424,14 +1432,23 @@ function showSuggest(paneId: Uuid, items: Suggestion[]) {
   if (!pos) return;
   const above = pos.top + pos.cellHeight + POPUP_HEIGHT > rt.container.clientHeight;
   update((s) => {
-    const prev = s.suggest;
-    const selected =
-      prev?.paneId === paneId && prev.items[prev.selected]?.label === items[prev.selected]?.label
-        ? prev.selected
-        : 0;
+    const prev = s.suggest?.paneId === paneId ? s.suggest : null;
+    // Keep the highlight on the same suggestion while the list changes under it.
+    const kept = prev ? items.findIndex((i) => i.label === prev.items[prev.selected]?.label) : -1;
+    const selected = kept === -1 ? 0 : kept;
+    // The Tab style stays hidden until asked, except for the saved-password offer.
+    const open = suggestStyle() !== "tab" || items[0]?.kind === "identity" || !!prev?.open;
     return {
       ...s,
-      suggest: { paneId, items, selected, ...pos, above, paneWidth: rt.container.clientWidth },
+      suggest: {
+        paneId,
+        items,
+        selected,
+        ...pos,
+        above,
+        paneWidth: rt.container.clientWidth,
+        open,
+      },
     };
   });
 }
@@ -1516,6 +1533,13 @@ export function moveSuggest(step: 1 | -1) {
   });
 }
 
+/** Show a hidden list (the `tab` style). */
+export function openSuggest() {
+  update((s) =>
+    s.suggest && !s.suggest.open ? { ...s, suggest: { ...s.suggest, open: true } } : s,
+  );
+}
+
 export function selectSuggest(index: number) {
   update((s) =>
     s.suggest?.items[index] && s.suggest.selected !== index
@@ -1548,26 +1572,25 @@ export function dismissSuggest(paneId: Uuid) {
   hideSuggest(paneId);
 }
 
-/** Keys the popup consumes while it is open; returns true when handled. */
+/** Keys the suggestions consume (see `suggestKeyAction`); returns true when handled. */
 function handleSuggestKey(paneId: Uuid, ev: KeyboardEvent): boolean {
   const sg = terminalStore.get().suggest;
   if (sg?.paneId !== paneId) return false;
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-  switch (ev.code) {
-    case "ArrowDown":
-      moveSuggest(1);
+  const action = suggestKeyAction(suggestStyle(), sg.open, sg.items.length, ev);
+  switch (action?.type) {
+    case "move":
+      moveSuggest(action.step);
       return true;
-    case "ArrowUp":
-      moveSuggest(-1);
+    case "accept":
+      acceptSuggest(action.index);
       return true;
-    case "Tab":
-      acceptSuggest();
+    case "open":
+      openSuggest();
       return true;
-    case "Escape":
+    case "dismiss":
       dismissSuggest(paneId);
       return true;
-    case "Enter":
-    case "NumpadEnter":
+    case "hide":
       hideSuggest(paneId);
       return false;
     default:

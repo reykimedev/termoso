@@ -2226,6 +2226,11 @@ impl LabtermApp {
         )
     }
 
+    /// Take over a restricted group whose managers all left the vault.
+    pub fn take_over_restricted_group(&self, vault_id: String, id: String) -> Result<()> {
+        RUNTIME.block_on(self.account.take_over_restricted_group(vault_id, id))
+    }
+
     pub fn rotate_restricted_group(&self, vault_id: String, id: String) -> Result<()> {
         RUNTIME.block_on(self.account.rotate_restricted_group(vault_id, id))
     }
