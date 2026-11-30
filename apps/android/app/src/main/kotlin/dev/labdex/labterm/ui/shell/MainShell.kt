@@ -123,6 +123,8 @@ object Routes {
     const val VAULT = "vault"
     const val CONNECTIONS = "connections"
     const val SETTINGS = "settings"
+    const val SETTINGS_SECTION = "settings/{section}"
+    const val VAULTS_LIST = "vaults"
     const val HOSTS = "hosts?group={group}&tag={tag}"
     const val TAGS = "tags"
     const val HOST_NEW = "hostNew?group={group}&target={target}"
@@ -192,6 +194,7 @@ object Routes {
     fun log(id: String) = "log/$id"
     fun signIn(mode: AuthMode) = "signIn/${mode.name}"
     fun team(id: String) = "team/$id"
+    fun settingsSection(section: String) = "settings/$section"
     fun teamActivity(id: String) = "team/$id/activity"
     fun teamRoles(id: String) = "team/$id/roles"
     fun teamDevices(id: String) = "team/$id/devices"
@@ -591,7 +594,30 @@ fun MainShell(
                     onTerminalAppearance = { nav.navigate(Routes.TERMINAL_APPEARANCE) },
                     onTerminalInput = { nav.navigate(Routes.TERMINAL_INPUT) },
                     onLinux = { nav.navigate(Routes.LINUX) },
+                    onSection = { nav.navigate(Routes.settingsSection(it)) },
+                    onTeam = { nav.navigate(Routes.team(it)) },
+                    onTeams = { nav.navigate(Routes.TEAMS) },
+                    onVaults = { nav.navigate(Routes.VAULTS_LIST) },
                 )
+            }
+            composable(Routes.SETTINGS_SECTION, arguments = listOf(navArgument("section") { type = NavType.StringType })) { entry ->
+                SettingsScreen(
+                    shell = shell,
+                    container = container,
+                    account = account,
+                    onAccount = { nav.navigate(Routes.ACCOUNT) },
+                    onSignIn = { nav.navigate(Routes.signIn(AuthMode.SignIn)) },
+                    onBackup = { nav.navigate(Routes.BACKUP) },
+                    onLock = onLock,
+                    onTerminalAppearance = { nav.navigate(Routes.TERMINAL_APPEARANCE) },
+                    onTerminalInput = { nav.navigate(Routes.TERMINAL_INPUT) },
+                    onLinux = { nav.navigate(Routes.LINUX) },
+                    section = entry.arguments?.getString("section"),
+                    onBack = { nav.popBackStack() },
+                )
+            }
+            composable(Routes.VAULTS_LIST) {
+                dev.labdex.labterm.ui.vault.VaultsListScreen(shell = shell, onBack = { nav.popBackStack() })
             }
             composable(Routes.LINUX) { LinuxScreen(shell = shell, onBack = { nav.popBackStack() }, onOpenTerminal = ::openTerminal) }
             composable(Routes.TERMINAL_APPEARANCE) { TerminalAppearanceScreen(shell = shell, onBack = { nav.popBackStack() }) }
