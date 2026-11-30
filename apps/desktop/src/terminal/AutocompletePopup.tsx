@@ -12,10 +12,11 @@ import type { Uuid } from "@/ipc/types";
 import type { Suggestion } from "./autocomplete";
 import { acceptSuggest, selectSuggest, useTerminal } from "./store";
 import { tr } from "@/i18n";
+import { useSettings } from "@/ipc/hooks";
 
 const WIDTH = 360;
 
-function iconFor(s: Suggestion) {
+export function iconFor(s: Suggestion) {
   const sx = { fontSize: 15, color: "text.secondary", flexShrink: 0 } as const;
   switch (s.kind) {
     case "command":
@@ -39,9 +40,16 @@ function iconFor(s: Suggestion) {
   }
 }
 
-/** Completion list anchored to the cursor of `paneId`; keyboard handling lives in the store. */
+/**
+ * Completion list anchored to the cursor of `paneId`, for the `popup` and
+ * `tab` styles; keyboard handling lives in the store.
+ */
 export function AutocompletePopup({ paneId }: { paneId: Uuid }) {
-  const sg = useTerminal((s) => (s.suggest?.paneId === paneId ? s.suggest : null));
+  const style = useSettings().data?.suggestStyle ?? "bar";
+  const popup = style === "popup" || style === "tab";
+  const sg = useTerminal((s) =>
+    popup && s.suggest?.paneId === paneId && s.suggest.open ? s.suggest : null,
+  );
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
