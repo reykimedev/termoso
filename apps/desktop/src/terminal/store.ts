@@ -40,7 +40,7 @@ import type {
   TabViewMode,
   Uuid,
 } from "@/ipc/types";
-import { errorMessage } from "@/ipc/types";
+import { errorMessage, isDesktopError } from "@/ipc/types";
 import type { ZmodemKind } from "@/ipc/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { downloadDir } from "@tauri-apps/api/path";
@@ -120,6 +120,8 @@ export interface Pane {
   startedAt: string | null;
   status: PaneStatus;
   message: string | null;
+  /** Error kind of a failed connect (`auth_failed`, `host_key_rejected`, …), for the next-step buttons. */
+  errorKind?: string | null;
   /** Latest stage of the SSH connection attempt while `status` is `connecting`. */
   progress: ConnectProgress | null;
   /** Human-readable trail of the connection attempt, oldest first. */
@@ -1789,7 +1791,11 @@ function startSession(paneId: Uuid, target: OpenTarget) {
         patchPane(paneId, { status: "closed", message: tr("Cancelled") });
       } else {
         pendingInput.delete(paneId);
-        patchPane(paneId, { status: "error", message });
+        patchPane(paneId, {
+          status: "error",
+          message,
+          errorKind: isDesktopError(e) ? e.kind : null,
+        });
         appendLog(paneId, message, "error");
         writeSystemLine(paneId, message, "31");
         if (retries.has(paneId)) queueReconnect(paneId);
@@ -2959,7 +2965,7 @@ function onSessionEvent(ev: SessionEvent) {
     case "error":
       if (pane.status !== "closed" && pane.status !== "error") {
         const wasLive = pane.status === "connected";
-        patchPane(ev.id, { status: "error", message: ev.message });
+        patchPane(ev.id, { status: "error", message: ev.message, errorKind: null });
         appendLog(ev.id, ev.message, "error");
         writeSystemLine(ev.id, ev.message, "31");
         if (wasLive) reportDrop(ev.id);

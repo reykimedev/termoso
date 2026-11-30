@@ -1195,6 +1195,7 @@
     <string name="recording_2">Recording</string>
     <string name="could_not_open_recording">Could not open recording</string>
     <string name="known_hosts">Known hosts</string>
+    <string name="show_saved_keys">Show saved keys</string>
     <string name="no_known_hosts">No known hosts</string>
     <string name="server_keys_you_accept_when_connecting_are_remembered">Server keys you accept when connecting are remembered here.</string>
     <string name="forget">Forget</string>

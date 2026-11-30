@@ -186,6 +186,8 @@ fun TerminalScreen(
     onForward: (String) -> Unit = {},
     onEditHost: (String) -> Unit = {},
     onAddHost: (String) -> Unit = {},
+    /** Known hosts, offered when a host key was rejected. */
+    onKnownHosts: () -> Unit = {},
 ) {
     val sessions by shell.sessions.sessions.collectAsStateWithLifecycle()
     val activeId by shell.sessions.activeId.collectAsStateWithLifecycle()
@@ -296,6 +298,8 @@ fun TerminalScreen(
                     imeRequest = imeRequest,
                     terminalBackground = terminalBackground,
                     bar = bar,
+                    onEditHost = onEditHost,
+                    onKnownHosts = onKnownHosts,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -457,6 +461,9 @@ private fun ActiveSession(
     terminalBackground: MutableState<Color?> = mutableStateOf(null),
     /** The session bar, drawn between the terminal and the key panel. */
     bar: @Composable () -> Unit = {},
+    /** Next steps on the failure card: the host editor and known hosts. */
+    onEditHost: (String) -> Unit = {},
+    onKnownHosts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1021,6 +1028,8 @@ private fun ActiveSession(
                         null
                     },
                     onClose = { scope.launch { shell.sessions.close(session.id) } },
+                    onEditHost = session.hostId?.let { id -> { onEditHost(id) } },
+                    onKnownHosts = onKnownHosts,
                 )
             }
             bar()
@@ -1205,7 +1214,15 @@ private fun ViewBanner(canWrite: Boolean) {
 }
 
 @Composable
-private fun StateOverlay(state: SessionState, target: String, onRetry: (() -> Unit)?, onClose: () -> Unit) {
+private fun StateOverlay(
+    state: SessionState,
+    target: String,
+    onRetry: (() -> Unit)?,
+    onClose: () -> Unit,
+    /** `null` for a target without a saved host. */
+    onEditHost: (() -> Unit)? = null,
+    onKnownHosts: (() -> Unit)? = null,
+) {
     when (val s = state) {
         is SessionState.Connected -> Unit
         is SessionState.Connecting -> OverlayCard {
@@ -1238,6 +1255,13 @@ private fun StateOverlay(state: SessionState, target: String, onRetry: (() -> Un
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                // A retry alone fails the same way: offer the place to fix it.
+                when {
+                    s.kind == "auth_failed" && onEditHost != null ->
+                        TextButton(onClick = onEditHost) { Text(stringResource(R.string.edit_host)) }
+                    s.kind == "host_key_rejected" && onKnownHosts != null ->
+                        TextButton(onClick = onKnownHosts) { Text(stringResource(R.string.show_saved_keys)) }
+                }
                 if (onRetry != null) Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
             }
         }
