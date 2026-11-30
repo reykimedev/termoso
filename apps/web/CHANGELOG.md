@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Single sign-on to the Labterm account: "Continue with …" opens the server's identity provider in a new tab, and the sign-in form picks up the verified email once the provider is done. The Labterm password still unlocks the account, as on the desktop. The sign-in form now loads the preset server's sign-in options right away. Pop-ups must be allowed for the site.
 - Jump hosts: a host with a jump host chain connects through it, for the terminal, SFTP, snippets and quiet runs. The relay only dials the first jump host; the later legs run inside SSH, and every leg's host key is checked against your known hosts before anything is sent to it. Hosts with a proxy still don't open in the browser.
 - Sign in to the Labterm account with a security key (for example a YubiKey) as the second factor, through the browser's own dialog. It works when the server's WebAuthn rp id is this web host or a parent domain of it and the web origin is in `LABTERM_WEBAUTHN__ORIGINS`.
 - Duplicate in new window: a tab's menu opens its saved host in a new browser window, which connects on its own once unlocked (the desktop app moves the running session instead).

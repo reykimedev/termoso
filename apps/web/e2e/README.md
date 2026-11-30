@@ -74,3 +74,14 @@ that only dials the jump host. It runs a command and SFTP through the chain, and
 changed target key or an unpinned jump host is refused before anything is offered to that host,
 and that a jump host refusing the forward stops the connection.
 `node apps/web/e2e/jump-hosts.mjs /tmp/hatch-e2e/pkg`.
+
+## Single sign-on
+
+`sso.mjs` needs the Labterm server, the identity provider and the built app from the table above.
+The server takes the dev issuer as an SSO provider named `dev`:
+`LABTERM_SSO__DEV__NAME=Dev`, `LABTERM_SSO__DEV__ISSUER=http://localhost:9400/`,
+`LABTERM_SSO__DEV__CLIENT_ID=hatch`, `LABTERM_SSO__DEV__CLIENT_SECRET=dev-secret`. Start the issuer
+before the server, since the server reads its keys once at startup. The test picks the identity
+the issuer hands out next (`/dev/next?email=…`), creates an account through the provider's tab,
+signs in again the same way, and checks that a different email, an unknown provider, a cancelled
+flow and a used flow are refused. `node apps/web/e2e/sso.mjs`.
