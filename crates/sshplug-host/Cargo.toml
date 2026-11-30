@@ -1,0 +1,23 @@
+[package]
+name = "sshplug-host"
+description = "Native plugin host: runs verified plugins in wasmtime with memory, CPU, effect and time limits"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sshplug-abi = { path = "../sshplug-abi" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+getrandom = "0.3"
+# 36.x is a long-term-support release that still builds with our rust-version (1.94); newer
+# releases need 1.95+. No WASI, no component model, no async: plugins are plain core modules.
+wasmtime = { version = "36.0.23", default-features = false, features = ["runtime", "cranelift", "std"] }
+
+[dev-dependencies]
+ed25519-dalek = { version = "3" }
+base64 = { workspace = true }

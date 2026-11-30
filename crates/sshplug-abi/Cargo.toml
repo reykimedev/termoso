@@ -1,0 +1,25 @@
+[package]
+name = "sshplug-abi"
+description = "Plugin ABI: manifest, package signature, messages and the effect check shared by every plugin host"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No I/O and no platform code: the native host (sshplug-host) and the browser host (Labterm Web)
+# run the same checks, so this crate must keep building for wasm32-unknown-unknown.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+sha2 = "0.11"
+base64 = { workspace = true }
+url = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+rand = "0.10"

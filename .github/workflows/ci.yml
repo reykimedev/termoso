@@ -144,6 +144,11 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --locked
+      # Plugins and the shared effect checks run in the browser too.
+      - name: clippy plugin crates for wasm32
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy -p sshplug-abi -p sshplug-guest --lib --examples --target wasm32-unknown-unknown --locked -- -D warnings
       # PRs have no Windows runner; this compiles the webauthn.dll FFI for Windows
       # (pure Rust, no linking) so it cannot break unnoticed until a release.
       - name: clippy labterm-winhello for Windows
@@ -229,9 +234,15 @@ jobs:
             sleep 1
           done
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The sshplug-host tests load this plugin; built once here instead of by the first test
+      # process (nextest starts one per test).
+      - name: Build the test plugin (wasm32)
+        run: cargo build --locked --release -p sshplug-guest --example test_plugin --target wasm32-unknown-unknown --target-dir target/sshplug-test-plugin
       # nextest runs the ~90 test binaries in parallel; cargo test ran them one by one and
       # spent five minutes there. Doc tests are not covered by nextest, hence the second step.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
