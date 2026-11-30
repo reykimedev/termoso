@@ -1,5 +1,5 @@
 name: Build Labterm Dev
-description: Builds unsigned Labterm Dev bundles for one platform and uploads them as a workflow artifact (devel.yml).
+description: Builds unsigned Labterm Dev bundles for one platform with the `devel` Cargo profile and uploads them as a workflow artifact (devel-desktop.yml).
 inputs:
   bundles:
     description: Tauri bundle types, comma separated
@@ -29,7 +29,8 @@ runs:
     - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: desktop-dev-${{ inputs.artifact }}
+        # target/devel, not target/release: a cache of its own.
+        key: desktop-devel-${{ inputs.artifact }}
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 22
@@ -59,7 +60,8 @@ runs:
       run: |
         cfg="$RUNNER_TEMP/dev.json"
         jq --arg v "$VERSION" '. + {version: $v}' src-tauri/channels/dev.json > "$cfg"
-        npm run tauri -- build --bundles "$BUNDLES" --config "$cfg"
+        # The devel profile (Cargo.toml) skips LTO and builds with parallel codegen units.
+        npm run tauri -- build --bundles "$BUNDLES" --config "$cfg" -- --profile devel
 
     # Fixed names, so each build replaces the last one on the rolling release.
     - name: Collect bundles
@@ -69,7 +71,7 @@ runs:
       run: |
         out="$RUNNER_TEMP/out"
         mkdir -p "$out"
-        b=target/release/bundle
+        b=target/devel/bundle
         case "$ARTIFACT" in
           linux-*)
             cp $b/appimage/*.AppImage "$out/Labterm-Dev_amd64.AppImage"

@@ -1,12 +1,17 @@
 # Builds and publishes the sync server images (labterm-server, labterm-bridge, labterm-backup) for
-# amd64 and arm64 on native runners: on pushes to main that change their inputs (as a stage of
-# devel.yml, after lint and tests passed), on `v*` tags and by hand. Tags: the branch name (`main`) and `latest` from main; `X.Y.Z` and `X.Y` from a tag. Each manifest is signed keyless with cosign.
+# amd64 and arm64 on native runners: on pushes to main that change their inputs (called by
+# devel-server.yml after CI passed), on `v*` tags and by hand. Tags: the branch name (`main`) and `latest` from main; `X.Y.Z` and `X.Y` from a tag. Each manifest is signed keyless with cosign.
 # Pull requests only build them, in ci.yml (`docker image (...)`), reading the layer cache that
 # this workflow writes from main.
 name: Server images
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Commit to build (devel-server.yml passes the one CI tested)
+        type: string
+        required: true
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -14,48 +19,21 @@ on:
 permissions:
   contents: read
 
-# Publishing runs always finish. Called from devel.yml every commit gets a group of its own, so
-# no devel run is cancelled; tag and manual runs share one per ref.
+# Publishing runs always finish. Called from devel-server.yml every commit gets a group of its own;
+# tag and manual runs share one per ref.
 concurrency:
   group: server-images-${{ github.workflow != 'Server images' && github.run_id || github.ref }}
   cancel-in-progress: false
 
+# Whether a push to main changed the images' inputs is decided by the caller (devel-server.yml);
+# tags and manual runs always build.
 jobs:
-  changes:
-    name: changes
-    runs-on: ubuntu-latest
-    outputs:
-      build: ${{ steps.filter.outputs.build }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - id: filter
-        env:
-          REF: ${{ github.ref }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # Tags, manual runs and a push that is not a single step from the previous main build.
-          if [ "$REF" != refs/heads/main ] || [ "$(git rev-parse HEAD^1 2>/dev/null)" != "$BEFORE" ]; then
-            echo "build=true" | tee -a "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(git diff --name-only HEAD^1 HEAD)
-          printf 'Changed files:\n%s\n' "$files"
-          # What the Dockerfiles copy, plus this workflow.
-          if grep -qE '^(crates/|Cargo\.(toml|lock)$|apps/desktop/src-tauri/|web/|deploy/Dockerfile|\.dockerignore$|\.github/workflows/server-images\.yml$|\.github/actions/server-prebuilt/)' <<<"$files"; then
-            echo "build=true" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "build=false" | tee -a "$GITHUB_OUTPUT"
-          fi
-
   # One job per architecture builds the release binaries and the web cabinet once, on the runner
   # with the Rust cache (.github/actions/server-prebuilt), then packs all three images from them.
   # Compiling inside Docker started cold on every run (GitHub's runners keep no cargo cache mounts),
   # six times over.
   build:
     name: build (${{ matrix.arch }})
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -76,6 +54,8 @@ jobs:
             runner: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: ./.github/actions/server-prebuilt
         with:
           packages: labterm-server labterm-bridge

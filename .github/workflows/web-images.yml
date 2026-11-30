@@ -1,51 +1,29 @@
 # Builds and pushes Labterm Web's labterm-web and labterm-relay images for every push to main that
-# changes their inputs, as a stage of devel.yml after lint and tests passed (or by hand): tags dev
+# changes their inputs, called by devel-web.yml after CI passed (or by hand): tags dev
 # and sha-<7>, amd64 for now, signed keyless with cosign, with SBOM and provenance. Release tags
 # can later promote these digests without rebuilding. Pull requests only build them, in ci.yml.
 name: Labterm Web images
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Commit to build (devel-web.yml passes the one CI tested)
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: web-images-${{ github.sha }}
+  group: web-images-${{ inputs.ref || github.sha }}
   cancel-in-progress: false
 
+# Whether a commit changed the images' inputs is decided by the caller (devel-web.yml); a manual
+# run always builds.
 jobs:
-  changes:
-    name: changes
-    runs-on: ubuntu-latest
-    outputs:
-      build: ${{ steps.filter.outputs.build }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - id: filter
-        env:
-          REF: ${{ github.ref }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # Manual runs, and a push that is not a single step from the previous main build.
-          if [ "$REF" != refs/heads/main ] || [ "$(git rev-parse HEAD^1 2>/dev/null)" != "$BEFORE" ]; then
-            echo "build=true" | tee -a "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(git diff --name-only HEAD^1 HEAD)
-          printf 'Changed files:\n%s\n' "$files"
-          # What deploy/web/Dockerfile copies, plus this workflow.
-          if grep -qE '^(apps/web/|apps/desktop/|crates/|Cargo\.(toml|lock)$|deploy/web/|\.github/workflows/web-images\.yml$)' <<<"$files"; then
-            echo "build=true" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "build=false" | tee -a "$GITHUB_OUTPUT"
-          fi
-
   build:
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -58,6 +36,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -109,7 +89,7 @@ jobs:
       - name: Tag dev and sha-<7>, sign
         env:
           OWNER: ${{ github.repository_owner }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ inputs.ref || github.sha }}
         run: |
           short="sha-${SHA:0:7}"
           for target in web relay; do

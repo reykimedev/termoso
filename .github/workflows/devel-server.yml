@@ -1,0 +1,65 @@
+# Devel for the sync server: after CI passed on a push to main (lint, then tests), builds and
+# publishes the labterm-server, -bridge and -backup images (server-images.yml: tags main and
+# latest), when the commit or any commit since this workflow's last successful run changed their
+# inputs; see `paths` below. The other clients have Devel workflows of their own.
+# To rebuild every client without a change, run CI by hand on main.
+#
+# One run at a time: a running build always finishes, and while it runs only the newest CI result
+# waits; older ones are dropped, and the next build covers their commits.
+name: Devel (server)
+# devel-plan reads the commit of the last successful run from this title.
+run-name: Server devel build for ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devel-server
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: changes
+    # Only a passing CI run of a push to main (or of a manual CI run on main) in this repository.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          filter: blob:none
+      - id: plan
+        uses: ./.github/actions/devel-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          # What the Dockerfiles copy, plus the build.
+          paths: '^(crates/|Cargo\.(toml|lock)$|rust-toolchain|apps/desktop/src-tauri/|web/|deploy/Dockerfile|\.dockerignore$|\.github/workflows/(devel-server|server-images)\.yml$|\.github/actions/(devel-plan|server-prebuilt)/)'
+
+  images:
+    name: server images
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/server-images.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless signing
