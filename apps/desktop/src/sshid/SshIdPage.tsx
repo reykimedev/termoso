@@ -61,6 +61,7 @@ import {
 } from "@/ipc/types";
 import { copyToClipboard } from "@/lib/clipboard";
 import { tr, trx } from "@/i18n";
+import { HelpTip } from "@/components/HelpTip";
 
 /** Settings → SSH ID: the account's device-bound passkeys, published under
  *  `<sshid base>/<handle>` so `curl … >> authorized_keys` provisions a box.
@@ -878,7 +879,12 @@ function AddFido2Dialog({
                     onChange={(e) => setUserPresence(e.target.checked)}
                   />
                 }
-                label={<Typography variant="body2">{tr("Require User Presence")}</Typography>}
+                label={
+                  <Typography variant="body2">
+                    {tr("Require User Presence")}
+                    <HelpTip topic="sshKeyTouch" />
+                  </Typography>
+                }
               />
               <FormControlLabel
                 control={
@@ -887,7 +893,12 @@ function AddFido2Dialog({
                     onChange={(e) => setUserVerification(e.target.checked)}
                   />
                 }
-                label={<Typography variant="body2">{tr("Require PIN Code")}</Typography>}
+                label={
+                  <Typography variant="body2">
+                    {tr("Require PIN Code")}
+                    <HelpTip topic="sshKeyPin" />
+                  </Typography>
+                }
               />
               <Tooltip
                 title={
@@ -907,7 +918,12 @@ function AddFido2Dialog({
                       onChange={(e) => setResident(e.target.checked)}
                     />
                   }
-                  label={<Typography variant="body2">{tr("Resident key")}</Typography>}
+                  label={
+                    <Typography variant="body2">
+                      {tr("Resident key")}
+                      <HelpTip topic="sshKeyResident" />
+                    </Typography>
+                  }
                 />
               </Tooltip>
             </Stack>

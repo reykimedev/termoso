@@ -41,6 +41,8 @@ import {
 } from "react";
 import { monoFontFamily, sizes } from "@/theme/theme";
 import { tr } from "@/i18n";
+import { HelpTip } from "@/components/HelpTip";
+import type { HelpTopic } from "@/help/topics";
 import {
   PANEL_MAX,
   PANEL_MIN,
@@ -361,6 +363,7 @@ export function SectionTitle({
 export function SectionCard({
   title,
   description,
+  help,
   action,
   tone,
   children,
@@ -369,6 +372,8 @@ export function SectionCard({
   title?: ReactNode;
   /** Muted line under the title. */
   description?: ReactNode;
+  /** "?" after the title with a longer explanation. */
+  help?: HelpTopic;
   action?: ReactNode;
   /** Tinted outline for cards that ask for attention. */
   tone?: "warning";
@@ -404,7 +409,12 @@ export function SectionCard({
           }}
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            {title && <Typography variant="subtitle2">{title}</Typography>}
+            {title && (
+              <Typography variant="subtitle2">
+                {title}
+                {help && <HelpTip topic={help} />}
+              </Typography>
+            )}
             {description && (
               <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                 {description}
@@ -1081,11 +1091,14 @@ const FULL_PAGE_WIDTH = 880;
 export function SettingRow({
   label,
   hint,
+  help,
   control,
   last,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** "?" after the label with a longer explanation. */
+  help?: HelpTopic;
   control: ReactNode;
   last?: boolean;
 }) {
@@ -1107,6 +1120,7 @@ export function SettingRow({
       <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
         <Typography variant={compact ? "body2" : "body1"}>
           {label}
+          {help && <HelpTip topic={help} />}
           {compact && hint && <HintIcon hint={hint} />}
         </Typography>
         {hint && !compact && (

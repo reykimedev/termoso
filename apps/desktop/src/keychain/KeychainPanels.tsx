@@ -2304,6 +2304,7 @@ export function Fido2Panel({
                 </TextField>
                 <SettingRow
                   label={tr("Require User Presence")}
+                  help="sshKeyTouch"
                   hint={tr("Touch the key for every connection")}
                   control={
                     <Switch
@@ -2315,6 +2316,7 @@ export function Fido2Panel({
                 />
                 <SettingRow
                   label={tr("Require PIN Code")}
+                  help="sshKeyPin"
                   hint={tr("Ask for the PIN for every connection")}
                   control={
                     <Switch
@@ -2326,6 +2328,7 @@ export function Fido2Panel({
                 />
                 <SettingRow
                   label={tr("Resident key")}
+                  help="sshKeyResident"
                   hint={
                     canResident
                       ? tr(

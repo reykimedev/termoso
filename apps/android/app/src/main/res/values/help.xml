@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts behind the "?" buttons (ui/components/HelpButton.kt). The desktop app
+     (apps/desktop/src/help/topics.ts) and iOS carry the same wording; change them together. -->
+<resources>
+    <string name="help_for">Help: %1$s</string>
+
+    <string name="help_account_key_pin_title">Why the PIN?</string>
+    <string name="help_account_key_pin_body">Signing in to your account with a security key checks the key\'s PIN as well as the touch, so someone who takes your key still can\'t sign in as you.\n\nThe PIN lives on the key, not in Labterm or on the server. After 3 wrong PINs, unplug the key and plug it in again. After 8 wrong PINs in a row the key locks and has to be reset, which deletes everything stored on it.\n\nUnlocking Labterm needs only a touch. So do SSH keys, unless you turn on Require PIN for one.</string>
+
+    <string name="help_ssh_key_touch_title">Require touch</string>
+    <string name="help_ssh_key_touch_body">The key signs only after you touch it, so malware on this device can\'t use it quietly in the background.\n\nLeave it on unless a script has to connect without you.</string>
+
+    <string name="help_ssh_key_pin_title">Require PIN</string>
+    <string name="help_ssh_key_pin_body">Every connection asks for the key\'s PIN as well as a touch. A lost or stolen key is useless without the PIN.\n\nA server can insist on this with the verify-required option in authorized_keys. Most people leave it off: the touch is enough and the key stays quick to use.</string>
+
+    <string name="help_ssh_key_resident_title">Resident key</string>
+    <string name="help_ssh_key_resident_body">The key keeps the credential itself, so you can load it on another computer or phone with the PIN and nothing else.\n\nOff, the key also needs the key handle stored in your vault, and the key alone can\'t be used for SSH. Keys have room for only a few resident credentials.</string>
+
+    <string name="help_unlock_key_title">Security keys for unlocking</string>
+    <string name="help_unlock_key_body">A security key can open Labterm instead of your fingerprint or screen lock. It needs only a touch: the key proves it is present and gives Labterm the secret that opens the vault on this phone.\n\nThe PIN may be asked once while adding the key, never to unlock.\n\nAdd a second key and keep it somewhere safe. If you lose every way in, only an encrypted backup or signing in to sync gets your data back.</string>
+
+    <string name="help_app_lock_title">App lock</string>
+    <string name="help_app_lock_body">Labterm asks for your fingerprint or screen lock, your app PIN or a security key before it shows anything. Sessions that are already running keep running while the app is covered.\n\nLock vault now goes further: it disconnects every session and closes the encrypted database.</string>
+
+    <string name="help_post_quantum_title">Post-quantum key exchange</string>
+    <string name="help_post_quantum_body">Uses a hybrid of ML-KEM and X25519 when the server offers it. Traffic recorded today then stays safe even if quantum computers later break X25519.\n\nServers that don\'t offer it get the classical key exchange, so leaving it on costs nothing.</string>
+</resources>

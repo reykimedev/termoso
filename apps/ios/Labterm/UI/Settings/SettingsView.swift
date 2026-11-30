@@ -103,8 +103,13 @@ struct SettingsView: View {
 
     private var sshSection: some View {
         Section {
-            Toggle("Post-quantum key exchange", isOn: model.binding(\.postQuantumKex, default: true))
-                .accessibilityIdentifier("settings.pqKex")
+            Toggle(isOn: model.binding(\.postQuantumKex, default: true)) {
+                HStack(spacing: 4) {
+                    Text("Post-quantum key exchange")
+                    HelpButton(topic: .postQuantum)
+                }
+            }
+            .accessibilityIdentifier("settings.pqKex")
             Toggle("Detect OS after connecting", isOn: model.binding(\.detectOs, default: true))
             Stepper(value: model.binding(\.keepAliveSeconds, default: 30), in: 0 ... 300, step: 5) {
                 LabeledContent(
