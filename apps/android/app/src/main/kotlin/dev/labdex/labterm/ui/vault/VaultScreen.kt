@@ -52,6 +52,7 @@ import dev.labdex.labterm.data.AccountManager
 import dev.labdex.labterm.plural
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.ChevronRow
+import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
@@ -219,6 +220,7 @@ fun VaultScreen(
                 ChevronRow(
                     title = stringResource(R.string.netbird_networks),
                     subtitle = stringResource(R.string.netbird_networks_subtitle),
+                    help = HelpTopic.VPN_NETWORK,
                     leading = { IconTile(Icons.Filled.Hub) },
                     modifier = Modifier.clickable(onClick = onOpenNetbird),
                 )

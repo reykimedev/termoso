@@ -218,7 +218,7 @@ function SecondStep({
       )}
       {usesKey ? (
         needPin && (
-          <Field label={tr("Security key PIN")}>
+          <Field label={tr("Security key PIN")} help="accountKeyPin">
             <TextField
               autoFocus
               type="password"

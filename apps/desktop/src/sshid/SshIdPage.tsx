@@ -161,7 +161,10 @@ function Setup({ view }: { view: SshIdView }) {
         <IconTile size={56} tone="purple">
           <FingerprintRoundedIcon />
         </IconTile>
-        <Typography variant="subtitle1">{tr("Set up your SSH ID")}</Typography>
+        <Typography variant="subtitle1">
+          {tr("Set up your SSH ID")}
+          <HelpTip topic="sshId" />
+        </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 460 }}>
           {trx(
             "Pick a handle — your public keys will be served at {url}. Handles are 3–32 characters: letters, digits, {dash} and {underscore}.",
@@ -430,7 +433,7 @@ function Profile({ view, profile }: { view: SshIdView; profile: SshIdProfile }) 
         </Box>
       </SectionCard>
 
-      <SectionCard title={tr("Provision a host")}>
+      <SectionCard title={tr("Provision a host")} help="sshId">
         <Typography variant="body2" color="text.secondary">
           {trx(
             "Run this once on the server; it appends the current {type} keys to {file}. Re-run after adding a device or rotating.",

@@ -1175,11 +1175,14 @@ function HintIcon({ hint }: { hint: ReactNode }) {
 export function Field({
   label,
   hint,
+  help,
   children,
   sx,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** "?" after the label with a longer explanation. */
+  help?: HelpTopic;
   children: ReactNode;
   sx?: SxProps<Theme>;
 }) {
@@ -1188,6 +1191,7 @@ export function Field({
     <Box sx={[{ minWidth: 0 }, ...sxList(sx)]}>
       <FieldLabel>
         {label}
+        {help && <HelpTip topic={help} />}
         {compact && hint && <HintIcon hint={hint} />}
       </FieldLabel>
       {children}

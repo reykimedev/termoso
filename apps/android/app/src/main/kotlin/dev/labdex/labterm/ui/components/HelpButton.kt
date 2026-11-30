@@ -29,6 +29,10 @@ enum class HelpTopic(@StringRes val title: Int, @StringRes val body: Int) {
     UNLOCK_KEY(R.string.help_unlock_key_title, R.string.help_unlock_key_body),
     APP_LOCK(R.string.help_app_lock_title, R.string.help_app_lock_body),
     POST_QUANTUM(R.string.help_post_quantum_title, R.string.help_post_quantum_body),
+    SSH_ID(R.string.help_ssh_id_title, R.string.help_ssh_id_body),
+    VPN_NETWORK(R.string.help_vpn_network_title, R.string.help_vpn_network_body),
+    VPN_SIGN_IN(R.string.help_vpn_sign_in_title, R.string.help_vpn_sign_in_body),
+    ACCESS_RULES(R.string.help_access_rules_title, R.string.help_access_rules_body),
 }
 
 /** Small "?" that opens a short explanation of the setting next to it. */

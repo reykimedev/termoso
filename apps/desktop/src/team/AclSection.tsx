@@ -118,6 +118,7 @@ export function AclSection({ vault, team }: { vault: LocalVault; team: Team }) {
   return (
     <Section
       title={tr("Access rules")}
+      help="accessRules"
       description={tr(
         "Rules narrow what a role, a member or an IdP group sees inside this vault: a group, host, key or credential can be hidden, connect-only (no secrets), read-only or editable. Most specific rule wins (member › IdP group › role); a group rule covers the hosts inside it. A key or credential is never more open than the strictest host or group that uses it. Owners and admins are not limited.",
       )}
