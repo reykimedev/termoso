@@ -44,7 +44,7 @@ labterm-netbird = { path = "crates/labterm-netbird" }
 labterm-relay-proto = { path = "crates/labterm-relay-proto" }
 
 # mobile bindings
-uniffi = { version = "0.32.0", default-features = false }
+uniffi = { version = "0.33.0", default-features = false }
 alacritty_terminal = "0.26"
 
 # async / web
