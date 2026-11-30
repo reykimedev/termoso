@@ -164,8 +164,11 @@ struct HostsView: View {
         while !Task.isCancelled {
             let list = await Task.detached { app.hostReach(hostIds: ids) }.value
             reach = Dictionary(list.map { ($0.hostId, $0) }, uniquingKeysWith: { a, _ in a })
-            let checking = list.contains { $0.state == .checking }
-            try? await Task.sleep(for: .seconds(checking ? 1 : 5))
+            // Every second while a check runs: a first one, or a recheck, which
+            // the core starts once a result is 30 s old (reach::TTL) and which
+            // keeps the old result until it is done.
+            let running = list.contains { $0.state == .checking || ($0.checkedSecsAgo ?? 0) >= 30 }
+            try? await Task.sleep(for: .seconds(running ? 1 : 5))
         }
     }
 

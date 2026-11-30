@@ -45,7 +45,9 @@ import kotlinx.coroutines.flow.flow
  * at most every 30 s in the background, so polling here stays cheap.
  */
 object HostReach {
-    /** Badges by host id for [hostIds], read every 5 s (every second while a first check runs). */
+    /** labterm-client `reach::TTL`: a result this old is being checked again. */
+    private const val TTL_SECS = 30uL
+    /** Badges by host id for [hostIds], read every 5 s (every second while a check runs). */
     fun observe(repo: VaultRepository, hostIds: Collection<String>): Flow<Map<String, HostReachItem>> = flow {
         val wanted = hostIds.toList()
         while (true) {
@@ -55,7 +57,13 @@ object HostReach {
                 runCatching { repo.read { hostReach(wanted) } }.getOrDefault(emptyList()).associateBy { it.hostId }
             }
             emit(byId)
-            delay(if (byId.values.any { it.state == HostReachState.CHECKING }) 1_000 else 5_000)
+            // Every second while a check runs: a first one, or a recheck, which
+            // the core starts once a result is TTL_SECS old and which keeps
+            // the old result until it is done.
+            val running = byId.values.any {
+                it.state == HostReachState.CHECKING || (it.checkedSecsAgo ?: 0uL) >= TTL_SECS
+            }
+            delay(if (running) 1_000 else 5_000)
         }
     }.distinctUntilChanged()
 

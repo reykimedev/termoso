@@ -674,6 +674,9 @@ export const useServerInfo = () => {
   });
 };
 
+/** labterm_client::reach::TTL: a result this old is being checked again. */
+const REACH_TTL_SECS = 30;
+
 /** Reachability of hosts whose VPN network connects directly on the
  *  host's LAN, by host id. Polled every 5 s; the backend answers from a
  *  cache and checks each host at most every 30 s, so this stays cheap.
@@ -688,9 +691,16 @@ export function useHostReach(ids: Uuid[]) {
       return byId;
     },
     enabled: sorted.length > 0,
-    // Faster while a first check runs, so the badge appears soon.
+    // Every second while a check runs, so the badge shows its result right
+    // away: a first check ("checking"), or a recheck, which the backend
+    // starts once a result is REACH_TTL_SECS old and which keeps showing the
+    // old result until it is done.
     refetchInterval: (q) =>
-      Object.values(q.state.data ?? {}).some((r) => r.state === "checking") ? 1_000 : 5_000,
+      Object.values(q.state.data ?? {}).some(
+        (r) => r.state === "checking" || (r.checkedSecsAgo ?? 0) >= REACH_TTL_SECS,
+      )
+        ? 1_000
+        : 5_000,
   });
 }
 
