@@ -61,6 +61,27 @@ export function useOpenPanesByHost(): ReadonlyMap<Uuid, Uuid[]> {
   }, [key]);
 }
 
+/** A session that is up or still coming up; a dead pane is not worth attaching to. */
+const isLive = (p: Pane) => p.status === "connecting" || p.status === "connected";
+
+/** The session a plain connect to `hostId` attaches to instead of opening another:
+ *  the one in the tab in front if there is one, else the newest. */
+export function liveSessionFor(
+  s: Pick<TerminalState, "tabs" | "panes" | "activeTabId">,
+  hostId: Uuid,
+): Uuid | null {
+  const live = openSessions(s).filter(({ pane }) => pane.hostId === hostId && isLive(pane));
+  const front = live.find(({ tab }) => tab.id === s.activeTabId);
+  return (front ?? live[live.length - 1])?.pane.id ?? null;
+}
+
+/** Jumps to the host's live session, if it has one. Returns whether it did. */
+export function attachToHost(hostId: Uuid): boolean {
+  const paneId = liveSessionFor(terminalStore.get(), hostId);
+  if (paneId) goToPane(paneId);
+  return paneId !== null;
+}
+
 /** Brings a pane's tab to the front and focuses the pane. */
 export function goToPane(paneId: Uuid) {
   const tab = terminalStore.get().tabs.find((t) => t.paneIds.includes(paneId));

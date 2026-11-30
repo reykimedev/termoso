@@ -76,7 +76,7 @@ struct HostsView: View {
                         ForEach(Array(hosts.enumerated()), id: \.element.id) { index, host in
                             if index > 0 { RowDivider() }
                             Button {
-                                sessions.connect(host: host)
+                                sessions.open(host: host)
                             } label: {
                                 HostRow(host: host, showPath: !search.isEmpty, reach: reach[host.id], openCount: sessions.liveCount(hostId: host.id)) {
                                     editor = .edit(id: host.id)
@@ -133,7 +133,7 @@ struct HostsView: View {
         ) {
             Button("Cancel", role: .cancel) { confirmConnect = nil }
             Button("Connect all") {
-                if let c = confirmConnect { c.hosts.forEach { sessions.connect(host: $0, tabGroup: c.label) } }
+                if let c = confirmConnect { c.hosts.forEach { sessions.open(host: $0, tabGroup: c.label, newSession: true) } }
                 confirmConnect = nil
             }
         } message: {
@@ -177,7 +177,7 @@ struct HostsView: View {
         } else if hosts.count > Self.connectAllConfirmAbove {
             confirmConnect = (label, hosts)
         } else {
-            hosts.forEach { sessions.connect(host: $0, tabGroup: label) }
+            hosts.forEach { sessions.open(host: $0, tabGroup: label, newSession: true) }
         }
     }
 
@@ -221,13 +221,17 @@ struct HostsView: View {
 
     @ViewBuilder
     private func hostMenu(_ host: HostItem) -> some View {
-        Button("Connect", systemImage: "terminal") { sessions.connect(host: host) }
+        Button("Connect", systemImage: "terminal") { sessions.open(host: host) }
             .accessibilityIdentifier("hosts.menu.connect")
+        if sessions.liveCount(hostId: host.id) > 0 {
+            Button("New session", systemImage: "plus.rectangle.on.rectangle") { sessions.open(host: host, newSession: true) }
+                .accessibilityIdentifier("hosts.menu.newSession")
+        }
         if host.telnetPort != nil {
-            Button("Connect with Telnet", systemImage: "network") { sessions.connect(host: host, transport: .telnet) }
+            Button("Connect with Telnet", systemImage: "network") { sessions.open(host: host, transport: .telnet) }
         }
         if host.useMosh {
-            Button("Connect with Mosh", systemImage: "antenna.radiowaves.left.and.right") { sessions.connect(host: host, transport: .mosh) }
+            Button("Connect with Mosh", systemImage: "antenna.radiowaves.left.and.right") { sessions.open(host: host, transport: .mosh) }
         }
         Divider()
         Button("Edit", systemImage: "pencil") { editor = .edit(id: host.id) }

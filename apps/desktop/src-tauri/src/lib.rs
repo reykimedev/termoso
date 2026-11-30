@@ -538,6 +538,8 @@ pub fn run() {
             commands_tools::team_vault_set_access,
             commands_tools::team_vault_remove_access,
             commands_tools::team_vault_rotate_key,
+            commands_tools::restricted_groups,
+            commands_tools::restricted_group_rotate,
             commands_tools::sshid_view,
             commands_tools::sshid_create,
             commands_tools::sshid_delete,

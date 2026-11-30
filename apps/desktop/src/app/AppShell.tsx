@@ -24,6 +24,7 @@ import { dropAllTabs, setActiveTab, startTerminalEvents, useTerminal } from "@/t
 import { startMultiplayerEvents } from "@/terminal/multiplayer";
 import { startWorkspaces } from "@/terminal/workspaces";
 import { RestoreBanner } from "@/terminal/RestoreBanner";
+import { RotationOwedBanner } from "@/team/RestrictedGroupsSection";
 import { CommandWindow } from "@/terminal/CommandWindow";
 import { dropAllSftp, startSftpEvents } from "@/sftp/store";
 import { startUpdateEvents, useUpdatesEnabled } from "@/update/store";
@@ -192,6 +193,7 @@ function UnlockedShell() {
             <UpdateBanner onOpenSettings={() => goToSettings("updates")} />
           )}
           {home && <RestoreBanner />}
+          {home && <RotationOwedBanner />}
           {tabs.map((t) => (
             <Box
               key={t.id}

@@ -2254,6 +2254,33 @@ pub async fn team_vault_rotate_key<R: Runtime>(app: AppHandle<R>, vault_id: Uuid
     team::rotate_vault_key(&app, vault_id).await
 }
 
+/// Restricted groups of a team vault, with who manages them and whether a
+/// key rotation is owed.
+#[tauri::command]
+pub async fn restricted_groups<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+) -> Result<Vec<labterm_core::sync::RestrictedGroup>> {
+    match account::engine(&app).await {
+        Some(engine) => Ok(engine.restricted_groups(vault_id).await?),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Give a restricted group a new key that only its current members get.
+#[tauri::command]
+pub async fn restricted_group_rotate<R: Runtime>(
+    app: AppHandle<R>,
+    vault_id: Uuid,
+    id: Uuid,
+) -> Result<()> {
+    let engine = account::engine(&app)
+        .await
+        .ok_or_else(|| DesktopError::invalid("sign in to rotate a restricted group's key"))?;
+    engine.rotate_collection(vault_id, id).await?;
+    Ok(())
+}
+
 // ───────────────────────────── multiplayer ─────────────────────────────
 
 #[tauri::command]

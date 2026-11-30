@@ -50,6 +50,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontFamily
 import dev.labdex.labterm.QuickAction
 import dev.labdex.labterm.data.RecentShortcuts
+import dev.labdex.labterm.data.joinHostTabGroups
+import dev.labdex.labterm.data.liveFor
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.AccountManager
 import dev.labdex.labterm.data.OpenTarget
@@ -431,17 +433,30 @@ fun MainShell(
         shell.launch { shell.openSftpHost(hostId, FileProtocol.S3)?.let { openSftp(it.id) } }
     }
 
-    /** "Connect" on a host: a terminal, or the Files browser when the host is WebDAV-only. */
-    fun connectHost(hostId: String, transport: Transport = Transport.AUTO) {
+    /**
+     * "Connect" on a host: a terminal, or the Files browser when the host is WebDAV-only.
+     * A plain connect to a host with a live session goes back to that session;
+     * [newSession] (the host menu's "New session") or an explicit transport opens another.
+     */
+    fun connectHost(hostId: String, transport: Transport = Transport.AUTO, newSession: Boolean = false) {
+        if (!newSession && transport == Transport.AUTO) {
+            shell.sessions.liveFor(hostId)?.let {
+                shell.sessions.setActive(it.id)
+                openTerminal()
+                return
+            }
+        }
         shell.launch {
             val signIn = shell.selectedVaultId.value?.let { v ->
                 runCatching { shell.repo.read { hostTransportSignIn(hostId, v) } }.getOrNull()
             }
             if (signIn != null) {
-                netbirdSignIn = signIn to { connectHost(hostId, transport) }
+                netbirdSignIn = signIn to { connectHost(hostId, transport, newSession = true) }
             } else if (!shell.hasTerminal(hostId)) {
                 shell.openSftpHost(hostId)?.let { openSftp(it.id) }
-            } else if (shell.connectHost(hostId, transport) != null) {
+            } else {
+                val session = shell.connectHost(hostId, transport) ?: return@launch
+                shell.sessions.joinHostTabGroups(session)
                 shell.selectedVaultId.value?.let { RecentShortcuts.record(context, shell.repo, hostId, it) }
                 openTerminal()
             }
@@ -471,6 +486,7 @@ fun MainShell(
                 val session = if (terminal) shell.connectHost(id) else null
                 if (session != null) {
                     if (groupId != null) shell.sessions.setInTabGroup(session.id, groupId, true)
+                    shell.sessions.joinHostTabGroups(session)
                     RecentShortcuts.record(context, shell.repo, id, vault)
                     opened++
                 }
@@ -774,13 +790,15 @@ fun MainShell(
                     groupId = group,
                     tag = entry.arguments?.getString("tag"),
                     onOpenTags = { nav.navigate(Routes.TAGS) },
+                    onOpenVaultSettings = { nav.navigate(Routes.teamVault(it)) },
                     onBack = { nav.popBackStack() },
                     onOpenGroup = { nav.navigate(Routes.hosts(it)) },
                     onNewHost = { nav.navigate(Routes.hostNew(group)) },
                     onNewHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
                     onEditHost = { nav.navigate(Routes.hostEdit(it)) },
                     onConnect = { connectHost(it) },
-                    onConnectWith = ::connectHost,
+                    onConnectWith = { id, transport -> connectHost(id, transport) },
+                    onConnectNew = { connectHost(it, newSession = true) },
                     onConnectMany = { ids, group -> connectHosts(ids, group) },
                     onSftp = ::sftpHost,
                     onWebdav = ::webdavHost,

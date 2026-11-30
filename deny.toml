@@ -44,6 +44,12 @@ ignore = [
   # backs ECDSA host-key verification (public-key ops). Drop when aws-sigv4 /
   # elliptic-curve move to 0.7.
   { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 pinned by aws-sigv4 + elliptic-curve 0.13; no 0.5 fix; no secret-dependent use on our paths" },
+  # curve25519-dalek AVX-512 backend arithmetic bug. 5.x is on the fixed 5.1.0;
+  # 4.1.3 has no 4.x fix and stays for crypto_box 0.9, ed25519-dalek 2 and
+  # opaque-ke 4. In 4.x the faulty backend is only picked at run time when the
+  # crate is built with a nightly compiler; every Labterm build uses stable,
+  # so 4.1.3 runs the serial backend. Drop when those crates move to 5.1.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3: AVX-512 backend only on nightly builds, ours are stable; 5.x updated to 5.1.0" },
   # zip < 9 extract(): symlink escape / SUID bits / permissions through
   # symlinks. No fixed release reachable: utoipa-swagger-ui 9 and 10 pin
   # zip 3 / 8 as a *build* dependency (it unpacks the vendored Swagger UI

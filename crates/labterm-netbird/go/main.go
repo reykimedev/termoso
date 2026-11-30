@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"os"
 	"runtime/cgo"
 	"strconv"
 	"sync"
@@ -101,7 +100,7 @@ func newClient(o startOptions, privateKey, setupKey string) (*embed.Client, erro
 		SetupKey:      setupKey,
 		PrivateKey:    privateKey,
 		ManagementURL: o.ManagementURL,
-		LogOutput:     os.Stderr,
+		LogOutput:     hostLog,
 		LogLevel:      level,
 		// A terminal only dials out: nobody on the network may open
 		// connections to the phone, and it must never route for others.

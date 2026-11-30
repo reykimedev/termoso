@@ -204,6 +204,10 @@ including the server. Collection keys use authenticated, bound envelopes instead
   members get the rows again re-encrypted on the next pull. People who left the vault (suspended)
   get no key: remove them from the group first, or the group still owes a rotation.
 - Limits: one rotation re-encrypts at most 10,000 rows in a request of at most 64 MiB.
+- **In the apps:** a team vault's settings list its restricted groups (desktop, Android, iOS) with
+  who manages each one. A group that owes a rotation shows a warning and, for its managers, a
+  **Rotate key** button. Desktop and Android also show a banner above the hosts while a group you
+  manage owes one. Labterm Web doesn't sync restricted groups yet, so it lists none.
 
 ### Restricting an existing group (R8)
 

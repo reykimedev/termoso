@@ -214,6 +214,7 @@ fun TeamVaultScreen(
                 return@SubScreen
             }
             vault.teamId?.let { tid -> AclSection(shell = shell, teamId = tid, vaultId = vaultId) }
+            if (!vault.locked) RestrictedGroupsSection(shell = shell, vaultId = vaultId)
             SectionLabel(stringResource(R.string.access))
             SectionCard {
                 val list = members

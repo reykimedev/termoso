@@ -106,6 +106,10 @@ pub struct CollectionInfo {
     pub creator_fingerprint: String,
     /// We hold the current key.
     pub unlocked: bool,
+    /// The signed-in account manages it, per the verified log.
+    pub manager: bool,
+    /// How many people the log has in it.
+    pub members: usize,
 }
 
 fn pin_aad(id: Uuid) -> Aad {
@@ -609,6 +613,7 @@ impl Store {
             st.query_map(params![vault_id.to_string()], |r| r.get(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
+        let me = self.my_user_id().ok();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let id = parse_uuid(&id)?;
@@ -616,6 +621,12 @@ impl Store {
                 continue;
             };
             let unlocked = self.current_collection_key(vault_id, id).is_ok();
+            let state = self.collection_log(id)?;
+            let manager = match (&state, &me) {
+                (Some(s), Some(me)) => s.manager(me).is_some(),
+                _ => false,
+            };
+            let members = state.as_ref().map_or(0, |s| s.members().len());
             out.push(CollectionInfo {
                 id,
                 vault_id,
@@ -624,6 +635,8 @@ impl Store {
                 creator_id: pin.creator_id,
                 creator_fingerprint: pin.creator.short_fingerprint(),
                 unlocked,
+                manager,
+                members,
             });
         }
         Ok(out)
