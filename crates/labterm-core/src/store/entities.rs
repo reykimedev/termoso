@@ -497,6 +497,17 @@ impl Store {
             .collect()
     }
 
+    /// Live rows of a collection, for re-encrypting them in a rotation.
+    pub(super) fn live_collection_rows(&self, collection_id: Uuid) -> Result<Vec<EntityRow>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(&format!(
+            "{SELECT} WHERE collection_id = ?1 AND deleted = 0 ORDER BY id"
+        ))?;
+        let rows = st.query_map(params![collection_id.to_string()], row_from)?;
+        rows.map(|r| r.map_err(CoreError::from).and_then(into_row))
+            .collect()
+    }
+
     /// Vault-wide rows with local changes to push, oldest first. Collection
     /// rows go through [`Store::dirty_collection_rows`].
     pub fn dirty_rows(&self, vault_id: Uuid) -> Result<Vec<EntityRow>> {

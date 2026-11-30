@@ -452,8 +452,14 @@ pub async fn get_log(
             .bind(id)
             .fetch_all(&state.db)
             .await?;
+    let suspended: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT user_id FROM collection_suspensions WHERE collection_id = $1")
+            .bind(id)
+            .fetch_all(&state.db)
+            .await?;
     Ok(Json(CollectionLog {
         entries: rows.into_iter().map(|(e,)| e).collect(),
+        suspended: suspended.into_iter().map(|(u,)| u).collect(),
     }))
 }
 
@@ -472,6 +478,12 @@ pub async fn append_log(
         check_name(name)?;
     }
     let new = parse_entries(&req.entries)?;
+    // A rotation has to carry the re-encrypted rows and the new keys at once.
+    if new.iter().any(|e| matches!(e.body, LogBody::Rotate { .. })) {
+        return Err(Error::bad_request(
+            "Rotations go through POST /collections/{id}/rotate",
+        ));
+    }
     let mut tx = state.db.begin().await?;
     let c = load(&mut *tx, id, true).await?;
     let a = vault_access(&state, &auth, c.vault_id).await?;
@@ -546,7 +558,198 @@ pub async fn append_log(
     tx.commit().await?;
     let mut entries = stored;
     entries.extend(req.entries);
-    Ok(Json(CollectionLog { entries }))
+    let suspended: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT user_id FROM collection_suspensions WHERE collection_id = $1")
+            .bind(id)
+            .fetch_all(&state.db)
+            .await?;
+    Ok(Json(CollectionLog {
+        entries,
+        suspended: suspended.into_iter().map(|(u,)| u).collect(),
+    }))
+}
+
+/// Rotate a collection's key in one transaction: the signed `Rotate` entry,
+/// the new key for every member who stays, and every live row re-encrypted
+/// under it. Anything missing or extra refuses the whole request, so the
+/// collection is never left half on the old key.
+#[utoipa::path(post, path = "/api/v1/collections/{id}/rotate", tag = "collections",
+    request_body = RotateCollectionRequest, responses((status = 200, body = RotateCollectionResponse)))]
+pub async fn rotate(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    Body(req): Body<RotateCollectionRequest>,
+) -> ApiResult<Json<RotateCollectionResponse>> {
+    ratelimit::check(&state, ratelimit::SYNC_PUSH, &auth.user_id().to_string()).await?;
+    check_protocol(req.protocol)?;
+    if req.keys.len() > MAX_BATCH || req.rows.len() > MAX_ROTATE_ROWS {
+        return Err(Error::too_large("Too many keys or rows for one rotation"));
+    }
+    check_name(&req.name)?;
+    let max_bytes = state.settings().await?.max_entity_bytes as usize;
+    let new = parse_entries(std::slice::from_ref(&req.entry))?;
+    let LogBody::Rotate {
+        version: new_version,
+        rows: logged,
+    } = &new[0].body
+    else {
+        return Err(Error::bad_request("The entry must be a rotation"));
+    };
+
+    let mut tx = state.db.begin().await?;
+    let c = load(&mut *tx, id, true).await?;
+    let a = vault_access(&state, &auth, c.vault_id).await?;
+    if !a.role.can_write() {
+        return Err(Error::forbidden("Read-only members can't rotate"));
+    }
+    if suspended(&mut *tx, id, auth.user_id()).await? {
+        return Err(Error::forbidden(
+            "You left this vault; a group manager has to add you again",
+        ));
+    }
+    if i64::try_from(*new_version).ok() != Some(i64::from(c.key_version) + 1) {
+        return Err(Error::conflict(
+            "The group's key changed; refresh and try again",
+        ));
+    }
+    let stored: Vec<(serde_json::Value,)> =
+        sqlx::query_as("SELECT entry FROM collection_log WHERE collection_id = $1 ORDER BY seq")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let stored: Vec<serde_json::Value> = stored.into_iter().map(|(e,)| e).collect();
+    if stored.len() + 1 > MAX_LOG_LEN {
+        return Err(Error::too_large("The membership log is full"));
+    }
+    let mut all = parse_entries(&stored)?;
+    let first_new = all.len();
+    all.extend(new.iter().cloned());
+    // The replay checks the author manages the group and the version is next.
+    let log =
+        verify_log(&scope(&c), &all, None, None).map_err(|e| Error::bad_request(e.to_string()))?;
+    check_new_entries(&mut tx, c.vault_id, &auth, &all[first_new..]).await?;
+
+    // Every live row exactly once, from its current version to the new key.
+    let live: Vec<(Uuid, i64, String)> = sqlx::query_as(
+        "SELECT id, version, kind FROM entities WHERE collection_id = $1 AND NOT deleted FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let live: HashMap<Uuid, (i64, String)> =
+        live.into_iter().map(|(i, v, k)| (i, (v, k))).collect();
+    let new_key_version = c.key_version + 1;
+    let mut seen = std::collections::HashSet::new();
+    for ch in &req.rows {
+        let Some((version, kind)) = live.get(&ch.id) else {
+            return Err(Error::bad_request("A row isn't a live item of this group"));
+        };
+        if !seen.insert(ch.id)
+            || ch.vault_id != c.vault_id
+            || ch.base_version != Some(*version)
+            || ch.key_version != new_key_version
+            || ch.kind != *kind
+        {
+            return Err(Error::conflict(
+                "A row changed or doesn't match the group; sync and try again",
+            ));
+        }
+        if ch.data.len() > max_bytes || unb64(&ch.data).is_err() {
+            return Err(Error::too_large("A row is too large"));
+        }
+    }
+    if seen.len() != live.len() {
+        return Err(Error::conflict(
+            "Some items of the group are missing; sync and try again",
+        ));
+    }
+    let listed: std::collections::HashSet<(String, u64)> =
+        logged.iter().map(|r| (r.id.clone(), r.version)).collect();
+    let expected: std::collections::HashSet<(String, u64)> = req
+        .rows
+        .iter()
+        .map(|r| (r.id.to_string(), r.base_version.unwrap_or(0) as u64 + 1))
+        .collect();
+    if listed.len() != logged.len() || listed != expected {
+        return Err(Error::bad_request(
+            "The rotation entry must list exactly the rows it re-encrypts",
+        ));
+    }
+    // The new key for everyone who stays: no member left without it.
+    let mut stays = std::collections::HashSet::new();
+    for user_id in log.members().keys() {
+        let user = user_uuid(user_id)?;
+        if !suspended(&mut *tx, id, user).await? {
+            stays.insert(user);
+        }
+    }
+    let granted: std::collections::HashSet<Uuid> = req.keys.iter().map(|k| k.user_id).collect();
+    if granted.len() != req.keys.len() || granted != stays {
+        return Err(Error::bad_request(
+            "The new key must go to every member who stays, once",
+        ));
+    }
+
+    sqlx::query("INSERT INTO collection_log (collection_id, seq, entry) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(first_new as i64)
+        .bind(&req.entry)
+        .execute(&mut *tx)
+        .await?;
+    save_state(&mut tx, &c, &log).await?;
+    store_grants(&mut tx, &c, &log, &auth, &req.keys).await?;
+    let device_id = auth.device_id();
+    let mut rows = Vec::with_capacity(req.rows.len());
+    let mut last_seq = None;
+    for ch in &req.rows {
+        let seq = next_seq(&mut tx, c.vault_id).await?;
+        let version = ch.base_version.unwrap_or(0) + 1;
+        // Re-encryption isn't an edit: `updated_at` stays.
+        sqlx::query(
+            "UPDATE entities SET version = $2, seq = $3, key_version = $4, data = $5, updated_by_device = $6 WHERE id = $1",
+        )
+        .bind(ch.id)
+        .bind(version)
+        .bind(seq)
+        .bind(new_key_version)
+        .bind(&ch.data)
+        .bind(device_id)
+        .execute(&mut *tx)
+        .await?;
+        last_seq = Some(seq);
+        rows.push(RotatedRow {
+            id: ch.id,
+            version,
+            seq,
+        });
+    }
+    sqlx::query("UPDATE collections SET name = $2 WHERE id = $1")
+        .bind(id)
+        .bind(&req.name)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(team_id) = a.team_id {
+        audit::record(
+            &mut *tx,
+            audit::Entry::new(team_id, &auth, "collection.rotated")
+                .vault(c.vault_id)
+                .details(serde_json::json!({
+                    "collection_id": id,
+                    "version": new_key_version,
+                    "rows": rows.len(),
+                    "keys": req.keys.len(),
+                })),
+        )
+        .await;
+    }
+    tx.commit().await?;
+    if let Some(seq) = last_seq {
+        events::vault_changed(&state, c.vault_id, seq, Some(device_id)).await?;
+    }
+    let mut entries = stored;
+    entries.push(req.entry);
+    Ok(Json(RotateCollectionResponse { entries, rows }))
 }
 
 #[utoipa::path(get, path = "/api/v1/collections/{id}/keys", tag = "collections",
@@ -594,10 +797,13 @@ pub async fn push(
         )));
     }
     let max_bytes = state.settings().await?.max_entity_bytes as usize;
-    let c = load(&state.db, id, false).await?;
+    let mut tx = state.db.begin().await?;
+    // Locked, so a rotation can't commit between the key version check and
+    // the writes below.
+    let c = load(&mut *tx, id, true).await?;
     let a = vault_access(&state, &auth, c.vault_id).await?;
     let can_edit = a.role.can_write()
-        && membership(&state.db, id, auth.user_id())
+        && membership(&mut *tx, id, auth.user_id())
             .await?
             .is_some_and(|(mode, _)| mode == "edit");
 
@@ -605,7 +811,6 @@ pub async fn push(
     let mut results = Vec::with_capacity(req.changes.len() + req.deletes.len());
     let mut last_seq = None;
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
-    let mut tx = state.db.begin().await?;
 
     for ch in &req.changes {
         if !can_edit || ch.vault_id != c.vault_id {

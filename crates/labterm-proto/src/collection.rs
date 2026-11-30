@@ -24,6 +24,11 @@ pub const MAX_LOG_LEN: usize = 10_000;
 pub const MAX_LOG_ENTRY_BYTES: usize = 1 << 20;
 /// Most bytes of an encrypted collection name.
 pub const MAX_NAME_BYTES: usize = 4096;
+/// Most rows one rotation re-encrypts. The rotation entry lists them all, so
+/// this keeps it under [`MAX_LOG_ENTRY_BYTES`].
+pub const MAX_ROTATE_ROWS: usize = 10_000;
+/// Most bytes of a rotation request (every row of the collection at once).
+pub const MAX_ROTATE_BYTES: usize = 64 << 20;
 
 schema! {
     /// A collection as the caller may see it. Members of the vault see that a
@@ -83,6 +88,10 @@ schema! {
         /// Every entry, in order.
         #[cfg_attr(feature = "openapi", schema(value_type = Vec<Object>))]
         pub entries: Vec<serde_json::Value>,
+        /// Members the log still names who left the vault: they get no keys
+        /// until a manager removes them and adds them again.
+        #[serde(default)]
+        pub suspended: Vec<Uuid>,
     }
 }
 
@@ -147,6 +156,53 @@ schema! {
         /// [`crate::sync::SYNC_PROTOCOL`] of the client.
         #[serde(default)]
         pub protocol: u32,
+    }
+}
+
+schema! {
+    /// `POST /collections/{id}/rotate`: move a collection to its next key in
+    /// one step. The manager's client made the new key, sealed it to every
+    /// member who stays and re-encrypted every row; the server takes all of it
+    /// or nothing.
+    pub struct RotateCollectionRequest {
+        /// The signed `Rotate` log entry, following the current head. It lists
+        /// every row with its version after this request.
+        #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+        pub entry: serde_json::Value,
+        /// The new key, sealed to every member of the log who isn't suspended.
+        pub keys: Vec<KeyGrant>,
+        /// Every live row of the collection, re-encrypted under the new key:
+        /// `base_version` its current version, `key_version` the new one.
+        #[serde(default)]
+        pub rows: Vec<EntityChange>,
+        /// The name, sealed with the new key.
+        pub name: String,
+        /// [`crate::sync::SYNC_PROTOCOL`] of the client.
+        #[serde(default)]
+        pub protocol: u32,
+    }
+}
+
+schema! {
+    /// Response to [`RotateCollectionRequest`].
+    pub struct RotateCollectionResponse {
+        /// The whole log, ending with the rotation.
+        #[cfg_attr(feature = "openapi", schema(value_type = Vec<Object>))]
+        pub entries: Vec<serde_json::Value>,
+        /// New version and seq of each re-encrypted row.
+        pub rows: Vec<RotatedRow>,
+    }
+}
+
+schema! {
+    /// A row after a rotation.
+    pub struct RotatedRow {
+        /// Entity id.
+        pub id: Uuid,
+        /// Its new sync version.
+        pub version: i64,
+        /// Its new seq.
+        pub seq: i64,
     }
 }
 

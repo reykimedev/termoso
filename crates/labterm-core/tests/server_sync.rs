@@ -1211,4 +1211,92 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
             .await
             .is_err()
     );
+
+    // Alice rotates: every row moves to key 2, nothing is owed any more.
+    let h2 = Uuid::new_v4();
+    a.store
+        .put_in_collection(vault, coll, h2, &host("db2"))
+        .unwrap();
+    ea.rotate_collection(vault, coll).await.unwrap();
+    let info = a.store.collections(vault).unwrap();
+    assert_eq!(info[0].version, 2);
+    assert!(!info[0].rotation_owed && info[0].unlocked);
+    assert_eq!(a.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
+    assert_eq!(a.store.get::<Host>(h2).unwrap().unwrap().data.label, "db2");
+    let server = a.api.collection_log(coll).await.unwrap();
+    let state = a.store.collection_log(coll).unwrap().unwrap();
+    assert_eq!(server.entries.len() as u64, state.head().seq + 1);
+    assert_eq!(state.rotated_rows().len(), 2);
+    // The name moved to the new key too.
+    let listed = a.api.collections(vault).await.unwrap().collections;
+    assert_eq!(
+        a.store
+            .open_collection_name(vault, coll, &listed[0].name)
+            .unwrap(),
+        "Prod"
+    );
+
+    // Editing goes on under the new key, and a second pass is clean.
+    a.store
+        .put_in_collection(vault, coll, h, &host("db1-new"))
+        .unwrap();
+    let r = ea.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+
+    // Bob's app learns of the rotation, drops the old key and gets no new one.
+    eb.sync_once().await.unwrap();
+    let bob_view = b.store.collections(vault).unwrap();
+    assert_eq!(bob_view[0].version, 2);
+    assert!(!bob_view[0].unlocked);
+    assert!(b.store.get::<Host>(h).unwrap().is_none());
+
+    // A rotation sent around the route that checks the rows is refused.
+    let entries = a
+        .store
+        .sign_collection_entries(
+            coll,
+            vec![labterm_crypto::memberlog::LogBody::Rotate {
+                version: 3,
+                rows: vec![],
+            }],
+        )
+        .unwrap();
+    let req = labterm_proto::collection::AppendLogRequest {
+        entries: entries
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect(),
+        keys: vec![],
+        name: None,
+    };
+    assert!(a.api.append_collection_log(coll, &req).await.is_err());
+    // So is one that leaves a row behind.
+    let rotation = a
+        .store
+        .prepare_collection_rotation(coll, "Prod", &[])
+        .unwrap();
+    let mut req = labterm_proto::collection::RotateCollectionRequest {
+        entry: serde_json::to_value(&rotation.entry).unwrap(),
+        keys: rotation
+            .keys
+            .iter()
+            .map(|(u, e)| labterm_proto::collection::KeyGrant {
+                user_id: u.parse().unwrap(),
+                version: rotation.version,
+                envelope: e.clone(),
+            })
+            .collect(),
+        rows: rotation.rows.clone(),
+        name: rotation.name.clone(),
+        protocol: labterm_proto::sync::SYNC_PROTOCOL,
+    };
+    req.rows.pop();
+    assert!(a.api.rotate_collection(coll, &req).await.is_err());
+    // Nothing changed: the group is still on key 2 and readable.
+    ea.sync_once().await.unwrap();
+    assert_eq!(a.store.collections(vault).unwrap()[0].version, 2);
+    assert_eq!(
+        a.store.get::<Host>(h).unwrap().unwrap().data.label,
+        "db1-new"
+    );
 }

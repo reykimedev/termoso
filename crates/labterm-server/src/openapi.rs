@@ -183,6 +183,7 @@ impl Modify for BearerAuth {
         crate::routes::collections::list,
         crate::routes::collections::get_log,
         crate::routes::collections::append_log,
+        crate::routes::collections::rotate,
         crate::routes::collections::my_keys,
         crate::routes::collections::push,
         crate::routes::collections::pull,

@@ -358,6 +358,12 @@ pub fn router(state: AppState) -> Router {
             "/collections/{id}/log",
             get(collections::get_log).post(collections::append_log),
         )
+        .route(
+            "/collections/{id}/rotate",
+            post(collections::rotate).layer(DefaultBodyLimit::max(
+                labterm_proto::collection::MAX_ROTATE_BYTES,
+            )),
+        )
         .route("/collections/{id}/keys", get(collections::my_keys))
         .route("/collections/{id}/sync/push", post(collections::push))
         .route("/collections/sync/pull", post(collections::pull))

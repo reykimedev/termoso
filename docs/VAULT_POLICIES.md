@@ -193,6 +193,17 @@ including the server. Collection keys use authenticated, bound envelopes instead
   it holds one key per vault and ignores `row.key_version`, so this is new work.
 - **Stated limit:** what someone already synced, they keep. Secrets they could read must be
   rotated on the hosts; the app offers it.
+- **How it's built:** `POST /collections/{id}/rotate` takes the signed `Rotate` entry, the new
+  key sealed to every log member who isn't suspended, every live row re-encrypted and the name
+  sealed with the new key, all in one transaction. The server refuses it when a row is missing,
+  extra or changed, when the entry doesn't list exactly the re-encrypted rows with their new
+  versions, or when a member who stays has no key. `POST /collections/{id}/log` refuses `Rotate`
+  entries, and a collection push takes the collection's lock, so nothing can land under the old
+  key during a rotation. An older server answers 404 and the client says to update it.
+- On every device, applying a log with a newer version drops the old key and the rows still on it;
+  members get the rows again re-encrypted on the next pull. People who left the vault (suspended)
+  get no key: remove them from the group first, or the group still owes a rotation.
+- Limits: one rotation re-encrypts at most 10,000 rows in a request of at most 64 MiB.
 
 ### Restricting an existing group (R8)
 
