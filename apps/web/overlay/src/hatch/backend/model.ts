@@ -558,13 +558,25 @@ export function hostDelete(id: Uuid) {
 
 export function hostDuplicate(id: Uuid) {
   const f = hostForm(id);
-  const ssh = get<SshConfig>(require<Host>(id, "host").data.ssh_config_id, "ssh_config");
+  return copyHost(id, f.groupId, `${f.label} (copy)`);
+}
+
+/** The password of an inline (hidden) login, so a copy keeps working. */
+function inlinePassword(sshConfigId: Uuid | null | undefined) {
+  const ssh = get<SshConfig>(sshConfigId, "ssh_config");
   const hidden = get<Identity>(ssh?.data.identity_id, "identity");
+  return hidden && !hidden.data.is_visible ? (hidden.data.password ?? null) : null;
+}
+
+/** Copy a host into `groupId` of its own vault; `label` defaults to the original's. */
+function copyHost(id: Uuid, groupId: Uuid | null, label?: string) {
+  const f = hostForm(id);
   return hostSave({
     ...f,
     id: null,
-    label: `${f.label} (copy)`,
-    password: hidden && !hidden.data.is_visible ? (hidden.data.password ?? null) : null,
+    groupId,
+    label: label ?? f.label,
+    password: inlinePassword(require<Host>(id, "host").data.ssh_config_id),
   });
 }
 
@@ -756,6 +768,32 @@ export function groupSaveForm(f: ReturnType<typeof groupForm> & DefaultsIn & { i
     ssh_config_id: sshId,
   });
   return groupNode(g.id);
+}
+
+/** Deep-copy a group (SSH defaults, sub-groups and hosts) next to the original (labterm-client `duplicate_group`). */
+export function groupDuplicate(id: Uuid) {
+  const src = require<Group>(id, "group");
+  return groupNode(copyGroupTree(id, src.data.parent_id ?? null, `${src.data.label} copy`));
+}
+
+function copyGroupTree(id: Uuid, parentId: Uuid | null, label?: string): Uuid {
+  const src = require<Group>(id, "group");
+  // Read the children first: the copy must not pick up what it creates itself.
+  const hosts = list<Host>("host", src.vaultId).filter((h) => h.data.group_id === id);
+  const groups = list<Group>("group", src.vaultId).filter((g) => g.data.parent_id === id);
+  const f = groupForm(id);
+  // The form type is the editor's (an existing id, no password); a new copy needs both widened.
+  const node = groupSaveForm({
+    ...f,
+    id: null,
+    parentId,
+    label: label ?? f.label,
+    password: inlinePassword(src.data.ssh_config_id),
+    totpSecret: null,
+  } as unknown as Parameters<typeof groupSaveForm>[0]);
+  for (const h of hosts) copyHost(h.id, node.id);
+  for (const g of groups) copyGroupTree(g.id, node.id);
+  return node.id;
 }
 
 export function groupDelete(id: Uuid, recursive: boolean) {

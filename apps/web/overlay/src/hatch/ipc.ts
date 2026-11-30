@@ -414,6 +414,7 @@ const commands: Record<string, Handler> = {
   },
   group_save_form: (a) => m.groupSaveForm(a.form),
   group_delete: (a) => m.groupDelete(a.id, !!a.recursive),
+  group_duplicate: (a) => m.groupDuplicate(a.id),
   tags_list: (a) => m.tags(a.vaultId ?? null),
   tag_update: (a) => m.tagUpdate(a.id, String(a.label ?? ""), a.color ?? null),
   tag_delete: (a) => m.tagDelete(a.id),
