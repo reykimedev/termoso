@@ -1,7 +1,7 @@
 // Team recordings: pure helpers behind the Logs page (author filter, why a
 // vault is / is not being recorded).
 
-import type { LocalVault, LogAuthor, LogCard, Uuid } from "@/ipc/types";
+import type { LocalVault, LogAuthor, LogCard, Team, Uuid } from "@/ipc/types";
 
 export function authorName(a: LogAuthor): string {
   const name = a.displayName?.trim() ?? "";
@@ -38,4 +38,13 @@ export function visibleLogs(list: LogCard[], vaultId: Uuid | null, authorId: Uui
       (vaultId === null || l.vaultId === vaultId) &&
       (authorId === null || l.author?.userId === authorId),
   );
+}
+
+/**
+ * Deleting a recording needs the team's `logs.delete` permission only while
+ * the team makes recording mandatory; otherwise the author or a vault
+ * manager may delete it (`canDelete`), as on the server.
+ */
+export function deleteNeedsTeamPermission(team: Team | null): boolean {
+  return team?.policies?.session_recording === "required";
 }

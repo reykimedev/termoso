@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 use tokio::sync::mpsc;
@@ -119,6 +120,35 @@ fn dim(c: u32) -> u32 {
 
 fn rgb(c: Rgb) -> u32 {
     ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32
+}
+
+/// A run of text with one look, `0xRRGGBB` colours and [`flag`] bits.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StyledSpan {
+    pub text: String,
+    pub fg: u32,
+    pub bg: u32,
+    pub flags: u8,
+}
+
+/// One line of a replayed recording.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StyledLine {
+    pub spans: Vec<StyledSpan>,
+}
+
+/// Replay a recorded byte stream at its recorded size and return what a
+/// terminal would show in its scrollback, with colours resolved through
+/// `palette`.
+pub fn replay(body: &[u8], cols: u16, rows: u16, palette: TerminalPalette) -> Vec<StyledLine> {
+    let (mut emu, _signals) = Emulator::new(
+        cols,
+        rows,
+        labterm_core::terminal::MAX_SCROLLBACK_LINES,
+        palette,
+    );
+    emu.feed(body);
+    emu.styled_lines()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -734,6 +764,124 @@ impl Emulator {
         lines
     }
 
+    fn resolve(&self, colors: &Colors, c: Color) -> u32 {
+        match c {
+            Color::Spec(rgb_) => rgb(rgb_),
+            Color::Indexed(i) => colors[i as usize]
+                .map(rgb)
+                .unwrap_or_else(|| self.palette.indexed(i)),
+            Color::Named(named) => colors[named]
+                .map(rgb)
+                .unwrap_or_else(|| self.palette.named(named)),
+        }
+    }
+
+    /// Foreground, background (both `0xRRGGBB`, inverse and dim applied) and
+    /// [`flag`] bits of one cell.
+    fn cell_style(&self, colors: &Colors, cell: &Cell) -> (u32, u32, u8) {
+        let f = cell.flags;
+        let mut bits = 0u8;
+        if f.intersects(Flags::BOLD) {
+            bits |= flag::BOLD;
+        }
+        if f.intersects(Flags::ITALIC) {
+            bits |= flag::ITALIC;
+        }
+        if f.intersects(Flags::ALL_UNDERLINES) {
+            bits |= flag::UNDERLINE;
+        }
+        if f.contains(Flags::STRIKEOUT) {
+            bits |= flag::STRIKEOUT;
+        }
+        if f.intersects(Flags::DIM) {
+            bits |= flag::DIM;
+        }
+        if f.contains(Flags::WIDE_CHAR) {
+            bits |= flag::WIDE;
+        }
+        if f.contains(Flags::WIDE_CHAR_SPACER) || f.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+            bits |= flag::WIDE_SPACER;
+        }
+        if f.contains(Flags::HIDDEN) {
+            bits |= flag::HIDDEN;
+        }
+        let (mut fg, mut bg) = (self.resolve(colors, cell.fg), self.resolve(colors, cell.bg));
+        if f.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if bits & flag::DIM != 0 {
+            fg = dim(fg);
+        }
+        (fg, bg, bits)
+    }
+
+    /// Scrollback plus screen as coloured lines, oldest first, wrapped rows
+    /// joined and trailing blanks dropped: a finished recording replayed for
+    /// reading. The alternate screen (full-screen apps) is not part of it,
+    /// as in a terminal's own scrollback.
+    pub fn styled_lines(&self) -> Vec<StyledLine> {
+        let grid = self.term.grid();
+        let colors = self.term.colors();
+        let history = grid.history_size() as i32;
+        let rows = i32::from(self.size.rows);
+        let cols = self.size.cols as usize;
+        let mut lines: Vec<StyledLine> = Vec::new();
+        let mut cur: Vec<StyledSpan> = Vec::new();
+        for visible in -history..rows {
+            let row = &grid[alacritty_terminal::index::Line(visible)];
+            // Cells up to the last one that shows something, so trailing
+            // blanks (and the padding of the screen's width) disappear.
+            let used = (0..cols)
+                .rev()
+                .find(|&c| {
+                    let cell = &row[alacritty_terminal::index::Column(c)];
+                    let blank = cell.c == ' ' || cell.c == '\0';
+                    !blank
+                        || self.resolve(colors, cell.bg) != self.palette.background
+                        || cell.flags.contains(Flags::INVERSE)
+                })
+                .map_or(0, |c| c + 1);
+            for c in 0..used {
+                let cell = &row[alacritty_terminal::index::Column(c)];
+                let (fg, bg, bits) = self.cell_style(colors, cell);
+                if bits & flag::WIDE_SPACER != 0 {
+                    continue;
+                }
+                let ch = if bits & flag::HIDDEN != 0 || cell.c == '\0' {
+                    ' '
+                } else {
+                    cell.c
+                };
+                // Wide/spacer bits say nothing about the look of a run.
+                let style = bits & !(flag::WIDE | flag::WIDE_SPACER | flag::HIDDEN | flag::DIM);
+                match cur.last_mut() {
+                    Some(s) if s.fg == fg && s.bg == bg && s.flags == style => s.text.push(ch),
+                    _ => cur.push(StyledSpan {
+                        text: ch.to_string(),
+                        fg,
+                        bg,
+                        flags: style,
+                    }),
+                }
+            }
+            let wrapped = row[alacritty_terminal::index::Column(cols - 1)]
+                .flags
+                .contains(Flags::WRAPLINE);
+            if !wrapped {
+                lines.push(StyledLine {
+                    spans: std::mem::take(&mut cur),
+                });
+            }
+        }
+        if !cur.is_empty() {
+            lines.push(StyledLine { spans: cur });
+        }
+        while lines.last().is_some_and(|l| l.spans.is_empty()) {
+            lines.pop();
+        }
+        lines
+    }
+
     pub fn snapshot(&self) -> GridSnapshot {
         let cols = self.size.cols as usize;
         let rows = self.size.rows as usize;
@@ -749,17 +897,6 @@ impl Emulator {
         let content = self.term.renderable_content();
         let display_offset = content.display_offset;
         let colors = content.colors;
-        let resolve = |c: Color| -> u32 {
-            match c {
-                Color::Spec(rgb_) => rgb(rgb_),
-                Color::Indexed(i) => colors[i as usize]
-                    .map(rgb)
-                    .unwrap_or_else(|| self.palette.indexed(i)),
-                Color::Named(named) => colors[named]
-                    .map(rgb)
-                    .unwrap_or_else(|| self.palette.named(named)),
-            }
-        };
 
         for cell in content.display_iter {
             let row = cell.point.line.0 + display_offset as i32;
@@ -771,39 +908,7 @@ impl Emulator {
                 continue;
             }
             let idx = row as usize * cols + col;
-            let f = cell.flags;
-            let mut bits = 0u8;
-            if f.intersects(Flags::BOLD) {
-                bits |= flag::BOLD;
-            }
-            if f.intersects(Flags::ITALIC) {
-                bits |= flag::ITALIC;
-            }
-            if f.intersects(Flags::ALL_UNDERLINES) {
-                bits |= flag::UNDERLINE;
-            }
-            if f.contains(Flags::STRIKEOUT) {
-                bits |= flag::STRIKEOUT;
-            }
-            if f.intersects(Flags::DIM) {
-                bits |= flag::DIM;
-            }
-            if f.contains(Flags::WIDE_CHAR) {
-                bits |= flag::WIDE;
-            }
-            if f.contains(Flags::WIDE_CHAR_SPACER) || f.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                bits |= flag::WIDE_SPACER;
-            }
-            if f.contains(Flags::HIDDEN) {
-                bits |= flag::HIDDEN;
-            }
-            let (mut cfg, mut cbg) = (resolve(cell.fg), resolve(cell.bg));
-            if f.contains(Flags::INVERSE) {
-                std::mem::swap(&mut cfg, &mut cbg);
-            }
-            if bits & flag::DIM != 0 {
-                cfg = dim(cfg);
-            }
+            let (cfg, cbg, bits) = self.cell_style(colors, &cell);
             chars[idx] = if bits & flag::WIDE_SPACER != 0 {
                 0
             } else {
@@ -872,6 +977,61 @@ impl Emulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_keeps_colours_and_attributes() {
+        let p = TerminalPalette::labterm_dark();
+        let body = b"$ ls\r\n\x1b[1;34mdir\x1b[0m  \x1b[32mrun.sh\x1b[0m\r\n\x1b[38;2;1;2;3mrgb\x1b[0m\r\n";
+        let lines = replay(body, 20, 5, p.clone());
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines[0].spans,
+            vec![StyledSpan {
+                text: "$ ls".into(),
+                fg: p.foreground,
+                bg: p.background,
+                flags: 0,
+            }]
+        );
+        let l1 = &lines[1].spans;
+        assert_eq!(l1[0].text, "dir");
+        assert_eq!(l1[0].fg, p.ansi[4]);
+        assert_eq!(l1[0].flags, flag::BOLD);
+        assert_eq!(l1[1].text, "  ");
+        assert_eq!(l1[2].text, "run.sh");
+        assert_eq!(l1[2].fg, p.ansi[2]);
+        assert_eq!(lines[2].spans[0].fg, 0x010203);
+    }
+
+    #[test]
+    fn replay_joins_wrapped_rows_and_keeps_scrollback() {
+        let p = TerminalPalette::labterm_dark();
+        let mut body = b"abcdefghij".to_vec();
+        for i in 0..10 {
+            body.extend_from_slice(format!("\r\nline {i}").as_bytes());
+        }
+        // A carriage-return redraw ends up as its final state.
+        body.extend_from_slice(b"\r\n10%\r\x1b[K100%\r\n");
+        let lines = replay(&body, 4, 3, p);
+        let text: Vec<String> = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert_eq!(text[0], "abcdefghij");
+        assert_eq!(text[1], "line 0");
+        assert_eq!(text[10], "line 9");
+        assert_eq!(text.last().map(String::as_str), Some("100%"));
+    }
+
+    #[test]
+    fn replay_drops_inverse_free_trailing_blanks_but_keeps_coloured_ones() {
+        let p = TerminalPalette::labterm_dark();
+        let lines = replay(b"a   \r\n\x1b[41m  \x1b[0m\r\n", 10, 4, p.clone());
+        assert_eq!(lines[0].spans.len(), 1);
+        assert_eq!(lines[0].spans[0].text, "a");
+        assert_eq!(lines[1].spans[0].text, "  ");
+        assert_eq!(lines[1].spans[0].bg, p.ansi[1]);
+    }
 
     #[test]
     fn search_and_dump() {

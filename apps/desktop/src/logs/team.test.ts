@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { LocalVault, LogAuthor, LogCard } from "@/ipc/types";
-import { authorName, authorsOf, recordingState, visibleLogs } from "./team";
+import type { LocalVault, LogAuthor, LogCard, Team, TeamPolicies } from "@/ipc/types";
+import {
+  authorName,
+  authorsOf,
+  deleteNeedsTeamPermission,
+  recordingState,
+  visibleLogs,
+} from "./team";
 
 const ann: LogAuthor = { userId: "u-ann", email: "ann@x.io", displayName: "Ann", avatar: "t1" };
 const bob: LogAuthor = { userId: "u-bob", email: "bob@x.io", displayName: null, avatar: null };
@@ -94,5 +100,22 @@ describe("recordingState", () => {
 
   it("ignores session_logging on non-team vaults", () => {
     expect(recordingState(vault("personal", true), false)).toBe("off");
+  });
+});
+
+describe("deleteNeedsTeamPermission", () => {
+  const team = (session_recording: TeamPolicies["session_recording"] | null) =>
+    ({
+      policies: session_recording === null ? null : ({ session_recording } as TeamPolicies),
+    }) as Team;
+
+  it("lets the author or a manager delete outside mandatory recording", () => {
+    expect(deleteNeedsTeamPermission(null)).toBe(false);
+    expect(deleteNeedsTeamPermission(team(null))).toBe(false);
+    expect(deleteNeedsTeamPermission(team("optional"))).toBe(false);
+  });
+
+  it("asks for logs.delete when the team makes recording mandatory", () => {
+    expect(deleteNeedsTeamPermission(team("required"))).toBe(true);
   });
 });

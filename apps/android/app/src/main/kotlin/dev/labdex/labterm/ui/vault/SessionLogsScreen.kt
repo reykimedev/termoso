@@ -1,23 +1,22 @@
 package dev.labdex.labterm.ui.vault
 
 import android.content.ClipData
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,13 +31,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.R
+import dev.labdex.labterm.core.SessionLogCard
+import dev.labdex.labterm.core.StyledLine
+import dev.labdex.labterm.core.TerminalPalette
+import dev.labdex.labterm.core.terminalThemes
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.EmptyState
@@ -50,7 +61,6 @@ import dev.labdex.labterm.ui.components.SubScreen
 import dev.labdex.labterm.ui.hosts.ConfirmDialog
 import dev.labdex.labterm.ui.sftp.formatSize
 import dev.labdex.labterm.ui.shell.ShellViewModel
-import dev.labdex.labterm.core.SessionLogCard
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -158,21 +168,25 @@ fun formatDuration(secs: Long): String = when {
     else -> str(R.string.duration_h_m, secs / 3600, (secs % 3600) / 60)
 }
 
-/** One recording as plain text: escape sequences stripped, remote output only. */
+/** One recording replayed through a terminal: colours and attributes kept, remote output only. */
 @Composable
 fun SessionLogScreen(shell: ShellViewModel, logId: String, onBack: () -> Unit) {
     val clipboard = LocalClipboard.current.nativeClipboard
+    val settings by shell.repo.settings.collectAsStateWithLifecycle()
     var card by remember { mutableStateOf<SessionLogCard?>(null) }
-    var text by remember { mutableStateOf<String?>(null) }
+    var view by remember { mutableStateOf<RecordingView?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(logId) {
+    LaunchedEffect(logId, settings.terminalTheme) {
         runCatching {
             shell.repo.read {
                 card = sessionLogs().firstOrNull { it.id == logId }
-                sessionLogText(logId)
+                val themes = runCatching { terminalThemesAll(null) }.getOrDefault(terminalThemes())
+                val theme = themes.firstOrNull { it.id == settings.terminalTheme || it.name == settings.terminalTheme }
+                    ?: themes.first()
+                RecordingView(theme.palette, sessionLogLines(logId, theme.palette))
             }
         }
-            .onSuccess { text = stripAnsi(it) }
+            .onSuccess { view = it }
             .onFailure { error = it.userMessage() }
     }
 
@@ -180,73 +194,72 @@ fun SessionLogScreen(shell: ShellViewModel, logId: String, onBack: () -> Unit) {
         card?.let { it.label.ifBlank { it.target } } ?: stringResource(R.string.recording_2),
         onBack,
         actions = {
-            text?.let { t ->
-                IconButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText(null, t)); shell.notify(str(R.string.copied_2)) }) {
+            view?.let { v ->
+                IconButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText(null, v.plainText())); shell.notify(str(R.string.copied_2)) }) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy))
                 }
             }
         },
     ) { padding ->
+        val v = view
         when {
             error != null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(title = stringResource(R.string.could_not_open_recording), hint = error ?: "", icon = Icons.Filled.Videocam)
             }
-            text == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            v == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            else -> SelectionContainer {
-                Text(
-                    text ?: "",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(padding)
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                        .padding(12.dp),
-                )
+            else -> Box(Modifier.fillMaxSize().padding(padding).background(rgb(v.palette.background))) {
+                val lines = remember(v) { v.lines.map { styledLine(it, v.palette) } }
+                SelectionContainer {
+                    LazyColumn(
+                        Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),
+                        contentPadding = PaddingValues(12.dp),
+                    ) {
+                        items(lines.size) { i ->
+                            Text(
+                                lines[i],
+                                color = rgb(v.palette.foreground),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-private val CSI = Regex("\u001B\\[[0-?]*[ -/]*[@-~]")
-private val OSC = Regex("\u001B\\][^\u0007\u001B]*(\u0007|\u001B\\\\)")
-private val ESC_OTHER = Regex("\u001B[0-?@-Z\\\\-_]|\u001B[ -/][@-~]")
-private val ERASE_TO_EOL = Regex("\u001B\\[0?K")
-private const val ERASE_MARK = '\u000B'
+/** A replayed recording and the palette its colours were resolved with. */
+class RecordingView(val palette: TerminalPalette, val lines: List<StyledLine>) {
+    fun plainText(): String = lines.joinToString("\n") { l -> l.spans.joinToString("") { it.text } }
+}
 
-/**
- * Drop terminal control sequences (CSI, OSC, two-byte escapes, CR, BEL) so a
- * raw recording reads as plain text. Lines that were redrawn with `\r` are
- * overwritten from column 0 the way a terminal would show them, honouring
- * erase-to-end-of-line so progress bars collapse to their final state.
- */
-fun stripAnsi(raw: String): String {
-    val plain = raw
-        .replace(OSC, "")
-        .replace(ERASE_TO_EOL, ERASE_MARK.toString())
-        .replace(CSI, "")
-        .replace(ESC_OTHER, "")
-        .replace("\u0007", "")
-    return plain.split('\n').joinToString("\n") { line ->
-        val out = StringBuilder()
-        for (seg in line.split('\r')) {
-            val parts = seg.split(ERASE_MARK)
-            val head = parts[0]
-            if (head.length >= out.length) {
-                out.setLength(0)
-                out.append(head)
-            } else {
-                out.replace(0, head.length, head)
-            }
-            if (parts.size > 1) {
-                out.setLength(head.length)
-                for (i in 1 until parts.size) out.append(parts[i])
-            }
+private const val SPAN_BOLD = 1
+private const val SPAN_ITALIC = 1 shl 1
+private const val SPAN_UNDERLINE = 1 shl 2
+private const val SPAN_STRIKEOUT = 1 shl 3
+
+private fun rgb(v: UInt): Color = Color(0xFF000000.toInt() or v.toInt())
+
+/** One replayed line as styled text; the default background is left to the screen. */
+fun styledLine(line: StyledLine, palette: TerminalPalette): AnnotatedString = buildAnnotatedString {
+    for (s in line.spans) {
+        val f = s.flags.toInt()
+        val decorations = buildList {
+            if (f and SPAN_UNDERLINE != 0) add(TextDecoration.Underline)
+            if (f and SPAN_STRIKEOUT != 0) add(TextDecoration.LineThrough)
         }
-        out.toString().trimEnd()
+        val style = SpanStyle(
+            color = rgb(s.fg),
+            background = if (s.bg == palette.background) Color.Unspecified else rgb(s.bg),
+            fontWeight = if (f and SPAN_BOLD != 0) FontWeight.Bold else null,
+            fontStyle = if (f and SPAN_ITALIC != 0) FontStyle.Italic else null,
+            textDecoration = if (decorations.isEmpty()) null else TextDecoration.combine(decorations),
+        )
+        withStyle(style) { append(s.text) }
     }
 }

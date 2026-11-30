@@ -48,6 +48,7 @@ use crate::team::{
     TeamDevicesCard, TeamMemberCard, TeamPoliciesCard, TeamRole, TeamRoleCard, VaultAccessDraft,
     VaultMemberCard,
 };
+use crate::terminal::{StyledLine, TerminalPalette};
 use crate::themes::TerminalTheme;
 
 const DB_FILE: &str = "vault.db";
@@ -1553,17 +1554,32 @@ impl LabtermApp {
     /// Decrypted recording as text (invalid UTF-8 replaced). Fetches a
     /// teammate's body from the server when it is not on this device yet.
     pub fn session_log_text(&self, id: String) -> Result<String> {
-        let id = parse_id(&id)?;
-        let body = match self.store.read_log(id) {
-            Ok(b) => b,
-            Err(e) => {
-                RUNTIME
-                    .block_on(self.account.fetch_log(id))
-                    .map_err(|_| e)?;
-                self.store.read_log(id)?
-            }
-        };
+        let body = self.session_log_body(parse_id(&id)?)?;
         Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// The recording replayed through a terminal at its recorded size, as
+    /// coloured lines (colours resolved through `palette`). Fetches the body
+    /// like [`Self::session_log_text`].
+    pub fn session_log_lines(
+        &self,
+        id: String,
+        palette: TerminalPalette,
+    ) -> Result<Vec<StyledLine>> {
+        let id = parse_id(&id)?;
+        let item = self
+            .store
+            .logs()?
+            .into_iter()
+            .find(|l| l.id == id)
+            .ok_or_else(|| MobileError::not_found("recording"))?;
+        let body = self.session_log_body(id)?;
+        Ok(crate::terminal::replay(
+            &body,
+            item.meta.cols,
+            item.meta.rows,
+            palette,
+        ))
     }
 
     /// Pin a recording so it survives per-host overwrite / cleanup, or leave a
@@ -3084,6 +3100,20 @@ impl LabtermApp {
 }
 
 impl LabtermApp {
+    /// Decrypted recording body, fetched from the server first when it is
+    /// not on this device yet (a teammate's recording).
+    fn session_log_body(&self, id: uuid::Uuid) -> Result<Vec<u8>> {
+        match self.store.read_log(id) {
+            Ok(b) => Ok(b),
+            Err(e) => {
+                RUNTIME
+                    .block_on(self.account.fetch_log(id))
+                    .map_err(|_| e)?;
+                Ok(self.store.read_log(id)?)
+            }
+        }
+    }
+
     /// [`Store::resolve_host_in`] for ids that came over the FFI.
     fn resolve_host_in(&self, host_id: &str, vault_id: &str) -> Result<ResolvedHost> {
         Ok(self
