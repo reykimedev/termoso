@@ -668,6 +668,8 @@ jobs:
         with:
           toolchain: ${{ env.FUZZ_TOOLCHAIN }}
           components: rust-src
+          # labterm-mobile pulls in labterm-plugins, which builds plugins/ for wasm32.
+          targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-fuzz@0.13.2
