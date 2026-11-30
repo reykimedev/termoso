@@ -12,7 +12,7 @@ import HorizontalSplitRoundedIcon from "@mui/icons-material/HorizontalSplitRound
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import type { SshAlgorithms, Uuid } from "@/ipc/types";
 import { isPostQuantumKex } from "@/ipc/types";
-import { useHosts } from "@/ipc/hooks";
+import { useHosts, useSettings } from "@/ipc/hooks";
 import { ActionMenu, type MenuAction } from "@/components/ui";
 import { HostAvatar, HostGlyph, hasHostLook } from "@/hosts/HostAvatar";
 import {
@@ -29,6 +29,8 @@ import {
   type Pane,
 } from "./store";
 import { AutocompletePopup } from "./AutocompletePopup";
+import { SuggestBar } from "./SuggestBar";
+import { SuggestStrip } from "./SuggestStrip";
 import { ConnectionView } from "./ConnectionView";
 import { usePaneTheme } from "./useTerminalTheme";
 import { dismissControlHint, useMultiplayer } from "./multiplayer";
@@ -64,6 +66,17 @@ export function TerminalPane({ paneId }: Props) {
   const pane = useTerminal((s) => s.panes[paneId]);
   const queued = useTerminal((s) => s.reconnect?.paneIds.includes(paneId) ?? false);
   const theme = usePaneTheme(paneId);
+  const settings = useSettings().data;
+  // The bar's row stays while suggestions are on for the pane, not per keystroke,
+  // so typing never resizes the terminal.
+  const suggestBar = useTerminal(
+    (s) =>
+      (settings?.suggestStyle ?? "bar") === "bar" &&
+      settings?.autocomplete !== false &&
+      s.panes[paneId]?.status === "connected" &&
+      s.panes[paneId].autocomplete &&
+      !(s.suggestPausedUntil !== null && s.suggestPausedUntil > Date.now()),
+  );
 
   useEffect(() => {
     const host = hostRef.current;
@@ -121,11 +134,13 @@ export function TerminalPane({ paneId }: Props) {
           }}
         />
         <AutocompletePopup paneId={paneId} />
+        <SuggestStrip paneId={paneId} theme={theme} />
         <RemoteControlHint paneId={paneId} />
         <TypingBadge paneId={paneId} />
         <ZmodemBar paneId={paneId} />
         {(connecting || failedToConnect) && <ConnectionView pane={pane} />}
       </Box>
+      {suggestBar && <SuggestBar paneId={paneId} theme={theme} />}
 
       {finished && !failedToConnect && !queued && (
         <Overlay theme={theme} dim>

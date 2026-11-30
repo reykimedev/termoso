@@ -133,6 +133,7 @@ export interface Settings {
   confirmCloseTab: boolean;
   confirmPasteMultiline: boolean;
   autocomplete: boolean;
+  suggestStyle: SuggestStyle;
   /** Install OSC 133 prompt markers into bash / zsh / fish after connecting. */
   shellIntegration: boolean;
   /** Output triggers: regexes watched on every terminal. */
@@ -205,6 +206,8 @@ export type UpdateCheck = "manual" | "startup" | "every_6h" | "daily" | "weekly"
 export type RestoreCommands = "type" | "run" | "never";
 
 export type TabTitle = "label" | "shell";
+/** Where terminal suggestions show; see `Settings.suggest_style` in the Tauri state. */
+export type SuggestStyle = "bar" | "strip" | "tab" | "popup";
 
 export interface UpdateInfo {
   currentVersion: string;
