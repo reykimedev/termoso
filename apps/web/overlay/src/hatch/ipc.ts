@@ -28,6 +28,7 @@ import { defaultSettings } from "./backend/settings";
 import * as snippets from "./backend/snippets";
 import * as st from "./backend/state";
 import * as sftp from "./backend/sftp";
+import * as teams from "./backend/teams";
 import * as term from "./backend/terminal";
 import * as copy from "./backend/vaultcopy";
 import * as vaultmove from "./backend/vaultmove";
@@ -309,10 +310,13 @@ const commands: Record<string, Handler> = {
   account_cancel_login: () => account.cancelLogin(),
   account_sign_out: () => account.signOut(),
   account_sync_now: async () => {
-    await account.syncNow();
+    await account.refreshAndSync();
     return account.syncStatus();
   },
-  account_profile: () => account.authed("GET", "account"),
+  account_profile: async () => (await account.authed<{ user: unknown }>("GET", "account")).user,
+  // hide this account from teammates' presence views
+  account_set_presence_hidden: (a) =>
+    account.authed("PUT", "account/presence", { hidden: Boolean(a.hidden) }),
   account_devices: async () => {
     const r = await account.authed<{ devices?: unknown[] } | unknown[]>("GET", "account/devices");
     return Array.isArray(r) ? r : (r.devices ?? []);
@@ -343,7 +347,19 @@ const commands: Record<string, Handler> = {
   account_sso_poll: () => account.ssoPoll(),
   account_sso_callback: () => account.ssoPoll(),
   account_sso_cancel: () => account.ssoCancel(),
-  teams_list: () => [],
+  // teams: members, invites, team vaults and the admin tabs (backend/teams.ts)
+  ...teams.handlers,
+  // Automations and credential rotation run commands on hosts from a device that stays on.
+  team_automations: notInBrowser("Automations"),
+  team_automation_create: notInBrowser("Automations"),
+  team_automation_update: notInBrowser("Automations"),
+  team_automation_delete: notInBrowser("Automations"),
+  team_automation_run_now: notInBrowser("Automations"),
+  team_automation_runs: notInBrowser("Automations"),
+  team_automations_execute: () => 0,
+  rotation_run_job: notInBrowser("Running a rotation job"),
+  // Team CA certificates aren't kept in the browser yet.
+  team_ca_local: () => null,
   acl_me: () => null,
   // Restricted groups aren't synced in the browser yet, so none show and none owe a rotation.
   restricted_groups: () => [],
@@ -362,8 +378,6 @@ const commands: Record<string, Handler> = {
   vault_policy: (a) => policyview.vaultPolicy(a.vaultId),
   account_vault_members: async (a) =>
     (await account.authed<{ members: unknown[] }>("GET", `vaults/${a.vaultId}/members`)).members,
-  team_members: async (a) =>
-    (await account.authed<{ members: unknown[] }>("GET", `teams/${a.teamId}/members`)).members,
   user_avatar: () => null,
 
   // hosts, groups, tags
