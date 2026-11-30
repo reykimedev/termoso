@@ -21,6 +21,10 @@ Browser (work PC)                         cluster                        home ne
 4. The browser opens `GET /v1/connect?ticket=…`; the relay checks the ticket, dials the resolved
    address and pipes bytes. The browser checks the host key against the known hosts before it
    authenticates.
+5. A host with jump hosts: the ticket is for the first jump host only, so that is all the relay
+   dials and the allowlist has to permit. Each next leg runs inside a `direct-tcpip` channel of
+   the one before, end to end in the browser, with its own host-key check against the known
+   hosts before it authenticates, like on the desktop. Proxies are not followed yet.
 
 The relay's endpoints, configuration and audit log are in [Relay](relay.md).
 

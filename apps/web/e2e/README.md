@@ -64,3 +64,13 @@ relay, SSH or mail). The server must accept WebAuthn from the app's origin:
 test makes an account, adds a virtual security key to it with the server's own WebAuthn endpoints,
 signs out and back in with the key, and checks that a key the account doesn't know is refused.
 `node apps/web/e2e/security-key-signin.mjs`.
+
+## Jump hosts
+
+`jump-hosts.mjs` needs only the wasm module (`./apps/web/build-wasm.sh /tmp/hatch-e2e/pkg`) and
+OpenSSH's `sshd`, run as root: it starts a jump host on `127.0.0.1:2201` and a target on
+`127.0.0.1:2202` with throwaway keys, and stands in for the relay with a Playwright WebSocket route
+that only dials the jump host. It runs a command and SFTP through the chain, and checks that a
+changed target key or an unpinned jump host is refused before anything is offered to that host,
+and that a jump host refusing the forward stops the connection.
+`node apps/web/e2e/jump-hosts.mjs /tmp/hatch-e2e/pkg`.

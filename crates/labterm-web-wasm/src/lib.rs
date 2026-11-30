@@ -57,6 +57,66 @@ struct Options {
     /// Run this instead of a login shell.
     #[serde(default)]
     command: Option<String>,
+    /// Jump hosts in order, the first one first. The relay ticket in `url` is for the first hop;
+    /// each later leg runs inside a `direct-tcpip` channel of the one before, so the relay only
+    /// ever sees the first hop's ciphertext.
+    #[serde(default)]
+    hops: Vec<Hop>,
+}
+
+/// One jump host: its own address, pins and sign-in, exactly like the target's.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hop {
+    host: String,
+    port: u16,
+    username: String,
+    known_hosts: Vec<Pin>,
+    auth: Vec<AuthMethod>,
+}
+
+/// One SSH leg of a connection: a jump host or the target.
+struct Leg<'a> {
+    host: &'a str,
+    port: u16,
+    username: &'a str,
+    known_hosts: &'a [Pin],
+    auth: &'a [AuthMethod],
+    /// `user@host[:port]` of a jump host, for progress and prompts; `None` for the target.
+    hop: Option<String>,
+}
+
+fn display(username: &str, host: &str, port: u16) -> String {
+    if port == 22 {
+        format!("{username}@{host}")
+    } else {
+        format!("{username}@{host}:{port}")
+    }
+}
+
+impl Options {
+    /// Jump hosts first, the target last.
+    fn legs(&self) -> Vec<Leg<'_>> {
+        self.hops
+            .iter()
+            .map(|h| Leg {
+                host: &h.host,
+                port: h.port,
+                username: &h.username,
+                known_hosts: &h.known_hosts,
+                auth: &h.auth,
+                hop: Some(display(&h.username, &h.host, h.port)),
+            })
+            .chain(std::iter::once(Leg {
+                host: &self.host,
+                port: self.port,
+                username: &self.username,
+                known_hosts: &self.known_hosts,
+                auth: &self.auth,
+                hop: None,
+            }))
+            .collect()
+    }
 }
 
 fn default_term() -> String {
@@ -225,6 +285,9 @@ enum Event<'a> {
     Progress {
         phase: &'a str,
         method: Option<&'a str>,
+        /// The jump host this leg is for; absent for the target.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hop: Option<&'a str>,
     },
     Banner {
         text: &'a str,
@@ -238,39 +301,84 @@ enum Event<'a> {
     },
 }
 
-/// Opens a WebSocket to the relay, runs SSH over it, checks the host key, signs in and starts a
-/// shell. `on_event` gets progress, `data` (as `{type: "data", data: Uint8Array}`), `exit` and
-/// `closed`. `prompt(kind, data)` asks the user: `"interactive"` ({name, instructions, questions})
-/// answers with a promise of strings, `"password"` ({username, retry}) with a string; null gives up.
-/// WebSocket to the relay, SSH over it, the host-key check, then sign-in. Nothing is sent that a
-/// host could use before its key matched a pin.
+pub(crate) struct Established {
+    pub handle: client::Handle<Handler>,
+    /// Jump host connections, first hop first. They carry `handle`, so they live as long as it.
+    pub jumps: Vec<client::Handle<Handler>>,
+}
+
+/// Opens a WebSocket to the relay, runs SSH over it, checks the host key and signs in, then does
+/// the same for each next leg through a `direct-tcpip` channel of the one before. Nothing is sent
+/// to a host that it could use before its key matched a pin, on every leg.
 async fn establish(
     o: &Options,
     on_event: &Function,
     prompt: Option<&Function>,
-) -> Result<client::Handle<Handler>, JsValue> {
+) -> Result<Established, JsValue> {
+    let legs = o.legs();
+    let first = &legs[0];
     emit(
         on_event,
         &Event::Progress {
             phase: "connecting",
             method: None,
+            hop: first.hop.as_deref(),
         },
     );
     let stream = transport::websocket(&o.url).await?;
+    let mut handle = sign_in(stream, first, on_event, prompt).await?;
+    let mut jumps = Vec::new();
+    for (prev, leg) in legs.iter().zip(&legs[1..]) {
+        emit(
+            on_event,
+            &Event::Progress {
+                phase: "connecting",
+                method: None,
+                hop: leg.hop.as_deref(),
+            },
+        );
+        let ch = handle
+            .channel_open_direct_tcpip(leg.host, u32::from(leg.port), "127.0.0.1", 0)
+            .await
+            .map_err(|e| {
+                transport(format!(
+                    "jump host {} could not open {}:{}: {e}",
+                    prev.hop.as_deref().unwrap_or_default(),
+                    leg.host,
+                    leg.port
+                ))
+            })?;
+        jumps.push(handle);
+        handle = sign_in(ch.into_stream(), leg, on_event, prompt).await?;
+    }
+    Ok(Established { handle, jumps })
+}
+
+/// SSH over `stream` for one leg: handshake, host-key check against that leg's pins, sign-in.
+async fn sign_in<S>(
+    stream: S,
+    leg: &Leg<'_>,
+    on_event: &Function,
+    prompt: Option<&Function>,
+) -> Result<client::Handle<Handler>, JsValue>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     emit(
         on_event,
         &Event::Progress {
             phase: "handshake",
             method: None,
+            hop: leg.hop.as_deref(),
         },
     );
 
     let verdict = Arc::new(Mutex::new(None));
     let banners = Arc::new(Mutex::new(Vec::new()));
     let handler = Handler {
-        host: o.host.clone(),
-        port: o.port,
-        pins: o.known_hosts.clone(),
+        host: leg.host.to_string(),
+        port: leg.port,
+        pins: leg.known_hosts.to_vec(),
         verdict: verdict.clone(),
         banners: banners.clone(),
     };
@@ -295,6 +403,7 @@ async fn establish(
         &Event::Progress {
             phase: "host_key",
             method: None,
+            hop: leg.hop.as_deref(),
         },
     );
 
@@ -307,7 +416,7 @@ async fn establish(
     let mut tried = vec![];
     let mut offered: Vec<String> = vec![];
     let mut ok = false;
-    for m in &o.auth {
+    for m in leg.auth {
         let (name, result) = match m {
             AuthMethod::PublicKey {
                 private_key,
@@ -340,13 +449,16 @@ async fn establish(
                         }));
                     }
                     // The page does the WebAuthn call; without it there is no way to sign.
-                    let Some(mut signer) = prompt.and_then(|f| {
-                        webauthn::BrowserSigner::new(
-                            &key,
-                            f.clone(),
-                            label.clone().unwrap_or_default(),
-                        )
-                    }) else {
+                    let Some(mut signer) = prompt
+                        .and_then(|f| {
+                            webauthn::BrowserSigner::new(
+                                &key,
+                                f.clone(),
+                                label.clone().unwrap_or_default(),
+                            )
+                        })
+                        .map(|s| s.for_hop(leg.hop.clone()))
+                    else {
                         continue;
                     };
                     emit(
@@ -355,11 +467,12 @@ async fn establish(
                             phase: "security_key_touch",
                             // The key's label, for "touch your security key (label)".
                             method: Some(label.as_deref().unwrap_or("security key")),
+                            hop: leg.hop.as_deref(),
                         },
                     );
                     let r = handle
                         .authenticate_publickey_with(
-                            &o.username,
+                            leg.username,
                             key.public_key().clone(),
                             None,
                             &mut signer,
@@ -383,12 +496,13 @@ async fn establish(
                                 &Event::Progress {
                                     phase: "auth",
                                     method: Some("publickey (certificate)"),
+                                    hop: leg.hop.as_deref(),
                                 },
                             );
                             (
                                 "publickey (certificate)",
                                 handle
-                                    .authenticate_openssh_cert(&o.username, key, cert)
+                                    .authenticate_openssh_cert(leg.username, key, cert)
                                     .await,
                             )
                         }
@@ -398,12 +512,13 @@ async fn establish(
                                 &Event::Progress {
                                     phase: "auth",
                                     method: Some("publickey"),
+                                    hop: leg.hop.as_deref(),
                                 },
                             );
                             let k = PrivateKeyWithHashAlg::new(key, rsa_hash);
                             (
                                 "publickey",
-                                handle.authenticate_publickey(&o.username, k).await,
+                                handle.authenticate_publickey(leg.username, k).await,
                             )
                         }
                     }
@@ -415,11 +530,12 @@ async fn establish(
                     &Event::Progress {
                         phase: "auth",
                         method: Some("password"),
+                        hop: leg.hop.as_deref(),
                     },
                 );
                 (
                     "password",
-                    handle.authenticate_password(&o.username, password).await,
+                    handle.authenticate_password(leg.username, password).await,
                 )
             }
             AuthMethod::AskPassword => {
@@ -430,9 +546,9 @@ async fn establish(
                 });
                 for retry in 0..3 {
                     let q = js_sys::Object::new();
-                    let _ =
-                        js_sys::Reflect::set(&q, &"username".into(), &o.username.as_str().into());
+                    let _ = js_sys::Reflect::set(&q, &"username".into(), &leg.username.into());
                     let _ = js_sys::Reflect::set(&q, &"retry".into(), &(retry > 0).into());
+                    set_hop(&q, leg);
                     let Some(pw) = ask(f, "password", &q).await.and_then(|v| v.as_string()) else {
                         break;
                     };
@@ -441,9 +557,10 @@ async fn establish(
                         &Event::Progress {
                             phase: "auth",
                             method: Some("password"),
+                            hop: leg.hop.as_deref(),
                         },
                     );
-                    last = handle.authenticate_password(&o.username, pw).await;
+                    last = handle.authenticate_password(leg.username, pw).await;
                     if matches!(last, Ok(russh::client::AuthResult::Success) | Err(_)) {
                         break;
                     }
@@ -459,12 +576,13 @@ async fn establish(
                     &Event::Progress {
                         phase: "auth",
                         method: Some("publickey (opkssh)"),
+                        hop: leg.hop.as_deref(),
                     },
                 );
                 (
                     "publickey (opkssh)",
                     handle
-                        .authenticate_openssh_cert(&o.username, std::sync::Arc::new(key), cert)
+                        .authenticate_openssh_cert(leg.username, std::sync::Arc::new(key), cert)
                         .await,
                 )
             }
@@ -474,9 +592,10 @@ async fn establish(
                     &Event::Progress {
                         phase: "auth",
                         method: Some("keyboard-interactive"),
+                        hop: leg.hop.as_deref(),
                     },
                 );
-                let r = keyboard_interactive(&mut handle, &o.username, prompt).await;
+                let r = keyboard_interactive(&mut handle, leg, prompt).await;
                 ("keyboard-interactive", r)
             }
         };
@@ -515,7 +634,7 @@ pub async fn connect(
 ) -> Result<Session, JsValue> {
     let o: Options =
         serde_wasm_bindgen::from_value(options).map_err(|e| transport(format!("options: {e}")))?;
-    let handle = establish(&o, &on_event, prompt.as_ref()).await?;
+    let Established { handle, jumps } = establish(&o, &on_event, prompt.as_ref()).await?;
     let ch = handle.channel_open_session().await.map_err(transport)?;
     for (k, v) in &o.env {
         // Servers refuse most variables (AcceptEnv); that is not an error.
@@ -563,6 +682,10 @@ pub async fn connect(
             }
         }
         let _ = h1.disconnect(Disconnect::ByApplication, "", "en").await;
+        // Then the jump hosts, last hop first.
+        for j in jumps.iter().rev() {
+            let _ = j.disconnect(Disconnect::ByApplication, "", "en").await;
+        }
         emit(&ev1, &Event::Closed { reason });
     });
     // page -> host
@@ -608,13 +731,20 @@ pub(crate) async fn ask(f: &Function, kind: &str, data: &JsValue) -> Option<JsVa
     (!v.is_null() && !v.is_undefined()).then_some(v)
 }
 
+/// For a jump host's prompt: `hop` (`user@host[:port]`), so the page names the right machine.
+fn set_hop(q: &js_sys::Object, leg: &Leg<'_>) {
+    if let Some(h) = &leg.hop {
+        let _ = js_sys::Reflect::set(q, &"hop".into(), &h.as_str().into());
+    }
+}
+
 async fn keyboard_interactive(
     handle: &mut client::Handle<Handler>,
-    user: &str,
+    leg: &Leg<'_>,
     prompt: Option<&Function>,
 ) -> Result<russh::client::AuthResult, russh::Error> {
     let mut r = handle
-        .authenticate_keyboard_interactive_start(user, None)
+        .authenticate_keyboard_interactive_start(leg.username, None)
         .await?;
     // A server may ask several rounds (password, then a one-time code).
     for _ in 0..8 {
@@ -656,6 +786,7 @@ async fn keyboard_interactive(
                         let _ =
                             js_sys::Reflect::set(&q, &"instructions".into(), &instructions.into());
                         let _ = js_sys::Reflect::set(&q, &"questions".into(), &list);
+                        set_hop(&q, leg);
                         let Some(v) = ask(f, "interactive", &q).await else {
                             break;
                         };

@@ -71,9 +71,16 @@ pub struct BrowserSigner {
     pub credential_id: Vec<u8>,
     pub user_verification: bool,
     pub label: String,
+    /// The jump host this signature is for (`user@host[:port]`), for the prompt.
+    pub hop: Option<String>,
 }
 
 impl BrowserSigner {
+    pub fn for_hop(mut self, hop: Option<String>) -> Self {
+        self.hop = hop;
+        self
+    }
+
     pub fn new(key: &PrivateKey, prompt: js_sys::Function, label: String) -> Option<Self> {
         let KeypairData::SkEcdsaSha2NistP256(sk) = key.key_data() else {
             return None;
@@ -84,6 +91,7 @@ impl BrowserSigner {
             credential_id: sk.key_handle().to_vec(),
             user_verification: sk.flags() & FLAG_UV != 0,
             label,
+            hop: None,
         })
     }
 }
@@ -126,6 +134,9 @@ impl russh::Signer for BrowserSigner {
             .into(),
         );
         set("label", &self.label.as_str().into());
+        if let Some(h) = &self.hop {
+            set("hop", &h.as_str().into());
+        }
         wasm_bindgen_futures::spawn_local(async move {
             let out = match crate::ask(&prompt, "webauthn", &req).await {
                 None => Err(SignError("security key not used".into())),

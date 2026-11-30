@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Jump hosts: a host with a jump host chain connects through it, for the terminal, SFTP, snippets and quiet runs. The relay only dials the first jump host; the later legs run inside SSH, and every leg's host key is checked against your known hosts before anything is sent to it. Hosts with a proxy still don't open in the browser.
 - Sign in to the Labterm account with a security key (for example a YubiKey) as the second factor, through the browser's own dialog. It works when the server's WebAuthn rp id is this web host or a parent domain of it and the web origin is in `LABTERM_WEBAUTHN__ORIGINS`.
 - Duplicate in new window: a tab's menu opens its saved host in a new browser window, which connects on its own once unlocked (the desktop app moves the running session instead).
 - Access rules on snippets and snippet packages: a team can hide a snippet or package, or make it run-only (the script stays closed) or read-only. Snippet targets, known hosts and backups leave out what the rules hide.

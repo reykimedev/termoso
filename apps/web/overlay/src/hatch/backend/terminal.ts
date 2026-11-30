@@ -9,11 +9,11 @@ import * as oidc from "./oidc";
 import * as opkssh from "./opkssh";
 import * as history from "./history";
 import * as policy from "./policy";
-import { type Resolved, type SshKey, pins } from "./model";
+import { type Host, type Resolved, type SshKey, pins } from "./model";
 import { resolveToConnect } from "./overlays";
 import * as vpn from "./vpn";
 import * as webauthn from "./webauthn";
-import { type Uuid, changed, isUnlocked, require, s } from "./state";
+import { type Uuid, changed, get, isUnlocked, require, s } from "./state";
 import { loadWasm, w } from "./wasm";
 import * as debuglog from "./debuglog";
 
@@ -117,38 +117,15 @@ interface Plan {
   keepAlive: number;
   /** Team policy `auth = keys_only`: no password or keyboard-interactive sign-in. */
   keysOnly?: boolean;
+  password?: string;
+  /** Jump hosts, first hop first; each signs in with its own credentials and pins. */
+  hops?: Plan[];
 }
 
-function planFor(target: Target): Plan {
-  const keepAlive = Number(s().settings.keepAliveSeconds ?? 30);
-  if (target.kind === "quick") {
-    const t = target as { address: string; username?: string | null; port?: number | null };
-    return {
-      hostId: null,
-      vaultId: null,
-      label: t.address,
-      address: t.address,
-      port: t.port ?? 22,
-      username: t.username ?? "",
-      auth: [],
-      env: [],
-      colorScheme: null,
-      keepAlive,
-    };
-  }
-  if (target.kind !== "host")
-    fail("unsupported", "The web app connects to SSH hosts only (no local shell, serial or Mosh).");
-  const r: Resolved = resolveToConnect((target as { host_id: Uuid }).host_id);
-  // Going around a configured jump host or proxy would reach the host by another path than the
-  // one its owner set up, so such hosts don't open here until Hatch can follow the chain.
-  if (r.ssh.host_chain_id || r.ssh.proxy_id)
-    fail(
-      "unsupported",
-      "This host connects through a jump host or proxy, which the web app does not support yet.",
-    );
-  vpn.refuseIfVpn(r.ssh.transport_id);
-  if (policy.jumpHostRequired(r.host.vaultId))
-    fail("forbidden", "team policy requires a jump host for this host; add one to its chain");
+const display = (p: Plan) => `${p.username}@${p.address}${p.port === 22 ? "" : `:${p.port}`}`;
+
+/** One leg as the host's own settings describe it: address, login, key and policy. */
+function legPlan(r: Resolved, keepAlive: number): Plan {
   const keysOnly = policy.keysOnly(r.host.vaultId);
   const auth: Record<string, unknown>[] = [];
   // An OpenID key signs in with its provider right before connecting (`prepare`).
@@ -176,6 +153,62 @@ function planFor(target: Target): Plan {
     keysOnly,
     ...(r.identity?.data.password && !keysOnly ? { password: r.identity.data.password } : {}),
   };
+}
+
+/**
+ * The host's jump hosts, in the order saved on its chain. Like the desktop, a hop's own chain is
+ * not followed: the target's chain is the route. A hop that is missing or in another vault stops
+ * the connection rather than being skipped, so the host is never reached another way.
+ */
+function chainOf(r: Resolved): Resolved[] {
+  const chainId = r.ssh.host_chain_id;
+  if (!chainId) return [];
+  const chain = get<{ host_ids: Uuid[] }>(chainId, "host_chain");
+  if (chain?.vaultId !== r.host.vaultId)
+    fail("not_found", "The jump host chain of this host is missing from its vault.");
+  return chain.data.host_ids
+    .filter((id) => id !== r.host.id)
+    .map((id) => {
+      const h = get<Host>(id, "host");
+      if (h?.vaultId !== r.host.vaultId)
+        fail("not_found", "A jump host of this host is missing from its vault.");
+      return resolveToConnect(id);
+    });
+}
+
+function planFor(target: Target): Plan {
+  const keepAlive = Number(s().settings.keepAliveSeconds ?? 30);
+  if (target.kind === "quick") {
+    const t = target as { address: string; username?: string | null; port?: number | null };
+    return {
+      hostId: null,
+      vaultId: null,
+      label: t.address,
+      address: t.address,
+      port: t.port ?? 22,
+      username: t.username ?? "",
+      auth: [],
+      env: [],
+      colorScheme: null,
+      keepAlive,
+    };
+  }
+  if (target.kind !== "host")
+    fail("unsupported", "The web app connects to SSH hosts only (no local shell, serial or Mosh).");
+  const r: Resolved = resolveToConnect((target as { host_id: Uuid }).host_id);
+  const chain = chainOf(r);
+  // The first leg is the one the relay dials. Only it could use a proxy, and the browser has
+  // no way to go through one yet; going around it would take another path than the owner set up.
+  const first = chain[0] ?? r;
+  if (first.ssh.proxy_id)
+    fail(
+      "unsupported",
+      "This host connects through a proxy, which the web app does not support yet.",
+    );
+  for (const leg of [...chain, r]) vpn.refuseIfVpn(leg.ssh.transport_id);
+  if (!chain.length && policy.jumpHostRequired(r.host.vaultId))
+    fail("forbidden", "team policy requires a jump host for this host; add one to its chain");
+  return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
 }
 
 async function ticket(address: string, port: number): Promise<string> {
@@ -207,38 +240,60 @@ function hostKeyInfo(k: { host: string; keyType: string; fingerprint: string; pu
 }
 
 /** What a connection to `target` needs: the relay ticket, pins, sign-in methods and prompts. */
-export async function prepare(id: Uuid, target: Target) {
-  const plan = planFor(target) as Plan & { password?: string };
-  const targetStr = () =>
-    `${plan.username}@${plan.address}${plan.port === 22 ? "" : `:${plan.port}`}`;
-  if (!plan.username) {
-    const a = await ask(id, plan.address, { kind: "username", host: plan.address, retry: false });
-    const v = typeof a?.value === "string" ? a.value.trim() : "";
-    if (!v) fail("cancelled", "No username");
-    plan.username = v;
-  }
-  await loadWasm();
-  const url = await ticket(plan.address, plan.port);
+/** A leg's sign-in methods, in the order the desktop tries them. */
+async function legAuth(leg: Plan): Promise<Record<string, unknown>[]> {
   const auth: Record<string, unknown>[] = [];
-  for (const m of plan.auth) {
+  for (const m of leg.auth) {
     if (m.type !== "opksshKey") auth.push(m);
     else auth.push(await opkssh.preConnect(require<SshKey>(String(m.keyId), "ssh_key")));
   }
-  if (!plan.keysOnly) {
-    if (plan.password) auth.push({ type: "password", password: plan.password });
+  if (!leg.keysOnly) {
+    if (leg.password) auth.push({ type: "password", password: leg.password });
     auth.push({ type: "keyboardInteractive" }, { type: "askPassword" });
   }
+  return auth;
+}
+
+/** What a connection to `target` needs: the relay ticket, pins, sign-in methods and prompts. */
+export async function prepare(id: Uuid, target: Target) {
+  const plan = planFor(target);
+  const hops = plan.hops ?? [];
+  const targetStr = () => display(plan);
+  for (const leg of [...hops, plan]) {
+    if (leg.username) continue;
+    const a = await ask(id, leg.address, { kind: "username", host: leg.address, retry: false });
+    const v = typeof a?.value === "string" ? a.value.trim() : "";
+    if (!v) fail("cancelled", "No username");
+    leg.username = v;
+  }
+  await loadWasm();
+  // The relay dials the first leg only; later legs run inside SSH, end to end.
+  const first = hops[0] ?? plan;
+  const url = await ticket(first.address, first.port);
+  const auth = await legAuth(plan);
+  const hopOptions = [];
+  for (const h of hops)
+    hopOptions.push({
+      host: h.address,
+      port: h.port,
+      username: h.username,
+      knownHosts: pins(h.vaultId),
+      auth: await legAuth(h),
+    });
+  // labterm-web-wasm sets `hop` (user@host[:port]) on prompts for a jump host.
+  const promptTarget = (data: Record<string, unknown>) =>
+    typeof data.hop === "string" ? data.hop : targetStr();
   const prompt = async (kind: string, data: Record<string, unknown>) => {
     if (kind === "password") {
-      const a = await ask(id, targetStr(), {
+      const a = await ask(id, promptTarget(data), {
         kind: "password",
-        username: plan.username,
+        username: typeof data.username === "string" ? data.username : plan.username,
         retry: !!data.retry,
       });
       return typeof a?.value === "string" ? a.value : null;
     }
     if (kind === "interactive") {
-      const a = await ask(id, targetStr(), {
+      const a = await ask(id, promptTarget(data), {
         kind: "interactive",
         name: data.name,
         instructions: data.instructions,
@@ -248,7 +303,7 @@ export async function prepare(id: Uuid, target: Target) {
     }
     if (kind === "webauthn")
       return webauthn.sign(data as unknown as Parameters<typeof webauthn.sign>[0], async () => {
-        const a = await ask(id, targetStr(), {
+        const a = await ask(id, promptTarget(data), {
           kind: "security_key",
           key_label: typeof data.label === "string" ? data.label : "",
         });
@@ -260,6 +315,8 @@ export async function prepare(id: Uuid, target: Target) {
   return {
     plan,
     targetStr,
+    /** Jump hosts as the session info shows them. */
+    via: hops.map(display),
     prompt,
     options: {
       url,
@@ -268,6 +325,7 @@ export async function prepare(id: Uuid, target: Target) {
       username: plan.username,
       knownHosts: pins(plan.vaultId),
       auth,
+      hops: hopOptions,
     },
   };
 }
@@ -317,8 +375,9 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
   sessionEvent({ type: "progress", id, hop: null, phase: { kind: "connecting", via: relayHost } });
   const t0 = performance.now();
   const since = () => Math.round(performance.now() - t0);
-  const { plan, targetStr, prompt, options } = await prepare(id, target);
+  const { plan, targetStr, via, prompt, options } = await prepare(id, target);
   sess.info.target = targetStr();
+  sess.info.via = [...sess.info.via, ...via];
   debuglog.info(
     "ssh",
     `connecting to ${targetStr()} via relay ${relayHost} (prepared in ${since()} ms)`,
@@ -333,6 +392,8 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     signal?: string | null;
     text?: string;
     reason?: string;
+    /** The jump host a progress step is for; absent for the target. */
+    hop?: string;
   }) => {
     if (sess.closed && e.type !== "closed") return;
     switch (e.type) {
@@ -342,24 +403,24 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
       case "progress":
         debuglog.info(
           "ssh",
-          `${targetStr()}: ${e.phase ?? "?"}${e.method ? ` (${e.method})` : ""} at ${since()} ms`,
+          `${e.hop ?? targetStr()}: ${e.phase ?? "?"}${e.method ? ` (${e.method})` : ""} at ${since()} ms`,
         );
         if (e.phase === "auth")
           sessionEvent({
             type: "progress",
             id,
-            hop: null,
+            hop: e.hop ?? null,
             phase: { kind: "auth", method: e.method },
           });
         else if (e.phase === "security_key_touch")
           sessionEvent({
             type: "progress",
             id,
-            hop: null,
+            hop: e.hop ?? null,
             phase: { kind: "security_key_touch", key: e.method ?? "" },
           });
         else if (e.phase === "handshake" || e.phase === "host_key")
-          sessionEvent({ type: "progress", id, hop: null, phase: { kind: e.phase } });
+          sessionEvent({ type: "progress", id, hop: e.hop ?? null, phase: { kind: e.phase } });
         break;
       case "banner":
         out(sess, enc.encode((e.text ?? "").replace(/\r?\n/g, "\r\n")));
