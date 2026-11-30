@@ -41,8 +41,9 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.core.VaultInfo
 
 /**
- * Top-bar title that names the current vault and, when there is more than
- * one, opens a bottom sheet to switch — like the vault selector in Termius.
+ * Top-bar title that shows the current vault (tile and name) and, when there
+ * is more than one, opens a bottom sheet to switch. It is the only switcher on
+ * Hosts and Tools; the bar under it holds just the pinned vaults.
  * Pinned vaults (synced per user) come first; each row has a pin toggle.
  */
 @Composable
@@ -64,6 +65,10 @@ fun VaultPickerTitle(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (current != null) {
+            VaultTile(current, pinned = true, active = false, size = 26.dp, pinBadge = false)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             current?.let { vaultLabel(it) } ?: stringResource(R.string.vault),
             style = MaterialTheme.typography.titleLarge,
