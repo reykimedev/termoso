@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::vpn::{self, VpnState};
 
 /// How long a result stands before the host is checked again.
-pub const TTL: Duration = Duration::from_secs(30);
+pub const TTL: Duration = Duration::from_secs(5);
 /// Checks running at once, across all hosts.
 /// Pings are cheap, and a list of 40 hosts should not wait for ten rounds of
 /// slow ones before its last badges show.

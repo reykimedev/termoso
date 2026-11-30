@@ -153,7 +153,7 @@ struct HostsView: View {
         model.hosts(inGroup: groupId, matching: search, tag: tagFilter).filter { $0.vpn != nil }.map(\.id)
     }
 
-    /// The core answers from a cache and checks each host at most every 30 s
+    /// The core answers from a cache and checks each host at most every 5 s
     /// in the background, so reading every few seconds stays cheap.
     private func pollReach(_ ids: [String]) async {
         guard !ids.isEmpty else {
@@ -164,11 +164,9 @@ struct HostsView: View {
         while !Task.isCancelled {
             let list = await Task.detached { app.hostReach(hostIds: ids) }.value
             reach = Dictionary(list.map { ($0.hostId, $0) }, uniquingKeysWith: { a, _ in a })
-            // Every second while a check runs: a first one, or a recheck, which
-            // the core starts once a result is 30 s old (reach::TTL) and which
-            // keeps the old result until it is done.
-            let running = list.contains { $0.state == .checking || ($0.checkedSecsAgo ?? 0) >= 30 }
-            try? await Task.sleep(for: .seconds(running ? 1 : 5))
+            // Reading the cache is cheap; the core rechecks every 5 s, so a
+            // new result shows within a second of the ping.
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
