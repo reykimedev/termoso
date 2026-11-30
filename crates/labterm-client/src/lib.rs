@@ -27,5 +27,8 @@ pub mod trust;
 pub mod vaultmove;
 #[cfg(feature = "vpn")]
 pub mod vpn;
+pub mod weblinks;
+#[cfg(feature = "webproxy")]
+pub mod webproxy;
 
 pub use error::{ClientError, Result};

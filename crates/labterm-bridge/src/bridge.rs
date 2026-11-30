@@ -917,6 +917,8 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         external_id: Some(external_id.to_string()),
         files_provider: old.files_provider,
         shell_integration: old.shell_integration,
+        // Set in Labterm, not by the bridge's source.
+        web_links: old.web_links,
     };
     plan.put("host", host_id, &host)?;
     Ok(plan)
@@ -980,6 +982,7 @@ fn plan_group(v: &VaultState, external_id: &str, req: &GroupRequest) -> Result<P
         icon: old.icon,
         color: old.color,
         external_id: Some(external_id.to_string()),
+        web_links: old.web_links,
     };
     plan.put("group", group_id, &group)?;
     Ok(plan)

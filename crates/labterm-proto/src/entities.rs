@@ -114,6 +114,12 @@ pub const TRANSPORT_NETBIRD: &str = "netbird";
 /// [`payload::Transport::provider`] of a Tailscale (or Headscale) network.
 pub const TRANSPORT_TAILSCALE: &str = "tailscale";
 
+/// [`payload::WebLink::scheme`] of a TLS web UI.
+pub const WEB_LINK_HTTPS: &str = "https";
+
+/// [`payload::WebLink::scheme`] of a plain HTTP web UI.
+pub const WEB_LINK_HTTP: &str = "http";
+
 /// Stored in a reference field of [`payload::SshConfig`] (`proxy_id`,
 /// `host_chain_id`, `transport_id`, `oidc_key_id`, `port_knocking_id`,
 /// `identity_id`) to say "none" on purpose: the host or group does not
@@ -233,6 +239,9 @@ pub mod payload {
             /// bridge (CMDB, cloud inventory); lets the bridge find it again.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub external_id: Option<String>,
+            /// Web UIs every host in the group gets (see [`Host::web_links`]).
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub web_links: Vec<WebLink>,
         }
     }
 
@@ -316,6 +325,14 @@ pub mod payload {
             /// than a shell), `Some(true)` always does.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub shell_integration: Option<bool>,
+            /// Web UIs on the host, opened in Labterm's browser tab through
+            /// the host's own path (LAN, VPN network or SSH). Tags and groups
+            /// add theirs per scheme and port, lowest first: tags, then the
+            /// group chain from the root, then the host. A nearer link with
+            /// the same scheme and port replaces a farther one, and a
+            /// [`WebLink::hidden`] one removes it.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub web_links: Vec<WebLink>,
         }
     }
 
@@ -388,6 +405,34 @@ pub mod payload {
             /// inherited through the group chain like the identity.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub oidc_key_id: Option<Uuid>,
+        }
+    }
+
+    schema! {
+        /// A web UI on a host (`https`, port 8006, `/` for Proxmox). The
+        /// address is always the host's own, so the browser tab can only
+        /// reach the host it belongs to.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct WebLink {
+            /// Shown in menus (`Proxmox`); empty = `scheme port`.
+            #[serde(default)]
+            pub label: String,
+            /// [`super::WEB_LINK_HTTPS`] or [`super::WEB_LINK_HTTP`].
+            pub scheme: String,
+            /// Port.
+            pub port: u16,
+            /// Path to open, starting with `/`.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub path: String,
+            /// Go through an SSH tunnel to the host (`direct-tcpip` to
+            /// `localhost`) instead of dialling the port, for services that
+            /// listen on loopback only.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub via_ssh: bool,
+            /// Removes the link a tag or group gives the host (same scheme
+            /// and port) instead of adding one.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub hidden: bool,
         }
     }
 
@@ -871,6 +916,9 @@ pub mod payload {
             /// the id.
             #[serde(default, skip_serializing_if = "is_zero")]
             pub priority: i32,
+            /// Web UIs every host with the tag gets (see [`Host::web_links`]).
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub web_links: Vec<WebLink>,
         }
     }
 
