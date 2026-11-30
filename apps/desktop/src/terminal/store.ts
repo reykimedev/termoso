@@ -1775,6 +1775,8 @@ export interface OpenOptions {
   workspaceName?: string;
   /** Put the new tab into this tab group. */
   tabGroupId?: string;
+  /** Put the new tab into these tab groups too (a tab can be in several). */
+  tabGroupIds?: readonly string[];
 }
 
 function newPane(paneId: Uuid, target: OpenTarget): Pane {
@@ -1860,7 +1862,9 @@ export function openTerminal(target: OpenTarget, opts: OpenOptions = {}): Uuid |
     }
     const tab = newTab(leaf(paneId), {
       name: opts.workspaceName ?? null,
-      groupIds: opts.tabGroupId && s.tabGroups[opts.tabGroupId] ? [opts.tabGroupId] : [],
+      groupIds: [
+        ...new Set([...(opts.tabGroupId ? [opts.tabGroupId] : []), ...(opts.tabGroupIds ?? [])]),
+      ].filter((g) => s.tabGroups[g]),
     });
     return {
       ...s,

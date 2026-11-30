@@ -105,7 +105,7 @@ import {
 import { ensureTabGroup, openTerminal, openTiled, useTerminal } from "@/terminal/store";
 import { useOpenQuick } from "./useOpenQuick";
 import { addToWorkspace, useWorkspaces, workspaceChoices } from "@/terminal/workspaces";
-import { useOpenPanesByHost } from "@/terminal/openSessions";
+import { attachToHost, useOpenPanesByHost } from "@/terminal/openSessions";
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
 import {
   goToSerial,
@@ -509,13 +509,19 @@ export function HostsPage() {
 
   /* -------------------------------------------------------------- actions */
 
+  /** Tab groups a connect puts the tab in: one per host group and tag, reusing a
+   *  group of the same name, so Connect all and single connects end up together. */
+  const hostTabGroups = (h: HostCard) => {
+    const group = h.groupId ? groupById.get(h.groupId)?.label : undefined;
+    return [...(group ? [group] : []), ...h.tags].map((name) => ensureTabGroup(name));
+  };
   /** Terminal for hosts that have one; a WebDAV-only host opens its share in Files. */
   const connectHosts = (list: HostCard[], background = false, tabGroupId?: string) => {
     const terminal = list.filter((h) => hostProtocols(h).length > 0);
     terminal.forEach((h, i) =>
       openTerminal(
         { kind: "host", host_id: h.id, vault_id: h.vaultId },
-        { background: background || i > 0, tabGroupId },
+        { background: background || i > 0, tabGroupId, tabGroupIds: hostTabGroups(h) },
       ),
     );
     const files = list.filter((h) => hostProtocols(h).length === 0 && (hasWebDav(h) || hasS3(h)));
@@ -526,7 +532,10 @@ export function HostsPage() {
     );
     if (files.length > 0 && terminal.length === 0) goToSftp();
   };
-  const connectHost = (h: HostCard) => connectHosts([h]);
+  /** A host with a live session gets that session back; "New session" in its menu opens another. */
+  const connectHost = (h: HostCard) => {
+    if (!attachToHost(h.id)) connectHosts([h]);
+  };
   /** Plain click connects, like a tap on Android; modifier keys select. */
   const openHost = (h: HostCard, e?: MouseEvent<HTMLElement>) => {
     if (e && (e.ctrlKey || e.metaKey)) return toggleHost(h);
@@ -709,6 +718,15 @@ export function HostsPage() {
             icon: <PlayArrowRoundedIcon fontSize="small" />,
             items: connectActions(h, connectProtocols(h), hasWebDav(h), hasS3(h)),
           },
+      ...(!many && openPanes.has(h.id) && hostProtocols(h).length > 0
+        ? [
+            {
+              label: tr("New session"),
+              icon: <AddBoxOutlinedIcon fontSize="small" />,
+              onClick: () => connectHosts([h]),
+            },
+          ]
+        : []),
       ...((hasWebDav(h) || hasS3(h)) && !hasSsh(h)
         ? []
         : [

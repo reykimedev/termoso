@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openPanesByHost, openSessions } from "./openSessions";
+import { liveSessionFor, openPanesByHost, openSessions } from "./openSessions";
 import type { Pane, TerminalTab } from "./store";
 
 const pane = (id: string, hostId: string | null, status: Pane["status"] = "connected") =>
@@ -24,5 +24,19 @@ describe("open sessions", () => {
     expect(by.get("h1")).toEqual(["b", "a"]);
     expect(by.has("h2")).toBe(false);
     expect(by.size).toBe(1);
+  });
+
+  it("attaches to the live session in front, else the newest", () => {
+    const live = {
+      a: pane("a", "h1"),
+      b: pane("b", "h1", "connecting"),
+      e: pane("e", "h1", "error"),
+      x: pane("x", "h3", "exited"),
+    };
+    const order = [tab("t1", ["a"]), tab("t2", ["b"]), tab("t3", ["e", "x"])];
+    expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "t1" }, "h1")).toBe("a");
+    expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "t3" }, "h1")).toBe("b");
+    expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "t3" }, "h3")).toBeNull();
+    expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "home" }, "h9")).toBeNull();
   });
 });
