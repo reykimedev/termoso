@@ -124,18 +124,43 @@ impl TransportDial for DirectDial {
 /// jump hosts, proxies or gateways.
 pub struct SshDial {
     client: Arc<SshClient>,
+    /// Where the SSH host connects to: itself (`localhost`) for a host's own
+    /// links, another machine's address for a bookmark reached through it.
+    to: String,
+    via: Option<String>,
 }
 
 impl SshDial {
-    /// Tunnel through `client`, connected to the host.
+    /// Tunnel through `client`, connected to the host, to the host itself.
     pub fn new(client: Arc<SshClient>) -> Self {
-        Self { client }
+        Self {
+            client,
+            to: "localhost".to_owned(),
+            via: None,
+        }
+    }
+
+    /// Tunnel through `client` (connected to `via`) on to `address`, as the
+    /// SSH host resolves it: a UI only that machine can reach.
+    pub fn through(client: Arc<SshClient>, via: &str, address: &str) -> Self {
+        Self {
+            client,
+            to: address
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+            via: Some(via.to_owned()),
+        }
     }
 }
 
 impl TransportDial for SshDial {
     fn label(&self) -> String {
-        "SSH".to_owned()
+        match &self.via {
+            Some(v) => format!("SSH via {v}"),
+            None => "SSH".to_owned(),
+        }
     }
 
     fn dial<'a>(
@@ -146,7 +171,7 @@ impl TransportDial for SshDial {
         Box::pin(async move {
             let s = self
                 .client
-                .direct_tcpip("localhost", port, ("127.0.0.1", 0))
+                .direct_tcpip(&self.to, port, ("127.0.0.1", 0))
                 .await?;
             Ok(Box::new(s) as BoxStream)
         })
