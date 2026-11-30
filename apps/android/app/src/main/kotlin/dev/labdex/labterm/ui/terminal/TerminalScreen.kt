@@ -1030,9 +1030,16 @@ private fun ActiveSession(
                 // keystroke resized the terminal, and the shell redrew its prompt each time.
                 reserve = (autocompleteOn && (imeVisible || hardwareKeyboard)) || ownKeyboardShown,
                 onPick = { item ->
-                    suggestionInsert(item)?.let {
-                        tap()
-                        controller.sendText(it)
+                    tap()
+                    // The strip may be a few keystrokes old: Rust works out what is still
+                    // missing from the line as it is now (nothing when it no longer fits).
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) { session.rust.suggestionInsert(item) }
+                        if (text != null) {
+                            controller.sendText(text)
+                            completions.reset()
+                            suggestions = emptyList()
+                        }
                     }
                 },
                 trailing = if (ownKeyboardShown) {

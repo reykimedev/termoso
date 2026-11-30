@@ -33,14 +33,6 @@ class AutocompleteTest {
     }
 
     @Test
-    fun acceptingNeverSendsALineBreak() {
-        assertEquals("t ", suggestionInsert(item(SuggestionKind.COMMAND, "git", "t ")))
-        assertEquals(" status", suggestionInsert(item(SuggestionKind.HISTORY, "git status", " status")))
-        assertNull(suggestionInsert(item(SuggestionKind.SNIPPET, "cd /var", "d /var\n")))
-        assertNull(suggestionInsert(item(SuggestionKind.SNIPPET, "cd /var", "d /var\r")))
-    }
-
-    @Test
     fun chipTextIsShortenedInTheMiddle() {
         val short = item(SuggestionKind.COMMAND, "ls", "s ")
         assertEquals("ls", suggestionChipText(short))

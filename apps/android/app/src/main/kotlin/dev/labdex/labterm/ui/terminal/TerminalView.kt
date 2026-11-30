@@ -220,6 +220,11 @@ fun TerminalView(
                                 return@detectTapGestures
                             }
                         }
+                        // On the command line being edited: move the cursor to the tapped spot.
+                        currentGrid?.let { g ->
+                            val cell = currentMetrics.cellAt(offset, g)
+                            session.rust.placeCursor(cell.row, cell.col.toUInt())
+                        }
                         controller.inputView?.let { v ->
                             v.requestFocus()
                             context.getSystemService<InputMethodManager>()?.showSoftInput(v, 0)

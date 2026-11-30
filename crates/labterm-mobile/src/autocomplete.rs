@@ -159,10 +159,141 @@ pub(crate) fn finish(
     merged.into_iter().map(Into::into).collect()
 }
 
+/// What to type now for `item`, a suggestion the user tapped. The strip
+/// lags behind typing (debounce, echo), so its precomputed `insert` may
+/// belong to an older state of the line: appending it then duplicated or
+/// misplaced text (`docker comp` + `compose up -d` from a strip computed for
+/// `docker `). `items` and `path` are [`Completer::offline`] for the line as
+/// it is now; the item's insert is derived again from them. `None` when the
+/// item no longer fits (already typed out, or the line went elsewhere).
+pub(crate) fn insert_now(
+    items: &[Suggestion],
+    path: Option<&PathQuery>,
+    item: &SuggestionItem,
+) -> Option<String> {
+    let same = |s: &Suggestion| SuggestionKind::from(s.kind) == item.kind && s.label == item.label;
+    let fresh = match items.iter().find(|s| same(s)) {
+        Some(s) => s.clone(),
+        None if item.kind == SuggestionKind::Path => {
+            // The listing may have expired; the label itself names the entry.
+            let query = path?;
+            let name = item.label.strip_prefix(query.dir.as_str())?;
+            let entry = DirEntry {
+                name: name.trim_end_matches('/').to_string(),
+                dir: name.ends_with('/'),
+            };
+            engine::merge_paths(&[], query, &[entry])
+                .into_iter()
+                .find(|s| same(s))?
+        }
+        None => return None,
+    };
+    let insert = SuggestionItem::from(fresh).insert;
+    (!insert.is_empty() && !insert.contains(['\n', '\r'])).then_some(insert)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use labterm_core::autocomplete::SuggestionKind as K;
+
+    fn history_store(lines: &[&str]) -> Store {
+        use labterm_core::store::CommandHistory;
+        use labterm_crypto::keys::SymmetricKey;
+
+        let store = Store::open_in_memory(SymmetricKey::generate()).expect("store");
+        for c in lines {
+            store
+                .record_command(&CommandHistory {
+                    host_id: None,
+                    command: (*c).into(),
+                })
+                .unwrap();
+        }
+        store
+    }
+
+    /// The strip for `shown`, then the text a tap on `label` types once the
+    /// line has become `now`.
+    fn tap(store: &Store, shown: &str, label: &str, now: &str) -> Option<String> {
+        let (items, _) = Completer::offline(store, None, shown);
+        let item: SuggestionItem = finish(items, None)
+            .into_iter()
+            .find(|i| i.label == label)
+            .unwrap_or_else(|| panic!("{label} not offered for {shown:?}"));
+        let (items, path) = Completer::offline(store, None, now);
+        insert_now(&items, path.as_ref(), &item)
+    }
+
+    #[test]
+    fn stale_strip_inserts_only_what_is_missing() {
+        let store = history_store(&["docker compose up -d", "git status"]);
+        // Strip computed for `docker `, user typed on to `docker comp`
+        // before tapping: used to append `compose up -d` again.
+        assert_eq!(
+            tap(&store, "docker ", "docker compose up -d", "docker comp").as_deref(),
+            Some("ose up -d")
+        );
+        // Same line: the precomputed insert.
+        assert_eq!(
+            tap(&store, "docker comp", "docker compose up -d", "docker comp").as_deref(),
+            Some("ose up -d")
+        );
+        // Second tap after the first was echoed: nothing left to add.
+        assert_eq!(
+            tap(
+                &store,
+                "docker comp",
+                "docker compose up -d",
+                "docker compose up -d"
+            ),
+            None
+        );
+        // The line went elsewhere: never type a suffix that does not fit.
+        assert_eq!(
+            tap(&store, "docker ", "docker compose up -d", "docker ps"),
+            None
+        );
+        assert_eq!(tap(&store, "git", "git status", "ls"), None);
+    }
+
+    #[test]
+    fn stale_strip_for_tokens_keeps_one_space() {
+        let store = history_store(&[]);
+        assert_eq!(tap(&store, "gi", "git", "gi").as_deref(), Some("t "));
+        // The command was typed out meanwhile: the tap adds nothing.
+        assert_eq!(tap(&store, "gi", "git", "git"), None);
+        // Subcommand from `git ch`, typed on to `git chec`.
+        assert_eq!(
+            tap(&store, "git ch", "checkout", "git chec").as_deref(),
+            Some("kout ")
+        );
+        // Already completed by the shell's own Tab: nothing, not a second suffix.
+        assert_eq!(tap(&store, "git ch", "checkout", "git checkout "), None);
+    }
+
+    #[test]
+    fn stale_path_chip_without_a_listing() {
+        let query = PathQuery {
+            dir: "/etc/".into(),
+            prefix: "ho".into(),
+            dirs_only: false,
+        };
+        let entries = vec![DirEntry {
+            name: "hosts".into(),
+            dir: false,
+        }];
+        let item = finish(Vec::new(), Some((&query, entries))).remove(0);
+        assert_eq!(item.label, "/etc/hosts");
+        let store = history_store(&[]);
+        let (items, path) = Completer::offline(&store, None, "cat /etc/hos");
+        assert_eq!(
+            insert_now(&items, path.as_ref(), &item).as_deref(),
+            Some("ts ")
+        );
+        let (items, path) = Completer::offline(&store, None, "cat /var/");
+        assert_eq!(insert_now(&items, path.as_ref(), &item), None);
+    }
 
     #[test]
     fn insert_carries_suffix() {

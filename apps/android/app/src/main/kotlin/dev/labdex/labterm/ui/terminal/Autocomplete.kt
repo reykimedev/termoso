@@ -53,14 +53,6 @@ const val SUGGESTION_MAX_CHARS = 40
 fun autocompleteAllowed(enabled: Boolean, state: SessionState, canWrite: Boolean, isView: Boolean): Boolean =
     enabled && !isView && canWrite && state is SessionState.Connected
 
-/**
- * What to insert for a tapped suggestion: [SuggestionItem.insert] verbatim,
- * except that anything containing a line break is refused so a suggestion
- * can never execute (`null` → ignore the tap).
- */
-fun suggestionInsert(item: SuggestionItem): String? =
-    item.insert.takeUnless { it.contains('\n') || it.contains('\r') }
-
 /** Chip text: the whole label when short, otherwise `start…end`. */
 fun suggestionChipText(item: SuggestionItem, max: Int = SUGGESTION_MAX_CHARS): String {
     val label = item.label
