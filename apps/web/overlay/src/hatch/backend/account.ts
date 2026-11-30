@@ -157,6 +157,9 @@ async function finish(resp: AuthResponse): Promise<LoginOutcome> {
       changed();
       await refreshVaults();
       void syncNow();
+      // Make and publish this browser's SSH ID keys when the account has an SSH ID, as the
+      // desktop does after sign-in; a step-up it may need waits for the SSH ID page.
+      void import("./sshid").then((m) => m.view()).catch(() => undefined);
       void emit("sync", { kind: "accountChanged" });
       return { step: "done", account: card(a) };
     }
@@ -323,6 +326,8 @@ export async function signOut(): Promise<null> {
   if (a) await call(a.serverUrl, "POST", "auth/logout", undefined, a.token).catch(() => undefined);
   const st = s();
   st.account = null;
+  // This browser's SSH ID keys belong to the session: the server unlists them at sign-out.
+  delete st.sshId;
   policy.clear();
   acl.clear();
   const keep = new Set(st.vaults.filter((v) => v.kind === "local").map((v) => v.id));
@@ -748,5 +753,106 @@ export async function setVaultStyle(id: Uuid, color: string | null, icon: string
   v.color = r.color ?? null;
   v.icon = r.icon ?? null;
   changed();
+  return null;
+}
+
+// ── step-up (re-authentication) for sensitive account changes ───────────────
+
+type ReauthAnswer =
+  | { status: "reauthenticated"; reauth_expires_at: string }
+  | { status: "mfa_required"; mfa_token: string; methods: string[] };
+
+export type ReauthOutcome =
+  | { step: "done"; expiresAt: string }
+  | { step: "mfaRequired"; methods: string[] }
+  | { step: "emailCodeRequired"; emailHint: string };
+
+let reauth: { id: string; mfaToken?: string } | null = null;
+
+function reauthStep(r: ReauthAnswer): ReauthOutcome {
+  if (r.status === "reauthenticated") {
+    reauth = null;
+    return { step: "done", expiresAt: r.reauth_expires_at };
+  }
+  if (!reauth) fail("invalid", "No re-authentication in progress");
+  reauth.mfaToken = r.mfa_token;
+  return { step: "mfaRequired", methods: r.methods };
+}
+
+async function reauthFinish(body: { opaque_finalization?: string; code?: string }) {
+  if (!reauth) fail("invalid", "No re-authentication in progress");
+  const r = await authed<ReauthAnswer>("POST", "auth/reauth/finish", {
+    reauth_id: reauth.id,
+    ...body,
+  });
+  return reauthStep(r);
+}
+
+/** Proves the password again (OPAQUE) like the desktop; accounts without one get an emailed code. */
+export async function reauthStart(password: string): Promise<ReauthOutcome> {
+  const a = s().account;
+  if (!a) fail("not_signed_in", "Sign in to your Labterm account first");
+  reauth = null;
+  await loadWasm();
+  const state = new w.OpaqueLogin(password);
+  try {
+    const start = await authed<{
+      reauth_id: string;
+      method: "password" | "email" | "none";
+      opaque_response?: string;
+      email_hint?: string;
+    }>("POST", "auth/reauth/start", { opaque_request: state.request });
+    reauth = { id: start.reauth_id };
+    if (start.method === "email")
+      return { step: "emailCodeRequired", emailHint: start.email_hint ?? "" };
+    if (start.method === "none") return await reauthFinish({});
+    if (!start.opaque_response) fail("invalid", "The server sent no OPAQUE response");
+    let finalization: string;
+    try {
+      const out = state.finish(password, a.email.trim().toLowerCase(), start.opaque_response);
+      finalization = out.finalization;
+      out.free();
+    } catch {
+      // OPAQUE fails locally when the password is wrong.
+      reauth = null;
+      fail("invalid_credentials", "Wrong password.");
+    }
+    return await reauthFinish({ opaque_finalization: finalization });
+  } finally {
+    state.free();
+  }
+}
+
+export const reauthEmailCode = (code: string) => reauthFinish({ code: code.trim() });
+
+export async function reauthMfa(credential: unknown): Promise<ReauthOutcome> {
+  if (!reauth?.mfaToken) fail("invalid", "No second factor pending");
+  const r = await authed<ReauthAnswer>("POST", "auth/mfa/verify", {
+    mfa_token: reauth.mfaToken,
+    credential,
+  });
+  return reauthStep(r);
+}
+
+export async function reauthMfaEmailSend(): Promise<null> {
+  if (!reauth?.mfaToken) fail("invalid", "No second factor pending");
+  await authed("POST", "auth/mfa/email/send", { mfa_token: reauth.mfaToken });
+  return null;
+}
+
+export async function reauthWebauthnChallenge(): Promise<unknown> {
+  if (!reauth?.mfaToken) fail("invalid", "No second factor pending");
+  return authed("POST", "auth/mfa/webauthn/challenge", { mfa_token: reauth.mfaToken });
+}
+
+export function reauthCancel(): null {
+  reauth = null;
+  return null;
+}
+
+/** Signs another device out; this browser signs out with Sign out, like the desktop. */
+export async function revokeDevice(id: Uuid): Promise<null> {
+  if (s().account?.deviceId === id) fail("invalid", "use sign out to remove the current device");
+  await authed("DELETE", `account/devices/${id}`);
   return null;
 }

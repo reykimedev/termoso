@@ -132,11 +132,34 @@ struct Generated {
     info: KeyInfo,
 }
 
-/// A new Ed25519 key in OpenSSH format, encrypted when a passphrase is given.
+/// `ed25519` (the default), `ecdsa` (P-256) or `rsa` (3072 bits, like SSH ID device keys on the
+/// other clients).
+fn random_key(algorithm: &str) -> Result<PrivateKey, russh::keys::ssh_key::Error> {
+    use russh::keys::ssh_key::private::{KeypairData, RsaKeypair};
+    let rng = &mut rand::rng();
+    match algorithm {
+        "ed25519" => PrivateKey::random(rng, Algorithm::Ed25519),
+        "ecdsa" => PrivateKey::random(
+            rng,
+            Algorithm::Ecdsa {
+                curve: russh::keys::ssh_key::EcdsaCurve::NistP256,
+            },
+        ),
+        "rsa" => PrivateKey::new(KeypairData::from(RsaKeypair::random(rng, 3072)?), ""),
+        _ => Err(russh::keys::ssh_key::Error::AlgorithmUnknown),
+    }
+}
+
+/// A new key in OpenSSH format (`algorithm` as in [`random_key`]), encrypted when a passphrase is
+/// given.
 #[wasm_bindgen(js_name = generateKey)]
-pub fn generate_key(comment: &str, passphrase: Option<String>) -> Result<JsValue, JsValue> {
+pub fn generate_key(
+    comment: &str,
+    passphrase: Option<String>,
+    algorithm: Option<String>,
+) -> Result<JsValue, JsValue> {
     let err = |e: russh::keys::ssh_key::Error| JsValue::from_str(&e.to_string());
-    let mut key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(err)?;
+    let mut key = random_key(algorithm.as_deref().unwrap_or("ed25519")).map_err(err)?;
     key.set_comment(comment);
     let info = describe(
         key.public_key(),
@@ -239,5 +262,23 @@ mod tests {
             super::rfc3339(951_782_400).as_deref(),
             Some("2000-02-29T00:00:00Z")
         );
+    }
+}
+
+#[cfg(test)]
+mod generate_tests {
+    use super::*;
+
+    #[test]
+    fn every_device_key_type_generates() {
+        for (alg, want) in [
+            ("ed25519", "ssh-ed25519"),
+            ("ecdsa", "ecdsa-sha2-nistp256"),
+            ("rsa", "ssh-rsa"),
+        ] {
+            let k = random_key(alg).unwrap();
+            assert_eq!(k.algorithm().as_str(), want);
+        }
+        assert!(random_key("dsa").is_err());
     }
 }
