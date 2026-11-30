@@ -70,6 +70,9 @@ struct VaultSettingsView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    if vault.kind == .team && !vault.locked {
+                        RestrictedGroupsSection(model: model, vaultId: vault.id)
+                    }
                     if vault.kind == .team {
                         Text("Members, roles and the vault key are managed on desktop, Android or Labterm Web for now.")
                             .font(.footnote)

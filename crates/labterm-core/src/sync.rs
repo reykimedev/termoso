@@ -872,6 +872,47 @@ impl SyncEngine {
         .await
     }
 
+    /// Restricted groups of `vault_id` this device has verified, with their
+    /// names when the server is reachable and we hold the key. Who manages a
+    /// group and whether it owes a rotation come from the verified log, not
+    /// from the server's listing.
+    pub async fn restricted_groups(&self, vault_id: Uuid) -> Result<Vec<RestrictedGroup>> {
+        let local = self.store.collections(vault_id)?;
+        let listed = match self.api.collections(vault_id).await {
+            Ok(l) => l.collections,
+            // Offline or an old server: show what we know, without names.
+            Err(e) => {
+                tracing::debug!(vault = %vault_id, "restricted groups listing: {e}");
+                Vec::new()
+            }
+        };
+        let mut out: Vec<RestrictedGroup> = local
+            .into_iter()
+            .map(|c| {
+                let name = listed
+                    .iter()
+                    .find(|l| l.id == c.id)
+                    .filter(|_| c.unlocked)
+                    .and_then(|l| {
+                        self.store
+                            .open_collection_name(vault_id, c.id, &l.name)
+                            .ok()
+                    });
+                RestrictedGroup {
+                    id: c.id,
+                    name,
+                    key_version: c.version,
+                    rotation_owed: c.rotation_owed,
+                    unlocked: c.unlocked,
+                    manager: c.manager,
+                    members: c.members,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        Ok(out)
+    }
+
     /// Rotate the key of collection `id` after someone's access ended: push
     /// and pull its rows, make the next key, seal it to every member who
     /// stays, re-encrypt every row and the name, and send it all in one
@@ -1883,6 +1924,25 @@ fn decode(frame: WsFrame) -> Result<Option<ServerMessage>> {
             Ok(Some(ServerMessage::Pong))
         }
     }
+}
+
+/// A restricted group as the clients list it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RestrictedGroup {
+    /// Collection id.
+    pub id: Uuid,
+    /// Decrypted name; `None` while locked or offline.
+    pub name: Option<String>,
+    /// Current key version.
+    pub key_version: u64,
+    /// Someone's access ended since the last rotation.
+    pub rotation_owed: bool,
+    /// This device holds the current key.
+    pub unlocked: bool,
+    /// The signed-in account manages it.
+    pub manager: bool,
+    /// People in it.
+    pub members: usize,
 }
 
 /// A person who is, or could be, in a restricted group, for the members

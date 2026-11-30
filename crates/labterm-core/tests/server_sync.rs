@@ -1183,6 +1183,9 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
     let r = eb.sync_once().await.unwrap();
     assert!(r.errors.is_empty(), "{r:?}");
     assert_eq!(b.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
+    let groups = eb.restricted_groups(vault).await.unwrap();
+    assert!(!groups[0].manager && groups[0].unlocked && !groups[0].rotation_owed);
+    assert_eq!(groups[0].members, 2);
     // A plain member can't manage the group.
     assert!(
         eb.set_collection_member_mode(vault, coll, bob.user_id, Mode::Edit)
@@ -1199,6 +1202,12 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
         .unwrap();
     let info = a.store.collections(vault).unwrap();
     assert!(info[0].rotation_owed);
+    // The list the clients show: Alice manages it and owes the rotation.
+    let groups = ea.restricted_groups(vault).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].name.as_deref(), Some("Prod"));
+    assert!(groups[0].manager && groups[0].rotation_owed && groups[0].unlocked);
+    assert_eq!(groups[0].members, 1);
     let candidates = ea.collection_candidates(vault, coll).await.unwrap();
     let c = candidates
         .iter()
@@ -1220,6 +1229,10 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
     ea.rotate_collection(vault, coll).await.unwrap();
     let info = a.store.collections(vault).unwrap();
     assert_eq!(info[0].version, 2);
+    let groups = ea.restricted_groups(vault).await.unwrap();
+    assert!(!groups[0].rotation_owed);
+    assert_eq!(groups[0].key_version, 2);
+    assert_eq!(groups[0].name.as_deref(), Some("Prod"));
     assert!(!info[0].rotation_owed && info[0].unlocked);
     assert_eq!(a.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
     assert_eq!(a.store.get::<Host>(h2).unwrap().unwrap().data.label, "db2");

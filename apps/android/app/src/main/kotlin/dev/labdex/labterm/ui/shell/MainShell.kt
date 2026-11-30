@@ -774,6 +774,7 @@ fun MainShell(
                     groupId = group,
                     tag = entry.arguments?.getString("tag"),
                     onOpenTags = { nav.navigate(Routes.TAGS) },
+                    onOpenVaultSettings = { nav.navigate(Routes.teamVault(it)) },
                     onBack = { nav.popBackStack() },
                     onOpenGroup = { nav.navigate(Routes.hosts(it)) },
                     onNewHost = { nav.navigate(Routes.hostNew(group)) },

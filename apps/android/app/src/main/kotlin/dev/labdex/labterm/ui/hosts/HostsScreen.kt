@@ -101,6 +101,7 @@ import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.components.LabtermSwitch
 import dev.labdex.labterm.ui.shell.ShellViewModel
+import dev.labdex.labterm.ui.team.RotationOwedBanner
 import dev.labdex.labterm.ui.vault.VaultBar
 import dev.labdex.labterm.ui.vault.VaultPickerTitle
 import dev.labdex.labterm.ui.vault.vaultLabel
@@ -141,6 +142,8 @@ fun HostsScreen(
     onOpenTags: () -> Unit = {},
     /** Show all hosts with this tag label instead of a group level. */
     tag: String? = null,
+    /** A vault's settings page, from the rotation-owed banner. */
+    onOpenVaultSettings: (String) -> Unit = {},
 ) {
     val vm: HostsViewModel = viewModel(key = "hosts/${groupId ?: "root"}/${tag ?: ""}") {
         HostsViewModel(shell.repo, shell.selectedVaultId, groupId, tag)
@@ -354,6 +357,11 @@ fun HostsScreen(
                 },
                 onHostMenu = { dialog = HostsDialog.HostMenu(it) },
                 onOpenVpn = onOpenVpn,
+                banner = if (teamVault && groupId == null && tag == null && vault?.locked == false) {
+                    { RotationOwedBanner(shell, vault.id) { onOpenVaultSettings(vault.id) } }
+                } else {
+                    null
+                },
             )
         }
     }
@@ -572,6 +580,8 @@ private fun HostList(
     onHostLongPress: (HostItem) -> Unit,
     onHostMenu: (HostItem) -> Unit,
     onOpenVpn: (String) -> Unit,
+    /** Shown first, above the groups. */
+    banner: (@Composable () -> Unit)? = null,
 ) {
     val groups = state.visibleGroups
     val hosts = state.visibleHosts
@@ -579,6 +589,7 @@ private fun HostList(
         modifier = Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
     ) {
+        if (banner != null) item { banner() }
         if (groups.isNotEmpty()) {
             item { LabelWithOnline(stringResource(R.string.groups), repo, online, onOnline) }
             item {
