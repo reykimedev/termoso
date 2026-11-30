@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +74,7 @@ import dev.labdex.labterm.ui.forwarding.ForwardEditorScreen
 import dev.labdex.labterm.ui.forwarding.ForwardWizardScreen
 import dev.labdex.labterm.ui.forwarding.ForwardingScreen
 import dev.labdex.labterm.ui.forwarding.TunnelPromptHost
+import dev.labdex.labterm.ui.hosts.ConfirmDialog
 import dev.labdex.labterm.ui.hosts.HostEditorScreen
 import dev.labdex.labterm.ui.hosts.HostsScreen
 import dev.labdex.labterm.ui.keychain.Fido2GenerateScreen
@@ -267,6 +269,7 @@ fun MainShell(
     LaunchedEffect(forwards) { forwards.autoStartOnce() }
     VpnIdleStopNotices(shell.repo, snackbar)
     TunnelPromptHost(forwards)
+    CloseSessionPrompt(shell)
     ReauthHost(account)
     // A host behind a NetBird network this user has not signed in to yet: sign in, then connect.
     var netbirdSignIn by remember { mutableStateOf<Pair<dev.labdex.labterm.core.TransportItem, () -> Unit>?>(null) }
@@ -975,4 +978,17 @@ fun MainShell(
             }
         }
     }
+}
+
+/** Asks before closing sessions that are still connected; see [ShellViewModel.requestCloseSessions]. */
+@Composable
+private fun CloseSessionPrompt(shell: ShellViewModel) {
+    val pending = shell.pendingClose.collectAsStateWithLifecycle().value ?: return
+    ConfirmDialog(
+        title = pluralStringResource(R.plurals.close_connected_sessions_title, pending.live, pending.live),
+        text = pluralStringResource(R.plurals.close_connected_sessions_text, pending.live),
+        confirm = stringResource(R.string.close),
+        onConfirm = { shell.answerPendingClose(true) },
+        onDismiss = { shell.answerPendingClose(false) },
+    )
 }

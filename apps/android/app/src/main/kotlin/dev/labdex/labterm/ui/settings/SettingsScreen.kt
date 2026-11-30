@@ -328,6 +328,13 @@ fun SettingsScreen(
                 )
                 RowDivider()
                 SwitchRow(
+                    title = stringResource(R.string.confirm_close_session),
+                    subtitle = stringResource(R.string.confirm_close_session_summary),
+                    checked = settings.confirmCloseSession,
+                    onCheckedChange = { v -> set { it.copy(confirmCloseSession = v) } },
+                )
+                RowDivider()
+                SwitchRow(
                     title = stringResource(R.string.haptic_feedback),
                     checked = settings.hapticFeedback,
                     onCheckedChange = { v -> set { it.copy(hapticFeedback = v) } },

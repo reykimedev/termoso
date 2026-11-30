@@ -669,6 +669,8 @@
     <string name="prefer_ml_kem_hybrid_kex_when_the_server">Prefer ML-KEM hybrid KEX when the server supports it</string>
     <string name="keep_screen_on">Keep screen on</string>
     <string name="while_a_terminal_is_in_the_foreground">While a terminal is in the foreground</string>
+    <string name="confirm_close_session">Confirm before closing a session</string>
+    <string name="confirm_close_session_summary">Ask before closing a session that is still connected</string>
     <string name="haptic_feedback">Haptic feedback</string>
     <string name="terminal_bell">Terminal bell</string>
     <string name="vibrate_on_bel">Vibrate on BEL</string>
@@ -1241,6 +1243,14 @@
     <plurals name="close_all_sessions_text">
         <item quantity="one">%d open connection — every terminal and SFTP session is disconnected.</item>
         <item quantity="other">%d open connections — every terminal and SFTP session is disconnected.</item>
+    </plurals>
+    <plurals name="close_connected_sessions_title">
+        <item quantity="one">Close connected session?</item>
+        <item quantity="other">Close %d connected sessions?</item>
+    </plurals>
+    <plurals name="close_connected_sessions_text">
+        <item quantity="one">The session is still connected. Running processes in it will be terminated.</item>
+        <item quantity="other">These sessions are still connected. Running processes in them will be terminated.</item>
     </plurals>
     <plurals name="viewers_and_others">
         <item quantity="one">%1$s, %2$s and %3$d other</item>

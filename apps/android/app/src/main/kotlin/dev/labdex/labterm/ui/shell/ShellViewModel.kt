@@ -291,4 +291,34 @@ class ShellViewModel(
     fun noticeShown() {
         _notice.value = null
     }
+
+    /** A close waiting for the "close connected session?" answer. */
+    class PendingClose(val ids: List<String>, val live: Int, val then: suspend () -> Unit)
+
+    private val _pendingClose = MutableStateFlow<PendingClose?>(null)
+    val pendingClose: StateFlow<PendingClose?> = _pendingClose.asStateFlow()
+
+    /**
+     * Close terminal sessions, asking first when one is still connected and
+     * the setting is on (the desktop app does the same). [then] runs only
+     * once they are closed, e.g. to drop the host's SFTP connections too.
+     */
+    fun requestCloseSessions(ids: Collection<String>, then: suspend () -> Unit = {}) {
+        val list = ids.distinct().filter { sessions.find(it) != null }
+        // Leaving someone else's shared terminal ends nothing on the host, so it doesn't count.
+        val live = list.count { id -> sessions.find(id)?.let { !it.isView && it.state.value is SessionState.Connected } == true }
+        if (live > 0 && repo.settings.value.confirmCloseSession) {
+            _pendingClose.value = PendingClose(list, live, then)
+            return
+        }
+        launch { sessions.closeMany(list); then() }
+    }
+
+    fun requestCloseSession(id: String) = requestCloseSessions(listOf(id))
+
+    fun answerPendingClose(accept: Boolean) {
+        val pending = _pendingClose.value ?: return
+        _pendingClose.value = null
+        if (accept) launch { sessions.closeMany(pending.ids); pending.then() }
+    }
 }

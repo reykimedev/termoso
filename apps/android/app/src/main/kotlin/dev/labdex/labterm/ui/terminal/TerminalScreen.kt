@@ -247,7 +247,7 @@ fun TerminalScreen(
                     active = active,
                     onBack = onBack,
                     onSelect = { shell.sessions.setActive(it) },
-                    onClose = { id -> scope.launch { shell.sessions.close(id) } },
+                    onClose = { id -> shell.requestCloseSession(id) },
                     onLive = { liveSheet = true },
                     onMenu = { id -> shell.sessions.setActive(id); menuFor = id },
                     onOpenSwitcher = { switcherOpen = true },
@@ -305,7 +305,7 @@ fun TerminalScreen(
             activeId = active?.id,
             fontFamily = settings.terminalFontFamily,
             onSelect = { shell.sessions.setActive(it) },
-            onClose = { id -> scope.launch { shell.sessions.close(id) } },
+            onClose = { id -> shell.requestCloseSession(id) },
             onMenu = { id -> shell.sessions.setActive(id); menuFor = id },
             onNew = { switcherOpen = false; onNewSession() },
             onDismiss = { switcherOpen = false },
@@ -742,7 +742,7 @@ private fun ActiveSession(
                 UiAction.NEXT_SESSION -> switchSession(forward = true)
                 UiAction.PREV_SESSION -> switchSession(forward = false)
                 UiAction.TOGGLE_KEYBOARD -> toggleIme()
-                UiAction.CLOSE_SESSION -> scope.launch { shell.sessions.close(session.id) }
+                UiAction.CLOSE_SESSION -> shell.requestCloseSession(session.id)
                 UiAction.SEND_FILE -> if (FileDrop.blocker(session) == null) pickFiles.launch(arrayOf("*/*"))
                 UiAction.COMPOSE -> composeOpen = true
                 UiAction.VOICE_INPUT -> voiceInput()
@@ -754,7 +754,7 @@ private fun ActiveSession(
         when (hotkey) {
             Hotkey.PREV_SESSION -> switchSession(forward = false)
             Hotkey.NEXT_SESSION -> switchSession(forward = true)
-            Hotkey.CLOSE_SESSION -> scope.launch { shell.sessions.close(session.id) }
+            Hotkey.CLOSE_SESSION -> shell.requestCloseSession(session.id)
             Hotkey.NEW_SESSION -> onNewSession()
             Hotkey.CLONE_SESSION -> scope.launch {
                 when {
