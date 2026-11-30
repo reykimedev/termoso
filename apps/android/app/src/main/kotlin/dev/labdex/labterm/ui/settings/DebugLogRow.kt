@@ -48,14 +48,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.content.getSystemService
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.DebugLogFile
 import dev.labdex.labterm.data.DebugLog
 import dev.labdex.labterm.data.userMessage
+import dev.labdex.labterm.ui.components.PageDialog
 import dev.labdex.labterm.ui.components.ChevronRow
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.RowDivider
@@ -103,7 +102,7 @@ private fun DebugLogDialog(onNotify: (String) -> Unit, onDismiss: () -> Unit) {
     LaunchedEffect(lines) {
         lines?.let { if (it.isNotEmpty()) listState.scrollToItem(it.size - 1) }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    PageDialog(onDismissRequest = onDismiss) {
         Scaffold(
             topBar = {
                 TopAppBar(

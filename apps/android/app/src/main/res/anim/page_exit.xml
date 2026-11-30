@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Closing a full-screen page slides it back out, the way the back gesture moves it. -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="300"
+    android:fromXDelta="0"
+    android:interpolator="@android:interpolator/fast_out_slow_in"
+    android:toXDelta="100%p" />

@@ -32,10 +32,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.userMessage
+import dev.labdex.labterm.ui.components.PageDialog
 import dev.labdex.labterm.ui.components.FormField
 import dev.labdex.labterm.ui.components.PickerRow
 import dev.labdex.labterm.ui.components.ChevronRow
@@ -160,7 +159,7 @@ fun DefaultsEditorDialog(shell: ShellViewModel, target: DefaultsTarget, onDismis
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    PageDialog(onDismissRequest = onDismiss) {
         Scaffold(
             topBar = {
                 TopAppBar(

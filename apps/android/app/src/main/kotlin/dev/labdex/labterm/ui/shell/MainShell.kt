@@ -2,6 +2,13 @@ package dev.labdex.labterm.ui.shell
 
 import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -34,9 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -231,6 +240,20 @@ private val tabs = listOf(
     Tab(Routes.VAULT, R.string.tools, Icons.Outlined.Handyman, Icons.Filled.Handyman),
     Tab(Routes.SETTINGS, R.string.settings, Icons.Outlined.Settings, Icons.Filled.Settings),
 )
+
+// Pushed pages slide in from the side and back out, which is also what the predictive back
+// gesture scrubs through; the NavHost default is a slow cross-fade that reads like a dialog.
+// Only switching between bottom tabs keeps a short fade, as tabs are siblings, not a stack.
+private val pageSlide = tween<IntOffset>(300, easing = FastOutSlowInEasing)
+private val tabFadeIn = fadeIn(tween(150))
+private val tabFadeOut = fadeOut(tween(150))
+
+/** True between two different bottom tabs; Hosts into a group is the same route and slides. */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boolean {
+    val from = initialState.destination.route
+    val to = targetState.destination.route
+    return from != to && tabs.any { it.route == from } && tabs.any { it.route == to }
+}
 
 /** Bottom-navigation shell: Hosts · Connections · Tools · Settings, with nested screens. */
 @Composable
@@ -557,6 +580,10 @@ fun MainShell(
             navController = nav,
             startDestination = Routes.HOSTS,
             modifier = Modifier.padding(bottom = if (showBar) padding.calculateBottomPadding() else 0.dp),
+            enterTransition = { if (isTabSwitch()) tabFadeIn else slideInHorizontally(pageSlide) { it } },
+            exitTransition = { if (isTabSwitch()) tabFadeOut else slideOutHorizontally(pageSlide) { -it / 4 } },
+            popEnterTransition = { if (isTabSwitch()) tabFadeIn else slideInHorizontally(pageSlide) { -it / 4 } },
+            popExitTransition = { if (isTabSwitch()) tabFadeOut else slideOutHorizontally(pageSlide) { it } },
         ) {
             composable(Routes.VAULT) {
                 VaultScreen(

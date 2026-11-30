@@ -26,13 +26,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.HostChainDraft
 import dev.labdex.labterm.core.HostItem
 import dev.labdex.labterm.core.IdentityItem
 import dev.labdex.labterm.core.ProxyDraft
+import dev.labdex.labterm.ui.components.PageDialog
 import dev.labdex.labterm.ui.components.DeleteCard
 import dev.labdex.labterm.ui.components.EditScreen
 import dev.labdex.labterm.ui.components.FormField
@@ -52,7 +51,7 @@ fun FullScreenEditor(
     onDelete: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    PageDialog(onDismissRequest = onDismiss) {
         EditScreen(title = title, canSave = canSave, onSave = onSave, onClose = onDismiss) { padding ->
             Column(
                 Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
