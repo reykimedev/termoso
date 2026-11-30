@@ -510,7 +510,7 @@ export const oidcProviderSave = (vaultId: Uuid, id: Uuid | null, provider: OidcP
 export const oidcProviderDelete = (id: Uuid) => invoke<null>("oidc_provider_delete", { id });
 
 // VPN networks (NetBird), joined by the app itself; see src-tauri/src/vpn.rs.
-/** Whether this build can join VPN networks (not on Windows yet). */
+/** Whether this build ships the VPN client (not on Windows on Arm yet). */
 export const vpnAvailable = () => invoke<boolean>("vpn_available");
 export const vpnNetworks = (vaultId: Uuid | null) =>
   invoke<VpnNetwork[]>("vpn_networks", { vaultId });
@@ -786,6 +786,9 @@ export const accountMfa = (credential: MfaCredential) =>
   invoke<LoginOutcome>("account_mfa", { credential });
 export const accountMfaEmailSend = () => invoke<null>("account_mfa_email_send");
 export const accountWebauthnChallenge = () => invoke<unknown>("account_webauthn_challenge");
+/** Has a security key answer the server's WebAuthn `options`; resolves with the credential JSON. */
+export const accountSecurityKeyAssert = (options: unknown, pin: string | null) =>
+  invoke<unknown>("account_security_key_assert", { options, pin });
 export const accountDeviceApprove = (code: string) =>
   invoke<LoginOutcome>("account_device_approve", { code });
 export const accountDeviceResend = () => invoke<null>("account_device_resend");

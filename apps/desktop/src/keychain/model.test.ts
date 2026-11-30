@@ -47,6 +47,7 @@ const key = (over: Partial<KeyCard> = {}): KeyCard => ({
   certificate: null,
   certificateUnreadable: false,
   securityKey: null,
+  access: null,
   updatedAt: "2026-01-01T00:00:00Z",
   dirty: false,
   ...over,
@@ -57,6 +58,7 @@ const identity = (over: Partial<IdentityCard> = {}): IdentityCard => ({
   vaultId: "v",
   label: "prod",
   username: "root",
+  access: null,
   hasPassword: false,
   hasTotp: false,
   sshKeyId: null,
@@ -161,7 +163,7 @@ describe("search", () => {
     expect(filterKeys(keys, "nothing")).toHaveLength(0);
   });
 
-  it("matches identities by label, username and key", () => {
+  it("matches credentials by label, username and key", () => {
     const ids = [
       identity(),
       identity({ id: "i2", label: "dev", username: "me", sshKeyLabel: "laptop" }),

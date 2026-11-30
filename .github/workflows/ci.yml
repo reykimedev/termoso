@@ -601,6 +601,17 @@ jobs:
       - run: crates/labterm-netbird/tests/e2e.sh
       # Tailscale (tsnet) in the same library, against a local Headscale.
       - run: crates/labterm-netbird/tests/e2e-tailscale.sh
+      # PRs have no Windows runner: cross-build the Windows library (cgo with
+      # MinGW) and lint the crate's Windows loader, so neither breaks unnoticed
+      # until a devel or release build.
+      - name: Windows build of the library
+        run: |
+          sudo apt-get update
+          # aws-lc-sys (through russh) assembles with NASM for Windows targets.
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 nasm
+          apps/desktop/src-tauri/vpn/build.sh x86_64-pc-windows-msvc
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy -p labterm-netbird --target x86_64-pc-windows-gnu --all-targets --locked -- -D warnings
 
   # Supply chain: license allow-list, banned crates and registry sources for the whole workspace
   # (deny.toml), when a manifest or the lockfile changes. These depend only on the commit.

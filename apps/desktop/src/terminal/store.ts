@@ -22,6 +22,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { ImageAddon } from "@xterm/addon-image";
 import * as triggers from "./triggers";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { readText as readNativeClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import * as ipc from "@/ipc/commands";
@@ -253,7 +254,7 @@ export function tabTitle(tab: TerminalTab, s: TerminalState = terminalStore.get(
 }
 
 export type SidePanelTab =
-  "search" | "forwarding" | "snippets" | "history" | "themes" | "ask" | "info";
+  "search" | "files" | "forwarding" | "snippets" | "history" | "themes" | "ask" | "info";
 
 export const HOME_TAB = "home";
 
@@ -714,11 +715,15 @@ function createRuntime(paneId: Uuid): Runtime {
       term.clearSelection();
       return false;
     }
+    // Returning false only stops xterm; without preventDefault the webview still runs its own
+    // Shift+Insert paste into xterm's textarea, and the text arrived twice.
     if (ev.shiftKey && !ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       void readClipboard().then((t) => pasteInto(paneId, t));
       return false;
     }
     if (ctrl && ev.code === "Insert") {
+      ev.preventDefault();
       if (term.hasSelection()) void copyText(term.getSelection());
       return false;
     }
@@ -747,6 +752,24 @@ function createRuntime(paneId: Uuid): Runtime {
       void readClipboard().then((t) => pasteInto(paneId, t));
     }
   });
+  // Ctrl (or ⌘) + wheel zooms the tab, like Ctrl+= / Ctrl+-. Capture phase so xterm doesn't
+  // scroll and the webview doesn't zoom the whole page. Deltas are summed so a trackpad pinch,
+  // which sends many small events, moves one step at a time.
+  let wheelZoom = 0;
+  container.addEventListener(
+    "wheel",
+    (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      wheelZoom += ev.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? ev.deltaY : ev.deltaY * 40;
+      if (Math.abs(wheelZoom) < 50) return;
+      const tab = tabOf(terminalStore.get(), paneId);
+      if (tab) zoomTab(tab.id, wheelZoom < 0 ? 1 : -1);
+      wheelZoom = 0;
+    },
+    { capture: true, passive: false },
+  );
   container.addEventListener("mousedown", () => {
     setActivePane(paneId);
     hideSuggest(paneId);
@@ -798,20 +821,10 @@ export function mountPane(paneId: Uuid, host: HTMLElement) {
   if (!rt.opened) {
     rt.term.open(rt.container);
     rt.opened = true;
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => {
-        webgl.dispose();
-        rt.webgl = null;
-      });
-      rt.term.loadAddon(webgl);
-      rt.webgl = webgl;
-    } catch {
-      rt.webgl = null;
-    }
-    // Inline images: sixel (DCS q) and iTerm2 OSC 1337 — after the renderer so
-    // the overlay canvas sits above it. Kitty graphics are not supported by
-    // xterm.js and are left alone.
+    // Inline images: sixel (DCS q) and iTerm2 OSC 1337. The addon re-adds its
+    // overlay canvas above whichever renderer is active, so the GPU renderer
+    // can come and go later (see `ensureWebgl`). Kitty graphics are not
+    // supported by xterm.js and are left alone.
     try {
       rt.term.loadAddon(
         new ImageAddon({
@@ -837,7 +850,15 @@ export function mountPane(paneId: Uuid, host: HTMLElement) {
 
 export function fitPane(paneId: Uuid) {
   const rt = runtimes.get(paneId);
-  if (!rt?.opened || !rt.container.isConnected) return;
+  if (!rt?.opened) return;
+  if (!onScreen(rt)) {
+    // Hidden (another tab, list mode, mid-move): give the GPU renderer back. A
+    // WebGL canvas that is hidden and shown again at another size can keep its
+    // old pixel size at fractional display scaling (125 %, 150 % on Windows)
+    // and stays dark; a fresh one is made when the pane is back on screen.
+    releaseWebgl(paneId, rt);
+    return;
+  }
   const { width, height } = rt.container.getBoundingClientRect();
   if (width < 20 || height < 20) return;
   try {
@@ -856,10 +877,94 @@ export function fitPane(paneId: Uuid) {
       if (el) el.style.transform = "";
       rt.fit.fit();
     }
+    ensureWebgl(paneId, rt);
     requestAnimationFrame(() => rt.term.refresh(0, rt.term.rows - 1));
   } catch {
     // container not laid out yet
   }
+}
+
+// ───────────────────────────── GPU renderer budget ─────────────────────────────
+//
+// Chromium (WebView2) keeps at most 16 WebGL contexts per page and silently
+// drops the oldest one when a 17th is made: that terminal goes blank until
+// xterm notices and falls back. With tiles and several tabs open that is easy
+// to reach, so the GPU renderer is handed out only to panes on screen, and
+// taken back (plain DOM renderer, which looks the same) from hidden panes when
+// the budget runs out.
+
+const WEBGL_BUDGET = 10;
+/** Pane ids holding a WebGL renderer, least recently shown first. */
+const webglPanes: Uuid[] = [];
+/** WebGL2 failed once (no GPU, blocked): every pane stays on the DOM renderer. */
+let webglNotSupported = false;
+
+function onScreen(rt: Runtime): boolean {
+  return rt.container.isConnected && rt.container.offsetParent !== null;
+}
+
+function releaseWebgl(paneId: Uuid, rt: Runtime | undefined) {
+  const at = webglPanes.indexOf(paneId);
+  if (at >= 0) webglPanes.splice(at, 1);
+  if (!rt?.webgl) return;
+  const webgl = rt.webgl;
+  rt.webgl = null;
+  webgl.dispose();
+}
+
+function ensureWebgl(paneId: Uuid, rt: Runtime) {
+  if (!onScreen(rt)) return;
+  if (rt.webgl) {
+    // Most recently shown goes last, so it is released last.
+    const at = webglPanes.indexOf(paneId);
+    if (at >= 0 && at !== webglPanes.length - 1) {
+      webglPanes.splice(at, 1);
+      webglPanes.push(paneId);
+    }
+    return;
+  }
+  if (webglNotSupported) return;
+  if (webglPanes.length >= WEBGL_BUDGET) {
+    const victim = webglPanes.find((id) => {
+      const other = runtimes.get(id);
+      return !other || !onScreen(other);
+    });
+    // Everything holding one is on screen: this pane stays on the DOM renderer.
+    if (!victim) return;
+    releaseWebgl(victim, runtimes.get(victim));
+  }
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      // Falls back to the DOM renderer; the next fit asks for a fresh context.
+      if (rt.webgl === webgl) releaseWebgl(paneId, rt);
+      rt.term.refresh(0, rt.term.rows - 1);
+    });
+    rt.term.loadAddon(webgl);
+    rt.webgl = webgl;
+    webglPanes.push(paneId);
+  } catch {
+    webglNotSupported = true;
+  }
+}
+
+/**
+ * Redraw the panes on screen from scratch. After the machine sleeps or the GPU
+ * resets (common on Windows), WebGL glyph textures can come back empty without
+ * a context-loss event, which leaves a dark tile until the next resize.
+ */
+export function redrawVisiblePanes() {
+  for (const rt of runtimes.values()) {
+    if (!rt.opened || !onScreen(rt)) continue;
+    rt.webgl?.clearTextureAtlas();
+    rt.term.refresh(0, rt.term.rows - 1);
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") redrawVisiblePanes();
+  });
 }
 
 /** Pin (or release, with `null`) the grid size of a pane — used by multiplayer viewers. */
@@ -893,7 +998,7 @@ function disposeRuntime(paneId: Uuid) {
   hideSuggest(paneId);
   clearLinkHover(paneId);
   for (const d of rt.disposables) d.dispose();
-  rt.webgl?.dispose();
+  releaseWebgl(paneId, rt);
   rt.term.dispose();
   rt.container.remove();
 }
@@ -1575,30 +1680,35 @@ const utf8 = new TextDecoder();
 /** Called whenever Settings change: the trigger list the panes watch. */
 export const applyTriggers = triggers.setTriggers;
 
+/** What a pane does with its session's output bytes. */
+function paneOutput(paneId: Uuid) {
+  return (bytes: Uint8Array) => {
+    const r = runtimes.get(paneId);
+    if (!r) return;
+    const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
+    const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
+    const hits = triggers.scan(paneId, text);
+    r.term.write(data, () => {
+      onOutput(paneId);
+      for (const h of hits) {
+        if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
+        if (h.trigger.notify) {
+          const pane = terminalStore.get().panes[paneId];
+          void triggers.notifyHit(pane?.title ?? "", h);
+        }
+        if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
+      }
+    });
+  };
+}
+
 function startSession(paneId: Uuid, target: OpenTarget) {
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
   const rows = rt?.term.rows ?? 24;
   ipc
-    .terminalOpen(paneId, target, cols, rows, (bytes) => {
-      const r = runtimes.get(paneId);
-      if (!r) return;
-      const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
-      const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
-      const hits = triggers.scan(paneId, text);
-      r.term.write(data, () => {
-        onOutput(paneId);
-        for (const h of hits) {
-          if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
-          if (h.trigger.notify) {
-            const pane = terminalStore.get().panes[paneId];
-            void triggers.notifyHit(pane?.title ?? "", h);
-          }
-          if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
-        }
-      });
-    })
+    .terminalOpen(paneId, target, cols, rows, paneOutput(paneId))
     .then((info) => {
       patchPane(paneId, {
         title: sessionTitle(info),
@@ -2118,6 +2228,16 @@ export function tilePanes(paneIds: readonly Uuid[]): string | null {
   return dst.id;
 }
 
+/**
+ * Gather every session of a group (tab group, host group or tag) into one tab,
+ * either as a list with a sidebar of its sessions or as tiles. Returns the tab.
+ */
+export function openGroupView(target: CommandTarget, viewMode: TabViewMode): string | null {
+  const tabId = tileTarget(target);
+  if (tabId) setTabViewMode(tabId, viewMode);
+  return tabId;
+}
+
 /** Re-arrange the panes of one tab as an even grid. */
 export function tileTab(tabId: string) {
   const tab = terminalStore.get().tabs.find((t) => t.id === tabId);
@@ -2171,6 +2291,102 @@ export function openTiled(targets: readonly OpenTarget[], opts: { tabGroupId?: s
     if (paneId && !tabId) tabId = tabOf(terminalStore.get(), paneId)?.id ?? null;
   }
   if (tabId) tileTab(tabId);
+}
+
+// ───────────────────────────── moving tabs between windows ─────────────────────────────
+
+/** Rows of scrollback carried to the other window with a moved pane. */
+const HANDOFF_SCROLLBACK = 5_000;
+
+/** One tab on its way to another window: the tab, its panes and their screens. */
+export interface TabHandoff {
+  tab: TerminalTab;
+  panes: { pane: Pane; screen: string }[];
+  /** Tab groups the tab is in, matched by name in the receiving window. */
+  groups: TabGroup[];
+}
+
+function serializeScreen(paneId: Uuid): string {
+  const rt = runtimes.get(paneId);
+  if (!rt) return "";
+  const ser = new SerializeAddon();
+  try {
+    rt.term.loadAddon(ser);
+    return ser.serialize({ scrollback: HANDOFF_SCROLLBACK });
+  } catch {
+    return "";
+  } finally {
+    ser.dispose();
+  }
+}
+
+/** Everything another window needs to show `tabId` with its running sessions. */
+export function exportTab(tabId: string): TabHandoff | null {
+  const s = terminalStore.get();
+  const tab = s.tabs.find((t) => t.id === tabId);
+  if (!tab) return null;
+  const panes = tab.paneIds.flatMap((id) => {
+    const pane = s.panes[id];
+    return pane ? [{ pane, screen: serializeScreen(id) }] : [];
+  });
+  const groups = tab.groupIds.flatMap((g) => (s.tabGroups[g] ? [s.tabGroups[g]] : []));
+  return { tab, panes, groups };
+}
+
+/** Drop a tab from this window without closing its sessions (they moved). */
+export function releaseTab(tabId: string) {
+  const tab = terminalStore.get().tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  for (const id of tab.paneIds) {
+    pendingInput.delete(id);
+    removePane(id);
+  }
+}
+
+/** Show a tab that another window handed over, and take over its sessions' output. */
+export function adoptTab(h: TabHandoff, opts: { background?: boolean } = {}) {
+  const ids = h.panes.map((p) => p.pane.id).filter((id) => !terminalStore.get().panes[id]);
+  if (ids.length === 0) return;
+  const groupIds = h.groups.map((g) => ensureTabGroup(g.name, g.color));
+  let layout: SplitNode | null = h.tab.layout;
+  for (const id of h.tab.paneIds) if (!ids.includes(id)) layout = layout && removeLeaf(layout, id);
+  layout ??= gridLayout(ids, uuid);
+  if (!layout) return;
+  const tab: TerminalTab = {
+    ...withLayout(h.tab, layout),
+    activePaneId: ids.includes(h.tab.activePaneId) ? h.tab.activePaneId : (ids[0] ?? ""),
+    groupIds,
+  };
+  for (const { pane, screen } of h.panes) {
+    if (!ids.includes(pane.id)) continue;
+    const rt = createRuntime(pane.id);
+    // The shell already has (or refused) the integration script; never type it twice.
+    rt.integration = pane.integration || pane.shell ? "sent" : "none";
+    if (screen) rt.term.write(screen);
+    runtimes.set(pane.id, rt);
+  }
+  update((s) => {
+    const panes = { ...s.panes };
+    for (const { pane } of h.panes) if (ids.includes(pane.id)) panes[pane.id] = pane;
+    return {
+      ...s,
+      panes,
+      tabs: [...s.tabs, tab],
+      activeTabId: opts.background ? s.activeTabId : tab.id,
+    };
+  });
+  for (const id of ids) {
+    applyPaneLook(id);
+    const pane = terminalStore.get().panes[id];
+    if (pane?.status !== "connected") continue;
+    ipc
+      .terminalAttach(id, paneOutput(id))
+      .then(() => {
+        const t = runtimes.get(id)?.term;
+        if (t) ipc.terminalResize(id, t.cols, t.rows).catch(() => undefined);
+      })
+      .catch(() => patchPane(id, { status: "closed", message: tr("The session ended") }));
+  }
 }
 
 // ───────────────────────────── reconnect ─────────────────────────────
@@ -2351,6 +2567,19 @@ export function requestClosePane(paneId: Uuid) {
   void closePane(paneId);
 }
 
+/** Close several panes at once, with one confirmation when any is still connected. */
+export function requestClosePanes(paneIds: readonly Uuid[]) {
+  const s = terminalStore.get();
+  const ids = paneIds.filter((id) => s.panes[id]);
+  if (ids.length === 0) return;
+  const live = ids.some((id) => s.panes[id]?.status === "connected");
+  if (live && currentSettings?.confirmCloseTab) {
+    update((st) => ({ ...st, pendingClose: ids }));
+    return;
+  }
+  for (const id of ids) void closePane(id);
+}
+
 export function confirmPendingClose(accept: boolean) {
   const ids = terminalStore.get().pendingClose;
   update((s) => ({ ...s, pendingClose: null }));
@@ -2472,14 +2701,14 @@ function pruneGroups(
  * The tab group called `name`, created (with the next free colour) when there
  * is none. Connect all on a host group uses it, so reconnecting a group reuses it.
  */
-export function ensureTabGroup(name: string): string {
+export function ensureTabGroup(name: string, color?: string): string {
   const s = terminalStore.get();
   const found = Object.values(s.tabGroups).find((g) => g.name === name);
   if (found) return found.id;
   const group: TabGroup = {
     id: uuid(),
     name,
-    color: nextTabGroupColor(Object.values(s.tabGroups).map((g) => g.color)),
+    color: color ?? nextTabGroupColor(Object.values(s.tabGroups).map((g) => g.color)),
   };
   update((st) => ({ ...st, tabGroups: { ...st.tabGroups, [group.id]: group } }));
   return group.id;

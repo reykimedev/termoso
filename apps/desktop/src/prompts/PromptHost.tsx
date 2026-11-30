@@ -557,7 +557,7 @@ function PasswordPrompt({
           />
         </Field>
         {list.length > 0 && (
-          <Field label={tr("Or sign in with an identity from your keychain")}>
+          <Field label={tr("Or sign in with a credential from your keychain")}>
             <TextField
               select
               fullWidth
@@ -592,7 +592,7 @@ function PasswordPrompt({
             }
             label={
               chosen
-                ? tr("Use this identity for this host from now on")
+                ? tr("Use this credential for this host from now on")
                 : tr("Save to this host in the vault")
             }
           />

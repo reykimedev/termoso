@@ -132,6 +132,9 @@ function parseTargetKey(key: string): CommandTarget {
  * session, the tab on screen, every session, a tab group or a tag group.
  * Each session gets a line once, however many of the chosen groups it is in.
  */
+/** Height of the select, switch, buttons and send button. */
+const CONTROL_HEIGHT = 32;
+
 export function CommandWindow() {
   const open = useTerminal((s) => s.commandWindow.open);
   const target = useTerminal((s) => s.commandWindow.target);
@@ -223,125 +226,139 @@ export function CommandWindow() {
       aria-label={tr("Command window")}
       sx={{
         display: "flex",
-        alignItems: "flex-start",
-        gap: 1,
+        flexDirection: "column",
+        gap: 0.75,
         px: 1.25,
         py: 0.75,
         borderTop: 1,
         borderColor: "border.light",
         bgcolor: "surface.base",
-        flexWrap: "wrap",
       }}
     >
-      <Select
-        size="small"
-        value={targetKey(target)}
-        onChange={(e) => setCommandTarget(parseTargetKey(e.target.value))}
-        aria-label={tr("Send to")}
-        sx={{ minWidth: 180, maxWidth: 260, fontSize: 13 }}
-      >
-        <MenuItem value="active">{tr("This session")}</MenuItem>
-        <MenuItem value="visible">{tr("Visible sessions")}</MenuItem>
-        <MenuItem value="all">{tr("All sessions")}</MenuItem>
-        {groupList.length > 0 && <ListSubheader>{tr("Tab groups")}</ListSubheader>}
-        {groupList.map((g) => (
-          <MenuItem key={g.id} value={`group:${g.id}`}>
-            <Box
-              component="span"
-              sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: g.color, mr: 1 }}
-            />
-            {g.name}
-          </MenuItem>
-        ))}
-        {hostGroupList.length > 0 && <ListSubheader>{tr("Host groups")}</ListSubheader>}
-        {hostGroupList.map((p) => (
-          <MenuItem
-            key={JSON.stringify(p)}
-            value={`hostGroup:${JSON.stringify(p)}`}
-            sx={{ pl: 2 + (p.length - 1) * 1.5 }}
-          >
-            {p[p.length - 1]}
-          </MenuItem>
-        ))}
-        {tagList.length > 0 && <ListSubheader>{tr("Tags")}</ListSubheader>}
-        {tagList.map((t) => (
-          <MenuItem key={t} value={`tag:${t}`} sx={{ pl: 2 + (t.split(".").length - 1) * 1.5 }}>
-            #{t}
-          </MenuItem>
-        ))}
-      </Select>
-      <InputBase
-        inputRef={inputRef}
-        multiline
-        // No length limit, so a whole config can be pasted. It starts at 3 lines and grows to
-        // 12 (the large size shows 12 to 30); past that the box scrolls.
-        minRows={live ? 1 : large ? 12 : 3}
-        maxRows={large ? 30 : 12}
-        value={live ? "" : text}
-        placeholder={
-          live
-            ? tr("Keys go straight to {count} sessions", { count })
-            : tr("Type or paste commands. Enter sends, Shift+Enter adds a line")
-        }
-        onChange={(e) => {
-          if (!live) setText(e.target.value);
-        }}
-        onKeyDown={onKeyDown}
-        sx={{
-          flex: "1 1 360px",
-          minWidth: 0,
-          fontFamily: monoFontFamily,
-          fontSize: 13,
-          px: 1,
-          py: 0.5,
-          borderRadius: 1,
-          bgcolor: "surface.highest",
-        }}
-        inputProps={{ "aria-label": tr("Command") }}
-      />
-      <Button
-        variant="contained"
-        size="small"
-        startIcon={<SendRoundedIcon />}
-        disabled={live || count === 0 || !text.trim()}
-        onClick={send}
-        sx={{ whiteSpace: "nowrap" }}
-      >
-        {count === 1 ? tr("Send") : tr("Send to {count}", { count })}
-      </Button>
-      <FormControlLabel
-        control={<Switch size="small" checked={live} onChange={(e) => setLive(e.target.checked)} />}
-        label={tr("Send keys as I type")}
-        slotProps={{ typography: { variant: "body2" } }}
-        sx={{ mr: 0 }}
-      />
-      <Tooltip title={large ? tr("Smaller input") : tr("Larger input")}>
-        <IconButton
+      {/* Every control in the toolbar row shares one height, so they line up. */}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: CONTROL_HEIGHT }}>
+        <Select
           size="small"
-          aria-label={large ? tr("Smaller input") : tr("Larger input")}
-          aria-pressed={large}
-          onClick={() => {
-            setLarge(!large);
-            saveLarge(!large);
-            inputRef.current?.focus();
+          value={targetKey(target)}
+          onChange={(e) => setCommandTarget(parseTargetKey(e.target.value))}
+          aria-label={tr("Send to")}
+          sx={{ minWidth: 180, maxWidth: 260, height: CONTROL_HEIGHT, fontSize: 13 }}
+        >
+          <MenuItem value="active">{tr("This session")}</MenuItem>
+          <MenuItem value="visible">{tr("Visible sessions")}</MenuItem>
+          <MenuItem value="all">{tr("All sessions")}</MenuItem>
+          {groupList.length > 0 && <ListSubheader>{tr("Tab groups")}</ListSubheader>}
+          {groupList.map((g) => (
+            <MenuItem key={g.id} value={`group:${g.id}`}>
+              <Box
+                component="span"
+                sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: g.color, mr: 1 }}
+              />
+              {g.name}
+            </MenuItem>
+          ))}
+          {hostGroupList.length > 0 && <ListSubheader>{tr("Host groups")}</ListSubheader>}
+          {hostGroupList.map((p) => (
+            <MenuItem
+              key={JSON.stringify(p)}
+              value={`hostGroup:${JSON.stringify(p)}`}
+              sx={{ pl: 2 + (p.length - 1) * 1.5 }}
+            >
+              {p[p.length - 1]}
+            </MenuItem>
+          ))}
+          {tagList.length > 0 && <ListSubheader>{tr("Tags")}</ListSubheader>}
+          {tagList.map((t) => (
+            <MenuItem key={t} value={`tag:${t}`} sx={{ pl: 2 + (t.split(".").length - 1) * 1.5 }}>
+              #{t}
+            </MenuItem>
+          ))}
+        </Select>
+        <FormControlLabel
+          control={
+            <Switch size="small" checked={live} onChange={(e) => setLive(e.target.checked)} />
+          }
+          label={tr("Send keys as I type")}
+          slotProps={{ typography: { variant: "body2" } }}
+          sx={{
+            mr: 0,
+            ml: 0.5,
+            height: CONTROL_HEIGHT,
+            "& .MuiFormControlLabel-label": { ml: 0.75 },
           }}
-        >
-          {large ? (
-            <CloseFullscreenRoundedIcon fontSize="small" />
-          ) : (
-            <OpenInFullRoundedIcon fontSize="small" />
-          )}
-        </IconButton>
-      </Tooltip>
-      <Tooltip title={tr("Close")}>
-        <IconButton
+        />
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title={large ? tr("Smaller input") : tr("Larger input")}>
+          <IconButton
+            size="small"
+            aria-label={large ? tr("Smaller input") : tr("Larger input")}
+            aria-pressed={large}
+            sx={{ width: CONTROL_HEIGHT, height: CONTROL_HEIGHT }}
+            onClick={() => {
+              setLarge(!large);
+              saveLarge(!large);
+              inputRef.current?.focus();
+            }}
+          >
+            {large ? (
+              <CloseFullscreenRoundedIcon fontSize="small" />
+            ) : (
+              <OpenInFullRoundedIcon fontSize="small" />
+            )}
+          </IconButton>
+        </Tooltip>
+        <Tooltip title={tr("Close")}>
+          <IconButton
+            size="small"
+            aria-label={tr("Close")}
+            sx={{ width: CONTROL_HEIGHT, height: CONTROL_HEIGHT }}
+            onClick={() => setCommandWindowOpen(false)}
+          >
+            <CloseRoundedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Box>
+      <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1 }}>
+        <InputBase
+          inputRef={inputRef}
+          multiline
+          // No length limit, so a whole config can be pasted. It starts at 3 lines and grows to
+          // 12 (the large size shows 12 to 30); past that the box scrolls.
+          minRows={live ? 1 : large ? 12 : 3}
+          maxRows={large ? 30 : 12}
+          value={live ? "" : text}
+          placeholder={
+            live
+              ? tr("Keys go straight to {count} sessions", { count })
+              : tr("Type or paste commands. Enter sends, Shift+Enter adds a line")
+          }
+          onChange={(e) => {
+            if (!live) setText(e.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            fontFamily: monoFontFamily,
+            fontSize: 13,
+            px: 1,
+            py: 0.5,
+            borderRadius: 1,
+            bgcolor: "surface.highest",
+          }}
+          inputProps={{ "aria-label": tr("Command") }}
+        />
+        <Button
+          variant="contained"
           size="small"
-          aria-label={tr("Close")}
-          onClick={() => setCommandWindowOpen(false)}
+          startIcon={<SendRoundedIcon />}
+          disabled={live || count === 0 || !text.trim()}
+          onClick={send}
+          sx={{ whiteSpace: "nowrap", height: CONTROL_HEIGHT, flexShrink: 0 }}
         >
-          <CloseRoundedIcon fontSize="small" />
-        </IconButton>
-      </Tooltip>
+          {count === 1 ? tr("Send") : tr("Send to {count}", { count })}
+        </Button>
+      </Box>
     </Box>
   );
 }

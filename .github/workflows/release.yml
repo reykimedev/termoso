@@ -189,17 +189,19 @@ jobs:
         working-directory: apps/desktop
 
       # The embedded VPN client (crates/labterm-netbird/go), bundled next to the app.
-      # No Windows build of it yet.
+      # Windows on Arm has none yet (cgo needs an aarch64 MinGW); the app then
+      # says VPN networks are not available in this build.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: runner.os != 'Windows'
+        if: matrix.target != 'aarch64-pc-windows-msvc'
         with:
           go-version-file: crates/labterm-netbird/go/go.mod
           cache-dependency-path: crates/labterm-netbird/go/go.sum
       - name: VPN client library
-        if: runner.os != 'Windows'
+        if: matrix.target != 'aarch64-pc-windows-msvc'
+        shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: apps/desktop/src-tauri/vpn/build.sh "$TARGET"
+        run: apps/desktop/src-tauri/vpn/build.sh "${TARGET:-}"
 
       # Tauri reads the APPLE_* variables only when they are set, and an empty
       # APPLE_SIGNING_IDENTITY would override the ad-hoc identity from

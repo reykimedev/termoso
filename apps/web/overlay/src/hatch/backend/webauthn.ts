@@ -268,3 +268,65 @@ export async function prfCreate(name: string, salt: string, exclude: string[]): 
   if (!ext?.enabled) noPrf();
   return prfGet([{ credentialId: b64url(new Uint8Array(cred.rawId)), salt }]);
 }
+
+// ── signing in to the Labterm server with a security key ──────────────────────────────────────
+
+interface ServerRequest {
+  challenge?: string;
+  rpId?: string;
+  allowCredentials?: { id: string; transports?: AuthenticatorTransport[] }[];
+  userVerification?: UserVerificationRequirement;
+}
+
+/**
+ * Answers the server's sign-in challenge (`{ publicKey: … }` as webauthn-rs sends it) with the
+ * browser's own dialog, which asks for the PIN itself. The browser only signs for a relying party
+ * id that is this host or a parent domain of it, so the server's `rp_id` must cover this site and
+ * its origin must be in `LABTERM_WEBAUTHN__ORIGINS`. Returns the credential JSON the server's
+ * `auth/mfa/verify` takes.
+ */
+export async function assertForServer(options: unknown) {
+  if (!supported()) fail("fido2_no_device", "This browser has no security key support");
+  const pk = (options as { publicKey?: ServerRequest } | null)?.publicKey;
+  if (!pk?.challenge) fail("invalid", "Unexpected answer from the server");
+  const rpId = pk.rpId ?? location.hostname;
+  if (!allowedRpId(location.hostname, rpId))
+    fail(
+      "fido2",
+      "Security keys for this server belong to {site}, so Labterm Web at {here} can't use them. Use another method.",
+      { site: rpId, here: location.hostname },
+    );
+  let cred: PublicKeyCredential | null;
+  try {
+    cred = (await navigator.credentials.get({
+      publicKey: {
+        challenge: unb64url(pk.challenge),
+        rpId,
+        allowCredentials: (pk.allowCredentials ?? []).map((c) => ({
+          type: "public-key" as const,
+          id: unb64url(c.id),
+          ...(c.transports ? { transports: c.transports } : {}),
+        })),
+        userVerification: pk.userVerification ?? "preferred",
+        timeout: TIMEOUT_MS,
+      },
+    })) as PublicKeyCredential | null;
+  } catch (e) {
+    failWith(e);
+  }
+  if (!cred) fail("fido2_denied", "Cancelled, or the security key timed out");
+  const r = cred.response as AuthenticatorAssertionResponse;
+  const id = b64url(new Uint8Array(cred.rawId));
+  return {
+    id,
+    rawId: id,
+    type: "public-key",
+    response: {
+      authenticatorData: b64url(new Uint8Array(r.authenticatorData)),
+      clientDataJSON: b64url(new Uint8Array(r.clientDataJSON)),
+      signature: b64url(new Uint8Array(r.signature)),
+      userHandle: r.userHandle ? b64url(new Uint8Array(r.userHandle)) : null,
+    },
+    clientExtensionResults: {},
+  };
+}

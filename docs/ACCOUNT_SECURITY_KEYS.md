@@ -29,8 +29,8 @@ Security keys on the clients today:
 | Client | Second factor with a security key |
 | --- | --- |
 | Android | Yes, CTAP2 over USB or NFC |
-| Desktop | No: "Security keys are not available in the desktop app yet" (`SignIn.tsx`) |
-| Labterm Web | No: sign-in offers no WebAuthn yet |
+| Desktop | Yes since step 1: CTAP2 over USB on Linux and macOS, the Windows Security dialog on Windows |
+| Labterm Web | Yes since step 1, when the server's rp id covers the web host (see below) |
 | Account page (browser) | Yes, the server's own WebAuthn |
 
 ## Proposal: "Security keys only"
@@ -88,6 +88,11 @@ credential asks for the key's PIN.
 ## Steps, each its own PR
 
 1. Desktop and Labterm Web: sign in with a security key (closes today's gaps, useful on its own).
+   Done: sign-in and step-up on desktop, sign-in on the web (the web has no step-up yet). Keys
+   are still added on Android or the server's account page; adding them in the desktop and web
+   settings comes with step 3. Tested with Chromium's virtual authenticator against a real server
+   (`apps/web/e2e/security-key-signin.mjs`); the desktop USB and Windows paths still need a test
+   with a real key.
 2. Server: the setting, the method filter, step-up with a key, synced-passkey refusal, the
    recovery waiting period, audit events. Plus tests for every refused path.
 3. Clients: the setting under Account → Security, the "two keys first" flow, the waiting-period

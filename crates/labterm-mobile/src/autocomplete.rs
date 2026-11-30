@@ -141,6 +141,12 @@ impl Completer {
     }
 }
 
+/// Whether a path query's directory can be listed without knowing the
+/// shell's working directory (absolute or under `~`).
+pub(crate) fn listable(dir: &str) -> bool {
+    dir.starts_with('/') || dir.starts_with('~')
+}
+
 /// Combine the offline items with a listing into the final strip.
 pub(crate) fn finish(
     items: Vec<Suggestion>,
@@ -177,6 +183,16 @@ mod tests {
         }
         .into();
         assert_eq!(hist.insert, " status");
+    }
+
+    #[test]
+    fn only_paths_independent_of_the_cwd_are_listed() {
+        assert!(listable("/etc/"));
+        assert!(listable("~/"));
+        assert!(listable("~/src/"));
+        assert!(!listable(""));
+        assert!(!listable("src/"));
+        assert!(!listable("../"));
     }
 
     #[test]

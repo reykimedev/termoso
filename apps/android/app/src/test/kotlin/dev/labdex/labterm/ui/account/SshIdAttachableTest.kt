@@ -27,6 +27,7 @@ class SshIdAttachableTest {
         usedBy = 0u,
         hasCertificate = false,
         securityKey = securityKey,
+        access = null,
         updatedAt = 0,
     )
 

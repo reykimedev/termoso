@@ -72,6 +72,11 @@ impl Aad {
         Self(c.finish())
     }
 
+    /// AAD from a canonical, length-prefixed encoding (`canon`).
+    pub(crate) fn from_canon(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     /// AAD for the account private key wrapped by the account KEK.
     pub fn account_private_key() -> Self {
         Self::label(&["account-private-key"])

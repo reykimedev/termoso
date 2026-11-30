@@ -1,10 +1,11 @@
 //! Applies the member's team access rules (`labterm_core::acl`) to lists:
 //! hosts the rules hide are left out, and so are groups with nothing
-//! visible below them. Personal and local vaults are never touched.
+//! visible below them, and so are keys and credentials the rules hide.
+//! Personal and local vaults are never touched.
 
 use std::collections::{HashMap, HashSet};
 
-use labterm_core::acl::{Access, VaultRules};
+use labterm_core::acl::{Access, ItemRules, VaultRules};
 use labterm_core::model::{Entity, Group, Host};
 use labterm_core::store::Store;
 use uuid::Uuid;
@@ -57,6 +58,117 @@ impl Visibility {
         }
         Ok(out)
     }
+}
+
+/// Key and credential rules per vault, loaded once per list.
+#[derive(Default)]
+pub struct Items {
+    vaults: HashMap<Uuid, ItemRules>,
+}
+
+impl Items {
+    fn rules(&mut self, store: &Store, vault_id: Uuid) -> Result<&ItemRules> {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.vaults.entry(vault_id) {
+            e.insert(ItemRules::load(store, vault_id)?);
+        }
+        Ok(&self.vaults[&vault_id])
+    }
+
+    /// `None` when the item is hidden, else the limit to show on its card
+    /// (`connect` / `read`, `None` = vault access).
+    pub fn access(
+        &mut self,
+        store: &Store,
+        vault_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Option<String>>> {
+        Ok(match self.rules(store, vault_id)?.access(id) {
+            Some(Access::None) => None,
+            Some(a) => Some(Some(a.as_str().to_string())),
+            None => Some(None),
+        })
+    }
+
+    /// The item's secrets may leave the device (backups, exports).
+    pub fn readable(&mut self, store: &Store, vault_id: Uuid, id: Uuid) -> Result<bool> {
+        Ok(self.rules(store, vault_id)?.readable(id))
+    }
+}
+
+/// Ids a backup of `vault_id` leaves out: hosts the member may not read
+/// (with their settings, port forwards, snippet and tag links), groups the
+/// rules hide, and keys and credentials whose secrets the member may not
+/// read (with their certificates). Empty outside team vaults with rules.
+pub fn backup_excluded(store: &Store, vault_id: Uuid) -> Result<HashSet<Uuid>> {
+    use labterm_core::model::{HostSnippet, Identity, PfRule, SshCertificate, SshKey, TagHost};
+    let hosts_rules = VaultRules::load(store, vault_id)?;
+    let items = ItemRules::load(store, vault_id)?;
+    let mut out = HashSet::new();
+    let v = Some(vault_id);
+    let hosts = store.list::<Host>(v)?;
+    let mut visible = Vec::new();
+    for h in &hosts {
+        if hosts_rules.host_visible(h) {
+            visible.push(h);
+        }
+        if !hosts_rules.host_settings_open(h) {
+            out.insert(h.id);
+            out.extend(
+                [
+                    h.data.ssh_config_id,
+                    h.data.telnet_config_id,
+                    h.data.webdav_config_id,
+                    h.data.s3_config_id,
+                    h.data.serial_config_id,
+                ]
+                .into_iter()
+                .flatten(),
+            );
+        }
+    }
+    let groups = store.list::<Group>(v)?;
+    let shown = Visibility::default().groups(store, &groups, &visible)?;
+    for g in &groups {
+        if !shown.contains(&g.id) {
+            out.insert(g.id);
+            out.extend(
+                [g.data.ssh_config_id, g.data.telnet_config_id]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+    for r in store.list::<PfRule>(v)? {
+        if out.contains(&r.data.host_id) {
+            out.insert(r.id);
+        }
+    }
+    for l in store.list::<HostSnippet>(v)? {
+        if out.contains(&l.data.host_id) {
+            out.insert(l.id);
+        }
+    }
+    for l in store.list::<TagHost>(v)? {
+        if out.contains(&l.data.host_id) {
+            out.insert(l.id);
+        }
+    }
+    for i in store.list::<Identity>(v)? {
+        if !items.readable(i.id) {
+            out.insert(i.id);
+        }
+    }
+    for k in store.list::<SshKey>(v)? {
+        if !items.readable(k.id) {
+            out.insert(k.id);
+        }
+    }
+    for c in store.list::<SshCertificate>(v)? {
+        if c.data.ssh_key_id.is_some_and(|k| out.contains(&k)) {
+            out.insert(c.id);
+        }
+    }
+    Ok(out)
 }
 
 /// [`crate::hosts::form`] for the host editor: refused when the member may

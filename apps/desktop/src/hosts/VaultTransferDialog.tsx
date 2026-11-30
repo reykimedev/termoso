@@ -91,7 +91,7 @@ const actionText = (a: TransferAction): string =>
 
 const kindText = (k: string): string =>
   ({
-    identity: tr("Identity"),
+    identity: tr("Credential"),
     ssh_key: tr("Key"),
     snippet: tr("Snippet"),
     proxy: tr("Proxy"),
@@ -236,7 +236,7 @@ function Body({
             icon={<GroupsRoundedIcon fontSize="small" />}
             title={tr("Logins go along")}
             text={tr(
-              "Usernames, passwords, identities and keys are copied into {vault}, re-encrypted with its key.",
+              "Usernames, passwords, credentials and keys are copied into {vault}, re-encrypted with its key.",
               { vault: targetVault.name },
             )}
           />

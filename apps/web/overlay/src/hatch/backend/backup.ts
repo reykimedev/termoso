@@ -3,6 +3,7 @@
 // XChaCha20-Poly1305 framing. This is also how vaults move between accounts and servers: export
 // from one, sign in to the other, restore into a vault there.
 import { LABTERM_VERSION } from "../build";
+import * as acl from "./acl";
 import { fail } from "./errors";
 import * as files from "./files";
 import * as policy from "./policy";
@@ -73,7 +74,11 @@ function dump(id: Uuid): VaultDump {
     fail("invalid", 'vault "{name}" is locked and cannot be exported', {
       name: v.name,
     });
-  const all = Object.values(s().entities).filter((e) => e.vaultId === id && !e.deleted);
+  // Only what the member's team access rules let them read leaves.
+  const excluded = acl.backupExcluded(id);
+  const all = Object.values(s().entities).filter(
+    (e) => e.vaultId === id && !e.deleted && !excluded.has(e.id),
+  );
   const entities: EntityDump[] = [];
   for (const kind of KINDS)
     for (const e of all)

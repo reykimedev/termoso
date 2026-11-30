@@ -1,4 +1,4 @@
-//! Group/host access rules in team vaults: permissions, validation,
+//! Group, host, key and credential access rules in team vaults: permissions, validation,
 //! per-user resolution (member beats role) and server-side write denial.
 
 mod common;
@@ -282,4 +282,46 @@ async fn entity_acl_is_resolved_and_enforced() {
         StatusCode::BAD_REQUEST,
     )
     .await;
+
+    // Keys and credentials carry rules of their own, enforced like hosts.
+    for kind in ["ssh_key", "identity"] {
+        let id = Uuid::new_v4();
+        let item = |u: &User, base: Option<i64>, label: &str| EntityChange {
+            secret_rotated_at: None,
+            id,
+            kind: kind.into(),
+            vault_id: vault.id,
+            base_version: base,
+            key_version: 1,
+            data: u.encrypt_entity(&key, kind, id, &format!(r#"{{"label":"{label}"}}"#)),
+            updated_at: OffsetDateTime::now_utc(),
+        };
+        assert!(push(s, &owner, item(&owner, None, "v1")).await);
+        let _: serde_json::Value = s
+            .json(
+                Method::PUT,
+                &acl_path,
+                Some(owner.token()),
+                Some(&serde_json::json!({
+                    "entity_id": id, "entity_kind": kind,
+                    "principal_kind": "member", "user_id": bob.id(), "mode": "connect"
+                })),
+            )
+            .await;
+        let me: serde_json::Value = s
+            .json(Method::GET, "/acl/me", Some(bob.token()), NOBODY)
+            .await;
+        assert!(
+            me["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["entity_id"] == id.to_string()
+                    && r["entity_kind"] == kind
+                    && r["mode"] == "connect")
+        );
+        assert!(!push(s, &bob, item(&bob, Some(1), "v2")).await);
+        assert!(!delete(s, &bob, id, 1).await);
+        assert!(push(s, &owner, item(&owner, Some(1), "v2")).await);
+    }
 }

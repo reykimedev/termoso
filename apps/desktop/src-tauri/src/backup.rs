@@ -7,7 +7,6 @@
 //! plaintext never crosses IPC.
 
 use labterm_client::backup;
-use labterm_core::model::{Entity, Identity};
 use labterm_core::store::Store;
 use serde::Serialize;
 use uuid::Uuid;
@@ -83,13 +82,17 @@ pub fn hosts_csv(
     let mut out = String::new();
     out.push_str(&CSV_HEADER.join(","));
     out.push('\n');
+    // Passwords only of credentials the team rules let the member read.
+    let mut items = labterm_client::access::Items::default();
     for c in &cards {
         let password = if include_passwords {
             let r = store.resolve_host_in(c.id, Some(c.vault_id))?;
-            r.identity
-                .as_ref()
-                .and_then(|i: &Entity<Identity>| i.data.password.clone())
-                .unwrap_or_default()
+            match r.identity.as_ref() {
+                Some(i) if items.readable(store, i.vault_id, i.id)? => {
+                    i.data.password.clone().unwrap_or_default()
+                }
+                _ => String::new(),
+            }
         } else {
             String::new()
         };
@@ -347,7 +350,7 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use labterm_core::model::{Group, Host, SshConfig};
+    use labterm_core::model::{Group, Host, Identity, SshConfig};
     use labterm_crypto::keys::SymmetricKey;
 
     fn store() -> (Store, Uuid) {

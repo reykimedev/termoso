@@ -85,6 +85,29 @@ pub fn sign(key: &PrivateKey, data: &[u8]) -> Result<Vec<u8>> {
     )
 }
 
+/// Answer a relying party's WebAuthn `options` (account sign-in) through
+/// the Windows dialog, which asks for the PIN itself when the key needs one.
+pub fn webauthn_assert(
+    options: &super::webauthn::RequestOptions,
+    origin: &str,
+) -> std::result::Result<serde_json::Value, Fido2Error> {
+    let (client_data_json, _) =
+        super::webauthn::client_data("webauthn.get", options.challenge(), origin);
+    let a = wh::webauthn_get(
+        options.rp_id(),
+        &client_data_json,
+        &options.allowed_credentials(),
+        uv(options.requires_user_verification()),
+    )?;
+    Ok(super::webauthn::assertion_json(
+        a.credential_id,
+        a.auth_data,
+        client_data_json,
+        a.signature,
+        a.user_id,
+    ))
+}
+
 /// Create a credential through the Windows dialog and wrap it as an
 /// OpenSSH `sk-*` key.
 pub fn generate(opts: &GenerateOptions) -> Result<KeyMaterial> {

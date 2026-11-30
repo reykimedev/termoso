@@ -55,3 +55,12 @@ manifest, module or wasm file stops the app before it runs.
 `passkey-unlock.mjs` needs only the built app on `serve.mjs` (no server, relay or SSH): it uses
 Chromium's virtual authenticators with PRF to check decision 0014, including the move of a v1
 store to a data key. `node apps/web/e2e/passkey-unlock.mjs`.
+
+## Security key sign-in
+
+`security-key-signin.mjs` needs the Labterm server and the built app from the table above (no
+relay, SSH or mail). The server must accept WebAuthn from the app's origin:
+`LABTERM_WEBAUTHN__RP_ID=localhost` and `LABTERM_WEBAUTHN__ORIGINS=http://localhost:5173`. The
+test makes an account, adds a virtual security key to it with the server's own WebAuthn endpoints,
+signs out and back in with the key, and checks that a key the account doesn't know is refused.
+`node apps/web/e2e/security-key-signin.mjs`.

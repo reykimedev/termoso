@@ -19,7 +19,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use labterm_core::hostkey::KnownHosts;
-use labterm_core::ssh::{IpVersion, LanCheck, LanTarget, lan_check};
+use labterm_core::ssh::{IpVersion, LanCheck, LanTarget, lan_report};
 use labterm_core::store::Store;
 use serde::Serialize;
 use uuid::Uuid;
@@ -75,6 +75,9 @@ pub struct HostReach {
     /// A LAN address answered, but with another host key, so it was not
     /// used (a different network on the same range).
     pub lan_untrusted: bool,
+    /// What the host's name resolved to on this network, LAN or not (empty:
+    /// it didn't resolve), so the user sees why it isn't on this LAN.
+    pub lan_resolved: Vec<String>,
     /// Connect time through the network, for [`Reach::Vpn`].
     pub vpn_ms: Option<u64>,
     /// Why the host didn't answer, for [`Reach::Unreachable`].
@@ -97,6 +100,7 @@ struct Found {
     state: Reach,
     lan_address: Option<String>,
     lan_untrusted: bool,
+    lan_resolved: Vec<String>,
     vpn_ms: Option<u64>,
     error: Option<String>,
 }
@@ -182,6 +186,7 @@ pub fn states(
                     state: f.state.clone(),
                     lan_address: f.lan_address.clone(),
                     lan_untrusted: f.lan_untrusted,
+                    lan_resolved: f.lan_resolved.clone(),
                     vpn_ms: f.vpn_ms,
                     error: f.error.clone(),
                     checked_secs_ago: Some(age.as_secs()),
@@ -191,6 +196,7 @@ pub fn states(
                     state: Reach::Checking,
                     lan_address: None,
                     lan_untrusted: false,
+                    lan_resolved: Vec::new(),
                     vpn_ms: None,
                     error: None,
                     checked_secs_ago: None,
@@ -236,11 +242,13 @@ pub fn recheck(host_id: Uuid) {
 }
 
 async fn check(p: &Plan) -> Found {
-    let lan = lan_check(&p.lan).await;
+    let report = lan_report(&p.lan).await;
+    let lan = report.check;
     let mut found = Found {
         state: Reach::VpnOff,
         lan_address: None,
         lan_untrusted: lan == LanCheck::Untrusted,
+        lan_resolved: report.resolved.iter().map(|ip| ip.to_string()).collect(),
         vpn_ms: None,
         error: None,
     };

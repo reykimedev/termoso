@@ -81,6 +81,11 @@ impl RequestOptions {
         &self.rp_id
     }
 
+    /// The relying party's challenge.
+    pub fn challenge(&self) -> &[u8] {
+        &self.challenge.0
+    }
+
     /// Credential ids the relying party accepts.
     pub fn allowed_credentials(&self) -> Vec<&[u8]> {
         self.allow_credentials
@@ -248,6 +253,27 @@ fn credential_json<R: Serialize>(id: Vec<u8>, response: R) -> serde_json::Value 
     .expect("credential serializes")
 }
 
+/// `PublicKeyCredential` JSON for an assertion a platform API made over
+/// `client_data_json` (from [`client_data`]): what the relying party's
+/// `verify` endpoint takes.
+pub fn assertion_json(
+    credential_id: Vec<u8>,
+    auth_data: Vec<u8>,
+    client_data_json: Vec<u8>,
+    signature: Vec<u8>,
+    user_handle: Option<Vec<u8>>,
+) -> serde_json::Value {
+    credential_json(
+        credential_id,
+        AssertionResponse {
+            authenticator_data: Bytes(auth_data),
+            client_data_json: Bytes(client_data_json),
+            signature: Bytes(signature),
+            user_handle: user_handle.map(Bytes),
+        },
+    )
+}
+
 /// Answer `options` (from the relying party's `challenge` endpoint) with
 /// `token`: `PublicKeyCredential` JSON for its `verify` endpoint. `origin`
 /// must be one the relying party allows.
@@ -271,14 +297,12 @@ pub fn assert<T: CtapTransport>(
         },
         pin,
     )?;
-    Ok(credential_json(
+    Ok(assertion_json(
         assertion.credential_id,
-        AssertionResponse {
-            authenticator_data: Bytes(assertion.data.auth_data),
-            client_data_json: Bytes(client_data_json),
-            signature: Bytes(assertion.data.signature),
-            user_handle: assertion.user_id.map(Bytes),
-        },
+        assertion.data.auth_data,
+        client_data_json,
+        assertion.data.signature,
+        assertion.user_id,
     ))
 }
 

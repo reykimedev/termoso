@@ -66,6 +66,7 @@ import {
   errorMessage,
   type HostsView,
   type IdentityCard,
+  type ItemAccess,
   type KeyCard,
   type Uuid,
 } from "@/ipc/types";
@@ -308,13 +309,13 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           {
             label: tr("Export private key…"),
             icon: <FileDownloadRoundedIcon fontSize="small" />,
-            disabled: card.unreadable,
+            disabled: card.unreadable || secretsClosed(card),
             onClick: () => setDialog({ kind: "export", card }),
           },
           {
             label: tr("Change passphrase…"),
             icon: <LockResetRoundedIcon fontSize="small" />,
-            disabled: card.unreadable || readOnly,
+            disabled: card.unreadable || readOnly || !!card.access,
             onClick: () => setDialog({ kind: "passphrase", card }),
             divider: true,
           },
@@ -328,19 +329,20 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: readOnly || !!card.access,
       items: vaultTargets(card, true, ipc.keyCopyToVault, "editKey"),
     },
     {
       label: tr("Copy to"),
       icon: <LibraryAddOutlinedIcon fontSize="small" />,
+      disabled: secretsClosed(card),
       items: vaultTargets(card, false, ipc.keyCopyToVault, "editKey"),
     },
     {
       label: tr("Remove"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
       danger: true,
-      disabled: readOnly,
+      disabled: readOnly || !!card.access,
       onClick: () => setDialog({ kind: "deleteKey", card }),
     },
   ];
@@ -365,19 +367,20 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly,
+      disabled: readOnly || !!card.access,
       items: vaultTargets(card, true, ipc.identityCopyToVault, "identity"),
     },
     {
       label: tr("Copy to"),
       icon: <LibraryAddOutlinedIcon fontSize="small" />,
+      disabled: secretsClosed(card),
       items: vaultTargets(card, false, ipc.identityCopyToVault, "identity"),
     },
     {
       label: tr("Remove"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
       danger: true,
-      disabled: readOnly,
+      disabled: readOnly || !!card.access,
       onClick: () => setDialog({ kind: "deleteIdentity", card }),
     },
   ];
@@ -516,7 +519,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       divider: true,
     },
     {
-      label: tr("New identity"),
+      label: tr("New credential"),
       icon: <BadgeOutlinedIcon fontSize="small" />,
       onClick: () => openPanel({ kind: "identity", id: null }),
     },
@@ -535,7 +538,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                   autoFocus
                   value={query}
                   onChange={setQuery}
-                  placeholder={tr("Search keys and identities")}
+                  placeholder={tr("Search keys and credentials")}
                 />
               ) : null}
               <ToolIconButton
@@ -603,7 +606,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               }
             >
               {tr(
-                "Keys and identities in this vault stay on this device: sync of keys and identities is off, so they are not uploaded and are deleted when you sign out.",
+                "Keys and credentials in this vault stay on this device: sync of keys and credentials is off, so they are not uploaded and are deleted when you sign out.",
               )}
             </Alert>
           )}
@@ -651,18 +654,18 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               )}
               {(shownIds.length > 0 || !query) && (
                 <Box>
-                  <SectionTitle>{tr("Identities")}</SectionTitle>
+                  <SectionTitle>{tr("Credentials")}</SectionTitle>
                   {shownIds.length === 0 ? (
                     <Typography variant="body2" color="text.secondary">
                       {tr(
-                        "An identity bundles a username with a password, key or certificate so several hosts can share it.",
+                        "A credential bundles a username with a password, key or certificate so several hosts can share it.",
                       )}{" "}
                       <Button
                         size="small"
                         variant="text"
                         onClick={() => openPanel({ kind: "identity", id: null })}
                       >
-                        {tr("New identity")}
+                        {tr("New credential")}
                       </Button>
                     </Typography>
                   ) : (
@@ -675,7 +678,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 <EmptyState
                   compact
                   title={tr("Nothing matches")}
-                  description={tr("No key or identity matches “{query}”.", { query })}
+                  description={tr("No key or credential matches “{query}”.", { query })}
                 />
               )}
             </Stack>
@@ -793,9 +796,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
         <OpksshEditPanel
           key={editing.id}
           card={editing}
-          vaultName={vaultName}
+          vaultName={withAccess(vaultName, editing)}
           busy={panelOp.isPending || op.isPending}
-          readOnly={readOnly}
+          readOnly={readOnly || !!editing.access}
           error={panelError}
           menu={keyMenu(editing, true)}
           onClose={closePanel}
@@ -819,9 +822,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
         <EditKeyPanel
           key={editing.id}
           card={editing}
-          vaultName={vaultName}
+          vaultName={withAccess(vaultName, editing)}
           busy={panelOp.isPending || op.isPending}
-          readOnly={readOnly}
+          readOnly={readOnly || !!editing.access}
           error={panelError}
           menu={keyMenu(editing, true)}
           onClose={closePanel}
@@ -850,6 +853,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             if (!requirePerm(editing.vaultId, "keys.export")) return;
             setDialog({ kind: "exportToHost", card: editing });
           }}
+          exportClosed={secretsClosed(editing)}
           onExportPrivate={() => setDialog({ kind: "export", card: editing })}
           onChangePassphrase={() => setDialog({ kind: "passphrase", card: editing })}
         />
@@ -858,11 +862,11 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
         <IdentityPanel
           key={panel.id ?? "new"}
           vaultId={vaultId}
-          vaultName={vaultName}
+          vaultName={editingIdentity ? withAccess(vaultName, editingIdentity) : vaultName}
           initial={editingIdentity}
           keys={keyList}
           busy={panelOp.isPending}
-          readOnly={readOnly}
+          readOnly={readOnly || !!editingIdentity?.access}
           error={panelError}
           menu={editingIdentity ? identityMenu(editingIdentity, true) : []}
           onClose={closePanel}
@@ -872,7 +876,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             runPanel(async () => {
               const saved = await ipc.identitySave(form);
               return {
-                msg: form.id ? null : tr("Identity {label} created", { label: saved.label }),
+                msg: form.id ? null : tr("Credential {label} created", { label: saved.label }),
                 next: { kind: "identity", id: saved.id },
               };
             })
@@ -1050,8 +1054,8 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             " " +
               trn(
                 dialog.card.usedBy,
-                "and detached from {count} host / identity",
-                "and detached from {count} hosts / identities",
+                "and detached from {count} host / credential",
+                "and detached from {count} hosts / credentials",
               )}
           . {tr("This cannot be undone.")}
         </ConfirmDialog>
@@ -1059,7 +1063,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       {dialog.kind === "deleteIdentity" && (
         <ConfirmDialog
           open
-          title={tr("Remove identity?")}
+          title={tr("Remove credential?")}
           confirmLabel={tr("Remove")}
           danger
           busy={op.isPending}
@@ -1080,4 +1084,16 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       )}
     </Box>
   );
+}
+
+/** A team rule lets the member connect with the item but not read its secrets. */
+function secretsClosed(card: { access: ItemAccess | null }): boolean {
+  return card.access === "connect";
+}
+
+/** Panel subtitle with the limit a team rule sets. */
+function withAccess(vaultName: string, card: { access: ItemAccess | null }): string {
+  if (card.access === "connect") return `${vaultName} · ${tr("Connect only")}`;
+  if (card.access === "read") return `${vaultName} · ${tr("Read only")}`;
+  return vaultName;
 }

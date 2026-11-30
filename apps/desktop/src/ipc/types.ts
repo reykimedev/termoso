@@ -1076,9 +1076,14 @@ export interface KeyCard {
   certificateUnreadable: boolean;
   /** Set for FIDO2 security keys: the token signs, the vault keeps only the handle. */
   securityKey: SecurityKeyInfo | null;
+  /** Limit from the team's access rules; `null` = vault access. */
+  access: ItemAccess | null;
   updatedAt: string;
   dirty: boolean;
 }
+
+/** What a team access rule leaves of a key or credential: use it (`connect`) or see it (`read`). */
+export type ItemAccess = "connect" | "read";
 
 /** Which provider an OpenID (opkssh) key signs in with; empty fields fall back to the provider. */
 export interface OidcKeyOptions {
@@ -1285,6 +1290,8 @@ export interface IdentityCard {
   hasCertificate: boolean;
   sshId: boolean;
   sshIdKeyType: SshIdKeyType | null;
+  /** Limit from the team's access rules; `null` = vault access. */
+  access: ItemAccess | null;
   updatedAt: string;
 }
 
@@ -2411,7 +2418,13 @@ export type PromptRequest =
   /** Labterm Web: the browser needs a click before it asks for the security key. */
   | { kind: "security_key"; key_label: string };
 
-export type PromptEvent = { id: Uuid; session_id: Uuid; target: string } & PromptRequest;
+export type PromptEvent = {
+  id: Uuid;
+  session_id: Uuid;
+  target: string;
+  /** Label of the window that shows the session (desktop); absent means the main window. */
+  window?: string;
+} & PromptRequest;
 
 export interface PromptClosedEvent {
   id: Uuid;
@@ -2771,7 +2784,7 @@ export interface TeamIdpResponse {
 
 export type AclMode = "none" | "connect" | "read" | "edit";
 export type AclPrincipalKind = "role" | "member" | "group";
-export type AclEntityKind = "host" | "group";
+export type AclEntityKind = "host" | "group" | "ssh_key" | "identity";
 
 export interface EntityAclRule {
   id: Uuid;
@@ -3192,6 +3205,8 @@ export interface HostReach {
   lanAddress: string | null;
   /** A LAN address answered with another server key, so it isn't used. */
   lanUntrusted: boolean;
+  /** What the host's name resolved to on this network; empty: it didn't. */
+  lanResolved: string[];
   vpnMs: number | null;
   error: string | null;
   checkedSecsAgo: number | null;

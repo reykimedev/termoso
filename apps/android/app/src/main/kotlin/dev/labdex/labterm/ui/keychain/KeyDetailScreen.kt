@@ -85,7 +85,7 @@ fun KeyDetailScreen(shell: ShellViewModel, keyId: String, onBack: () -> Unit) {
     val name = label ?: key?.label.orEmpty()
     EditScreen(
         title = stringResource(R.string.edit_key),
-        canSave = key != null && name.isNotBlank(),
+        canSave = key != null && name.isNotBlank() && key.access == null,
         onSave = {
             if (key != null && name.trim() != key.label) vm.rename(name)
             onBack()
@@ -122,6 +122,13 @@ fun KeyDetailScreen(shell: ShellViewModel, keyId: String, onBack: () -> Unit) {
                     RowDivider()
                     ListRow(title = stringResource(R.string.comment), subtitle = key.comment)
                 }
+                key.access?.let { access ->
+                    RowDivider()
+                    ListRow(
+                        title = stringResource(if (access == "connect") R.string.item_access_connect else R.string.item_access_read),
+                        subtitle = stringResource(if (access == "connect") R.string.item_access_connect_hint else R.string.item_access_read_hint),
+                    )
+                }
                 if (key.unreadable) {
                     RowDivider()
                     ListRow(
@@ -149,7 +156,7 @@ fun KeyDetailScreen(shell: ShellViewModel, keyId: String, onBack: () -> Unit) {
                     ChevronRow(
                         title = stringResource(R.string.openid_provider),
                         subtitle = s.providerLabel ?: stringResource(R.string.openid_no_providers),
-                        modifier = Modifier.clickable { sheet = Sheet.OIDC },
+                        modifier = Modifier.clickable(enabled = key.access == null) { sheet = Sheet.OIDC },
                     )
                     RowDivider()
                     ChevronRow(
@@ -231,19 +238,19 @@ fun KeyDetailScreen(shell: ShellViewModel, keyId: String, onBack: () -> Unit) {
                             key.hasPassphrase -> stringResource(R.string.passphrase_remembered_in_the_vault)
                             else -> stringResource(R.string.prompted_on_every_connection)
                         },
-                        modifier = Modifier.clickable(enabled = !key.unreadable) { sheet = Sheet.PASSPHRASE },
+                        modifier = Modifier.clickable(enabled = !key.unreadable && key.access == null) { sheet = Sheet.PASSPHRASE },
                     )
                     RowDivider()
                     ChevronRow(
                         title = if (key.hasCertificate) stringResource(R.string.certificate) else stringResource(R.string.attach_certificate),
                         subtitle = if (key.hasCertificate) stringResource(R.string.openssh_certificate_attached) else stringResource(R.string.optional_signed_public_key_from_your_ca),
-                        modifier = Modifier.clickable(enabled = !key.unreadable) { sheet = Sheet.CERTIFICATE },
+                        modifier = Modifier.clickable(enabled = !key.unreadable && key.access == null) { sheet = Sheet.CERTIFICATE },
                     )
                     RowDivider()
                     ChevronRow(
                         title = if (s.securityKey != null) stringResource(R.string.export_key_handle) else stringResource(R.string.export_private_key),
                         subtitle = if (s.securityKey != null) stringResource(R.string.useless_without_the_security_key_confirmation_required) else stringResource(R.string.reveals_the_secret_confirmation_required),
-                        modifier = Modifier.clickable(enabled = !key.unreadable) { sheet = Sheet.EXPORT },
+                        modifier = Modifier.clickable(enabled = !key.unreadable && key.access != "connect") { sheet = Sheet.EXPORT },
                     )
                     RowDivider()
                     ChevronRow(
@@ -254,12 +261,14 @@ fun KeyDetailScreen(shell: ShellViewModel, keyId: String, onBack: () -> Unit) {
                 }
             }
 
-            SectionLabel(" ")
-            DeleteCard(
-                stringResource(R.string.delete_key),
-                { sheet = Sheet.DELETE },
-                subtitle = if (key.usedBy > 0u) stringResource(R.string.hosts_using_it_will_fall_back_to_password) else null,
-            )
+            if (key.access == null) {
+                SectionLabel(" ")
+                DeleteCard(
+                    stringResource(R.string.delete_key),
+                    { sheet = Sheet.DELETE },
+                    subtitle = if (key.usedBy > 0u) stringResource(R.string.hosts_using_it_will_fall_back_to_password) else null,
+                )
+            }
         }
     }
 

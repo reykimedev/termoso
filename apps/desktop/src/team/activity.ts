@@ -35,7 +35,7 @@ const KIND_LABEL: Record<string, [string, string]> = {
   group: [msg("a group"), msg("{count} groups")],
   ssh_key: [msg("an SSH key"), msg("{count} SSH keys")],
   ssh_certificate: [msg("a certificate"), msg("{count} certificates")],
-  identity: [msg("an identity"), msg("{count} identities")],
+  identity: [msg("a credential"), msg("{count} credentials")],
   known_host: [msg("a known host"), msg("{count} known hosts")],
   snippet: [msg("a snippet"), msg("{count} snippets")],
   snippet_package: [msg("a snippet package"), msg("{count} snippet packages")],

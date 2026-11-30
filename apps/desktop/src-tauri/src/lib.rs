@@ -38,6 +38,7 @@ mod snippets;
 mod sshid;
 mod state;
 mod sync;
+mod tab_windows;
 mod tailnet;
 mod team;
 mod theme_import;
@@ -117,6 +118,7 @@ pub fn run() {
             let locked = state.is_locked();
             app.manage(state);
             app.manage(UpdateHub::default());
+            app.manage(tab_windows::Windows::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
             app.manage(quick::LaunchLinks::from_args(std::env::args().skip(1)));
             #[cfg(target_os = "macos")]
@@ -141,6 +143,11 @@ pub fn run() {
             Ok(())
         })
         .on_page_load(smoke::on_page_load)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                tab_windows::on_destroyed(window.app_handle(), window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             smoke::smoke_report,
             commands::app_info,
@@ -215,6 +222,11 @@ pub fn run() {
             commands::sessions_list,
             commands::terminal_open,
             commands::terminal_attach,
+            tab_windows::window_open,
+            tab_windows::window_send,
+            tab_windows::window_take,
+            tab_windows::window_track,
+            tab_windows::window_list,
             commands::terminal_write,
             commands::terminal_resize,
             commands::terminal_close,
@@ -402,6 +414,7 @@ pub fn run() {
             commands_tools::account_mfa,
             commands_tools::account_mfa_email_send,
             commands_tools::account_webauthn_challenge,
+            commands_tools::account_security_key_assert,
             commands_tools::account_reauth_start,
             commands_tools::account_reauth_mfa,
             commands_tools::account_reauth_email_code,

@@ -12,6 +12,8 @@ import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
 import ViewSidebarRoundedIcon from "@mui/icons-material/ViewSidebarRounded";
+import ZoomInRoundedIcon from "@mui/icons-material/ZoomInRounded";
+import ZoomOutRoundedIcon from "@mui/icons-material/ZoomOutRounded";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import DriveFileRenameOutlineRoundedIcon from "@mui/icons-material/DriveFileRenameOutlineRounded";
@@ -20,7 +22,13 @@ import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import { Fragment, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
-import { dragStore, setSessionDrag, useSessionDrag, type SessionDrag } from "@/terminal/dragState";
+import {
+  dragStore,
+  setSessionDrag,
+  tabDropZone,
+  useSessionDrag,
+  type SessionDrag,
+} from "@/terminal/dragState";
 import { MAX_PANES } from "@/terminal/layout";
 import { MultiplayerTabButton } from "@/terminal/MultiplayerControl";
 import {
@@ -34,6 +42,8 @@ import {
   openTerminal,
   renameTab,
   resetZoom,
+  zoomTab,
+  ZOOM_STEPS,
   setActiveTab,
   closeOtherTabs,
   setSearchOpen,
@@ -51,7 +61,16 @@ import { MIME as HOST_MIME, droppedHostIds, isHostDrag, parseDragData } from "@/
 import { ActionMenu, InlineName, type MenuAction } from "@/components/ui";
 import { NameDialog } from "@/sftp/dialogs";
 import { liveGroups } from "@/terminal/commandTargets";
-import { CommandWindowButton, TileButton } from "@/terminal/TileTools";
+import { CommandWindowButton, GroupsButton, TileButton } from "@/terminal/TileTools";
+import {
+  IS_TAB_WINDOW,
+  canMoveTab,
+  newWindowLabel,
+  openTabInNewWindow,
+  sendTabsToWindow,
+} from "@/terminal/tabWindows";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import MoveDownRoundedIcon from "@mui/icons-material/MoveDownRounded";
 import {
   ensureTabGroup,
   setCommandTarget,
@@ -276,37 +295,61 @@ export function TopBar() {
   );
 }
 
-function PaneTools({ tab }: { tab: TerminalTab }) {
+export function PaneTools({ tab }: { tab: TerminalTab }) {
   const sidePanel = useTerminal((s) => s.sidePanel);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1 }}>
-      {tab.zoom !== 1 && (
-        <Tooltip title={withHint(tr("Reset zoom"), "term.zoomReset")}>
-          <Box
-            component="button"
-            onClick={() => resetZoom(tab.id)}
-            sx={{
-              all: "unset",
-              cursor: "pointer",
-              px: 0.75,
-              height: 20,
-              mr: 0.5,
-              borderRadius: 1,
-              fontSize: 11,
-              fontWeight: 600,
-              color: "text.secondary",
-              bgcolor: "action.selected",
-              "&:hover": { color: "text.primary" },
-            }}
+      <Tooltip title={withHint(tr("Zoom out"), "term.zoomOut")}>
+        <span>
+          <IconButton
+            onClick={() => zoomTab(tab.id, -1)}
+            disabled={tab.zoom <= Math.min(...ZOOM_STEPS)}
+            aria-label={tr("Zoom out")}
           >
-            {Math.round(tab.zoom * 100)}%
-          </Box>
-        </Tooltip>
-      )}
+            <ZoomOutRoundedIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title={withHint(tr("Reset zoom"), "term.zoomReset")}>
+        <Box
+          component="button"
+          onClick={() => resetZoom(tab.id)}
+          aria-label={tr("Reset zoom")}
+          sx={{
+            all: "unset",
+            cursor: "pointer",
+            px: 0.5,
+            height: 20,
+            minWidth: 34,
+            textAlign: "center",
+            borderRadius: 1,
+            fontSize: 11,
+            fontWeight: 600,
+            color: tab.zoom === 1 ? "text.disabled" : "text.secondary",
+            bgcolor: tab.zoom === 1 ? undefined : "action.selected",
+            "&:hover": { color: "text.primary" },
+          }}
+        >
+          {Math.round(tab.zoom * 100)}%
+        </Box>
+      </Tooltip>
+      <Tooltip title={withHint(tr("Zoom in"), "term.zoomIn")}>
+        <span>
+          <IconButton
+            onClick={() => zoomTab(tab.id, 1)}
+            disabled={tab.zoom >= Math.max(...ZOOM_STEPS)}
+            aria-label={tr("Zoom in")}
+            sx={{ mr: 0.5 }}
+          >
+            <ZoomInRoundedIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <GroupsButton />
       <TileButton tab={tab} />
       <CommandWindowButton />
       <Tooltip
-        title={withHint(tr("Side panel: snippets, history, themes, info"), "term.sidePanel")}
+        title={withHint(tr("Side panel: files, snippets, history, themes, info"), "term.sidePanel")}
       >
         <IconButton
           onClick={() => toggleSidePanel()}
@@ -336,7 +379,7 @@ const hostTargets = (ids: Uuid[], hosts: readonly HostCard[] | undefined) =>
     .filter((h): h is HostCard => h !== undefined && h.protocol !== "webdav")
     .map((h) => ({ kind: "host" as const, host_id: h.id, vault_id: h.vaultId }));
 
-function TerminalTopTab({
+export function TerminalTopTab({
   tab,
   active,
   dragging,
@@ -450,6 +493,22 @@ function TerminalTopTab({
       onClick: () => openTerminal(pane.target),
     },
     {
+      label: newWindowLabel(),
+      icon: <OpenInNewRoundedIcon fontSize="small" />,
+      disabled: !canMoveTab(tab) || (IS_TAB_WINDOW && tabs.length < 2),
+      onClick: () => void openTabInNewWindow(tab.id),
+    },
+    ...(IS_TAB_WINDOW
+      ? [
+          {
+            label: tr("Move to main window"),
+            icon: <MoveDownRoundedIcon fontSize="small" />,
+            disabled: !canMoveTab(tab),
+            onClick: () => void sendTabsToWindow([tab.id]),
+          },
+        ]
+      : []),
+    {
       label: tr("Rename"),
       icon: <DriveFileRenameOutlineRoundedIcon fontSize="small" />,
       onClick: () => setRenaming(true),
@@ -457,7 +516,8 @@ function TerminalTopTab({
     {
       label: tr("Open SFTP for this connection"),
       icon: <FolderCopyRoundedIcon fontSize="small" />,
-      disabled: !canSftp,
+      // The SFTP browser lives in the main window.
+      disabled: !canSftp || IS_TAB_WINDOW,
       onClick: () => {
         openSftpForSession(pane.id, pane.title, pane.hostId);
         goToSftp();
@@ -506,13 +566,13 @@ function TerminalTopTab({
   };
 
   /**
-   * Dropping on a tab reorders as it always did: before or after, by which half. Holding
-   * Shift docks the dragged session into this tab's window instead.
+   * Dropping on the middle of a tab tiles the dragged session into it; the outer quarters
+   * reorder (before or after). Shift still forces tiling anywhere on the tab.
    */
   const zone = (e: DragEvent<HTMLElement>): "before" | "after" | "into" => {
     if (e.shiftKey) return "into";
     const r = e.currentTarget.getBoundingClientRect();
-    return e.clientX < r.left + r.width / 2 ? "before" : "after";
+    return tabDropZone(e.clientX - r.left, r.width);
   };
   const nextTabId = () => {
     const all = terminalStore.get().tabs;
@@ -542,7 +602,7 @@ function TerminalTopTab({
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         const where = zone(e);
-        // Shift: docks into this tab (outlined). Otherwise a ghost tab shows the new spot.
+        // Middle (or Shift): docks into this tab (outlined). Edges: a ghost tab shows the new spot.
         setOver(where === "into" ? "into" : null);
         onGhost(
           where === "into"

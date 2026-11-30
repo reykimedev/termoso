@@ -7,6 +7,9 @@ Besides the cluster, Labterm Web needs:
 
 - **A Labterm server.** A self-hosted one must list the app's origin in `LABTERM_CORS_ORIGINS`
   (`https://labterm.example.com`). The official cloud only works if it allows that origin.
+  To sign in with a security key, the server's `LABTERM_WEBAUTHN__RP_ID` must be the app's host
+  or a parent domain of it (`example.com`), and `LABTERM_WEBAUTHN__ORIGINS` must list the app's
+  origin too. Browsers refuse any other relying party.
 - **An Authentik application** (any OpenID Connect provider works): a public client (no secret)
   with PKCE, the redirect URI `https://labterm.example.com/oidc-callback.html`, and an asymmetric
   signing key. The relay accepts its ID tokens, and opkssh uses the same tokens for SSH.

@@ -78,7 +78,7 @@ struct HostsView: View {
                             Button {
                                 sessions.connect(host: host)
                             } label: {
-                                HostRow(host: host, showPath: !search.isEmpty, reach: reach[host.id]) {
+                                HostRow(host: host, showPath: !search.isEmpty, reach: reach[host.id], openCount: sessions.liveCount(hostId: host.id)) {
                                     editor = .edit(id: host.id)
                                 }
                             }
@@ -304,6 +304,8 @@ struct HostRow: View {
     let host: HostItem
     var showPath = false
     var reach: HostReachItem? = nil
+    /// Open sessions of this host.
+    var openCount = 0
     var onEdit: (() -> Void)? = nil
 
     var body: some View {
@@ -323,7 +325,7 @@ struct HostRow: View {
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                 }
-                HostBadgesRow(host: host, reach: reach)
+                HostBadgesRow(host: host, reach: reach, openCount: openCount)
             }
             Spacer(minLength: 8)
             if let onEdit {
@@ -365,6 +367,8 @@ struct HostBadgesRow: View {
     let host: HostItem
     /// Whether the host is on this LAN, for networks that connect directly there.
     var reach: HostReachItem? = nil
+    /// Open sessions of this host: shows the "Active" pill, like Android and desktop.
+    var openCount = 0
 
     private struct Fact: Identifiable {
         let id: String
@@ -408,13 +412,27 @@ struct HostBadgesRow: View {
             return "Reachable on this LAN at \(r.lanAddress ?? ""): connects directly, without the VPN"
         }
         let untrusted = r.lanUntrusted ? ". A LAN address answered with a different server key, so it isn't used" : ""
-        return "Not on this LAN" + untrusted
+        let resolved = r.lanResolved.isEmpty
+            ? ". Its name doesn't resolve on this network"
+            : ". Resolves to \(r.lanResolved.joined(separator: ", ")) here"
+        return "Not on this LAN" + untrusted + resolved
     }
 
     var body: some View {
         let list = facts
-        if host.vpn != nil || !list.isEmpty {
+        if host.vpn != nil || !list.isEmpty || openCount > 0 {
             HStack(spacing: 6) {
+                if openCount > 0 {
+                    Label(openCount == 1 ? "Active" : "\(openCount) active", systemImage: "circle.fill")
+                        .labelStyle(ActivePillLabelStyle())
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(Color.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.14), in: Capsule())
+                        .accessibilityLabel("Open sessions: \(openCount)")
+                }
                 if let vpn = host.vpn {
                     Label(vpn.label, systemImage: "lock.shield")
                         .font(.caption2.weight(.semibold))
@@ -446,6 +464,16 @@ struct HostBadgesRow: View {
                 }
             }
             .padding(.top, 2)
+        }
+    }
+}
+
+/// Small dot before the text, for the "Active" pill.
+private struct ActivePillLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 5))
+            configuration.title
         }
     }
 }

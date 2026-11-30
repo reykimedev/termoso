@@ -167,6 +167,24 @@ function unlocked() {
   return vaultStatus();
 }
 
+/**
+ * "Duplicate in new window" opens the app with `#open=labterm://host/<id>`: the new window connects
+ * that saved host once it is unlocked. Only a host link is taken, and only once.
+ */
+function takeWindowLink(): string[] {
+  const m = /^#open=(.+)$/.exec(window.location.hash);
+  if (!m?.[1]) return [];
+  // `history` here is the backend module; the browser's is on `window`.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  let link: string;
+  try {
+    link = decodeURIComponent(m[1]);
+  } catch {
+    return [];
+  }
+  return /^labterm:\/\/host\/[0-9a-f-]{36}$/i.test(link) ? [link] : [];
+}
+
 const notInBrowser = (what: string) => () =>
   fail("unsupported", "{what} is not available in the browser.", { what: tr(what) });
 
@@ -189,7 +207,7 @@ const commands: Record<string, Handler> = {
   debug_log_files: () => debuglog.files(),
   debug_log_read: (a) => debuglog.read(String(a.name ?? "")),
   launch_files: () => [],
-  launch_links: () => [],
+  launch_links: () => takeWindowLink(),
   deep_links_register: () => null,
   update_check: () => null,
 
@@ -282,6 +300,9 @@ const commands: Record<string, Handler> = {
   account_login: (a) => account.login(a.form),
   account_mfa: (a) => account.mfa(a.credential),
   account_mfa_email_send: () => account.mfaEmailSend(),
+  account_webauthn_challenge: () => account.webauthnChallenge(),
+  // The browser's dialog asks for the PIN itself, so `pin` is not used here.
+  account_security_key_assert: (a) => webauthn.assertForServer(a.options),
   account_device_approve: (a) => account.approveDevice(String(a.code ?? "")),
   account_device_resend: () => account.resendDeviceCode(),
   account_cancel_login: () => account.cancelLogin(),
@@ -358,6 +379,8 @@ const commands: Record<string, Handler> = {
   identity_save: (a) => m.identitySave(a.form),
   identity_copy_to_vault: (a) => copy.identityCopyToVault(a.id, a.vaultId, !!a.moveIdentity),
   identity_delete: (a) => {
+    const e = st.get(a.id, "identity");
+    if (e) acl.checkItem(e.vaultId, a.id, "edit");
     st.remove(a.id);
     return null;
   },

@@ -26,6 +26,8 @@ pub struct Prompt {
     pub session_id: Uuid,
     /// `user@host:port` or a label.
     pub target: String,
+    /// Window that shows the session, so only that window asks.
+    pub window: String,
     #[serde(flatten)]
     pub request: PromptRequest,
 }
@@ -143,10 +145,15 @@ impl PromptBroker {
             .lock()
             .expect("prompt registry poisoned")
             .insert(id, Waiter { session_id, tx });
+        let window = app
+            .try_state::<crate::tab_windows::Windows>()
+            .and_then(|w| w.owner(session_id))
+            .unwrap_or_else(|| crate::tab_windows::MAIN.to_string());
         let prompt = Prompt {
             id,
             session_id,
             target,
+            window,
             request,
         };
         if let Err(e) = app.emit(PROMPT_EVENT, &prompt) {

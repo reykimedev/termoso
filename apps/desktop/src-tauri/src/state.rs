@@ -675,7 +675,7 @@ impl Default for Settings {
             cursor_blink: true,
             cursor_style: "block".into(),
             scrollback: 10_000,
-            copy_on_select: false,
+            copy_on_select: true,
             paste_on_right_click: false,
             confirm_close_tab: true,
             confirm_paste_multiline: true,

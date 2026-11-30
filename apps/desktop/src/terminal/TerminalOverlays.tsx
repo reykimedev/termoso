@@ -1,4 +1,6 @@
 import { Box } from "@mui/material";
+import OpenInBrowserRoundedIcon from "@mui/icons-material/OpenInBrowserRounded";
+import { newWindowLabel, openTabInNewWindow } from "./tabWindows";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import ContentPasteRoundedIcon from "@mui/icons-material/ContentPasteRounded";
 import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
@@ -33,6 +35,7 @@ import {
   setSearchOpen,
   setSidePanel,
   splitActivePane,
+  terminalStore,
   useTerminal,
 } from "./store";
 import { tr, trn } from "@/i18n";
@@ -105,6 +108,17 @@ export function TerminalOverlays() {
         onClick: () => movePaneToNewTab(id),
       });
     }
+    items.push({
+      label: newWindowLabel(),
+      icon: <OpenInBrowserRoundedIcon fontSize="small" />,
+      disabled: terminalStore.get().panes[id]?.status === "connecting",
+      divider: true,
+      onClick: () => {
+        // A pane of a split leaves its tab first, then the new tab moves.
+        const tabId = tab.paneIds.length > 1 ? movePaneToNewTab(id) : tab.id;
+        if (tabId) void openTabInNewWindow(tabId);
+      },
+    });
     items.push(
       {
         label: tr("Search"),

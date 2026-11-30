@@ -133,7 +133,7 @@ fun VaultScreen(
         topBar = {
             Column {
             CenterAlignedTopAppBar(
-                title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin) },
+                title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin, shell::openVaultSettings) },
                 actions = {
                     val signedIn = accountStatus.account != null
                     val sync = accountStatus.sync
@@ -161,7 +161,7 @@ fun VaultScreen(
                     }
                 },
             )
-            VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin)
+            VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin, onEdit = shell::openVaultSettings)
             }
         },
     ) { padding ->

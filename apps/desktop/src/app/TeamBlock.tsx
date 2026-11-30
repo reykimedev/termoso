@@ -276,8 +276,8 @@ function AccountAvatar() {
           <Alert severity="warning" sx={{ mt: 1.5 }}>
             {trn(
               localCredentials,
-              "Sync of keys and identities is off: {count} of them exists only on this device and will be deleted with the account. Export it or turn the sync on first if you want to keep it.",
-              "Sync of keys and identities is off: {count} of them exist only on this device and will be deleted with the account. Export them or turn the sync on first if you want to keep them.",
+              "Sync of keys and credentials is off: {count} of them exists only on this device and will be deleted with the account. Export it or turn the sync on first if you want to keep it.",
+              "Sync of keys and credentials is off: {count} of them exist only on this device and will be deleted with the account. Export them or turn the sync on first if you want to keep them.",
             )}
           </Alert>
         )}

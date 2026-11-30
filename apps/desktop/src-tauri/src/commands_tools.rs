@@ -1384,6 +1384,15 @@ pub async fn account_webauthn_challenge<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn account_security_key_assert<R: Runtime>(
+    app: AppHandle<R>,
+    options: serde_json::Value,
+    pin: Option<String>,
+) -> Result<serde_json::Value> {
+    account::security_key_assert(&app, options, pin).await
+}
+
+#[tauri::command]
 pub async fn account_device_approve<R: Runtime>(
     app: AppHandle<R>,
     code: String,
