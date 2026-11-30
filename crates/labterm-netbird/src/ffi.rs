@@ -27,6 +27,22 @@ type DialConnFn =
     unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> usize;
 type ConnIoFn = unsafe extern "C" fn(usize, *mut c_char, c_int) -> c_int;
 type ConnFn = unsafe extern "C" fn(usize);
+type LogCb = unsafe extern "C" fn(*const c_char, c_int);
+type SetLogFn = unsafe extern "C" fn(*const c_void);
+
+/// Receives NetBird's own log lines (ICE, relay, handshakes, routes) and
+/// passes them to `tracing`, so they reach the debug log; a Windows GUI app
+/// has no stderr to read them from. Runs on Go threads.
+unsafe extern "C" fn on_log(line: *const c_char, len: c_int) {
+    if line.is_null() || len <= 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(line.cast::<u8>(), len as usize) };
+    let text = String::from_utf8_lossy(bytes);
+    let _ = std::panic::catch_unwind(|| {
+        tracing::info!(target: "labterm_netbird::go", "{text}");
+    });
+}
 
 /// The connection API of `go/conn.go`: bytes cross the FFI instead of a
 /// socket pair (Windows has none).
@@ -56,6 +72,8 @@ pub(crate) struct Library {
     status: Option<StatusFn>,
     /// Missing in libraries older than the connection test.
     probe: Option<ProbeFn>,
+    /// Missing in libraries older than the ping-based reachability check.
+    reach: Option<ProbeFn>,
 }
 
 // The functions are plain C entry points of a library that is never
@@ -168,6 +186,11 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
             }
             _ => None,
         };
+        // Missing in libraries older than the debug log hookup.
+        if let Ok(p) = sym("tnb_set_log") {
+            let set = std::mem::transmute::<*mut c_void, SetLogFn>(p);
+            set(on_log as LogCb as *const c_void);
+        }
         let dial = sym("tnb_dial")
             .ok()
             .map(|p| std::mem::transmute::<*mut c_void, DialFn>(p));
@@ -191,6 +214,9 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, StatusFn>(p)),
             probe: sym("tnb_probe")
+                .ok()
+                .map(|p| std::mem::transmute::<*mut c_void, ProbeFn>(p)),
+            reach: sym("tnb_reach")
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, ProbeFn>(p)),
         })
@@ -343,6 +369,24 @@ impl Library {
         };
         let c = CString::new(host).map_err(|e| e.to_string())?;
         let out = unsafe { probe(handle, c.as_ptr(), c_int::from(port), timeout_ms) };
+        Ok(self.take(out))
+    }
+
+    /// Whether host:port answers without talking to its server (ping, else
+    /// a TCP connect closed at once); JSON like [`Self::probe`]. Falls back
+    /// to the probe, which reads the SSH banner, in older libraries.
+    pub(crate) fn reach(
+        &self,
+        handle: usize,
+        host: &str,
+        port: u16,
+        timeout_ms: i32,
+    ) -> std::result::Result<String, String> {
+        let Some(reach) = self.reach else {
+            return self.probe(handle, host, port, timeout_ms);
+        };
+        let c = CString::new(host).map_err(|e| e.to_string())?;
+        let out = unsafe { reach(handle, c.as_ptr(), c_int::from(port), timeout_ms) };
         Ok(self.take(out))
     }
 

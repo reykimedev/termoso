@@ -115,7 +115,7 @@ export function SettingsPage() {
   // Without an explicit pick, the Team page shows the first team.
   const shownTeam = teams.find((t) => t.id === teamId)?.id ?? teams[0]?.id ?? null;
   return (
-    <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+    <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
       <Box
         sx={{
           width: 200,
@@ -175,15 +175,18 @@ export function SettingsPage() {
           ))}
         </List>
       </Box>
-      {page === "team" ? (
-        <TeamPage />
-      ) : page === "vaults" ? (
-        <VaultsPage />
-      ) : page === "sshid" ? (
-        <SshIdPage />
-      ) : (
-        <Page>{page === "account" ? <AccountPage /> : <PreferencesPage page={page} />}</Page>
-      )}
+      {/* The top strip keeps the page's own buttons clear of the dialog's close button. */}
+      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", pt: 4 }}>
+        {page === "team" ? (
+          <TeamPage />
+        ) : page === "vaults" ? (
+          <VaultsPage />
+        ) : page === "sshid" ? (
+          <SshIdPage />
+        ) : (
+          <Page>{page === "account" ? <AccountPage /> : <PreferencesPage page={page} />}</Page>
+        )}
+      </Box>
     </Box>
   );
 }
@@ -1084,13 +1087,24 @@ export function SettingsDialog() {
         },
       }}
     >
-      <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          position: "relative",
+          // A side panel (e.g. New vault) brings its own close button: showing ours too
+          // stacked two X's in the corner.
+          "&:has(aside) .settings-close": { display: "none" },
+        }}
+      >
         <SettingsPage />
         <IconButton
+          className="settings-close"
           onClick={closeSettings}
           aria-label={tr("Close settings")}
           size="small"
-          sx={{ position: "absolute", top: 10, right: 10 }}
+          sx={{ position: "absolute", top: 4, right: 6 }}
         >
           <CloseRoundedIcon fontSize="small" />
         </IconButton>

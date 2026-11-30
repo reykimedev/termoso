@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudQueue
@@ -101,6 +102,8 @@ fun HostActionsSheet(
     badges: HostRowBadges = HostRowBadges.NONE,
     canCopyToVault: Boolean,
     onConnect: (Transport) -> Unit,
+    /** Another session to a host that already has one ("Connect" goes back to it). */
+    onNewSession: () -> Unit = {},
     onSftp: () -> Unit,
     onWebdav: () -> Unit,
     onS3: () -> Unit = {},
@@ -188,6 +191,10 @@ fun HostActionsSheet(
             SectionCard {
                 if (terminal) {
                     ActionRow(Icons.Filled.Terminal, if (ssh) stringResource(R.string.connect) else stringResource(R.string.connect_with_telnet), onClick = then { onConnect(Transport.AUTO) })
+                    if (sessions.isNotEmpty()) {
+                        RowDivider()
+                        ActionRow(Icons.Filled.Add, stringResource(R.string.new_session), onClick = then(onNewSession))
+                    }
                 }
                 if (ssh) {
                     RowDivider()

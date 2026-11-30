@@ -87,6 +87,7 @@ import {
 } from "./layout";
 import { resolveTerminalTheme, toXtermTheme, type TerminalTheme } from "./themes";
 import { KeywordHighlighter } from "./highlight";
+import { OutputHold } from "./outputHold";
 import { sessionTitle } from "./sessionTitle";
 import { leafState, type LeafState, restoreKeystrokes, withLeafState } from "./restore";
 import {
@@ -349,6 +350,8 @@ interface Runtime {
   lastInputAt: number;
   /** Keyword colouring of the output stream (`null` when the setting is off). */
   highlighter: KeywordHighlighter | null;
+  /** Session output on its way to xterm; holds a redraw that arrived in pieces (see outputHold.ts). */
+  output: OutputHold;
 }
 
 const runtimes = new Map<Uuid, Runtime>();
@@ -802,6 +805,7 @@ function createRuntime(paneId: Uuid): Runtime {
     typedStart: null,
     lastInputAt: 0,
     highlighter: currentSettings?.keywordHighlight === false ? null : new KeywordHighlighter(),
+    output: new OutputHold((bytes) => writeOutput(paneId, bytes)),
   };
 }
 
@@ -995,6 +999,7 @@ function disposeRuntime(paneId: Uuid) {
   runtimes.delete(paneId);
   if (rt.injectTimer) clearTimeout(rt.injectTimer);
   if (rt.suggestTimer) clearTimeout(rt.suggestTimer);
+  rt.output.dispose();
   hideSuggest(paneId);
   clearLinkHover(paneId);
   for (const d of rt.disposables) d.dispose();
@@ -1005,6 +1010,7 @@ function disposeRuntime(paneId: Uuid) {
 
 export function writeSystemLine(paneId: Uuid, text: string, color = "90") {
   const rt = runtimes.get(paneId);
+  rt?.output.flush();
   rt?.term.write(`\r\n\x1b[${color}m${text}\x1b[0m\r\n`);
 }
 
@@ -1680,26 +1686,29 @@ const utf8 = new TextDecoder();
 /** Called whenever Settings change: the trigger list the panes watch. */
 export const applyTriggers = triggers.setTriggers;
 
-/** What a pane does with its session's output bytes. */
+/** Where a pane's session output bytes go. */
 function paneOutput(paneId: Uuid) {
-  return (bytes: Uint8Array) => {
-    const r = runtimes.get(paneId);
-    if (!r) return;
-    const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
-    const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
-    const hits = triggers.scan(paneId, text);
-    r.term.write(data, () => {
-      onOutput(paneId);
-      for (const h of hits) {
-        if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
-        if (h.trigger.notify) {
-          const pane = terminalStore.get().panes[paneId];
-          void triggers.notifyHit(pane?.title ?? "", h);
-        }
-        if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
+  return (bytes: Uint8Array) => runtimes.get(paneId)?.output.push(bytes);
+}
+
+/** What a pane does with its session's output once the hold lets it through. */
+function writeOutput(paneId: Uuid, bytes: Uint8Array) {
+  const r = runtimes.get(paneId);
+  if (!r) return;
+  const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
+  const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
+  const hits = triggers.scan(paneId, text);
+  r.term.write(data, () => {
+    onOutput(paneId);
+    for (const h of hits) {
+      if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
+      if (h.trigger.notify) {
+        const pane = terminalStore.get().panes[paneId];
+        void triggers.notifyHit(pane?.title ?? "", h);
       }
-    });
-  };
+      if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
+    }
+  });
 }
 
 function startSession(paneId: Uuid, target: OpenTarget) {
@@ -1775,6 +1784,8 @@ export interface OpenOptions {
   workspaceName?: string;
   /** Put the new tab into this tab group. */
   tabGroupId?: string;
+  /** Put the new tab into these tab groups too (a tab can be in several). */
+  tabGroupIds?: readonly string[];
 }
 
 function newPane(paneId: Uuid, target: OpenTarget): Pane {
@@ -1860,7 +1871,9 @@ export function openTerminal(target: OpenTarget, opts: OpenOptions = {}): Uuid |
     }
     const tab = newTab(leaf(paneId), {
       name: opts.workspaceName ?? null,
-      groupIds: opts.tabGroupId && s.tabGroups[opts.tabGroupId] ? [opts.tabGroupId] : [],
+      groupIds: [
+        ...new Set([...(opts.tabGroupId ? [opts.tabGroupId] : []), ...(opts.tabGroupIds ?? [])]),
+      ].filter((g) => s.tabGroups[g]),
     });
     return {
       ...s,
