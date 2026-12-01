@@ -60,6 +60,19 @@ const LISTED_KEYS: &str =
 
 type KeyRow = (Uuid, String, String, Option<Uuid>, String, OffsetDateTime);
 
+/// The `<type> <base64>` keys `user_id` publishes right now: what hosts with
+/// login grants intersect with the signed key list.
+pub(crate) async fn live_keys<'e, E: sqlx::PgExecutor<'e>>(
+    db: E,
+    user_id: Uuid,
+) -> ApiResult<Vec<String>> {
+    let rows: Vec<KeyRow> = sqlx::query_as(LISTED_KEYS)
+        .bind(user_id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(|r| r.2).collect())
+}
+
 fn key_type_of(s: &str) -> SshIdKeyType {
     SshIdKeyType::from_url_name(s).unwrap_or(SshIdKeyType::Ed25519)
 }
