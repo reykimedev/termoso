@@ -306,9 +306,26 @@ sync_once
   one, so a device holds exactly one valid token (clients identify
   themselves with a stable `client_device_id`, which is what lets
   `upsert_device` reuse the device row).
-* **MFA** methods are pluggable server-side (`routes/mfa.rs`): TOTP, WebAuthn
-  (also used for security-key sign-in from Android over CTAP2), e-mail codes,
-  backup codes. New devices need e-mail approval when SMTP is configured.
+* **MFA** methods are pluggable server-side (`routes/mfa.rs`): TOTP, WebAuthn,
+  e-mail codes, backup codes. New devices need e-mail approval when SMTP is
+  configured. Clients answer WebAuthn themselves with the server's origin:
+  Android over CTAP2 (USB, NFC), the desktop over USB HID (`ctap-hid-fido2`,
+  handed `clientDataJSON` as its "challenge" because it hashes it) or
+  `webauthn.dll` on Windows, Labterm Web through `navigator.credentials`.
+  Keys added from the apps carry `none` attestation.
+* **Security keys only** (`users.security_keys_only`, migration 0047;
+  [ACCOUNT_SECURITY_KEYS.md](ACCOUNT_SECURITY_KEYS.md)): `PUT
+  /account/mfa/security-keys-only` (step-up, two hardware keys) deletes TOTP
+  and backup codes. While it is on, `available_mfa_methods` offers only
+  WebAuthn, other credentials answer `403 security_keys_only`, a
+  backup-eligible (synced) credential is refused at enrolment and at
+  assertion, the key touch approves a new device, removing a key below two
+  answers `409 security_keys_only`, and `POST /auth/recovery/start` answers
+  `403 recovery_waiting` until `users.recovery_ready_at` (72 hours, then
+  usable for 7 days). The wait is cancelled with `DELETE
+  /account/recovery-wait` or the e-mailed code (`POST /auth/recovery/cancel`,
+  hash in `users.recovery_cancel_hash`). The admin `reset-mfa` clears all of
+  it.
 * **SSO** (`sso.rs`): OpenID Connect providers (any discovery URL, presets
   for Google/Microsoft, GitHub over plain OAuth2) and SAML 2.0 as an
   SP-initiated service provider (`saml/`): IdP metadata parsing, SP metadata,

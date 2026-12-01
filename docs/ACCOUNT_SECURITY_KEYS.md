@@ -140,6 +140,9 @@ credential asks for the key's PIN.
    - The server's keys-only 409 answers now carry the code `security_keys_only` instead of
      `conflict`, so clients don't show "already exists".
 4. Docs: `SECURITY.md`, ARCHITECTURE, threat model.
+   Done: `SECURITY.md` (threat model: what the setting protects and what it doesn't),
+   `docs/ARCHITECTURE.md` (MFA and the setting's server side) and `docs/web/threat-model.md`
+   (phished password and code).
 
 ## Answers (Mike, 2026-11-29)
 
