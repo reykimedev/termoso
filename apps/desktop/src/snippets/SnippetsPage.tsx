@@ -915,7 +915,9 @@ export function SnippetsPage() {
             ))}
           </List>
         </Box>
-        <PageBody>
+        <PageBody
+          scrollKey={`snippets:${vaultId}:${pkgFilter.kind === "pkg" ? pkgFilter.id : pkgFilter.kind}`}
+        >
           {loading ? (
             <Loading />
           ) : loadError ? (

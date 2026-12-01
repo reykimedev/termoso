@@ -152,6 +152,7 @@ import {
 import { focusFirstHostItem } from "./keyboardNav";
 import { openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
+import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
 
 type Panel =
   | { mode: "closed" }
@@ -286,6 +287,14 @@ export function HostsPage() {
   const moveHosts = useMoveHosts();
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
+  // Each group is its own page: opening one starts at the top, going back up to the parent
+  // (back, breadcrumbs) lands where the parent was.
+  const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${group ?? ""}`;
+  const scrollRef = useScrollMemory(scrollKey(groupId));
+  const openGroup = (id: Uuid) => {
+    rememberScroll(scrollKey(id), 0);
+    setGroupId(id);
+  };
   const [search, setSearch] = useState("");
   /** Search only inside the open group (Termius default) or across the vault. */
   const [searchEverywhere, setSearchEverywhere] = useState(false);
@@ -916,7 +925,7 @@ export function HostsPage() {
       {
         label: tr("Open"),
         icon: <FolderOpenRoundedIcon fontSize="small" />,
-        onClick: () => setGroupId(g.id),
+        onClick: () => openGroup(g.id),
       },
       {
         label: tr("Edit"),
@@ -988,7 +997,7 @@ export function HostsPage() {
     showPath: filtering,
     onOpenGroup: (id: Uuid) => {
       clearSelection();
-      setGroupId(id);
+      openGroup(id);
     },
     onEditGroup: openGroupPanel,
     onGroupContext,
@@ -1427,7 +1436,7 @@ export function HostsPage() {
           )}
         </Box>
 
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
+        <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
           {!filtering && groupId === null && <TeamSteps />}
           {loading ? (
             <Loading />
