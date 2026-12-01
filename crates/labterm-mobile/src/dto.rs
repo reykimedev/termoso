@@ -129,6 +129,10 @@ pub struct HostItem {
     pub vpn: Option<HostVpnItem>,
     /// How the host connects (auth, overlay, route, host key), for badges.
     pub badges: HostBadgesItem,
+    /// Web UIs the host's menus offer, own and inherited.
+    pub web_links: Vec<crate::web::WebLinkItem>,
+    /// The SSH host the web links go through (the Web section's), by label.
+    pub web_via: Option<String>,
     pub dirty: bool,
 }
 
@@ -203,6 +207,8 @@ impl From<hosts::HostCard> for HostItem {
                 inherited: v.inherited,
             }),
             badges: c.badges.into(),
+            web_links: c.web_links.into_iter().map(Into::into).collect(),
+            web_via: c.web_via,
             dirty: c.dirty,
         }
     }
@@ -290,6 +296,9 @@ pub struct HostDraft {
     pub webdav: Option<WebDavDraft>,
     /// S3 section; `None` = no bucket on this host.
     pub s3: Option<S3Draft>,
+    /// Web section; `None` = the web links (if any) go the SSH way. Alone it
+    /// makes a web-only host.
+    pub web: Option<WebDraft>,
     /// Expose the SFTP / WebDAV / S3 share to the system file picker (SAF).
     pub files_provider: bool,
     /// Shell integration override: `None` follows the app setting,
@@ -357,6 +366,15 @@ impl From<hosts::WebDavForm> for WebDavDraft {
             client_certificate_fingerprint: w.client_certificate_fingerprint,
         }
     }
+}
+
+/// Web section of the host editor: how the host's web links are reached.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct WebDraft {
+    /// VPN network id, for a host without an SSH section to name one.
+    pub transport_id: Option<String>,
+    /// SSH host that connects on to this host's address.
+    pub via_host_id: Option<String>,
 }
 
 /// S3 section of the host editor. The host's address is the endpoint host;
@@ -486,6 +504,7 @@ impl HostDraft {
             telnet: None,
             webdav: None,
             s3: None,
+            web: None,
             files_provider: false,
             shell_integration: None,
             totp_secret: None,
@@ -541,6 +560,10 @@ impl From<hosts::HostForm> for HostDraft {
             telnet: f.telnet.map(Into::into),
             webdav: f.webdav.map(Into::into),
             s3: f.s3.map(Into::into),
+            web: f.web.map(|w| WebDraft {
+                transport_id: w.transport_id.map(|u| u.to_string()),
+                via_host_id: w.via_host_id.map(|u| u.to_string()),
+            }),
             files_provider: f.files_provider,
             shell_integration: f.shell_integration,
         }
@@ -556,8 +579,11 @@ impl HostDraft {
         base.label = self.label;
         base.address = self.address;
         base.group_id = parse_opt_id(&self.group_id)?;
-        base.ssh =
-            self.ssh || (self.telnet.is_none() && self.webdav.is_none() && self.s3.is_none());
+        base.ssh = self.ssh
+            || (self.telnet.is_none()
+                && self.webdav.is_none()
+                && self.s3.is_none()
+                && self.web.is_none());
         base.port = self.port;
         base.username = self.username;
         base.password = self.password;
@@ -647,6 +673,13 @@ impl HostDraft {
                 })
             }
         };
+        base.web = match self.web {
+            None => None,
+            Some(w) => Some(hosts::WebForm {
+                transport_id: parse_opt_id(&w.transport_id.filter(|t| !t.is_empty()))?,
+                via_host_id: parse_opt_id(&w.via_host_id.filter(|t| !t.is_empty()))?,
+            }),
+        };
         base.s3 = match self.s3 {
             None => None,
             Some(s) => {
@@ -716,6 +749,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         telnet: None,
         webdav: None,
         s3: None,
+        web: None,
         env_variables: Vec::new(),
         keep_alive_interval: None,
         timeout: None,

@@ -121,6 +121,7 @@ import { isSshConfigFile } from "@/app/deepLinks";
 import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
+import { WebLinksList } from "./WebLinksList";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -286,6 +287,8 @@ export function HostsPage() {
   const moveHosts = useMoveHosts();
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
+  /** Hosts, or their web links like bookmarks (same group, search and tags). */
+  const [show, setShow] = useState<"hosts" | "web">("hosts");
   const [search, setSearch] = useState("");
   /** Search only inside the open group (Termius default) or across the vault. */
   const [searchEverywhere, setSearchEverywhere] = useState(false);
@@ -403,6 +406,16 @@ export function HostsPage() {
     if (tagFilter.length) scoped = scoped.filter((h) => tagFilter.every((t) => h.tags.includes(t)));
     return [...scoped].sort(comparators[sort]);
   }, [hosts.data, groupId, q, targetNeedle, tagFilter, filtering, sort, scope]);
+
+  /** The Web links view: every host under the open group (or the search's scope), tag-filtered. */
+  const webHosts = useMemo(() => {
+    const all = hosts.data ?? [];
+    const under = filtering ? scope : subtree;
+    const scoped = under ? all.filter((h) => h.groupId !== null && under.has(h.groupId)) : all;
+    return tagFilter.length
+      ? scoped.filter((h) => tagFilter.every((t) => h.tags.includes(t)))
+      : scoped;
+  }, [hosts.data, filtering, scope, subtree, tagFilter]);
 
   /* ------------------------------------------------------------ selection */
 
@@ -526,6 +539,11 @@ export function HostsPage() {
         { background: background || i > 0, tabGroupId, tabGroupIds: hostTabGroups(h) },
       ),
     );
+    // A web-only host opens its first web UI.
+    for (const h of list) {
+      const first = h.protocol === "web" ? h.webLinks?.[0] : undefined;
+      if (first) openWebLink(h, first);
+    }
     const files = list.filter((h) => hostProtocols(h).length === 0 && (hasWebDav(h) || hasS3(h)));
     files.forEach((h) =>
       hasWebDav(h)
@@ -1068,16 +1086,34 @@ export function HostsPage() {
             <>
               <ToggleButtonGroup
                 exclusive
-                value={view}
-                onChange={(_e, v: HostsView | null) => setView(v)}
+                value={show}
+                onChange={(_e, v: "hosts" | "web" | null) => {
+                  if (v) setShow(v);
+                }}
               >
-                <ToggleButton value="grid" aria-label={tr("Grid view")}>
-                  <GridViewRoundedIcon sx={{ fontSize: 18 }} />
+                <ToggleButton value="hosts" sx={{ gap: 0.5, px: 1.25 }}>
+                  <DnsRoundedIcon sx={{ fontSize: 18 }} />
+                  {tr("Hosts")}
                 </ToggleButton>
-                <ToggleButton value="list" aria-label={tr("List view")}>
-                  <ViewListRoundedIcon sx={{ fontSize: 18 }} />
+                <ToggleButton value="web" sx={{ gap: 0.5, px: 1.25 }}>
+                  <LanguageRoundedIcon sx={{ fontSize: 18 }} />
+                  {tr("Web links")}
                 </ToggleButton>
               </ToggleButtonGroup>
+              {show === "hosts" && (
+                <ToggleButtonGroup
+                  exclusive
+                  value={view}
+                  onChange={(_e, v: HostsView | null) => setView(v)}
+                >
+                  <ToggleButton value="grid" aria-label={tr("Grid view")}>
+                    <GridViewRoundedIcon sx={{ fontSize: 18 }} />
+                  </ToggleButton>
+                  <ToggleButton value="list" aria-label={tr("List view")}>
+                    <ViewListRoundedIcon sx={{ fontSize: 18 }} />
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              )}
               <ToolIconButton
                 title={tr("Filter by tag")}
                 active={tagFilter.length > 0}
@@ -1436,6 +1472,8 @@ export function HostsPage() {
               title={tr("Could not open the vault")}
               description={errorMessage(loadError)}
             />
+          ) : show === "web" ? (
+            <WebLinksList hosts={webHosts} query={deferredSearch} />
           ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
             <EmptyState
               icon={<DnsRoundedIcon />}

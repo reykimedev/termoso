@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use labterm_client::weblinks::{self, Owner, Scope, WebLinkView};
 use labterm_client::webproxy::{self, SshDial, Target, WebProxy};
-use labterm_core::model::WebLink;
+use labterm_core::model::{ResolvedHost, WebLink};
 use labterm_core::ssh::{SshClient, SshTarget};
 use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
@@ -322,45 +322,50 @@ async fn open(
         .ok_or_else(|| MobileError::invalid("this host has no such web link"))?;
     let address = resolved.host.data.address.clone();
 
-    // The host's own path (LAN, VPN network, direct) unless it can only be
-    // reached through SSH (gateway, proxy, jump hosts).
-    let direct: Option<Arc<dyn TransportDial>> =
-        webproxy::host_dialer(&store, resolved.host.id).await.ok();
-    let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
-
-    // SSH only when the link being opened needs it; other SSH links stay
-    // out of this tab rather than asking for a login unasked.
-    let ssh = if needs_ssh(&link) {
-        if resolved.protocol() != "ssh" {
-            return Err(MobileError::invalid(
-                "this web link goes through SSH, but the host has no SSH",
-            ));
-        }
-        let target = SshTarget {
-            host: address.clone(),
-            port: resolved.port(),
-            username: resolved.username().unwrap_or_default(),
-        };
-        Some(connect_resolved(&inner.conn, settings, target, Some(&resolved)).await?)
-    } else {
-        None
-    };
-
     let mut target = Target::new(&address);
     let mut scope = Scope::new(&address);
     let mut via = String::new();
-    for l in &links {
-        let dial: Arc<dyn TransportDial> = match (&ssh, needs_ssh(l), &direct) {
-            (Some((c, _)), true, _) => Arc::new(SshDial::new(c.clone())),
-            (_, false, Some(d)) => d.clone(),
-            _ => continue,
-        };
-        if l.scheme == link.scheme && l.port == link.port {
-            via = dial.label();
+    let ssh = if let Some((via_id, via_label)) = webproxy::web_via(&store, resolved.host.id)? {
+        // The Web section goes through another SSH host: every link is
+        // dialled from there.
+        let through = store.resolve_host_to_connect(via_id, vault_id)?;
+        let conn = ssh_to(inner, settings, &through).await?;
+        let dial: Arc<dyn TransportDial> =
+            Arc::new(SshDial::through(conn.0.clone(), &via_label, &address));
+        via = dial.label();
+        for l in &links {
+            target = target.allow(l.port, dial.clone());
+            scope.allow(&l.scheme, l.port);
         }
-        target = target.allow(l.port, dial);
-        scope.allow(&l.scheme, l.port);
-    }
+        Some(conn)
+    } else {
+        // The host's own path (LAN, VPN network, direct) unless it can only
+        // be reached through SSH (gateway, proxy, jump hosts).
+        let direct: Option<Arc<dyn TransportDial>> =
+            webproxy::host_dialer(&store, resolved.host.id).await.ok();
+        let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
+
+        // SSH only when the link being opened needs it; other SSH links stay
+        // out of this tab rather than asking for a login unasked.
+        let ssh = if needs_ssh(&link) {
+            Some(ssh_to(inner, settings, &resolved).await?)
+        } else {
+            None
+        };
+        for l in &links {
+            let dial: Arc<dyn TransportDial> = match (&ssh, needs_ssh(l), &direct) {
+                (Some((c, _)), true, _) => Arc::new(SshDial::new(c.clone())),
+                (_, false, Some(d)) => d.clone(),
+                _ => continue,
+            };
+            if l.scheme == link.scheme && l.port == link.port {
+                via = dial.label();
+            }
+            target = target.allow(l.port, dial);
+            scope.allow(&l.scheme, l.port);
+        }
+        ssh
+    };
     let proxy = WebProxy::start(target).await?;
     let ready = WebTabState::Ready {
         proxy_port: proxy.addr().port(),
@@ -380,6 +385,25 @@ async fn open(
         },
         ready,
     ))
+}
+
+/// Connect `host`'s SSH, with the usual prompts.
+async fn ssh_to(
+    inner: &Arc<Inner>,
+    settings: &MobileSettings,
+    host: &ResolvedHost,
+) -> Result<(Arc<SshClient>, Vec<Arc<SshClient>>)> {
+    if host.protocol() != "ssh" {
+        return Err(MobileError::invalid(
+            "this web link goes through SSH, but the host has no SSH",
+        ));
+    }
+    let target = SshTarget {
+        host: host.host.data.address.clone(),
+        port: host.port(),
+        username: host.username().unwrap_or_default(),
+    };
+    connect_resolved(&inner.conn, settings, target, Some(host)).await
 }
 
 async fn close_live(live: Live) {

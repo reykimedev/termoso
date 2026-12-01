@@ -137,34 +137,50 @@ pub async fn web_open(
         .ok_or_else(|| DesktopError::invalid("this host has no such web link"))?;
     let address = resolved.host.data.address.clone();
 
-    // The host's own path (LAN, VPN network, direct) unless it can only be
-    // reached through SSH (gateway, proxy, jump hosts).
-    let direct: Option<Arc<dyn TransportDial>> =
-        webproxy::host_dialer(&store, resolved.host.id).await.ok();
-    let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
-
-    // Connect SSH only when the link being opened needs it; other SSH links
-    // are left out of this tab rather than asking for a login unasked.
-    let conn = if needs_ssh(&link) {
-        Some(sessions::connect_host(&app, pane_id, host_id, vault_id).await?)
-    } else {
-        None
-    };
     let mut target = Target::new(&address);
     let mut scope = weblinks::Scope::new(&address);
     let mut via = String::new();
-    for l in &links {
-        let dial: Arc<dyn TransportDial> = match (&conn, needs_ssh(l), &direct) {
-            (Some(c), true, _) => Arc::new(SshDial::new(c.client.clone())),
-            (_, false, Some(d)) => d.clone(),
-            _ => continue,
-        };
-        if l.scheme == link.scheme && l.port == link.port {
-            via = dial.label();
+    let conn = if let Some((via_id, via_label)) = webproxy::web_via(&store, resolved.host.id)? {
+        // The Web section goes through another SSH host: every link is
+        // dialled from there.
+        let c = sessions::connect_host(&app, pane_id, via_id, vault_id).await?;
+        let dial: Arc<dyn TransportDial> =
+            Arc::new(SshDial::through(c.client.clone(), &via_label, &address));
+        via = dial.label();
+        for l in &links {
+            target = target.allow(l.port, dial.clone());
+            scope.allow(&l.scheme, l.port);
         }
-        target = target.allow(l.port, dial);
-        scope.allow(&l.scheme, l.port);
-    }
+        Some(c)
+    } else {
+        // The host's own path (LAN, VPN network, direct) unless it can only
+        // be reached through SSH (gateway, proxy, jump hosts).
+        let direct: Option<Arc<dyn TransportDial>> =
+            webproxy::host_dialer(&store, resolved.host.id).await.ok();
+        let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
+
+        // Connect SSH only when the link being opened needs it; other SSH
+        // links are left out of this tab rather than asking for a login
+        // unasked.
+        let conn = if needs_ssh(&link) {
+            Some(sessions::connect_host(&app, pane_id, host_id, vault_id).await?)
+        } else {
+            None
+        };
+        for l in &links {
+            let dial: Arc<dyn TransportDial> = match (&conn, needs_ssh(l), &direct) {
+                (Some(c), true, _) => Arc::new(SshDial::new(c.client.clone())),
+                (_, false, Some(d)) => d.clone(),
+                _ => continue,
+            };
+            if l.scheme == link.scheme && l.port == link.port {
+                via = dial.label();
+            }
+            target = target.allow(l.port, dial);
+            scope.allow(&l.scheme, l.port);
+        }
+        conn
+    };
 
     let proxy = WebProxy::start(target).await?;
     let start = Url::parse(&weblinks::url(&address, &link))

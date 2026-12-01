@@ -327,6 +327,7 @@ pub fn apply_scoped(
                     telnet: None,
                     webdav: None,
                     s3: None,
+                    web: None,
                     env_variables: vec![],
                     keep_alive_interval: None,
                     timeout: None,

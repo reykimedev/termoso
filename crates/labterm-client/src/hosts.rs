@@ -74,6 +74,9 @@ pub struct HostCard {
     /// Web UIs the host's menus offer, own and inherited.
     #[serde(default)]
     pub web_links: Vec<crate::weblinks::WebLinkView>,
+    /// The SSH host the web links go through (the Web section's), by label.
+    #[serde(default)]
+    pub web_via: Option<String>,
     pub dirty: bool,
 }
 
@@ -133,6 +136,30 @@ pub struct HostVpn {
     pub provider: String,
     /// Comes from a group or tag, not from the host's own settings.
     pub inherited: bool,
+}
+
+/// A host's Web section in the editor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebForm {
+    /// VPN network to reach the address through (when there is no SSH
+    /// section to name one).
+    #[serde(default)]
+    pub transport_id: Option<Uuid>,
+    /// SSH host that connects on to this host's address.
+    #[serde(default)]
+    pub via_host_id: Option<Uuid>,
+}
+
+/// A web-only host has a Web section and no other: it opens in a browser
+/// tab and has no terminal.
+fn is_web_only(h: &Host) -> bool {
+    h.web.is_some()
+        && h.ssh_config_id.is_none()
+        && h.telnet_config_id.is_none()
+        && h.webdav_config_id.is_none()
+        && h.s3_config_id.is_none()
+        && h.serial_config_id.is_none()
 }
 
 /// Flat editor model. `None` for optional fields means "inherit / unset".
@@ -209,6 +236,10 @@ pub struct HostForm {
     /// S3 section, when the host is an S3-compatible endpoint with a bucket.
     #[serde(default)]
     pub s3: Option<S3Form>,
+    /// Web section: how the host's web links are reached when that is not
+    /// the SSH section's way. Alone it makes a web-only host.
+    #[serde(default)]
+    pub web: Option<WebForm>,
     #[serde(default)]
     pub env_variables: Vec<(String, String)>,
     #[serde(default)]
@@ -464,6 +495,29 @@ fn clean_scheme(scheme: &Option<String>) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// The SSH host a Web section goes through: another host of the same vault
+/// with an SSH section.
+fn check_web_via(store: &Store, vault_id: Uuid, id: Option<Uuid>, via: Option<Uuid>) -> Result<()> {
+    let Some(via) = via else {
+        return Ok(());
+    };
+    if Some(via) == id {
+        return Err(ClientError::invalid("a host can't go through itself"));
+    }
+    let h = store
+        .get::<Host>(via)?
+        .ok_or_else(|| ClientError::invalid("the host to go through no longer exists"))?;
+    if h.vault_id != vault_id {
+        return Err(ClientError::invalid(
+            "the host to go through is in another vault",
+        ));
+    }
+    if h.data.ssh_config_id.is_none() {
+        return Err(ClientError::invalid("the host to go through has no SSH"));
+    }
+    Ok(())
 }
 
 /// Telnet is the primary protocol only when the host has no SSH section.
@@ -875,7 +929,9 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         } else {
             r.username().unwrap_or_default()
         };
-        let protocol = if telnet_only {
+        let protocol = if is_web_only(&h.data) {
+            "web"
+        } else if telnet_only {
             "telnet"
         } else if webdav_only {
             "webdav"
@@ -888,12 +944,30 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             Some(c) => store.get::<SshConfig>(c)?.and_then(|e| e.data.transport_id),
             None => None,
         };
-        let vpn = r.transport.as_ref().map(|t| HostVpn {
-            id: t.id,
-            label: t.data.label.clone(),
-            provider: t.data.provider.clone(),
-            inherited: own_transport != Some(t.id),
-        });
+        // A web-only host's own VPN network is in its Web section.
+        let web_transport = match h.data.web.as_ref().and_then(|w| w.transport_id) {
+            Some(id) if protocol == "web" => store.get::<labterm_core::model::Transport>(id)?,
+            _ => None,
+        };
+        let vpn = web_transport
+            .as_ref()
+            .or(r.transport.as_ref())
+            .map(|t| HostVpn {
+                id: t.id,
+                label: t.data.label.clone(),
+                provider: t.data.provider.clone(),
+                inherited: web_transport.is_none() && own_transport != Some(t.id),
+            });
+        let web_via = match h.data.web.as_ref().and_then(|w| w.via_host_id) {
+            Some(id) => store.get::<Host>(id)?.map(|v| {
+                if v.data.label.is_empty() {
+                    v.data.address
+                } else {
+                    v.data.label
+                }
+            }),
+            None => None,
+        };
         let mut connect = r.clone();
         store.apply_overlays(&mut connect)?;
         let badges = HostBadges {
@@ -938,6 +1012,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             vpn,
             badges,
             web_links: crate::weblinks::views(&h.data.address, &r.web_links),
+            web_via,
             dirty: h.dirty,
         });
     }
@@ -1258,7 +1333,11 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         address: host.data.address,
         group_id: host.data.group_id,
         // Hosts without any section (legacy rows) edit as SSH.
-        ssh: ssh.is_some() || (telnet_cfg.is_none() && webdav_cfg.is_none() && s3_cfg.is_none()),
+        ssh: ssh.is_some()
+            || (telnet_cfg.is_none()
+                && webdav_cfg.is_none()
+                && s3_cfg.is_none()
+                && host.data.web.is_none()),
         port: ssh.as_ref().and_then(|s| s.port),
         username: ssh_login.username,
         password: None,
@@ -1286,6 +1365,10 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         telnet,
         webdav,
         s3,
+        web: host.data.web.as_ref().map(|w| WebForm {
+            transport_id: w.transport_id,
+            via_host_id: w.via_host_id,
+        }),
         env_variables: ssh
             .as_ref()
             .map(|s| s.env_variables.clone())
@@ -1365,10 +1448,14 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     let label = f.label.trim();
     check_oidc_key(store, f.vault_id, f.oidc_key_id)?;
     crate::transports::check(store, f.vault_id, f.transport_id)?;
-    if !f.ssh && f.telnet.is_none() && f.webdav.is_none() && f.s3.is_none() {
+    if !f.ssh && f.telnet.is_none() && f.webdav.is_none() && f.s3.is_none() && f.web.is_none() {
         return Err(ClientError::invalid(
-            "a host needs an SSH, Telnet, WebDAV or S3 section",
+            "a host needs an SSH, Telnet, WebDAV, S3 or Web section",
         ));
+    }
+    if let Some(w) = &f.web {
+        crate::transports::check(store, f.vault_id, w.transport_id)?;
+        check_web_via(store, f.vault_id, f.id, w.via_host_id)?;
     }
     let webdav_section = match &f.webdav {
         Some(w) => Some(clean_webdav_section(w)?),
@@ -1669,6 +1756,10 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     host.webdav_config_id = webdav_config_id;
     host.s3_config_id = s3_config_id;
     host.serial_config_id = None;
+    host.web = f.web.as_ref().map(|w| labterm_core::model::HostWeb {
+        transport_id: w.transport_id,
+        via_host_id: w.via_host_id,
+    });
     host.tag_ids = f.tag_ids.clone();
     host.notes = f.notes.clone();
     host.files_provider = f.files_provider;
@@ -2800,6 +2891,7 @@ mod tests {
             telnet: None,
             webdav: None,
             s3: None,
+            web: None,
             env_variables: vec![],
             keep_alive_interval: None,
             timeout: None,
@@ -3313,6 +3405,46 @@ mod tests {
         delete(&s, card.id).unwrap();
         let telnets: Vec<Entity<TelnetConfig>> = s.list(Some(vault)).unwrap();
         assert!(telnets.is_empty());
+    }
+
+    #[test]
+    fn web_only_hosts() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let jump = save(&s, &new_form(vault)).unwrap();
+
+        let mut f = new_form(vault);
+        f.address = "192.0.2.20".into();
+        f.ssh = false;
+        f.web = Some(WebForm {
+            transport_id: None,
+            via_host_id: Some(jump.id),
+        });
+        let card = save(&s, &f).unwrap();
+        assert_eq!(card.protocol, "web");
+        let back = form(&s, card.id).unwrap();
+        assert!(!back.ssh);
+        assert_eq!(back.web.unwrap().via_host_id, Some(jump.id));
+        #[cfg(feature = "webproxy")]
+        assert_eq!(
+            crate::webproxy::web_via(&s, card.id).unwrap().map(|v| v.0),
+            Some(jump.id)
+        );
+
+        // Not through itself, nor through a host without SSH.
+        let mut own = form(&s, card.id).unwrap();
+        own.web = Some(WebForm {
+            transport_id: None,
+            via_host_id: Some(card.id),
+        });
+        assert!(save(&s, &own).is_err());
+        own.web = Some(WebForm {
+            transport_id: None,
+            via_host_id: Some(jump.id),
+        });
+        // A Web section next to SSH keeps the host an SSH host.
+        own.ssh = true;
+        assert_eq!(save(&s, &own).unwrap().protocol, "ssh");
     }
 
     #[test]

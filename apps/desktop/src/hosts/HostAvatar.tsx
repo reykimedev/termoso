@@ -1,5 +1,6 @@
 import { Box, type SxProps, type Theme } from "@mui/material";
 import CloudRoundedIcon from "@mui/icons-material/CloudRounded";
+import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
@@ -45,7 +46,7 @@ export function hostIcon(
 }
 
 /** Protocols a glyph can stand for: saved-host sections plus the session-only ones. */
-export type GlyphProtocol = SessionInfo["protocol"] | "webdav" | "s3";
+export type GlyphProtocol = SessionInfo["protocol"] | "webdav" | "s3" | "web";
 
 /** Glyph for a host's icon (chosen or detected), or the protocol fallback while unknown. */
 export function HostGlyph({
@@ -72,6 +73,7 @@ export function ProtocolGlyph({ protocol, ...props }: { protocol: GlyphProtocol 
   if (protocol === "telnet" || protocol === "local") return <TerminalRoundedIcon {...props} />;
   if (protocol === "serial") return <UsbRoundedIcon {...props} />;
   if (protocol === "webdav" || protocol === "s3") return <CloudRoundedIcon {...props} />;
+  if (protocol === "web") return <LanguageRoundedIcon {...props} />;
   return <DnsRoundedIcon {...props} />;
 }
 

@@ -919,6 +919,7 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         shell_integration: old.shell_integration,
         // Set in Labterm, not by the bridge's source.
         web_links: old.web_links,
+        web: old.web,
     };
     plan.put("host", host_id, &host)?;
     Ok(plan)

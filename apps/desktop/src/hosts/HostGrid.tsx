@@ -66,6 +66,7 @@ const CLOUD_SHORT: Record<string, string> = {
 /** Termius' card line: protocols, then username, then tags, then the cloud it came from. */
 export function hostSubtitle(h: HostCard) {
   const parts: string[] = [...hostProtocols(h)];
+  if (h.protocol === "web") parts.push("web");
   if (hasWebDav(h)) parts.push("webdav");
   if (h.username) parts.push(h.username);
   parts.push(...h.tags);
@@ -299,7 +300,8 @@ export function ConnectHostButton({
   onConnect: (h: HostCard) => void;
 }) {
   const files = hostProtocols(host).length === 0;
-  const label = files ? tr("Open Files") : tr("Connect");
+  const label =
+    host.protocol === "web" ? tr("Open web UI") : files ? tr("Open Files") : tr("Connect");
   return (
     <Tooltip title={label}>
       <IconButton
