@@ -186,6 +186,15 @@ fun SettingsScreen(
     var securityKeysDialog by remember { mutableStateOf(false) }
     if (securityKeysDialog) SecurityKeysDialog(container, notify = shell::notify, onDismiss = { securityKeysDialog = false })
     val filesEnabled by container.files.enabled.collectAsStateWithLifecycle()
+    // Turning on the first lock (app lock, PIN or security key) also turns on
+    // "Lock when in background": a lock that only asks on a cold start reads as
+    // broken once the app is merely switched away from and back.
+    var hadLock by remember { mutableStateOf(appLock || pinSet || securityKeys) }
+    LaunchedEffect(appLock, pinSet, securityKeys) {
+        val hasLock = appLock || pinSet || securityKeys
+        if (hasLock && !hadLock && !settings.lockOnBackground) set { it.copy(lockOnBackground = true) }
+        hadLock = hasLock
+    }
 
     /**
      * Toggle the Keystore-gated master key. Both directions require passing the
