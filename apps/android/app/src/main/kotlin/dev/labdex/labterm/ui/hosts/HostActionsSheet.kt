@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Language
 import dev.labdex.labterm.core.WebLinkItem
 import androidx.compose.material.icons.filled.VpnLock
@@ -69,6 +70,7 @@ fun hostSubtitle(h: HostItem): String {
         webdavOnly -> "$target · WebDAV"
         s3Only -> "${h.s3Url ?: target} · S3"
         h.protocol.equals("web", true) -> "${h.address} · Web"
+        h.protocol.equals("serial", true) -> listOfNotNull(h.address.ifBlank { null }, h.consoleSummary, "Serial").joinToString(" · ")
         h.protocol.equals("none", true) -> h.address
         ssh && h.port == 22.toUShort() -> target
         else -> "$target · ${h.protocol.uppercase()} ${h.port}"
@@ -77,7 +79,8 @@ fun hostSubtitle(h: HostItem): String {
     val telnet = if (ssh && h.telnetPort != null) " · Telnet" else ""
     val webdav = if (!webdavOnly && h.webdavUrl != null) " · WebDAV" else ""
     val s3 = if (!s3Only && h.s3Url != null) " · S3" else ""
-    return base + mosh + telnet + webdav + s3
+    val console = if (!h.protocol.equals("serial", true) && h.console != null) " · Serial" else ""
+    return base + mosh + telnet + webdav + s3 + console
 }
 
 /** `ssh://user@host[:port]` (or `telnet://…`; the share URL for WebDAV-only hosts) for the clipboard; the default port is left out. */
@@ -115,6 +118,8 @@ fun HostActionsSheet(
     onSftp: () -> Unit,
     onWebdav: () -> Unit,
     onS3: () -> Unit = {},
+    /** The host's serial console (when it has one). */
+    onConsole: () -> Unit = {},
     onOpenSftp: (String) -> Unit,
     onOpenTerminal: () -> Unit,
     onForward: () -> Unit,
@@ -220,6 +225,10 @@ fun HostActionsSheet(
                 }
                 if (s3) {
                     ActionRow(Icons.Filled.CloudQueue, stringResource(R.string.s3_files), onClick = then(onS3))
+                }
+                if (host.console != null) {
+                    if (terminal || s3) RowDivider()
+                    ActionRow(Icons.Filled.Usb, stringResource(R.string.serial_console), onClick = then(onConsole))
                 }
                 if (webdav) {
                     if (terminal) RowDivider()

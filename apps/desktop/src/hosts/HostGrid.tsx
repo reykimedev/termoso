@@ -68,6 +68,7 @@ export function hostSubtitle(h: HostCard) {
   const parts: string[] = [...hostProtocols(h)];
   if (h.protocol === "web") parts.push("web");
   if (hasWebDav(h)) parts.push("webdav");
+  if (h.console) parts.push(h.consoleSummary ? `serial ${h.consoleSummary}` : "serial");
   if (h.username) parts.push(h.username);
   parts.push(...h.tags);
   if (h.cloudProvider) parts.push(CLOUD_SHORT[h.cloudProvider] ?? h.cloudProvider);

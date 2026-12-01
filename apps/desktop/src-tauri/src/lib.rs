@@ -231,6 +231,7 @@ pub fn run() {
             tab_windows::window_list,
             commands::terminal_write,
             commands::terminal_resize,
+            commands::terminal_send_break,
             commands::terminal_close,
             commands::prompt_answer,
             commands::sftp_sessions_list,

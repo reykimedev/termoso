@@ -36,6 +36,7 @@ pub fn default_config() -> SerialConfig {
         parity: "none".into(),
         flow_control: "none".into(),
         charset: String::new(),
+        ..SerialConfig::default()
     }
 }
 
@@ -73,6 +74,12 @@ pub struct PortInfo {
     pub product: Option<String>,
     /// USB serial number, when the bus reports one.
     pub serial_number: Option<String>,
+    /// USB vendor id, for USB ports.
+    #[serde(default)]
+    pub vendor_id: Option<u16>,
+    /// USB product id, for USB ports.
+    #[serde(default)]
+    pub product_id: Option<u16>,
 }
 
 /// Enumerate serial devices. Platforms without enumeration yield an empty
@@ -94,6 +101,8 @@ pub fn available_ports() -> Vec<PortInfo> {
                 manufacturer: usb.as_ref().and_then(|u| u.manufacturer.clone()),
                 product: usb.as_ref().and_then(|u| u.product.clone()),
                 serial_number: usb.as_ref().and_then(|u| u.serial_number.clone()),
+                vendor_id: usb.as_ref().map(|u| u.vid),
+                product_id: usb.as_ref().map(|u| u.pid),
             }
         })
         .collect();
@@ -106,6 +115,10 @@ pub fn available_ports() -> Vec<PortInfo> {
     ports.dedup_by(|a, b| a.path == b.path);
     ports
 }
+
+/// How long Send Break holds the line low: well above the 250 ms Cisco and
+/// most bootloaders look for, short enough not to feel stuck.
+pub const BREAK_DURATION: Duration = Duration::from_millis(300);
 
 /// Validate and translate the stored line settings into `serialport` types.
 fn line_settings(cfg: &SerialConfig) -> Result<(DataBits, StopBits, Parity, FlowControl)> {
@@ -283,6 +296,11 @@ impl SerialTerminal {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    fn set_break(&self, on: bool) -> Result<()> {
+        let w = self.writer.lock().unwrap_or_else(|p| p.into_inner());
+        if on { w.set_break() } else { w.clear_break() }.map_err(|e| map_err(&self.path, e))
+    }
 }
 
 #[async_trait]
@@ -308,6 +326,15 @@ impl TerminalSession for SerialTerminal {
     async fn close(&self) -> Result<()> {
         self.closed.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    async fn send_break(&self) -> Result<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CoreError::Closed);
+        }
+        self.set_break(true)?;
+        tokio::time::sleep(BREAK_DURATION).await;
+        self.set_break(false)
     }
 
     fn kind(&self) -> &'static str {
@@ -423,7 +450,11 @@ mod tests {
         }
         assert_eq!(&out[..4], b"pong");
 
+        // A pty takes the break ioctl like a real UART does.
+        term.send_break().await.unwrap();
+
         term.close().await.unwrap();
+        assert!(matches!(term.send_break().await, Err(CoreError::Closed)));
         assert!(matches!(term.write(b"x").await, Err(CoreError::Closed)));
         let last = tokio::time::timeout(Duration::from_secs(3), async {
             loop {

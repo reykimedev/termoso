@@ -180,11 +180,22 @@ class ShellViewModel(
             .onFailure { notify(it.userMessage()) }
             .getOrNull()
 
-    /** A serial console over a USB-UART adapter. */
-    suspend fun connectSerial(adapterKey: String, line: dev.labdex.labterm.core.SerialLine): TerminalSession? =
-        runCatching { sessions.connectSerial(adapterKey, line) }
+    /** A serial console over a USB-UART adapter; [consoleOf] = the saved host it is the console of. */
+    suspend fun connectSerial(
+        adapterKey: String,
+        line: dev.labdex.labterm.core.SerialLine,
+        consoleOf: String? = null,
+    ): TerminalSession? =
+        runCatching { sessions.connectSerial(adapterKey, line, consoleOf) }
             .onFailure { notify(it.userMessage()) }
             .getOrNull()
+
+    /** Send a break on a serial console. */
+    suspend fun sendBreak(sessionId: String) {
+        runCatching { sessions.sendBreak(sessionId) }
+            .onSuccess { notify(str(R.string.break_sent)) }
+            .onFailure { notify(it.userMessage()) }
+    }
 
     /** Join a `labterm://join/…` share as a viewer; the link is validated in Rust. */
     suspend fun joinLive(link: String): TerminalSession? =

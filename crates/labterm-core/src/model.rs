@@ -123,7 +123,7 @@ pub struct ResolvedHost {
     pub web_links: Vec<WebLink>,
     /// Telnet config when the host is a telnet target.
     pub telnet: Option<TelnetConfig>,
-    /// Serial line settings when the host is a local serial device.
+    /// The host's serial console, when it has one.
     #[serde(default)]
     pub serial: Option<SerialConfig>,
     /// WebDAV share on this host, with its own identity (never inherited).
@@ -187,14 +187,14 @@ impl ResolvedHost {
             "ssh"
         } else if self.host.data.is_bare() {
             "none"
-        } else if self.serial.is_some() {
-            "serial"
         } else if self.telnet.is_some() {
             "telnet"
         } else if self.webdav.is_some() {
             "webdav"
         } else if self.s3.is_some() {
             "s3"
+        } else if self.serial.is_some() && self.host.data.web.is_none() {
+            "serial"
         } else {
             "ssh"
         }

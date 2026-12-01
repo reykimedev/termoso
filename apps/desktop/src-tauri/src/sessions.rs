@@ -204,8 +204,15 @@ pub enum OpenTarget {
         #[serde(default)]
         protocol: Option<String>,
     },
-    /// A local serial console (not a saved host).
-    Serial { path: String, line: SerialLine },
+    /// A local serial console: one-off, or a saved host's console when
+    /// `host_id` is set (the host titles the tab; its line settings come in
+    /// `line`, the port this device found its cable on in `path`).
+    Serial {
+        path: String,
+        line: SerialLine,
+        #[serde(default)]
+        host_id: Option<Uuid>,
+    },
     /// Ad-hoc `user@host:port` typed into the quick-connect bar.
     Quick {
         address: String,
@@ -991,16 +998,28 @@ async fn connect<R: Runtime>(
                 shell_integration: None,
             })
         }
-        OpenTarget::Serial { path, line } => {
+        OpenTarget::Serial {
+            path,
+            line,
+            host_id,
+        } => {
             let serial = line.clone().into_config(path.trim());
             labterm_core::serial::validate(&serial)?;
-            let title = serial
-                .path
-                .rsplit(['/', '\\'])
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&serial.path)
-                .to_string();
+            // A host's console is titled by the host; a stale id just falls back.
+            let host = match host_id {
+                Some(hid) => state.store()?.get::<labterm_core::model::Host>(*hid)?,
+                None => None,
+            };
+            let title = match &host {
+                Some(h) if !h.data.label.is_empty() => h.data.label.clone(),
+                _ => serial
+                    .path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&serial.path)
+                    .to_string(),
+            };
             let display = format!(
                 "{} · {}",
                 serial.path,
@@ -1012,8 +1031,8 @@ async fn connect<R: Runtime>(
                 protocol: "serial",
                 title,
                 target: display,
-                host_id: None,
-                vault_id: None,
+                host_id: host.as_ref().map(|h| h.id),
+                vault_id: host.as_ref().map(|h| h.vault_id),
                 term,
                 events,
                 client: None,

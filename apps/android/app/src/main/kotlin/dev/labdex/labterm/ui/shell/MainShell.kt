@@ -333,6 +333,21 @@ fun MainShell(
             if (ok) then()
         }
     }
+    // A host's console whose cable could not be picked by itself.
+    var consoleSheet by remember { mutableStateOf<ConsoleRequest?>(null) }
+    consoleSheet?.let { req ->
+        dev.labdex.labterm.ui.connections.SerialSheet(
+            title = str(R.string.console_of, req.host.label.ifBlank { req.host.address }),
+            hint = req.hint,
+            initialLine = req.host.console?.line,
+            preferredKeys = req.preferred,
+            onConnect = { key, line ->
+                consoleSheet = null
+                shell.launch { if (shell.connectSerial(key, line, req.host.id) != null) nav.navigate(Routes.TERMINAL) { launchSingleTop = true } }
+            },
+            onDismiss = { consoleSheet = null },
+        )
+    }
 
     val pendingInvite by container.pendingInvite.collectAsStateWithLifecycle()
     val accountStatus by account.status.collectAsStateWithLifecycle()
@@ -469,6 +484,33 @@ fun MainShell(
         nav.navigate(Routes.sftp(connectionId)) { launchSingleTop = true }
     }
 
+    /**
+     * A host's serial console: straight to a terminal when exactly one attached
+     * adapter is the saved cable, else the adapter sheet with the host's line
+     * settings. The cable is saved by USB ids, never by device name.
+     */
+    fun openConsole(host: HostItem) {
+        val console = host.console ?: return
+        val found = dev.labdex.labterm.data.serial.UsbSerial.forCable(
+            dev.labdex.labterm.data.serial.UsbSerial.adapters(context),
+            console.usbVendorId?.toInt(),
+            console.usbProductId?.toInt(),
+            console.usbSerialNumber,
+        )
+        val only = found.singleOrNull()
+        if (only != null) {
+            shell.launch { if (shell.connectSerial(only.key, console.line, host.id) != null) openTerminal() }
+            return
+        }
+        val hint = when {
+            console.usbVendorId != null && found.isEmpty() ->
+                str(R.string.console_cable_missing, console.portLabel ?: str(R.string.saved_cable))
+            found.size > 1 -> str(R.string.console_several_cables)
+            else -> str(R.string.console_pick_adapter)
+        }
+        consoleSheet = ConsoleRequest(host, found.map { it.key }, hint)
+    }
+
     /** A host's web link in a web tab (the open one, when there is one). */
     fun openWeb(host: HostItem, link: WebLinkItem) {
         shell.launch {
@@ -509,7 +551,10 @@ fun MainShell(
                 runCatching { shell.repo.read { hostTransportSignIn(hostId, v) } }.getOrNull()
             }
             val host = runCatching { shell.repo.read { host(hostId) } }.getOrNull()
-            if (host != null && host.protocol.equals("none", true)) {
+            if (host != null && host.protocol.equals("serial", true)) {
+                // A console-only host: its serial console.
+                openConsole(host)
+            } else if (host != null && host.protocol.equals("none", true)) {
                 // No connection yet: open the editor to add SSH or another section.
                 shell.notify(str(R.string.host_no_connection))
                 nav.navigate(Routes.hostEdit(hostId))
@@ -883,6 +928,7 @@ fun MainShell(
                         onSftp = ::sftpHost,
                         onWebdav = ::webdavHost,
                         onS3 = ::s3Host,
+                        onConsole = ::openConsole,
                         onOpenSftp = ::openSftp,
                         onOpenTerminal = ::openTerminal,
                         onOpenVpn = { nav.navigate(Routes.vpnNetwork(it)) },
@@ -1135,3 +1181,6 @@ private fun CloseSessionPrompt(shell: ShellViewModel) {
         onDismiss = { shell.answerPendingClose(false) },
     )
 }
+
+/** A host console waiting for the user to pick its adapter. */
+private data class ConsoleRequest(val host: HostItem, val preferred: List<String>, val hint: String)

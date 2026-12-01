@@ -45,6 +45,12 @@ pub struct HostCard {
     pub s3_url: Option<String>,
     /// The SSH section connects over Mosh by default.
     pub use_mosh: bool,
+    /// The host's serial console, when it has one.
+    #[serde(default)]
+    pub console: Option<SerialForm>,
+    /// `9600 8N1` for the console, when the host has one.
+    #[serde(default)]
+    pub console_summary: Option<String>,
     pub tags: Vec<String>,
     pub os_name: Option<String>,
     /// User-chosen icon id; takes precedence over `os_name`.
@@ -236,6 +242,10 @@ pub struct HostForm {
     /// S3 section, when the host is an S3-compatible endpoint with a bucket.
     #[serde(default)]
     pub s3: Option<S3Form>,
+    /// Serial console: line settings and the cable, when the host's console
+    /// is reached over a USB-serial cable.
+    #[serde(default)]
+    pub serial: Option<SerialForm>,
     /// Web section: how the host's web links are reached when that is not
     /// the SSH section's way. Alone it makes a web-only host.
     #[serde(default)]
@@ -452,8 +462,136 @@ impl SerialLine {
             parity: self.parity,
             flow_control: self.flow_control,
             charset: self.charset,
+            ..SerialConfig::default()
         }
     }
+
+    fn of(c: &SerialConfig) -> Self {
+        let d = Self::default();
+        Self {
+            baud_rate: if c.baud_rate == 0 {
+                d.baud_rate
+            } else {
+                c.baud_rate
+            },
+            data_bits: if c.data_bits == 0 {
+                d.data_bits
+            } else {
+                c.data_bits
+            },
+            stop_bits: if c.stop_bits == 0 {
+                d.stop_bits
+            } else {
+                c.stop_bits
+            },
+            parity: if c.parity.is_empty() {
+                d.parity
+            } else {
+                c.parity.clone()
+            },
+            flow_control: if c.flow_control.is_empty() {
+                d.flow_control
+            } else {
+                c.flow_control.clone()
+            },
+            charset: c.charset.clone(),
+        }
+    }
+}
+
+/// A host's serial console in the editor: line settings, and which cable
+/// it sits on by USB ids. The device path is never part of it: it differs
+/// per machine, so each device finds the cable again from these ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SerialForm {
+    #[serde(default)]
+    pub line: SerialLine,
+    /// USB vendor id of the cable; `None` = any port, asked on open.
+    #[serde(default)]
+    pub usb_vendor_id: Option<u16>,
+    #[serde(default)]
+    pub usb_product_id: Option<u16>,
+    /// Tells two cables of the same model apart, when the cable has one.
+    #[serde(default)]
+    pub usb_serial_number: Option<String>,
+    /// Cable name for display (`FTDI FT232R`).
+    #[serde(default)]
+    pub port_label: Option<String>,
+}
+
+impl SerialForm {
+    fn of(c: &SerialConfig) -> Self {
+        Self {
+            line: SerialLine::of(c),
+            usb_vendor_id: c.usb_vendor_id,
+            usb_product_id: c.usb_product_id,
+            usb_serial_number: c.usb_serial_number.clone(),
+            port_label: c.port_label.clone(),
+        }
+    }
+
+    /// The synced config; `path` stays empty on purpose.
+    fn to_config(&self) -> Result<SerialConfig> {
+        let trim = |v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        // A product id without its vendor (or the other way) matches nothing.
+        let (vid, pid) = match (self.usb_vendor_id, self.usb_product_id) {
+            (Some(v), Some(p)) => (Some(v), Some(p)),
+            (None, None) => (None, None),
+            _ => {
+                return Err(ClientError::invalid(
+                    "Serial: USB vendor and product id go together",
+                ));
+            }
+        };
+        let mut cfg = self.line.clone().into_config("");
+        cfg.usb_vendor_id = vid;
+        cfg.usb_product_id = pid;
+        cfg.usb_serial_number = vid.and(trim(&self.usb_serial_number));
+        cfg.port_label = trim(&self.port_label);
+        check_serial_line(&cfg)?;
+        Ok(cfg)
+    }
+}
+
+/// The same line checks the desktop and Android consoles apply on open.
+fn check_serial_line(c: &SerialConfig) -> Result<()> {
+    let bad = |m: &str| Err(ClientError::invalid(format!("Serial: {m}")));
+    if c.baud_rate == 0 || c.baud_rate > 12_000_000 {
+        return bad("pick a baud rate");
+    }
+    if !(5..=8).contains(&c.data_bits) {
+        return bad("data bits must be 5 to 8");
+    }
+    if !(1..=2).contains(&c.stop_bits) {
+        return bad("stop bits must be 1 or 2");
+    }
+    if !matches!(c.parity.as_str(), "none" | "odd" | "even") {
+        return bad("parity must be none, odd or even");
+    }
+    if !matches!(c.flow_control.as_str(), "none" | "software" | "hardware") {
+        return bad("flow control must be none, software or hardware");
+    }
+    if labterm_core::charset::charset(&c.charset).is_err() {
+        return bad("unknown charset");
+    }
+    Ok(())
+}
+
+/// `9600 8N1`, as console rows and tabs show it.
+pub fn serial_summary(c: &SerialConfig) -> String {
+    let l = SerialLine::of(c);
+    let parity = match l.parity.as_str() {
+        "odd" => 'O',
+        "even" => 'E',
+        _ => 'N',
+    };
+    format!("{} {}{parity}{}", l.baud_rate, l.data_bits, l.stop_bits)
 }
 
 /// Stored `ip_version` (`""`, `4`, `6`) → form value.
@@ -537,6 +675,17 @@ fn is_s3_only(h: &Host) -> bool {
         && h.ssh_config_id.is_none()
         && h.telnet_config_id.is_none()
         && h.webdav_config_id.is_none()
+}
+
+/// A console-only host (a switch without management address, a board on
+/// the bench): its only section is the serial console.
+fn is_serial_only(h: &Host) -> bool {
+    h.serial_config_id.is_some()
+        && h.ssh_config_id.is_none()
+        && h.telnet_config_id.is_none()
+        && h.webdav_config_id.is_none()
+        && h.s3_config_id.is_none()
+        && h.web.is_none()
 }
 
 /// Validate the S3 section's connection fields; identity and pin are
@@ -892,6 +1041,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         let telnet_only = is_telnet_only(&h.data);
         let webdav_only = is_webdav_only(&h.data);
         let s3_only = is_s3_only(&h.data);
+        let serial_only = is_serial_only(&h.data);
         let telnet_port = r.telnet.as_ref().map(|t| t.port.unwrap_or(23));
         let s3_url =
             r.s3.as_ref()
@@ -916,7 +1066,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         } else {
             r.port()
         };
-        let username = if h.data.is_bare() {
+        let username = if h.data.is_bare() || serial_only {
             String::new()
         } else if webdav_only {
             r.webdav_identity
@@ -933,6 +1083,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         };
         let protocol = if h.data.is_bare() {
             "none"
+        } else if serial_only {
+            "serial"
         } else if is_web_only(&h.data) {
             "web"
         } else if telnet_only {
@@ -1002,6 +1154,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             webdav_url,
             s3_url,
             use_mosh: protocol == "ssh" && r.ssh.use_mosh,
+            console: r.serial.as_ref().map(SerialForm::of),
+            console_summary: r.serial.as_ref().map(serial_summary),
             tags: r.tags,
             os_name: h.data.os_name.clone(),
             icon: h.data.icon.clone(),
@@ -1264,6 +1418,12 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         Some(c) => store.get::<S3Config>(c)?.map(|e| e.data),
         None => None,
     };
+    let serial = match host.data.serial_config_id {
+        Some(c) => store
+            .get::<SerialConfig>(c)?
+            .map(|e| SerialForm::of(&e.data)),
+        None => None,
+    };
     let s3 = match &s3_cfg {
         Some(s) => {
             let login = flatten_identity(store, s.identity_id)?;
@@ -1342,6 +1502,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
             || (telnet_cfg.is_none()
                 && webdav_cfg.is_none()
                 && s3_cfg.is_none()
+                && serial.is_none()
                 && host.data.web.is_none()
                 && !host.data.no_sections),
         port: ssh.as_ref().and_then(|s| s.port),
@@ -1371,6 +1532,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         telnet,
         webdav,
         s3,
+        serial,
         web: host.data.web.as_ref().map(|w| WebForm {
             transport_id: w.transport_id,
             via_host_id: w.via_host_id,
@@ -1456,8 +1618,20 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     crate::transports::check(store, f.vault_id, f.transport_id)?;
     // A host may have no section yet: SSH, Telnet and the rest are added
     // later, like any other section.
-    let no_sections =
-        !f.ssh && f.telnet.is_none() && f.webdav.is_none() && f.s3.is_none() && f.web.is_none();
+    let no_sections = !f.ssh
+        && f.telnet.is_none()
+        && f.webdav.is_none()
+        && f.s3.is_none()
+        && f.serial.is_none()
+        && f.web.is_none();
+    let serial_section = f.serial.as_ref().map(SerialForm::to_config).transpose()?;
+    // A console-only device may have no network address at all.
+    let console_only = serial_section.is_some()
+        && !f.ssh
+        && f.telnet.is_none()
+        && f.webdav.is_none()
+        && f.s3.is_none()
+        && f.web.is_none();
     if let Some(w) = &f.web {
         crate::transports::check(store, f.vault_id, w.transport_id)?;
         check_web_via(store, f.vault_id, f.id, w.via_host_id)?;
@@ -1476,8 +1650,11 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         None => None,
     };
     let address = f.address.trim();
-    if address.is_empty() {
+    if address.is_empty() && !console_only {
         return Err(ClientError::invalid("address is required"));
+    }
+    if address.is_empty() && label.is_empty() {
+        return Err(ClientError::invalid("a console-only host needs a label"));
     }
     if let Some(w) = &webdav_section {
         labterm_core::webdav::share_url(address, w)
@@ -1529,12 +1706,24 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     };
     let s3_inline_identity =
         inline_identity_of(store, existing_s3.as_ref().and_then(|s| s.data.identity_id))?;
-    // Serial consoles are no longer saved hosts; drop a leftover config.
-    if let Some(cid) = existing.as_ref().and_then(|h| h.data.serial_config_id)
-        && store.get::<SerialConfig>(cid)?.is_some()
-    {
-        store.delete(cid)?;
-    }
+    let existing_serial = match existing.as_ref().and_then(|h| h.data.serial_config_id) {
+        Some(c) => store.get::<SerialConfig>(c)?,
+        None => None,
+    };
+    let serial_config_id = match (serial_section, &existing_serial) {
+        (Some(c), Some(e)) => {
+            if e.data != c {
+                store.update(e.id, &c)?;
+            }
+            Some(e.id)
+        }
+        (Some(c), None) => Some(store.insert(f.vault_id, &c)?),
+        (None, Some(e)) => {
+            store.delete(e.id)?;
+            None
+        }
+        (None, None) => None,
+    };
 
     let ssh_config_id = if f.ssh {
         let identity_id = upsert_identity(
@@ -1760,7 +1949,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     host.telnet_config_id = telnet_config_id;
     host.webdav_config_id = webdav_config_id;
     host.s3_config_id = s3_config_id;
-    host.serial_config_id = None;
+    host.serial_config_id = serial_config_id;
     host.web = f.web.as_ref().map(|w| labterm_core::model::HostWeb {
         transport_id: w.transport_id,
         via_host_id: w.via_host_id,
@@ -2897,6 +3086,7 @@ mod tests {
             telnet: None,
             webdav: None,
             s3: None,
+            serial: None,
             web: None,
             env_variables: vec![],
             keep_alive_interval: None,
@@ -4162,6 +4352,134 @@ mod tests {
         assert_eq!(ids.len(), 2);
         let cfgs: Vec<Entity<SshConfig>> = s.list(Some(vault)).unwrap();
         assert_eq!(cfgs.len(), 2);
+    }
+
+    fn console(baud: u32) -> SerialForm {
+        SerialForm {
+            line: SerialLine {
+                baud_rate: baud,
+                ..SerialLine::default()
+            },
+            usb_vendor_id: Some(0x0403),
+            usb_product_id: Some(0x6001),
+            usb_serial_number: Some(" A1B2 ".into()),
+            port_label: Some("FTDI FT232R".into()),
+        }
+    }
+
+    #[test]
+    fn console_saves_syncs_without_path_and_round_trips() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let card = save(
+            &s,
+            &HostForm {
+                serial: Some(console(9600)),
+                ..new_form(vault)
+            },
+        )
+        .unwrap();
+        assert_eq!(card.protocol, "ssh", "SSH stays primary next to a console");
+        assert_eq!(card.console_summary.as_deref(), Some("9600 8N1"));
+        let host = s.require::<Host>(card.id).unwrap();
+        let cfg = s
+            .require::<SerialConfig>(host.data.serial_config_id.unwrap())
+            .unwrap();
+        assert!(cfg.data.path.is_empty(), "a device path never syncs");
+        assert_eq!(cfg.data.usb_serial_number.as_deref(), Some("A1B2"));
+
+        let mut f = form(&s, card.id).unwrap();
+        assert_eq!(f.serial.as_ref().unwrap().line.baud_rate, 9600);
+        // Unchanged save keeps the same config row.
+        save(&s, &f).unwrap();
+        let again = s.require::<Host>(card.id).unwrap();
+        assert_eq!(again.data.serial_config_id, host.data.serial_config_id);
+        // Removing the section deletes the config.
+        f.serial = None;
+        save(&s, &f).unwrap();
+        assert!(s.get::<SerialConfig>(cfg.id).unwrap().is_none());
+        assert!(
+            s.require::<Host>(card.id)
+                .unwrap()
+                .data
+                .serial_config_id
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn console_only_host_needs_no_address() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let card = save(
+            &s,
+            &HostForm {
+                label: "core-sw1 console".into(),
+                address: String::new(),
+                ssh: false,
+                serial: Some(SerialForm::default()),
+                ..new_form(vault)
+            },
+        )
+        .unwrap();
+        assert_eq!(card.protocol, "serial");
+        assert_eq!(card.console_summary.as_deref(), Some("115200 8N1"));
+        assert!(card.username.is_empty());
+        let f = form(&s, card.id).unwrap();
+        assert!(!f.ssh, "a console-only host does not edit as SSH");
+        assert_eq!(s.resolve_host(card.id).unwrap().protocol(), "serial");
+        // Without the console an address is required again.
+        let err = save(&s, &HostForm { serial: None, ..f }).unwrap_err();
+        assert_eq!(err.kind, "invalid");
+    }
+
+    #[test]
+    fn console_rejects_bad_line_and_half_usb_ids() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let bad = |serial: SerialForm| {
+            save(
+                &s,
+                &HostForm {
+                    serial: Some(serial),
+                    ..new_form(vault)
+                },
+            )
+            .unwrap_err()
+            .kind
+        };
+        assert_eq!(bad(console(0)), "invalid");
+        let mut c = console(9600);
+        c.line.parity = "mark".into();
+        assert_eq!(bad(c), "invalid");
+        let mut c = console(9600);
+        c.usb_product_id = None;
+        assert_eq!(bad(c), "invalid");
+        let mut c = console(9600);
+        c.line.charset = "klingon".into();
+        assert_eq!(bad(c), "invalid");
+    }
+
+    #[test]
+    fn deleting_host_deletes_its_console() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let card = save(
+            &s,
+            &HostForm {
+                serial: Some(console(9600)),
+                ..new_form(vault)
+            },
+        )
+        .unwrap();
+        let cid = s
+            .require::<Host>(card.id)
+            .unwrap()
+            .data
+            .serial_config_id
+            .unwrap();
+        delete(&s, card.id).unwrap();
+        assert!(s.get::<SerialConfig>(cid).unwrap().is_none());
     }
 
     #[test]

@@ -4,13 +4,19 @@ import { openWebDavForHost } from "@/sftp/store";
 import { openTerminal } from "@/terminal/store";
 import { toast } from "@/components/Snackbar";
 import { tr } from "@/i18n";
+import { openConsole } from "./console";
 
 const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 /** Connect a saved host the way its sections allow: a terminal, or Files for WebDAV-only hosts. */
 export function openHost(
-  h: Pick<HostCard, "id" | "vaultId" | "label" | "protocol" | "telnetPort" | "webLinks">,
+  h: Pick<HostCard, "id" | "vaultId" | "label" | "protocol" | "telnetPort" | "webLinks"> &
+    Partial<Pick<HostCard, "console">>,
 ) {
+  if (h.protocol === "serial") {
+    if (h.console) void openConsole(h, h.console);
+    return;
+  }
   if (h.protocol === "web") {
     // A web-only host: its first web UI (the host menu lists the others).
     const first = h.webLinks?.[0];

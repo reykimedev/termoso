@@ -14,11 +14,13 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import SnoozeRoundedIcon from "@mui/icons-material/SnoozeRounded";
+import KeyboardReturnRoundedIcon from "@mui/icons-material/KeyboardReturnRounded";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ActionMenu, type MenuAction } from "@/components/ui";
 import { MAX_PANES } from "./layout";
 import { LinkHoverHint, ReconnectSnackbar } from "./ReconnectSnackbar";
 import {
+  canSendBreak,
   clearBuffer,
   closeContextMenu,
   confirmPendingClose,
@@ -31,6 +33,7 @@ import {
   pauseSuggestions,
   requestClosePane,
   selectAll,
+  sendBreak,
   setPaneAutocomplete,
   setSearchOpen,
   setSidePanel,
@@ -83,9 +86,19 @@ export function TerminalOverlays() {
       {
         label: tr("Clear buffer"),
         icon: <DeleteSweepRoundedIcon fontSize="small" />,
-        divider: true,
+        divider: !canSendBreak(id),
         onClick: () => clearBuffer(id),
       },
+      ...(canSendBreak(id)
+        ? [
+            {
+              label: tr("Send Break"),
+              icon: <KeyboardReturnRoundedIcon fontSize="small" />,
+              divider: true,
+              onClick: () => void sendBreak(id),
+            },
+          ]
+        : []),
       {
         label: tr("Split right"),
         icon: <VerticalSplitRoundedIcon fontSize="small" />,

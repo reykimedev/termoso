@@ -625,6 +625,14 @@ pub async fn terminal_resize(
     Ok(())
 }
 
+/// Send a break on a serial console (or IAC BRK over Telnet).
+#[tauri::command]
+pub async fn terminal_send_break(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    let term = state.sessions.terminal(id)?;
+    term.send_break().await?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn terminal_close<R: Runtime>(app: AppHandle<R>, id: Uuid) -> Result<()> {
     sessions::close(&app, id).await

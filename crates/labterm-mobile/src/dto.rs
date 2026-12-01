@@ -98,7 +98,7 @@ pub struct HostItem {
     pub address: String,
     pub group_id: Option<String>,
     pub group_path: Vec<String>,
-    /// `ssh` | `telnet` | `webdav` | `s3` (the primary protocol; `webdav` /
+    /// `ssh` | `telnet` | `webdav` | `s3` | `serial` (the primary protocol; `webdav` /
     /// `s3` only when the host has no SSH or Telnet section).
     pub protocol: String,
     /// The SSH section opens over Mosh by default.
@@ -133,7 +133,65 @@ pub struct HostItem {
     pub web_links: Vec<crate::web::WebLinkItem>,
     /// The SSH host the web links go through (the Web section's), by label.
     pub web_via: Option<String>,
+    /// The host's serial console, when it has one.
+    #[uniffi(default = None)]
+    pub console: Option<SerialDraft>,
+    /// `9600 8N1`, when the host has a console.
+    #[uniffi(default = None)]
+    pub console_summary: Option<String>,
     pub dirty: bool,
+}
+
+/// A host's serial console: line settings plus the cable by USB ids. The
+/// device path never syncs; each device finds the cable from these ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SerialDraft {
+    pub line: crate::serial::SerialLine,
+    /// USB vendor id of the cable; `None` = ask for the adapter on open.
+    pub usb_vendor_id: Option<u16>,
+    pub usb_product_id: Option<u16>,
+    /// Tells two cables of the same model apart, when the cable has one.
+    pub usb_serial_number: Option<String>,
+    /// Cable name for display.
+    pub port_label: Option<String>,
+}
+
+impl From<hosts::SerialForm> for SerialDraft {
+    fn from(f: hosts::SerialForm) -> Self {
+        Self {
+            line: crate::serial::SerialLine {
+                baud_rate: f.line.baud_rate,
+                data_bits: f.line.data_bits,
+                stop_bits: f.line.stop_bits,
+                parity: f.line.parity,
+                flow_control: f.line.flow_control,
+                charset: f.line.charset,
+            },
+            usb_vendor_id: f.usb_vendor_id,
+            usb_product_id: f.usb_product_id,
+            usb_serial_number: f.usb_serial_number,
+            port_label: f.port_label,
+        }
+    }
+}
+
+impl From<SerialDraft> for hosts::SerialForm {
+    fn from(d: SerialDraft) -> Self {
+        Self {
+            line: hosts::SerialLine {
+                baud_rate: d.line.baud_rate,
+                data_bits: d.line.data_bits,
+                stop_bits: d.line.stop_bits,
+                parity: d.line.parity,
+                flow_control: d.line.flow_control,
+                charset: d.line.charset,
+            },
+            usb_vendor_id: d.usb_vendor_id,
+            usb_product_id: d.usb_product_id,
+            usb_serial_number: d.usb_serial_number,
+            port_label: d.port_label,
+        }
+    }
 }
 
 /// See `labterm_client::hosts::HostBadges`.
@@ -209,6 +267,8 @@ impl From<hosts::HostCard> for HostItem {
             badges: c.badges.into(),
             web_links: c.web_links.into_iter().map(Into::into).collect(),
             web_via: c.web_via,
+            console: c.console.map(Into::into),
+            console_summary: c.console_summary,
             dirty: c.dirty,
         }
     }
@@ -296,6 +356,10 @@ pub struct HostDraft {
     pub webdav: Option<WebDavDraft>,
     /// S3 section; `None` = no bucket on this host.
     pub s3: Option<S3Draft>,
+    /// Serial console; `None` = none. Clients without a console editor
+    /// (iOS) pass the loaded value back unchanged.
+    #[uniffi(default = None)]
+    pub serial: Option<SerialDraft>,
     /// Web section; `None` = the web links (if any) go the SSH way. Alone it
     /// makes a web-only host.
     pub web: Option<WebDraft>,
@@ -504,6 +568,7 @@ impl HostDraft {
             telnet: None,
             webdav: None,
             s3: None,
+            serial: None,
             web: None,
             files_provider: false,
             shell_integration: None,
@@ -560,6 +625,7 @@ impl From<hosts::HostForm> for HostDraft {
             telnet: f.telnet.map(Into::into),
             webdav: f.webdav.map(Into::into),
             s3: f.s3.map(Into::into),
+            serial: f.serial.map(Into::into),
             web: f.web.map(|w| WebDraft {
                 transport_id: w.transport_id.map(|u| u.to_string()),
                 via_host_id: w.via_host_id.map(|u| u.to_string()),
@@ -670,6 +736,7 @@ impl HostDraft {
                 })
             }
         };
+        base.serial = self.serial.map(Into::into);
         base.web = match self.web {
             None => None,
             Some(w) => Some(hosts::WebForm {
@@ -746,6 +813,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         telnet: None,
         webdav: None,
         s3: None,
+        serial: None,
         web: None,
         env_variables: Vec::new(),
         keep_alive_interval: None,

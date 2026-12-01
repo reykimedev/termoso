@@ -38,6 +38,7 @@ import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
 import { WebLinksSection } from "./WebLinksSection";
 import { WebSectionCard } from "./WebSectionCard";
+import { SerialSectionCard } from "./SerialSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -66,6 +67,7 @@ import {
 } from "@/ipc/hooks";
 import {
   emptyHostForm,
+  emptyHostSerial,
   emptyS3Form,
   emptyWebDavForm,
   errorMessage,
@@ -185,6 +187,8 @@ export function HostEditPanel({ vaultId: activeVault, hostId, initialGroupId, on
   );
 }
 
+const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
+
 /** Same default as the `mosh` wrapper and Termius; shown as the placeholder. */
 const MOSH_DEFAULT_SERVER_COMMAND = "mosh-server new -s -c 256 -l LANG=en_US.UTF-8";
 
@@ -206,7 +210,9 @@ const primaryOf = (f: HostForm): ConnectTarget | null =>
         ? "webdav"
         : f.s3
           ? "s3"
-          : null;
+          : f.serial
+            ? "serial"
+            : null;
 
 /** Terminal sections need an address; a WebDAV-only host carries its own URL. */
 
@@ -387,7 +393,10 @@ function HostEditor({
   };
 
   const readOnly = useActiveVault().readOnly;
-  const addressOk = form.address.trim().length > 0;
+  // A console-only device (a board on the bench) may have no network address.
+  const consoleOnly =
+    form.serial !== null && !form.ssh && !form.telnet && !form.webdav && !form.s3 && !form.web;
+  const addressOk = form.address.trim().length > 0 || (consoleOnly && form.label.trim().length > 0);
   const webdavOk =
     form.webdav === null ||
     (isPortText(form.webdav.port === null ? "" : String(form.webdav.port)) &&
@@ -425,7 +434,9 @@ function HostEditor({
           ? "s3"
           : form.web
             ? "web"
-            : "none";
+            : form.serial
+              ? "serial"
+              : "none";
   const selectedTags = (tags.data ?? []).filter((t) => form.tagIds.includes(t.id));
   const selectedTagIds = new Set(form.tagIds);
 
@@ -495,10 +506,10 @@ function HostEditor({
   const connect = () => {
     const target = primaryOf(form);
     if (id !== null && (!dirty.current || !canSave)) {
-      connectTo({ id, vaultId, label: form.label }, target);
+      connectTo({ id, vaultId, label: form.label }, target, form.serial);
       return;
     }
-    persist((card) => connectTo(card, target));
+    persist((card) => connectTo(card, target, form.serial));
   };
   // Nothing to connect to until a section is added.
   const hasConnection = primaryOf(form) !== null || form.web !== null;
@@ -1525,6 +1536,22 @@ function HostEditor({
             </SectionCard>
           ) : (
             <AddSectionButton label={tr("Add S3")} onClick={() => set("s3", emptyS3())} />
+          )}
+          {form.serial ? (
+            <SerialSectionCard
+              value={form.serial}
+              disabled={readOnly}
+              onChange={(v) => set("serial", v)}
+              onRemove={() => set("serial", null)}
+            />
+          ) : (
+            // Serial consoles open from desktop and Android only.
+            !IS_WEB && (
+              <AddSectionButton
+                label={tr("Add serial console")}
+                onClick={() => set("serial", emptyHostSerial())}
+              />
+            )
           )}
           {id !== null && !readOnly && <LocalCopiesSection hostId={id} />}
         </Box>

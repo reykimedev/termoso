@@ -83,6 +83,13 @@ pub trait TerminalSession: Send + Sync {
     async fn resize(&self, size: TermSize) -> Result<()>;
     /// Close the session (best effort; idempotent).
     async fn close(&self) -> Result<()>;
+    /// Send a break (line held low), as consoles of network gear use to
+    /// enter ROMMON or password recovery. Only serial lines and Telnet have one.
+    async fn send_break(&self) -> Result<()> {
+        Err(crate::error::CoreError::Invalid(
+            "Send Break works on serial and Telnet sessions only".into(),
+        ))
+    }
     /// Human-readable kind (`ssh`, `local`, `telnet`, `serial`).
     fn kind(&self) -> &'static str;
 }
