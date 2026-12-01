@@ -1274,6 +1274,28 @@ impl LoginState {
         &self.temps
     }
 
+    /// Members a grant or an approved request may let onto `host_id`: whose
+    /// key lists the server sends that host.
+    pub fn people_for_host(&self, host_id: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for g in self.grants.values() {
+            if !self.covers(g, host_id) {
+                continue;
+            }
+            for id in self.members.keys() {
+                if self.names(g, id) {
+                    out.insert(id.clone());
+                }
+            }
+        }
+        for t in self.temps.values() {
+            if t.host_id == host_id && self.members.contains_key(&t.user_id) {
+                out.insert(t.user_id.clone());
+            }
+        }
+        out
+    }
+
     /// The Unix users `user_id` may log in as on `host_id` now through
     /// standing grants, for the client's username choice.
     pub fn logins_for(&self, host_id: &str, user_id: &str, now: u64) -> Vec<String> {
@@ -2366,6 +2388,11 @@ mod tests {
         w.add(LoginBody::PutGrant {
             grant: grant("dep", vec![tag("prod")], named("deploy"), ops()),
         });
+        assert_eq!(
+            w.st.people_for_host("web-1"),
+            BTreeSet::from(["bob".to_string()])
+        );
+        assert!(w.st.people_for_host("db-1").is_empty());
         let allowed = w.st.logins_for("web-1", "bob", NOW);
         assert_eq!(allowed, vec!["bob".to_string(), "deploy".to_string()]);
         assert_eq!(

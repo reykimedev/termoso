@@ -418,6 +418,8 @@
     <string name="username">Username</string>
     <string name="telnet_is_not_encrypted_anything_typed_including_the">Telnet is not encrypted: anything typed, including the password, crosses the network in the clear.</string>
     <string name="add_ssh">Add SSH</string>
+    <string name="no_sections_hint">No connection yet. Add SSH, Telnet or another one now, or later.</string>
+    <string name="host_no_connection">This host has no connection yet. Add one in its settings.</string>
     <string name="add_telnet">Add Telnet</string>
     <string name="hide_advanced">Hide advanced</string>
     <string name="show_advanced">Show advanced</string>
@@ -1428,6 +1430,10 @@
     <string name="server_key_unpin">Unpin</string>
     <string name="add_webdav">Add WebDAV</string>
     <string name="add_s3">Add S3</string>
+    <string name="add_web">Add Web</string>
+    <string name="web_through_ssh_host">Through SSH host</string>
+    <string name="web_only_hint">A web-only host: tapping it opens its web UI. Add the UIs under Web links.</string>
+    <string name="web_section_hint">How this host\'s web links are reached, when not the SSH way.</string>
     <string name="s3_files">S3 files</string>
     <string name="save_and_open_s3">Save and open S3</string>
     <string name="s3_bucket">Bucket</string>
@@ -2252,6 +2258,10 @@
     <string name="web_links_hint_inherited">Web UIs every host here gets. A host can replace or hide them.</string>
     <string name="web_links_save_first">Save first to add web links.</string>
     <string name="web_link">Web link</string>
+    <string name="web_links_none">No web links yet</string>
+    <string name="web_links_no_match">No web links match</string>
+    <string name="web_links_none_hint">Add web UIs on a host, group or tag under Web links, or add a web-only host.</string>
+    <string name="web_no_links">This host has no web links yet. Add one in its editor.</string>
     <string name="web_link_hides">Hides the inherited %1$s %2$d link</string>
     <string name="web_add_link">Add link</string>
     <string name="web_remove_link">Remove link</string>

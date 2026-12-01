@@ -415,6 +415,32 @@ fn local_vault(app: &Arc<LabtermApp>) -> String {
     app.local_vault().unwrap().id
 }
 
+/// A host saved with no section (the editor's start) stays without one and
+/// refuses to connect instead of falling back to SSH.
+#[test]
+fn hosts_without_sections_have_nothing_to_connect() {
+    let (app, _dir) = app();
+    let vault = local_vault(&app);
+    let mut d = app.new_host_draft(vault.clone(), None).unwrap();
+    d.address = "192.0.2.40".into();
+    d.ssh = false;
+    let host = app.save_host(d).unwrap();
+    assert_eq!(host.protocol, "none");
+    assert!(!app.host_draft(host.id.clone()).unwrap().ssh);
+
+    let rec = Arc::new(Recorder::default());
+    let err = app
+        .connect_host(host.id.clone(), vault.clone(), opts(), rec)
+        .err()
+        .expect("no section");
+    assert!(err.to_string().contains("no connection yet"), "{err}");
+
+    // Adding SSH later makes it a normal SSH host.
+    let mut d = app.host_draft(host.id.clone()).unwrap();
+    d.ssh = true;
+    assert_eq!(app.save_host(d).unwrap().protocol, "ssh");
+}
+
 /// Every connect entry point takes the vault the caller believes the host
 /// lives in; a mismatch is refused before any credential is read or a
 /// session is started, so a stale id from another vault cannot ride an

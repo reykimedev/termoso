@@ -89,7 +89,9 @@ function paneProtocol(pane: Pane, host: HostCard | undefined): SessionInfo["prot
     case "host": {
       if (pane.target.protocol) return pane.target.protocol;
       // WebDAV- and S3-only hosts open in Files, never in a pane.
-      return host && host.protocol !== "webdav" && host.protocol !== "s3" ? host.protocol : "ssh";
+      return host && (host.protocol === "ssh" || host.protocol === "telnet")
+        ? host.protocol
+        : "ssh";
     }
     case "live":
       return "multiplayer";

@@ -9,8 +9,21 @@ const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 /** Connect a saved host the way its sections allow: a terminal, or Files for WebDAV-only hosts. */
 export function openHost(
-  h: Pick<HostCard, "id" | "vaultId" | "label" | "protocol" | "telnetPort">,
+  h: Pick<HostCard, "id" | "vaultId" | "label" | "protocol" | "telnetPort" | "webLinks">,
 ) {
+  if (h.protocol === "web") {
+    // A web-only host: its first web UI (the host menu lists the others).
+    const first = h.webLinks?.[0];
+    if (first) openWebLink(h, first);
+    return;
+  }
+  if (h.protocol === "none") {
+    toast(
+      tr("This host has no connection yet. Add SSH, Telnet or another one in its settings."),
+      "info",
+    );
+    return;
+  }
   if (hostProtocols(h).length === 0) {
     openWebDavForHost(h.id, h.label, h.vaultId);
     goToSftp();

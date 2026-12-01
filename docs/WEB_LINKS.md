@@ -27,7 +27,35 @@ can hide it.
 plain `HEAD /`, and offers what answers (`http`, or `https` when the port
 answers with TLS). It never logs in.
 
+## Web-only hosts and the Web section
+
+A host can have a Web section next to (or instead of) SSH, Telnet, WebDAV
+and S3. It says how the host's links are reached when that is not the SSH
+way:
+
+- **Through SSH host:** another SSH host in the same vault that can reach
+  this address (a jump box in front of a router, say). The tab connects that
+  host's SSH session and goes on from there to this host's address and the
+  link's port.
+- **VPN network:** for a web-only host, the VPN network to dial through,
+  inherited from its group and tags like an SSH host's.
+
+A host with only a Web section is a web-only host (a router, a NAS UI, a
+switch): it shows a globe, and clicking or tapping it opens its first web
+link. It has no terminal, and Connect all skips it. Groups, tags, colours and
+sharing work as for any host. Labterm Web edits Web sections but, like all
+web links there, opens them on the desktop or phone app.
+
+When a host has both SSH and a Web section, the Web section decides how its
+web links go: its VPN network, or the SSH host it names. SSH routing (proxy,
+gateway, jump chain) is not used for web links then.
+
 ## Opening a link
+
+The Hosts page has a **Hosts / Web links** switch. Web links lists the links
+of every host under the open group (or tag), own and inherited, like
+bookmarks: grouped by host group, filtered by the search box and tag filter,
+with how each link is reached. A click opens it.
 
 A host's menu (and on desktop the command palette) lists its links. A link
 opens in a tab: on desktop next to the terminal tabs, where it can also be

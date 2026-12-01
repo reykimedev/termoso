@@ -124,18 +124,43 @@ impl TransportDial for DirectDial {
 /// jump hosts, proxies or gateways.
 pub struct SshDial {
     client: Arc<SshClient>,
+    /// Where the SSH host connects to: itself (`localhost`) for a host's own
+    /// links, another machine's address for a bookmark reached through it.
+    to: String,
+    via: Option<String>,
 }
 
 impl SshDial {
-    /// Tunnel through `client`, connected to the host.
+    /// Tunnel through `client`, connected to the host, to the host itself.
     pub fn new(client: Arc<SshClient>) -> Self {
-        Self { client }
+        Self {
+            client,
+            to: "localhost".to_owned(),
+            via: None,
+        }
+    }
+
+    /// Tunnel through `client` (connected to `via`) on to `address`, as the
+    /// SSH host resolves it: a UI only that machine can reach.
+    pub fn through(client: Arc<SshClient>, via: &str, address: &str) -> Self {
+        Self {
+            client,
+            to: address
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+            via: Some(via.to_owned()),
+        }
     }
 }
 
 impl TransportDial for SshDial {
     fn label(&self) -> String {
-        "SSH".to_owned()
+        match &self.via {
+            Some(v) => format!("SSH via {v}"),
+            None => "SSH".to_owned(),
+        }
     }
 
     fn dial<'a>(
@@ -146,7 +171,7 @@ impl TransportDial for SshDial {
         Box::pin(async move {
             let s = self
                 .client
-                .direct_tcpip("localhost", port, ("127.0.0.1", 0))
+                .direct_tcpip(&self.to, port, ("127.0.0.1", 0))
                 .await?;
             Ok(Box::new(s) as BoxStream)
         })
@@ -615,8 +640,21 @@ mod route {
     /// key first, so a web page on a hotel network's `192.168.1.10` is
     /// never taken for the host.
     pub async fn host_dialer(store: &Arc<Store>, host_id: Uuid) -> Result<Arc<dyn TransportDial>> {
-        let r = store.resolve_host(host_id)?;
-        if r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty() {
+        let mut r = store.resolve_host(host_id)?;
+        // A Web section decides on its own: its VPN network, else the one
+        // the host inherits; SSH routing (gateway, proxy, jump hosts) is
+        // the SSH section's and doesn't apply.
+        let web = r.host.data.web.clone();
+        if web.as_ref().is_some_and(|w| w.via_host_id.is_some()) {
+            return Err(ClientError::invalid(
+                "this host's web links go through an SSH host",
+            ));
+        }
+        if let Some(tid) = web.as_ref().and_then(|w| w.transport_id) {
+            r.transport = Some(store.require::<labterm_core::model::Transport>(tid)?);
+        }
+        if web.is_none() && (r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty())
+        {
             return Err(ClientError::invalid(
                 "this host is reached through a gateway, proxy or jump host: set its web links to go through SSH",
             ));
@@ -646,6 +684,26 @@ mod route {
 
 #[cfg(feature = "vpn")]
 pub use route::host_dialer;
+
+/// The SSH host a host's web links go through (its Web section's "through
+/// SSH host"), with its label for the address bar. The caller connects it
+/// and dials with [`SshDial::through`].
+pub fn web_via(
+    store: &labterm_core::store::Store,
+    host_id: uuid::Uuid,
+) -> crate::error::Result<Option<(uuid::Uuid, String)>> {
+    let h = store.require::<labterm_core::model::Host>(host_id)?;
+    let Some(via) = h.data.web.and_then(|w| w.via_host_id) else {
+        return Ok(None);
+    };
+    let v = store.require::<labterm_core::model::Host>(via)?;
+    let label = if v.data.label.is_empty() {
+        v.data.address
+    } else {
+        v.data.label
+    };
+    Ok(Some((via, label)))
+}
 
 #[cfg(test)]
 mod tests {

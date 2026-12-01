@@ -18,6 +18,7 @@ pub mod collection;
 pub mod entities;
 pub mod error;
 pub mod live;
+pub mod login;
 pub mod logs;
 pub mod sshid;
 pub mod style;

@@ -64,6 +64,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -178,113 +181,118 @@ fun HostsScreen(
     BackHandler(enabled = state.selecting) { vm.clearSelection() }
 
     var searching by remember { mutableStateOf(false) }
+    /** The Web links tab: this level's hosts' links, like bookmarks. */
+    var showWeb by rememberSaveable { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<HostsDialog?>(null) }
     val otherVaults = vaults.filter { it.id != selectedVaultId && !it.locked }
 
     Scaffold(
         topBar = {
-            if (state.selecting) {
-                SelectionBar(
-                    state = state,
-                    vaults = otherVaults,
-                    onClose = vm::clearSelection,
-                    onSelectAll = vm::selectAll,
-                    onEdit = { onEditHost(state.selected.first()) },
-                    onSftp = {
-                        val id = state.selected.first()
-                        vm.clearSelection()
-                        onSftp(id)
-                    },
-                    onWebdav = {
-                        val id = state.selected.first()
-                        vm.clearSelection()
-                        onWebdav(id)
-                    },
-                    onS3 = {
-                        val id = state.selected.first()
-                        vm.clearSelection()
-                        onS3(id)
-                    },
-                    onConnectWith = { transport ->
-                        val id = state.selected.first()
-                        vm.clearSelection()
-                        onConnectWith(id, transport)
-                    },
-                    onConnectAll = {
-                        val ids = state.visibleHosts.filter { it.id in state.selected }.map { it.id }
-                        vm.clearSelection()
-                        onConnectMany(ids, null)
-                    },
-                    onForward = {
-                        val id = state.selected.first()
-                        vm.clearSelection()
-                        onForward(id)
-                    },
-                    onDuplicate = vm::duplicateSelected,
-                    onMove = { dialog = HostsDialog.Move(state.selected.toList()) },
-                    onCopy = { dialog = HostsDialog.Copy(state.selected.toList()) },
-                    onDelete = { dialog = HostsDialog.Delete(state.selected.toList()) },
-                )
-            } else {
-                // The host list is the Hosts tab's root: no back arrow there.
-                val navigationIcon: @Composable () -> Unit = {
-                    if (searching || groupId != null || tag != null) IconButton(onClick = { if (searching) { searching = false; vm.setQuery("") } else onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                }
-                val actions: @Composable RowScope.() -> Unit = {
-                    if (!searching) {
-                        IconButton(onClick = { searching = true }) {
-                            Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+            Column {
+                if (state.selecting) {
+                    SelectionBar(
+                        state = state,
+                        vaults = otherVaults,
+                        onClose = vm::clearSelection,
+                        onSelectAll = vm::selectAll,
+                        onEdit = { onEditHost(state.selected.first()) },
+                        onSftp = {
+                            val id = state.selected.first()
+                            vm.clearSelection()
+                            onSftp(id)
+                        },
+                        onWebdav = {
+                            val id = state.selected.first()
+                            vm.clearSelection()
+                            onWebdav(id)
+                        },
+                        onS3 = {
+                            val id = state.selected.first()
+                            vm.clearSelection()
+                            onS3(id)
+                        },
+                        onConnectWith = { transport ->
+                            val id = state.selected.first()
+                            vm.clearSelection()
+                            onConnectWith(id, transport)
+                        },
+                        onConnectAll = {
+                            val ids = state.visibleHosts.filter { it.id in state.selected }.map { it.id }
+                            vm.clearSelection()
+                            onConnectMany(ids, null)
+                        },
+                        onForward = {
+                            val id = state.selected.first()
+                            vm.clearSelection()
+                            onForward(id)
+                        },
+                        onDuplicate = vm::duplicateSelected,
+                        onMove = { dialog = HostsDialog.Move(state.selected.toList()) },
+                        onCopy = { dialog = HostsDialog.Copy(state.selected.toList()) },
+                        onDelete = { dialog = HostsDialog.Delete(state.selected.toList()) },
+                    )
+                } else {
+                    // The host list is the Hosts tab's root: no back arrow there.
+                    val navigationIcon: @Composable () -> Unit = {
+                        if (searching || groupId != null || tag != null) IconButton(onClick = { if (searching) { searching = false; vm.setQuery("") } else onBack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                         }
                     }
-                    if (!searching && tag == null) {
-                        IconButton(onClick = onOpenTags) {
-                            Icon(Icons.Outlined.Sell, contentDescription = stringResource(R.string.tags))
+                    val actions: @Composable RowScope.() -> Unit = {
+                        if (!searching) {
+                            IconButton(onClick = { searching = true }) {
+                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+                            }
                         }
+                        if (!searching && tag == null) {
+                            IconButton(onClick = onOpenTags) {
+                                Icon(Icons.Outlined.Sell, contentDescription = stringResource(R.string.tags))
+                            }
+                        }
+                        SortMenu(state.sort, vm::setSort)
                     }
-                    SortMenu(state.sort, vm::setSort)
-                }
-                when {
-                    searching -> TopAppBar(
-                        title = { SearchField(state.query, vm::setQuery) },
-                        navigationIcon = navigationIcon,
-                        actions = actions,
-                    )
-                    // Vault root: the vault itself is the title and switches vaults, like Termius.
-                    tag != null -> TopAppBar(
-                        title = { Text("# $tag") },
-                        navigationIcon = navigationIcon,
-                        actions = actions,
-                    )
-                    groupId == null -> Column {
-                        CenterAlignedTopAppBar(
-                            title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin, shell::openVaultSettings) },
+                    when {
+                        searching -> TopAppBar(
+                            title = { SearchField(state.query, vm::setQuery) },
                             navigationIcon = navigationIcon,
                             actions = actions,
                         )
-                        VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin, onEdit = shell::openVaultSettings)
-                    }
-                    else -> TopAppBar(
-                        title = {
-                            Column {
-                                Text(state.group?.label ?: stringResource(R.string.hosts))
-                                if (vault != null && vaults.size > 1) {
-                                    Text(
-                                        vaultLabel(vault),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                        // Vault root: the vault itself is the title and switches vaults, like Termius.
+                        tag != null -> TopAppBar(
+                            title = { Text("# $tag") },
+                            navigationIcon = navigationIcon,
+                            actions = actions,
+                        )
+                        groupId == null -> Column {
+                            CenterAlignedTopAppBar(
+                                title = { VaultPickerTitle(vaults, selectedVaultId, shell::selectVault, vaultPins, shell::toggleVaultPin, shell::openVaultSettings) },
+                                navigationIcon = navigationIcon,
+                                actions = actions,
+                            )
+                            VaultBar(vaults, selectedVaultId, vaultPins, shell::selectVault, shell::toggleVaultPin, onEdit = shell::openVaultSettings)
+                        }
+                        else -> TopAppBar(
+                            title = {
+                                Column {
+                                    Text(state.group?.label ?: stringResource(R.string.hosts))
+                                    if (vault != null && vaults.size > 1) {
+                                        Text(
+                                            vaultLabel(vault),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        navigationIcon = navigationIcon,
-                        actions = actions,
-                    )
+                            },
+                            navigationIcon = navigationIcon,
+                            actions = actions,
+                        )
+                    }
                 }
+                if (!state.selecting) HostsWebSwitch(showWeb) { showWeb = it }
             }
         },
         floatingActionButton = {
@@ -309,6 +317,7 @@ fun HostsScreen(
             state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
+            showWeb -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
             state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
                 Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center,
@@ -947,3 +956,15 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Hosts / Web links switch under the top bar. */
+@Composable
+private fun HostsWebSwitch(web: Boolean, onChange: (Boolean) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        SegmentedButton(selected = !web, onClick = { onChange(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
+            Text(stringResource(R.string.hosts))
+        }
+        SegmentedButton(selected = web, onClick = { onChange(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
+            Text(stringResource(R.string.web_links))
+        }
+    }
+}

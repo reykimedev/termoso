@@ -98,6 +98,7 @@ fun HostDraft.prefilled(target: QuickTarget?): HostDraft {
     } else {
         copy(
             address = target.host,
+            ssh = true,
             username = target.username,
             port = target.port.takeIf { it != 22.toUShort() },
         )
@@ -188,7 +189,8 @@ class HostEditorViewModel(
                     hostDraft(hostId)
                 } else {
                     val vault = initialVault ?: vaults.first().id
-                    newHostDraft(vault, groupId).prefilled(prefill)
+                    // A new host starts without sections: SSH is added like Telnet and the rest.
+                    newHostDraft(vault, groupId).copy(ssh = false).prefilled(prefill)
                 }
                 HostEditorState(
                     loading = false,

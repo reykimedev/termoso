@@ -16,6 +16,7 @@ pub mod collections;
 pub mod gdpr;
 pub mod history;
 pub mod idp;
+pub mod login;
 pub mod logs;
 pub mod mfa;
 pub mod paging;
@@ -154,6 +155,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/sshid/keys", post(sshid::add_public_key))
         .route("/account/sshid/keys/fido2", post(sshid::add_fido2_key))
         .route("/account/sshid/keys/{id}", delete(sshid::remove_key))
+        .route("/account/sshid/key-list", put(login::put_key_list))
         .route("/account/security-events", get(account::security_events))
         .route("/account/sso", get(account::sso_identities))
         .route("/account/sso/{provider}", delete(account::sso_unlink))
@@ -371,6 +373,18 @@ pub fn router(state: AppState) -> Router {
             )),
         )
         .route("/collections/{id}/keys", get(collections::my_keys))
+        .route(
+            "/vaults/{id}/login-log",
+            get(login::get_log).post(login::append_log),
+        )
+        .route(
+            "/vaults/{id}/login-log/checkpoints",
+            post(login::put_checkpoint),
+        )
+        .route("/vaults/{id}/hosts/enroll", post(login::enroll))
+        .route("/hosts/enroll/redeem", post(login::redeem))
+        .route("/enrolled-hosts/{id}", delete(login::revoke))
+        .route("/hosts/{id}/keys", get(login::host_keys))
         .route("/collections/{id}/sync/push", post(collections::push))
         .route("/collections/sync/pull", post(collections::pull))
         .route("/history/push", post(history::push))

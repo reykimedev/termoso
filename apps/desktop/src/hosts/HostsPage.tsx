@@ -121,6 +121,7 @@ import { isSshConfigFile } from "@/app/deepLinks";
 import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
+import { WebLinksList } from "./WebLinksList";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -287,9 +288,11 @@ export function HostsPage() {
   const moveHosts = useMoveHosts();
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
+  /** Hosts, or their web links like bookmarks (same group, search and tags). */
+  const [show, setShow] = useState<"hosts" | "web">("hosts");
   // Each group is its own page: opening one starts at the top, going back up to the parent
   // (back, breadcrumbs) lands where the parent was.
-  const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${group ?? ""}`;
+  const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${show}:${group ?? ""}`;
   const scrollRef = useScrollMemory(scrollKey(groupId));
   const openGroup = (id: Uuid) => {
     rememberScroll(scrollKey(id), 0);
@@ -413,6 +416,16 @@ export function HostsPage() {
     return [...scoped].sort(comparators[sort]);
   }, [hosts.data, groupId, q, targetNeedle, tagFilter, filtering, sort, scope]);
 
+  /** The Web links view: every host under the open group (or the search's scope), tag-filtered. */
+  const webHosts = useMemo(() => {
+    const all = hosts.data ?? [];
+    const under = filtering ? scope : subtree;
+    const scoped = under ? all.filter((h) => h.groupId !== null && under.has(h.groupId)) : all;
+    return tagFilter.length
+      ? scoped.filter((h) => tagFilter.every((t) => h.tags.includes(t)))
+      : scoped;
+  }, [hosts.data, filtering, scope, subtree, tagFilter]);
+
   /* ------------------------------------------------------------ selection */
 
   // Only hosts currently on screen count as selected, so bulk actions never hit stale ids.
@@ -535,6 +548,11 @@ export function HostsPage() {
         { background: background || i > 0, tabGroupId, tabGroupIds: hostTabGroups(h) },
       ),
     );
+    // A web-only host opens its first web UI.
+    for (const h of list) {
+      const first = h.protocol === "web" ? h.webLinks?.[0] : undefined;
+      if (first) openWebLink(h, first);
+    }
     const files = list.filter((h) => hostProtocols(h).length === 0 && (hasWebDav(h) || hasS3(h)));
     files.forEach((h) =>
       hasWebDav(h)
@@ -545,6 +563,8 @@ export function HostsPage() {
   };
   /** A host with a live session gets that session back; "New session" in its menu opens another. */
   const connectHost = (h: HostCard) => {
+    // Nothing to connect to yet: open the editor to add a section.
+    if (h.protocol === "none") return editHost(h);
     if (!attachToHost(h.id)) connectHosts([h]);
   };
   /** Plain click connects, like a tap on Android; modifier keys select. */
@@ -1077,16 +1097,34 @@ export function HostsPage() {
             <>
               <ToggleButtonGroup
                 exclusive
-                value={view}
-                onChange={(_e, v: HostsView | null) => setView(v)}
+                value={show}
+                onChange={(_e, v: "hosts" | "web" | null) => {
+                  if (v) setShow(v);
+                }}
               >
-                <ToggleButton value="grid" aria-label={tr("Grid view")}>
-                  <GridViewRoundedIcon sx={{ fontSize: 18 }} />
+                <ToggleButton value="hosts" sx={{ gap: 0.5, px: 1.25 }}>
+                  <DnsRoundedIcon sx={{ fontSize: 18 }} />
+                  {tr("Hosts")}
                 </ToggleButton>
-                <ToggleButton value="list" aria-label={tr("List view")}>
-                  <ViewListRoundedIcon sx={{ fontSize: 18 }} />
+                <ToggleButton value="web" sx={{ gap: 0.5, px: 1.25 }}>
+                  <LanguageRoundedIcon sx={{ fontSize: 18 }} />
+                  {tr("Web links")}
                 </ToggleButton>
               </ToggleButtonGroup>
+              {show === "hosts" && (
+                <ToggleButtonGroup
+                  exclusive
+                  value={view}
+                  onChange={(_e, v: HostsView | null) => setView(v)}
+                >
+                  <ToggleButton value="grid" aria-label={tr("Grid view")}>
+                    <GridViewRoundedIcon sx={{ fontSize: 18 }} />
+                  </ToggleButton>
+                  <ToggleButton value="list" aria-label={tr("List view")}>
+                    <ViewListRoundedIcon sx={{ fontSize: 18 }} />
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              )}
               <ToolIconButton
                 title={tr("Filter by tag")}
                 active={tagFilter.length > 0}
@@ -1445,6 +1483,8 @@ export function HostsPage() {
               title={tr("Could not open the vault")}
               description={errorMessage(loadError)}
             />
+          ) : show === "web" ? (
+            <WebLinksList hosts={webHosts} query={deferredSearch} />
           ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
             <EmptyState
               icon={<DnsRoundedIcon />}
