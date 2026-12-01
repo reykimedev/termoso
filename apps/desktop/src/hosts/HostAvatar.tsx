@@ -46,7 +46,7 @@ export function hostIcon(
 }
 
 /** Protocols a glyph can stand for: saved-host sections plus the session-only ones. */
-export type GlyphProtocol = SessionInfo["protocol"] | "webdav" | "s3" | "web";
+export type GlyphProtocol = SessionInfo["protocol"] | "webdav" | "s3" | "web" | "none";
 
 /** Glyph for a host's icon (chosen or detected), or the protocol fallback while unknown. */
 export function HostGlyph({

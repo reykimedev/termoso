@@ -85,7 +85,8 @@ struct HostEditorView: View {
     private var canSave: Bool {
         guard let draft else { return false }
         let hasAddress = !draft.address.trimmingCharacters(in: .whitespaces).isEmpty
-        return hasAddress && (draft.ssh || telnetEnabled)
+        // A host may have no section yet; SSH or Telnet can be added later.
+        return hasAddress
     }
 
     @State private var initialSnapshot: String?
@@ -434,7 +435,10 @@ struct HostEditorView: View {
             let loaded: HostDraft
             switch target {
             case let .new(groupId):
-                loaded = try model.newHostDraft(groupId: groupId)
+                // A new host starts without sections: SSH is switched on like Telnet.
+                var fresh = try model.newHostDraft(groupId: groupId)
+                fresh.ssh = false
+                loaded = fresh
             case let .edit(id):
                 loaded = try model.hostDraft(id: id)
             }

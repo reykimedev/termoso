@@ -299,9 +299,15 @@ export function ConnectHostButton({
   host: HostCard;
   onConnect: (h: HostCard) => void;
 }) {
-  const files = hostProtocols(host).length === 0;
-  const label =
-    host.protocol === "web" ? tr("Open web UI") : files ? tr("Open Files") : tr("Connect");
+  const none = host.protocol === "none";
+  const files = hostProtocols(host).length === 0 && !none;
+  const label = none
+    ? tr("Add a connection")
+    : host.protocol === "web"
+      ? tr("Open web UI")
+      : files
+        ? tr("Open Files")
+        : tr("Connect");
   return (
     <Tooltip title={label}>
       <IconButton
@@ -314,7 +320,9 @@ export function ConnectHostButton({
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        {files ? (
+        {none ? (
+          <EditOutlinedIcon fontSize="small" />
+        ) : files ? (
           <FolderCopyRoundedIcon fontSize="small" />
         ) : (
           <PlayArrowRoundedIcon fontSize="small" />

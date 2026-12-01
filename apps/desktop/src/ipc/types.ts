@@ -721,7 +721,8 @@ export function emptyS3Form(): S3Form {
 
 /** Protocol of a host section. `webdav` and `s3` are file stores, not terminals. */
 /** `web`: a web-only host (only a Web section), opened in a web tab. */
-export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "web";
+/** `none`: a host saved without any section yet; it opens its editor. */
+export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "web" | "none";
 
 /** Terminal protocols. */
 export type TerminalProtocol = "ssh" | "telnet";
@@ -732,7 +733,13 @@ export type ConnectProtocol = TerminalProtocol | "mosh";
 /** Terminal protocols a saved host can be opened with (empty for WebDAV-only hosts). */
 export function hostProtocols(h: Pick<HostCard, "protocol" | "telnetPort">): TerminalProtocol[] {
   if (h.protocol === "telnet") return ["telnet"];
-  if (h.protocol === "webdav" || h.protocol === "s3" || h.protocol === "web") return [];
+  if (
+    h.protocol === "webdav" ||
+    h.protocol === "s3" ||
+    h.protocol === "web" ||
+    h.protocol === "none"
+  )
+    return [];
   return h.telnetPort === null ? ["ssh"] : ["ssh", "telnet"];
 }
 

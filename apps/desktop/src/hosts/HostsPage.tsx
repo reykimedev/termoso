@@ -541,6 +541,8 @@ export function HostsPage() {
   };
   /** A host with a live session gets that session back; "New session" in its menu opens another. */
   const connectHost = (h: HostCard) => {
+    // Nothing to connect to yet: open the editor to add a section.
+    if (h.protocol === "none") return editHost(h);
     if (!attachToHost(h.id)) connectHosts([h]);
   };
   /** Plain click connects, like a tap on Android; modifier keys select. */

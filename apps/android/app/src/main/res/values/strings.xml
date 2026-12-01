@@ -418,6 +418,8 @@
     <string name="username">Username</string>
     <string name="telnet_is_not_encrypted_anything_typed_including_the">Telnet is not encrypted: anything typed, including the password, crosses the network in the clear.</string>
     <string name="add_ssh">Add SSH</string>
+    <string name="no_sections_hint">No connection yet. Add SSH, Telnet or another one now, or later.</string>
+    <string name="host_no_connection">This host has no connection yet. Add one in its settings.</string>
     <string name="add_telnet">Add Telnet</string>
     <string name="hide_advanced">Hide advanced</string>
     <string name="show_advanced">Show advanced</string>
