@@ -333,6 +333,27 @@ pub mod payload {
             /// [`WebLink::hidden`] one removes it.
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             pub web_links: Vec<WebLink>,
+            /// The host's Web section: how its web links are reached when
+            /// that is not the SSH section's way. A host with only this
+            /// section is a web-only host (a router, a NAS UI): it opens in a
+            /// browser tab and has no terminal.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub web: Option<HostWeb>,
+        }
+    }
+
+    schema! {
+        /// How a host's web links are reached (its Web section).
+        #[derive(Default, PartialEq, Eq)]
+        pub struct HostWeb {
+            /// VPN network ([`Transport`]) to reach the address through,
+            /// when the host has no SSH section to name one.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// SSH host to go through: it connects on to this host's address
+            /// (`direct-tcpip`), for a UI only that machine can reach.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub via_host_id: Option<Uuid>,
         }
     }
 

@@ -640,8 +640,21 @@ mod route {
     /// key first, so a web page on a hotel network's `192.168.1.10` is
     /// never taken for the host.
     pub async fn host_dialer(store: &Arc<Store>, host_id: Uuid) -> Result<Arc<dyn TransportDial>> {
-        let r = store.resolve_host(host_id)?;
-        if r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty() {
+        let mut r = store.resolve_host(host_id)?;
+        // A Web section decides on its own: its VPN network, else the one
+        // the host inherits; SSH routing (gateway, proxy, jump hosts) is
+        // the SSH section's and doesn't apply.
+        let web = r.host.data.web.clone();
+        if web.as_ref().is_some_and(|w| w.via_host_id.is_some()) {
+            return Err(ClientError::invalid(
+                "this host's web links go through an SSH host",
+            ));
+        }
+        if let Some(tid) = web.as_ref().and_then(|w| w.transport_id) {
+            r.transport = Some(store.require::<labterm_core::model::Transport>(tid)?);
+        }
+        if web.is_none() && (r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty())
+        {
             return Err(ClientError::invalid(
                 "this host is reached through a gateway, proxy or jump host: set its web links to go through SSH",
             ));
@@ -671,6 +684,26 @@ mod route {
 
 #[cfg(feature = "vpn")]
 pub use route::host_dialer;
+
+/// The SSH host a host's web links go through (its Web section's "through
+/// SSH host"), with its label for the address bar. The caller connects it
+/// and dials with [`SshDial::through`].
+pub fn web_via(
+    store: &labterm_core::store::Store,
+    host_id: uuid::Uuid,
+) -> crate::error::Result<Option<(uuid::Uuid, String)>> {
+    let h = store.require::<labterm_core::model::Host>(host_id)?;
+    let Some(via) = h.data.web.and_then(|w| w.via_host_id) else {
+        return Ok(None);
+    };
+    let v = store.require::<labterm_core::model::Host>(via)?;
+    let label = if v.data.label.is_empty() {
+        v.data.address
+    } else {
+        v.data.label
+    };
+    Ok(Some((via, label)))
+}
 
 #[cfg(test)]
 mod tests {
