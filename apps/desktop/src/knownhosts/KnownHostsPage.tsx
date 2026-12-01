@@ -186,7 +186,7 @@ export function KnownHostsPage() {
           />
         }
       />
-      <PageBody>
+      <PageBody scrollKey="knownHosts">
         {hosts.isPending ? (
           <Loading />
         ) : hosts.error ? (

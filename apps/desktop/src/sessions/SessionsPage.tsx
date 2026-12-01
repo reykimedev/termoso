@@ -38,6 +38,7 @@ import type { SessionGroup } from "@/terminal/sessionGroups";
 import { useSessionGroups } from "@/terminal/useSessionGroups";
 import { goToPane, openSessions } from "@/terminal/openSessions";
 import { tr } from "@/i18n";
+import { useScrollMemory } from "@/lib/scrollMemory";
 
 const STATUS: Record<PaneStatus, { tone: TileTone; label: () => string }> = {
   connecting: { tone: "warning", label: () => tr("Connecting…") },
@@ -64,6 +65,7 @@ export function SessionsPage() {
   const tabGroups = useTerminal((s) => s.tabGroups);
   const list = useMemo(() => openSessions({ tabs, panes }), [tabs, panes]);
   const groups = useSessionGroups();
+  const scrollRef = useScrollMemory("sessions");
   // Saved hosts of the sessions, for their avatar and name while connecting.
   const vaultIds = useMemo(
     () => [
@@ -102,7 +104,7 @@ export function SessionsPage() {
             : tr("{count} open sessions", { count: list.length })}
         </Typography>
       </Toolbar>
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
+      <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
         {list.length === 0 ? (
           <EmptyState
             icon={<TerminalRoundedIcon />}

@@ -44,6 +44,7 @@ import {
   providerCloud,
   VPN_PROVIDERS,
 } from "./providers";
+import { useScrollMemory } from "@/lib/scrollMemory";
 
 const mono = { spellCheck: false, style: { fontFamily: "monospace", fontSize: 12 } } as const;
 
@@ -62,6 +63,7 @@ interface Editing {
 function NetworksBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const qc = useQueryClient();
   const vaultId = vault.data?.id ?? null;
+  const scrollRef = useScrollMemory(`vpnNetworks:${vaultId}`);
   const vaultName = vault.data?.name ?? tr("Vault");
   const readOnly = vault.readOnly;
   const available = useQuery({ queryKey: ["vpnAvailable"], queryFn: ipc.vpnAvailable });
@@ -114,7 +116,7 @@ function NetworksBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           </Button>
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
+        <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
           {available.data === false && (
             <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
               {tr(

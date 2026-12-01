@@ -12,6 +12,7 @@ import { CardGrid, EntityCard, IconTile, Loading, SidePanel, Toolbar } from "@/c
 import { useActiveVault, ViewOnlyChip } from "@/app/vault";
 import { tr } from "@/i18n";
 import { ProviderForm } from "./OpksshPanels";
+import { useScrollMemory } from "@/lib/scrollMemory";
 
 const NEW_PROVIDER: OidcProvider = {
   label: "",
@@ -29,6 +30,7 @@ export function OidcProvidersPage() {
 function ProvidersBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const qc = useQueryClient();
   const vaultId = vault.data?.id ?? null;
+  const scrollRef = useScrollMemory(`oidcProviders:${vaultId}`);
   const vaultName = vault.data?.name ?? tr("Vault");
   const readOnly = vault.readOnly;
   const providers = useQuery({
@@ -78,7 +80,7 @@ function ProvidersBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) 
           </Button>
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
+        <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
           {providers.isPending && vaultId ? (
             <Loading />
           ) : providers.error ? (

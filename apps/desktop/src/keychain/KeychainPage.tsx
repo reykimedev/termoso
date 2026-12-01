@@ -97,6 +97,7 @@ import {
 } from "./model";
 import { tr, trn, trx } from "@/i18n";
 import { requirePerm } from "@/team/perms";
+import { useScrollMemory } from "@/lib/scrollMemory";
 
 type Panel =
   | { kind: "none" }
@@ -136,6 +137,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const snackbar = useSnackbar();
   const qc = useQueryClient();
   const vaultId = vault.data?.id ?? null;
+  const scrollRef = useScrollMemory(`keychain:${vaultId}`);
   const vaultName = vault.data?.name ?? tr("Vault");
   const readOnly = vault.readOnly;
   const sshKeys = useSshKeys(vaultId);
@@ -593,7 +595,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
+        <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
           {localOnly && (
             <Alert
               severity="info"
