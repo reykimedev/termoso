@@ -13,7 +13,9 @@ use labterm_core::api::ApiClient;
 use labterm_core::store::{EntityFilter, LocalVault, StoredAccount};
 use labterm_core::sync::{SyncEngine, SyncEvent, SyncOptions, SyncReport};
 use labterm_proto::account::ServerInfo;
-use labterm_proto::auth::{Device, MfaCredential, MfaMethod, SsoResult};
+use labterm_proto::auth::{
+    Device, MfaCredential, MfaMethod, MfaStatus, SsoResult, WebauthnCredentialInfo,
+};
 use labterm_proto::entities::is_credential_kind;
 use labterm_proto::vault::VaultMember;
 use serde::{Deserialize, Serialize};
@@ -1255,6 +1257,55 @@ pub async fn revoke_device<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<(
         ));
     }
     Ok(api(app).await?.revoke_device(id).await?)
+}
+
+// ─────────────────────── sign-in security keys ───────────────────────
+
+pub async fn mfa_status<R: Runtime>(app: &AppHandle<R>) -> Result<MfaStatus> {
+    Ok(api(app).await?.mfa_status().await?)
+}
+
+/// Add a security key for account sign-in: USB HID on Linux and macOS, the
+/// Windows Security dialog on Windows, with the server's own origin as on
+/// Android. Waits for the touch off the async runtime.
+pub async fn security_key_add<R: Runtime>(
+    app: &AppHandle<R>,
+    name: String,
+    pin: Option<String>,
+) -> Result<WebauthnCredentialInfo> {
+    let api = api(app).await?;
+    let origin = labterm_core::fido2::webauthn::origin_for(api.server_url());
+    let options = api.webauthn_register_start().await?;
+    let options = labterm_core::fido2::webauthn::CreationOptions::parse(&options)
+        .map_err(labterm_core::error::CoreError::from)?;
+    let pin = pin.filter(|p| !p.is_empty()).map(Zeroizing::new);
+    let credential = tauri::async_runtime::spawn_blocking(move || {
+        labterm_core::fido2::usb::webauthn_register(
+            &options,
+            &origin,
+            pin.as_deref().map(|p| p.as_str()),
+            None,
+        )
+    })
+    .await
+    .map_err(|e| DesktopError::invalid(e.to_string()))?
+    .map_err(labterm_core::error::CoreError::from)?;
+    Ok(api.webauthn_register_finish(&name, credential).await?)
+}
+
+pub async fn security_key_delete<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<()> {
+    Ok(api(app).await?.webauthn_delete(id).await?)
+}
+
+pub async fn set_security_keys_only<R: Runtime>(
+    app: &AppHandle<R>,
+    enabled: bool,
+) -> Result<MfaStatus> {
+    Ok(api(app).await?.set_security_keys_only(enabled).await?)
+}
+
+pub async fn cancel_recovery_wait<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    Ok(api(app).await?.cancel_recovery_wait().await?)
 }
 
 #[cfg(test)]

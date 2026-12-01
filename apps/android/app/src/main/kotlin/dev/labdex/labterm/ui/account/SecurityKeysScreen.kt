@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -63,6 +65,7 @@ import dev.labdex.labterm.ui.keychain.TouchDialog
 import dev.labdex.labterm.ui.keychain.waitingHint
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.ui.theme.Danger
+import dev.labdex.labterm.ui.theme.Warning as WarningColor
 import dev.labdex.labterm.core.Fido2DeviceCard
 import dev.labdex.labterm.core.Fido2Listener
 import dev.labdex.labterm.core.Fido2Transport
@@ -74,6 +77,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.FormatStyle
 
 data class SecurityKeysState(
     val loading: Boolean = true,
@@ -156,6 +164,25 @@ class SecurityKeysViewModel(private val account: AccountManager, private val fid
         }
     }
 
+    suspend fun setKeysOnly(enabled: Boolean): Boolean {
+        _state.update { it.copy(working = true, error = null) }
+        return runCatching { account.setSecurityKeysOnly(enabled) }
+            .onSuccess { c -> _state.update { it.copy(working = false, card = c) } }
+            .onFailure { e -> _state.update { it.copy(working = false, error = e.takeUnless { it is ReauthCancelled }?.userMessage()) } }
+            .isSuccess
+    }
+
+    suspend fun cancelRecovery(): Boolean {
+        _state.update { it.copy(working = true, error = null) }
+        return runCatching { account.cancelRecoveryWait() }
+            .onSuccess {
+                _state.update { s -> s.copy(working = false, card = s.card?.copy(recoveryReadyAt = null)) }
+                reload()
+            }
+            .onFailure { e -> _state.update { it.copy(working = false, error = e.userMessage()) } }
+            .isSuccess
+    }
+
     suspend fun remove(id: String): Boolean {
         _state.update { it.copy(working = true, error = null) }
         return runCatching { account.removeSecurityKey(id) }
@@ -181,6 +208,7 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
     val scope = rememberCoroutineScope()
     val reauth by account.reauthRequest.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<SecurityKeyCredential?>(null) }
+    var confirmKeysOnly by remember { mutableStateOf<Boolean?>(null) }
 
     SecurityKeyListening(fido2)
     LaunchedEffect(Unit) { vm.reload() }
@@ -195,6 +223,24 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
                 .padding(horizontal = 16.dp),
         ) {
             val card = s.card
+            val keysOnly = card?.securityKeysOnly == true
+            val hardware = card?.securityKeys?.count { !it.synced } ?: 0
+            card?.recoveryReadyAt?.let { readyAt ->
+                Spacer(Modifier.height(8.dp))
+                SectionCard {
+                    ListRow(
+                        title = stringResource(R.string.recovery_waiting_title),
+                        subtitle = stringResource(R.string.recovery_waiting_text, localDateTime(readyAt)),
+                        titleColor = WarningColor,
+                        leading = { IconTile(Icons.Filled.Warning) },
+                    ) {
+                        TextButton(
+                            onClick = { scope.launch { if (vm.cancelRecovery()) shell.notify(str(R.string.recovery_cancelled)) } },
+                            enabled = !s.working,
+                        ) { Text(stringResource(R.string.recovery_cancel)) }
+                    }
+                }
+            }
             SectionLabel(stringResource(R.string.registered_keys))
             SectionCard {
                 when {
@@ -215,13 +261,20 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
                     )
                     else -> card.securityKeys.forEachIndexed { i, k ->
                         if (i > 0) RowDivider()
+                        // While the setting is on, the server keeps the last two hardware keys.
+                        val kept = keysOnly && !k.synced && hardware <= MIN_KEYS
                         ListRow(
                             title = k.name,
-                            subtitle = stringResource(R.string.added, relative(k.createdAt)) +
-                                (k.lastUsedAt?.let { stringResource(R.string.last_used, relative(it)) } ?: stringResource(R.string.never_used)),
-                            leading = { IconTile(Icons.Filled.Security) },
+                            subtitle = when {
+                                k.synced && keysOnly -> stringResource(R.string.synced_passkey_refused)
+                                kept -> stringResource(R.string.keys_only_kept)
+                                else -> (if (k.synced) stringResource(R.string.synced_passkey) + " · " else "") +
+                                    stringResource(R.string.added, relative(k.createdAt)) +
+                                    (k.lastUsedAt?.let { stringResource(R.string.last_used, relative(it)) } ?: stringResource(R.string.never_used))
+                            },
+                            leading = { IconTile(if (k.synced) Icons.Filled.Smartphone else Icons.Filled.Security) },
                         ) {
-                            IconButton(onClick = { removing = k }, enabled = !s.working) {
+                            IconButton(onClick = { removing = k }, enabled = !s.working && !kept) {
                                 Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.remove_security_key), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -229,17 +282,40 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
                 }
             }
             if (card != null) {
+                SectionLabel(stringResource(R.string.keys_only_title))
+                SectionCard {
+                    val missing = (MIN_KEYS - hardware).coerceAtLeast(0)
+                    ListRow(
+                        title = stringResource(if (keysOnly) R.string.on else R.string.off),
+                        subtitle = when {
+                            keysOnly -> stringResource(R.string.keys_only_on_hint)
+                            missing > 0 -> pluralStringResource(R.plurals.keys_only_missing, missing)
+                            else -> stringResource(R.string.keys_only_off_hint)
+                        },
+                        leading = { IconTile(Icons.Filled.Security, selected = keysOnly) },
+                    ) {
+                        TextButton(
+                            onClick = { confirmKeysOnly = !keysOnly },
+                            enabled = !s.working && (keysOnly || missing == 0),
+                        ) { Text(stringResource(if (keysOnly) R.string.keys_only_turn_off else R.string.keys_only_turn_on)) }
+                    }
+                }
                 SectionLabel(stringResource(R.string.other_factors))
                 SectionCard {
                     ListRow(
                         title = stringResource(R.string.authenticator_app),
-                        subtitle = if (card.totpEnabled) stringResource(R.string.on) else stringResource(R.string.off_set_it_up_in_the_web_cabinet),
+                        subtitle = when {
+                            keysOnly -> stringResource(R.string.keys_only_factor_off)
+                            card.totpEnabled -> stringResource(R.string.on)
+                            else -> stringResource(R.string.off_set_it_up_in_the_web_cabinet)
+                        },
                         leading = { IconTile(Icons.Filled.Smartphone, selected = card.totpEnabled) },
                     )
                     RowDivider()
                     ListRow(
                         title = stringResource(R.string.backup_codes),
                         subtitle = when {
+                            keysOnly -> stringResource(R.string.keys_only_factor_off)
                             card.backupCodesRemaining == 0u && card.securityKeys.isEmpty() && !card.totpEnabled -> stringResource(R.string.issued_once_a_second_factor_is_on)
                             card.backupCodesRemaining == 0u -> stringResource(R.string.none_left_regenerate_them_in_the_web_cabinet)
                             else -> stringResource(R.string.unused, card.backupCodesRemaining)
@@ -301,6 +377,28 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
 
     if (s.ceremony && reauth == null) TouchDialog(touch = s.touch, transportNfc = device?.transport == Fido2Transport.NFC)
 
+    confirmKeysOnly?.let { enable ->
+        AlertDialog(
+            onDismissRequest = { confirmKeysOnly = null },
+            title = { Text(stringResource(if (enable) R.string.keys_only_turn_on_title else R.string.keys_only_turn_off_title)) },
+            text = { Text(stringResource(if (enable) R.string.keys_only_turn_on_text else R.string.keys_only_turn_off_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmKeysOnly = null
+                    scope.launch {
+                        if (vm.setKeysOnly(enable)) shell.notify(str(if (enable) R.string.keys_only_is_on else R.string.keys_only_is_off))
+                    }
+                }) {
+                    Text(
+                        stringResource(if (enable) R.string.keys_only_turn_on else R.string.keys_only_turn_off),
+                        color = if (enable) MaterialTheme.colorScheme.primary else Danger,
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmKeysOnly = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     removing?.let { k ->
         val last = s.card?.let { it.securityKeys.size == 1 && !it.totpEnabled } == true
         AlertDialog(
@@ -325,6 +423,19 @@ fun SecurityKeysScreen(shell: ShellViewModel, account: AccountManager, onBack: (
         )
     }
 }
+
+/** Hardware keys needed before "security keys only" can be turned on, and kept while it is on. */
+private const val MIN_KEYS = 2
+
+/** RFC 3339 → the local date and time, as the system writes it. */
+private fun localDateTime(iso: String): String =
+    try {
+        OffsetDateTime.parse(iso)
+            .atZoneSameInstant(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+    } catch (_: DateTimeParseException) {
+        iso
+    }
 
 /** A wrong PIN is cleared so it cannot be resent by accident; any other failure keeps the form intact. */
 private fun keepPin(e: Throwable, pin: String): String =

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Security keys only" for the account (ui/account/SecurityKeysScreen.kt). Own file to keep strings.xml merges quiet. -->
+<resources>
+    <string name="keys_only_title">Security keys only</string>
+    <string name="keys_only_on_hint">Sign-in takes a hardware key and its PIN. Authenticator, backup and email codes don\'t work, and the recovery phrase waits 72 hours.</string>
+    <string name="keys_only_off_hint">Sign in with a hardware key and its PIN only. Authenticator codes, backup codes, email codes and synced passkeys stop working.</string>
+    <plurals name="keys_only_missing">
+        <item quantity="one">Add one more hardware key first, so a lost key doesn\'t lock you out.</item>
+        <item quantity="other">Add two hardware keys first, so a lost key doesn\'t lock you out.</item>
+    </plurals>
+    <string name="keys_only_turn_on">Turn on</string>
+    <string name="keys_only_turn_off">Turn off</string>
+    <string name="keys_only_turn_on_title">Turn on security keys only?</string>
+    <string name="keys_only_turn_off_title">Turn off security keys only?</string>
+    <string name="keys_only_turn_on_text">Your authenticator app and backup codes are deleted. Every sign-in then needs one of your hardware keys and its PIN, on every device. You confirm with your password and a key.</string>
+    <string name="keys_only_turn_off_text">Authenticator codes, backup codes and email codes can be set up again, and the recovery phrase resets your password without waiting.</string>
+    <string name="keys_only_is_on">Security keys only is on</string>
+    <string name="keys_only_is_off">Security keys only is off</string>
+    <string name="keys_only_kept">The last two hardware keys stay while security keys only is on</string>
+    <string name="keys_only_factor_off">Off while security keys only is on</string>
+    <string name="synced_passkey">Synced passkey</string>
+    <string name="synced_passkey_refused">Synced passkey · not accepted while security keys only is on</string>
+    <string name="recovery_waiting_title">Recovery waiting</string>
+    <string name="recovery_waiting_text">Someone entered your recovery phrase. It can reset your password from %1$s on. If this wasn\'t you, cancel it now.</string>
+    <string name="recovery_cancel">Cancel recovery</string>
+    <string name="recovery_cancelled">Recovery cancelled</string>
+</resources>

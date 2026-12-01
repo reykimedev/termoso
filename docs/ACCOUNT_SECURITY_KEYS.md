@@ -124,6 +124,21 @@ credential asks for the key's PIN.
      `reset-mfa`.
 3. Clients: the setting under Account → Security, the "two keys first" flow, the waiting-period
    banner and its cancel button.
+   Done:
+   - Server account page (Security): a "Security keys only" section (Turn on stays off until two
+     hardware keys exist), a "Synced passkey" tag on keys, the last two hardware keys can't be
+     removed while it is on, and TOTP and backup codes are hidden. A banner shows a waiting
+     recovery with a Cancel button. "Reset your password" explains the wait when the server
+     answers `recovery_waiting`, and takes the emailed code to cancel it without signing in.
+   - Desktop and Labterm Web: a new Account → "Sign-in security keys" card lists, adds and
+     removes the account's keys, with the same setting and banner. The desktop adds a key over
+     USB HID on Linux and macOS and through the Windows Security dialog on Windows (`none`
+     attestation, the server's origin, as on Android); Labterm Web uses the browser's dialog, with
+     the rp id rule from step 1.
+   - Android: Account → Security keys gets the same setting, tags, banner and cancel button.
+   - iOS: no account sign-in yet, so nothing to show there.
+   - The server's keys-only 409 answers now carry the code `security_keys_only` instead of
+     `conflict`, so clients don't show "already exists".
 4. Docs: `SECURITY.md`, ARCHITECTURE, threat model.
 
 ## Answers (Mike, 2026-11-29)

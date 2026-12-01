@@ -42,6 +42,7 @@ import {
 import { PendingForm, SignInForm, invalidateAll, pendingTitle, usePendingLogin } from "./SignIn";
 import { BackupDialog, pickBackupFile, type BackupMode } from "./BackupDialog";
 import { MoveServerCard, startMove } from "./MoveServer";
+import { SignInKeysCard } from "./SignInKeysCard";
 import { tr, trn, trx } from "@/i18n";
 
 // ───────────────────────────── backup ─────────────────────────────
@@ -426,6 +427,8 @@ function SignedIn({
           ))}
         </Stack>
       </SectionCard>
+
+      <SignInKeysCard />
 
       <SectionCard title={tr("Devices")}>
         {devices.isPending ? (

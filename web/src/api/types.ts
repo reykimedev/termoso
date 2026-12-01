@@ -238,12 +238,18 @@ export interface WebauthnCredentialInfo {
   name: string;
   created_at: string;
   last_used_at?: string;
+  /** A passkey synced through a cloud account (backup eligible), not a hardware key. */
+  synced?: boolean;
 }
 
 export interface MfaStatus {
   totp_enabled: boolean;
   webauthn_credentials: WebauthnCredentialInfo[];
   backup_codes_remaining: number;
+  /** Sign-in takes a hardware security key only. */
+  security_keys_only?: boolean;
+  /** A recovery-phrase reset is waiting and works from this time on. */
+  recovery_ready_at?: string;
 }
 
 export interface TotpSetupResponse {

@@ -1393,6 +1393,40 @@ pub async fn account_security_key_assert<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn account_mfa_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<labterm_proto::auth::MfaStatus> {
+    account::mfa_status(&app).await
+}
+
+#[tauri::command]
+pub async fn account_security_key_add<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    pin: Option<String>,
+) -> Result<labterm_proto::auth::WebauthnCredentialInfo> {
+    account::security_key_add(&app, name, pin).await
+}
+
+#[tauri::command]
+pub async fn account_security_key_delete<R: Runtime>(app: AppHandle<R>, id: Uuid) -> Result<()> {
+    account::security_key_delete(&app, id).await
+}
+
+#[tauri::command]
+pub async fn account_set_security_keys_only<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<labterm_proto::auth::MfaStatus> {
+    account::set_security_keys_only(&app, enabled).await
+}
+
+#[tauri::command]
+pub async fn account_cancel_recovery_wait<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    account::cancel_recovery_wait(&app).await
+}
+
+#[tauri::command]
 pub async fn account_device_approve<R: Runtime>(
     app: AppHandle<R>,
     code: String,

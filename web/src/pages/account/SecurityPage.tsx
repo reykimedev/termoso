@@ -1,5 +1,5 @@
 import { useEffect, useState, type SubmitEvent } from "react";
-import { tr, trx } from "@/i18n";
+import { tr, trn, trx } from "@/i18n";
 import {
   Alert,
   Box,
@@ -38,7 +38,7 @@ import {
 import { errorMessage } from "@/api/client";
 import { accountApi } from "@/api/endpoints";
 import { queryKeys, useServerInfo } from "@/api/hooks";
-import type { SsoIdentity, WebauthnCredentialInfo } from "@/api/types";
+import type { MfaStatus, SsoIdentity, WebauthnCredentialInfo } from "@/api/types";
 import { useLocation } from "react-router";
 import { startSsoLink } from "@/auth/sso";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -57,20 +57,146 @@ export function SecurityPage() {
   const info = useServerInfo();
   if (mfa.isPending) return <Loading />;
   if (mfa.isError) return <Alert severity="error">{errorMessage(mfa.error)}</Alert>;
+  const keysOnly = mfa.data.security_keys_only ?? false;
+  const webauthn = info.data?.features.webauthn ?? false;
   return (
     <>
       <PageHeader
         title={tr("Security")}
         subtitle={tr("Two-factor authentication and recent account activity.")}
       />
-      <TotpSection enabled={mfa.data.totp_enabled} />
-      {info.data?.features.webauthn && (
-        <WebauthnSection credentials={mfa.data.webauthn_credentials} />
+      {mfa.data.recovery_ready_at && <RecoveryWaitBanner readyAt={mfa.data.recovery_ready_at} />}
+      {!keysOnly && <TotpSection enabled={mfa.data.totp_enabled} />}
+      {(webauthn || keysOnly) && (
+        <WebauthnSection credentials={mfa.data.webauthn_credentials} keysOnly={keysOnly} />
       )}
-      {mfa.data.totp_enabled && <BackupCodesSection remaining={mfa.data.backup_codes_remaining} />}
+      {(webauthn || keysOnly) && <KeysOnlySection status={mfa.data} />}
+      {!keysOnly && mfa.data.totp_enabled && (
+        <BackupCodesSection remaining={mfa.data.backup_codes_remaining} />
+      )}
       <ConnectedAccountsSection />
       <SecurityEventsSection />
     </>
+  );
+}
+
+/** Hardware keys needed before "security keys only" can be turned on, and kept while it is on. */
+const MIN_KEYS = 2;
+
+const hardwareKeys = (credentials: WebauthnCredentialInfo[]) =>
+  credentials.filter((c) => !c.synced).length;
+
+function RecoveryWaitBanner({ readyAt }: { readyAt: string }) {
+  const qc = useQueryClient();
+  const snack = useSnackbar();
+  const cancel = useMutation({
+    mutationFn: accountApi.cancelRecoveryWait,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: queryKeys.mfa });
+      await qc.invalidateQueries({ queryKey: queryKeys.securityEvents });
+      snack.notify(tr("Recovery cancelled"));
+    },
+    onError: (e) => snack.error(errorMessage(e)),
+  });
+  return (
+    <Alert
+      severity="warning"
+      sx={{ mb: 3 }}
+      action={
+        <Button
+          color="inherit"
+          size="small"
+          disabled={cancel.isPending}
+          onClick={() => cancel.mutate()}
+        >
+          {tr("Cancel recovery")}
+        </Button>
+      }
+    >
+      {tr(
+        "Someone entered your recovery phrase. It can reset your password from {when} on. If this wasn't you, cancel it now.",
+        { when: formatDateTime(readyAt) },
+      )}
+    </Alert>
+  );
+}
+
+function KeysOnlySection({ status }: { status: MfaStatus }) {
+  const qc = useQueryClient();
+  const snack = useSnackbar();
+  const [confirm, setConfirm] = useState<boolean | null>(null);
+  const on = status.security_keys_only ?? false;
+  const missing = Math.max(0, MIN_KEYS - hardwareKeys(status.webauthn_credentials));
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => withStepUp(() => accountApi.securityKeysOnly(enabled)),
+    onSuccess: async (next) => {
+      setConfirm(null);
+      qc.setQueryData(queryKeys.mfa, next);
+      await qc.invalidateQueries({ queryKey: queryKeys.account });
+      await qc.invalidateQueries({ queryKey: queryKeys.securityEvents });
+      snack.notify(
+        next.security_keys_only ? tr("Security keys only is on") : tr("Security keys only is off"),
+      );
+    },
+    onError: (e) => {
+      if (!(e instanceof UnlockCancelled)) snack.error(errorMessage(e));
+    },
+  });
+  return (
+    <Section
+      title={tr("Security keys only")}
+      description={tr(
+        "Sign in with a hardware security key and its PIN only. Authenticator codes, backup codes, email codes and synced passkeys stop working, and the recovery phrase waits 72 hours before it can reset your password.",
+      )}
+      actions={
+        <>
+          <Chip
+            size="small"
+            color={on ? "success" : "default"}
+            label={on ? tr("On") : tr("Off")}
+            sx={{ alignSelf: "center" }}
+          />
+          {on ? (
+            <Button variant="outlined" onClick={() => setConfirm(false)}>
+              {tr("Turn off")}
+            </Button>
+          ) : (
+            <Button variant="contained" disabled={missing > 0} onClick={() => setConfirm(true)}>
+              {tr("Turn on")}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <Typography variant="body2" color="text.secondary">
+        {on
+          ? tr("The last two hardware keys can't be removed while this is on.")
+          : missing > 0
+            ? trn(
+                missing,
+                "Add one more hardware key first, so a lost key doesn't lock you out.",
+                "Add two hardware keys first, so a lost key doesn't lock you out.",
+              )
+            : tr("You have enough hardware keys to turn this on.")}
+      </Typography>
+      <ConfirmDialog
+        open={confirm !== null}
+        title={confirm ? tr("Turn on security keys only?") : tr("Turn off security keys only?")}
+        confirmLabel={confirm ? tr("Turn on") : tr("Turn off")}
+        danger={confirm === false}
+        busy={change.isPending}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => confirm !== null && change.mutate(confirm)}
+      >
+        {confirm
+          ? tr(
+              "Your authenticator app and backup codes are deleted. Every sign-in then needs one of your hardware keys and its PIN, on every device. You confirm with your password and a key.",
+            )
+          : tr(
+              "Authenticator codes, backup codes and email codes can be set up again, and the recovery phrase resets your password without waiting.",
+            )}
+      </ConfirmDialog>
+    </Section>
   );
 }
 
@@ -361,7 +487,14 @@ function isCreationChallenge(
   return typeof v === "object" && v !== null && "publicKey" in v;
 }
 
-function WebauthnSection({ credentials }: { credentials: WebauthnCredentialInfo[] }) {
+function WebauthnSection({
+  credentials,
+  keysOnly,
+}: {
+  credentials: WebauthnCredentialInfo[];
+  keysOnly: boolean;
+}) {
+  const keptHardware = keysOnly && hardwareKeys(credentials) <= MIN_KEYS;
   const qc = useQueryClient();
   const snack = useSnackbar();
   const [addOpen, setAddOpen] = useState(false);
@@ -423,31 +556,59 @@ function WebauthnSection({ credentials }: { credentials: WebauthnCredentialInfo[
         />
       ) : (
         <List disablePadding>
-          {credentials.map((c) => (
-            <ListItem
-              key={c.id}
-              divider
-              secondaryAction={
-                <Tooltip title={tr("Remove")}>
-                  <IconButton
-                    edge="end"
-                    onClick={() => setRemoving(c)}
-                    aria-label={tr("Remove key")}
+          {credentials.map((c) => {
+            const kept = keptHardware && !c.synced;
+            return (
+              <ListItem
+                key={c.id}
+                divider
+                secondaryAction={
+                  <Tooltip
+                    title={
+                      kept
+                        ? tr("The last two hardware keys stay while security keys only is on")
+                        : tr("Remove")
+                    }
                   >
-                    <DeleteOutlineRoundedIcon />
-                  </IconButton>
-                </Tooltip>
-              }
-            >
-              <ListItemText
-                primary={c.name}
-                secondary={tr("Added {v1} · Last used {v2}", {
-                  v1: formatDateTime(c.created_at),
-                  v2: formatRelative(c.last_used_at),
-                })}
-              />
-            </ListItem>
-          ))}
+                    <span>
+                      <IconButton
+                        edge="end"
+                        disabled={kept}
+                        onClick={() => setRemoving(c)}
+                        aria-label={tr("Remove key")}
+                      >
+                        <DeleteOutlineRoundedIcon />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                }
+              >
+                <ListItemText
+                  primary={
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <span>{c.name}</span>
+                      {c.synced && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={tr("Synced passkey")}
+                          color={keysOnly ? "warning" : "default"}
+                        />
+                      )}
+                    </Stack>
+                  }
+                  secondary={
+                    c.synced && keysOnly
+                      ? tr("Not accepted while security keys only is on")
+                      : tr("Added {v1} · Last used {v2}", {
+                          v1: formatDateTime(c.created_at),
+                          v2: formatRelative(c.last_used_at),
+                        })
+                  }
+                />
+              </ListItem>
+            );
+          })}
         </List>
       )}
 

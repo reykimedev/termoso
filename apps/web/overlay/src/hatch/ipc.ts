@@ -323,6 +323,26 @@ const commands: Record<string, Handler> = {
     return Array.isArray(r) ? r : (r.devices ?? []);
   },
   account_device_revoke: (a) => account.revokeDevice(a.id),
+  // security keys for signing in to the account, as on the desktop; the browser asks for the PIN
+  account_mfa_status: () => account.authed("GET", "account/mfa"),
+  account_security_key_add: async (a) => {
+    const options = await account.authed("POST", "account/mfa/webauthn/register/start", {});
+    const credential = await webauthn.createForServer(options);
+    return account.authed("POST", "account/mfa/webauthn/register/finish", {
+      name: String(a.name ?? ""),
+      credential,
+    });
+  },
+  account_security_key_delete: async (a) => {
+    await account.authed("DELETE", `account/mfa/webauthn/${String(a.id)}`);
+    return null;
+  },
+  account_set_security_keys_only: (a) =>
+    account.authed("PUT", "account/mfa/security-keys-only", { enabled: Boolean(a.enabled) }),
+  account_cancel_recovery_wait: async () => {
+    await account.authed("DELETE", "account/recovery-wait");
+    return null;
+  },
   // step-up before sensitive account changes (SSH ID, devices), as on the desktop
   account_reauth_start: (a) => account.reauthStart(String(a.password ?? "")),
   account_reauth_mfa: (a) => account.reauthMfa(a.credential),

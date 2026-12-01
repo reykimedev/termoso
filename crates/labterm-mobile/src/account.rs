@@ -330,6 +330,8 @@ pub struct SecurityKeyCredential {
     pub created_at: String,
     /// RFC 3339.
     pub last_used_at: Option<String>,
+    /// A passkey synced through a cloud account, not a hardware key.
+    pub synced: bool,
 }
 
 impl From<WebauthnCredentialInfo> for SecurityKeyCredential {
@@ -339,6 +341,7 @@ impl From<WebauthnCredentialInfo> for SecurityKeyCredential {
             name: c.name,
             created_at: labterm_proto::timestamp::to_rfc3339(c.created_at),
             last_used_at: c.last_used_at.map(labterm_proto::timestamp::to_rfc3339),
+            synced: c.synced,
         }
     }
 }
@@ -349,6 +352,10 @@ pub struct MfaCard {
     pub totp_enabled: bool,
     pub security_keys: Vec<SecurityKeyCredential>,
     pub backup_codes_remaining: u32,
+    /// Sign-in takes a hardware security key only.
+    pub security_keys_only: bool,
+    /// RFC 3339: a waiting recovery-phrase reset works from then on.
+    pub recovery_ready_at: Option<String>,
 }
 
 impl From<MfaStatus> for MfaCard {
@@ -357,6 +364,10 @@ impl From<MfaStatus> for MfaCard {
             totp_enabled: s.totp_enabled,
             security_keys: s.webauthn_credentials.into_iter().map(Into::into).collect(),
             backup_codes_remaining: s.backup_codes_remaining,
+            security_keys_only: s.security_keys_only,
+            recovery_ready_at: s
+                .recovery_ready_at
+                .map(labterm_proto::timestamp::to_rfc3339),
         }
     }
 }
@@ -1622,6 +1633,21 @@ impl AccountRuntime {
 
     pub async fn remove_security_key(&self, id: String) -> Result<()> {
         Ok(self.api().await?.webauthn_delete(parse_id(&id)?).await?)
+    }
+
+    /// Turn "security keys only" on or off. Needs a fresh step-up.
+    pub async fn set_security_keys_only(&self, enabled: bool) -> Result<MfaCard> {
+        Ok(self
+            .api()
+            .await?
+            .set_security_keys_only(enabled)
+            .await?
+            .into())
+    }
+
+    /// Cancel a waiting recovery-phrase reset of this account.
+    pub async fn cancel_recovery_wait(&self) -> Result<()> {
+        Ok(self.api().await?.cancel_recovery_wait().await?)
     }
 
     /// Stop background work. Called when the vault is closed.

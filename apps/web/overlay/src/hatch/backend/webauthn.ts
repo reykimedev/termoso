@@ -376,3 +376,73 @@ export async function assertForServer(options: unknown) {
     clientExtensionResults: {},
   };
 }
+
+interface ServerCreation {
+  rp?: { id?: string; name?: string };
+  user?: { id: string; name: string; displayName?: string };
+  challenge?: string;
+  pubKeyCredParams?: { type: "public-key"; alg: number }[];
+  excludeCredentials?: { id: string; transports?: AuthenticatorTransport[] }[];
+  authenticatorSelection?: AuthenticatorSelectionCriteria;
+  attestation?: AttestationConveyancePreference;
+}
+
+/**
+ * Adds a security key to the Labterm account: answers the server's registration options
+ * (`{ publicKey: … }` from `account/mfa/webauthn/register/start`) with the browser's own dialog.
+ * The same relying-party rule as {@link assertForServer} applies. Returns the credential JSON
+ * `account/mfa/webauthn/register/finish` takes.
+ */
+export async function createForServer(options: unknown) {
+  if (!supported()) fail("fido2_no_device", "This browser has no security key support");
+  const pk = (options as { publicKey?: ServerCreation } | null)?.publicKey;
+  if (!pk?.challenge || !pk.user) fail("invalid", "Unexpected answer from the server");
+  const rpId = pk.rp?.id ?? location.hostname;
+  if (!allowedRpId(location.hostname, rpId))
+    fail(
+      "fido2",
+      "Security keys for this server belong to {site}, so Labterm Web at {here} can't add them. Add the key in the desktop or Android app, or on the server's account page.",
+      { site: rpId, here: location.hostname },
+    );
+  let cred: PublicKeyCredential | null;
+  try {
+    cred = (await navigator.credentials.create({
+      publicKey: {
+        rp: { id: rpId, name: pk.rp?.name ?? rpId },
+        user: {
+          id: unb64url(pk.user.id),
+          name: pk.user.name,
+          displayName: pk.user.displayName ?? pk.user.name,
+        },
+        challenge: unb64url(pk.challenge),
+        pubKeyCredParams: pk.pubKeyCredParams ?? [{ type: "public-key", alg: -7 }],
+        excludeCredentials: (pk.excludeCredentials ?? []).map((c) => ({
+          type: "public-key" as const,
+          id: unb64url(c.id),
+          ...(c.transports ? { transports: c.transports } : {}),
+        })),
+        ...(pk.authenticatorSelection ? { authenticatorSelection: pk.authenticatorSelection } : {}),
+        attestation: pk.attestation ?? "none",
+        timeout: TIMEOUT_MS,
+      },
+    })) as PublicKeyCredential | null;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "InvalidStateError")
+      fail("fido2", "This key is already added to your account");
+    failWith(e);
+  }
+  if (!cred) fail("fido2_denied", "Cancelled, or the security key timed out");
+  const r = cred.response as AuthenticatorAttestationResponse;
+  const id = b64url(new Uint8Array(cred.rawId));
+  return {
+    id,
+    rawId: id,
+    type: "public-key",
+    response: {
+      attestationObject: b64url(new Uint8Array(r.attestationObject)),
+      clientDataJSON: b64url(new Uint8Array(r.clientDataJSON)),
+      transports: r.getTransports(),
+    },
+    clientExtensionResults: {},
+  };
+}

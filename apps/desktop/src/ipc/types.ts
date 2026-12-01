@@ -2160,6 +2160,27 @@ export interface Device {
   posture_at?: string | null;
 }
 
+/** A security key for account sign-in (`GET /account/mfa`). */
+export interface WebauthnCredentialInfo {
+  id: Uuid;
+  name: string;
+  created_at: string;
+  last_used_at?: string | null;
+  /** A passkey synced through a cloud account (backup eligible), not a hardware key. */
+  synced?: boolean;
+}
+
+/** Second factors of the signed-in account. */
+export interface MfaStatus {
+  totp_enabled: boolean;
+  webauthn_credentials: WebauthnCredentialInfo[];
+  backup_codes_remaining: number;
+  /** Sign-in takes a hardware security key only. */
+  security_keys_only?: boolean;
+  /** A recovery-phrase reset is waiting and works from this time on. */
+  recovery_ready_at?: string | null;
+}
+
 export interface SsoProvider {
   id: string;
   name: string;
