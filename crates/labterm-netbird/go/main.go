@@ -18,10 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"runtime/cgo"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -39,8 +41,12 @@ type startOptions struct {
 	// tried first so the phone keeps one peer instead of registering anew.
 	PrivateKey string `json:"private_key"`
 	DeviceName string `json:"device_name"`
-	LogLevel   string `json:"log_level"`
-	TimeoutMs  int    `json:"timeout_ms"`
+	// The identity provider's refresh token from the last SSO sign-in: when
+	// the peer's login expired, it renews the login (renew.go) instead of
+	// failing with "sign-in needed".
+	RefreshToken string `json:"refresh_token,omitempty"`
+	LogLevel     string `json:"log_level"`
+	TimeoutMs    int    `json:"timeout_ms"`
 	// Tailscale only: a writable app directory, and the network's id.
 	DataDir   string `json:"data_dir,omitempty"`
 	NetworkID string `json:"network_id,omitempty"`
@@ -50,6 +56,12 @@ type startResult struct {
 	PrivateKey string `json:"private_key"`
 	// Registered is true when this start used the setup key (a new peer).
 	Registered bool `json:"registered"`
+	// Renewed is true when the login had expired and the refresh token
+	// renewed it; RefreshToken is then the one to keep.
+	Renewed      bool   `json:"renewed,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	// Login deadline a renewal returned (unix seconds); kept by the node.
+	expiresAt int64
 }
 
 // backend is one running network: NetBird's embed client or a tsnet node.
@@ -62,6 +74,9 @@ type backend interface {
 type nbNode struct {
 	c       *embed.Client
 	started time.Time
+	// The SSO login's deadline (unix seconds) from the last renewal; the
+	// server's syncs say it too (renew.go).
+	deadline *atomic.Int64
 }
 
 func (b nbNode) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -135,6 +150,24 @@ func start(o startOptions) (*embed.Client, startResult, error) {
 		if err == nil {
 			return c, startResult{PrivateKey: o.PrivateKey}, nil
 		}
+		if o.RefreshToken != "" && loginNeeded(err) {
+			// The login expired: renew it with the saved sign-in and
+			// start again with the same peer key.
+			r, rerr := reauthorize(o, o.PrivateKey)
+			if rerr != nil {
+				return nil, startResult{}, fmt.Errorf("login expired; %w", rerr)
+			}
+			c, err := try(o.PrivateKey, "")
+			if err != nil {
+				return nil, startResult{}, err
+			}
+			return c, startResult{
+				PrivateKey:   o.PrivateKey,
+				Renewed:      true,
+				RefreshToken: r.refresh,
+				expiresAt:    unixOrZero(r.deadline),
+			}, nil
+		}
 		if o.SetupKey == "" {
 			return nil, startResult{}, err
 		}
@@ -179,7 +212,9 @@ func tnb_start(optsJSON *C.char, handle *C.uintptr_t) *C.char {
 	} else {
 		var nb *embed.Client
 		nb, res, err = start(o)
-		c = nbNode{c: nb, started: time.Now()}
+		d := &atomic.Int64{}
+		d.Store(res.expiresAt)
+		c = nbNode{c: nb, started: time.Now(), deadline: d}
 	}
 	if err != nil {
 		return cstr(err.Error())

@@ -21,6 +21,12 @@
 //! A peer joins with a setup key (personal networks) or by signing in at the
 //! identity provider of the NetBird server ([`Netbird::sign_in`]): team
 //! networks never carry a key, so each person is their own NetBird user.
+//!
+//! A sign-in also keeps the identity provider's refresh token next to the
+//! peer key (same store, device-local). With it the login renews itself:
+//! a running peer extends it shortly before the server's login expiry, and
+//! a start after the expiry renews it first. The user signs in again only
+//! when the provider no longer accepts the token.
 
 mod ffi;
 mod pump;
@@ -70,13 +76,37 @@ fn data_dir() -> String {
 /// reconnect does not pay for a new start.
 pub const DEFAULT_IDLE: Duration = Duration::from_secs(120);
 
+/// How often a running peer checks whether its SSO login needs extending.
+const RENEW_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// Extend a running peer's SSO login once less than this is left. More
+/// than [`RENEW_EVERY`], so a check always comes before the deadline;
+/// NetBird's shortest login expiry is one hour.
+const RENEW_MARGIN: Duration = Duration::from_secs(30 * 60);
+
+/// Start of the library's error when the identity provider refused the
+/// saved refresh token (`go/renew.go`): only a new sign-in helps.
+const SIGN_IN_EXPIRED: &str = "saved sign-in expired";
+
 /// Stores this device's peer key per network, device-local and encrypted.
+/// The same store keeps the sign-in's refresh token under the slot
+/// `<network>#sso`; an empty value means none.
 pub trait PeerKeys: Send + Sync {
     /// The key saved for `network` (an opaque fingerprint of the network's
     /// id and management server), if any.
     fn load(&self, network: &str) -> Option<Zeroizing<String>>;
     /// Remember `key` for `network`.
     fn save(&self, network: &str, key: &str);
+}
+
+/// The identity provider's refresh token saved for `config`'s network.
+fn load_session(keys: &dyn PeerKeys, config: &NetworkConfig) -> Option<Zeroizing<String>> {
+    keys.load(&config.session_slot()).filter(|t| !t.is_empty())
+}
+
+/// Save (or with `None`, forget) the refresh token for `config`'s network.
+fn save_session(keys: &dyn PeerKeys, config: &NetworkConfig, token: Option<&str>) {
+    keys.save(&config.session_slot(), token.unwrap_or(""));
 }
 
 /// What one network needs to start, taken from its [`Transport`] entity.
@@ -175,6 +205,11 @@ impl NetworkConfig {
         }
     }
 
+    /// Where the sign-in's refresh token is kept, next to the peer key.
+    pub fn session_slot(&self) -> String {
+        format!("{}#sso", self.peer_slot())
+    }
+
     /// "NetBird" or "Tailscale", for messages.
     pub fn provider_name(&self) -> &'static str {
         if self.provider == TRANSPORT_TAILSCALE {
@@ -247,6 +282,11 @@ fn login_refused(e: &str) -> bool {
         "permissiondenied",
         "permission denied",
         "login expired",
+        "login has expired",
+        // A key-only start once the login expired: NetBird tries to register
+        // again with neither setup key nor token.
+        "no sso information provided",
+        SIGN_IN_EXPIRED,
         "unauthenticated",
         "no setup key",
     ]
@@ -281,6 +321,9 @@ struct LoginResult {
     private_key: String,
     #[serde(default)]
     email: Option<String>,
+    /// The identity provider's refresh token, when it sent one.
+    #[serde(default)]
+    refresh_token: Option<String>,
     #[serde(default)]
     timings: String,
 }
@@ -294,6 +337,8 @@ struct StartOptions<'a> {
     setup_key: &'a str,
     private_key: &'a str,
     device_name: &'a str,
+    /// Renews the login if it expired; empty = none saved.
+    refresh_token: &'a str,
     log_level: &'a str,
     timeout_ms: u64,
 }
@@ -303,6 +348,31 @@ struct StartResult {
     private_key: String,
     #[serde(default)]
     registered: bool,
+    /// The login had expired and was renewed with the refresh token.
+    #[serde(default)]
+    renewed: bool,
+    /// The refresh token to keep after a renewal (providers may rotate it).
+    #[serde(default)]
+    refresh_token: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ExtendOptions<'a> {
+    management_url: &'a str,
+    refresh_token: &'a str,
+    device_name: &'a str,
+    margin_secs: u64,
+}
+
+#[derive(Deserialize)]
+struct ExtendResult {
+    #[serde(default)]
+    extended: bool,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    /// Unix seconds; 0 = no deadline known.
+    #[serde(default)]
+    expires_at: i64,
 }
 
 /// A network whose peer stopped by itself after its idle time, for a
@@ -597,9 +667,9 @@ impl Netbird {
         self: &Arc<Self>,
         config: &NetworkConfig,
         device_name: &str,
-        keys: &dyn PeerKeys,
+        keys: Arc<dyn PeerKeys>,
     ) -> Result<()> {
-        let node = self.node(config, device_name, keys).await?;
+        let node = self.node(config, device_name, &keys).await?;
         if node.streams.load(Ordering::SeqCst) == 0 {
             self.clone().released(node);
         }
@@ -613,13 +683,13 @@ impl Netbird {
         self: &Arc<Self>,
         config: &NetworkConfig,
         device_name: &str,
-        keys: &dyn PeerKeys,
+        keys: Arc<dyn PeerKeys>,
         host: &str,
         port: u16,
     ) -> HostTest {
         let started = Instant::now();
         let running = self.is_running(config.id).await;
-        let node = match self.node(config, device_name, keys).await {
+        let node = match self.node(config, device_name, &keys).await {
             Ok(n) => n,
             Err(e) => {
                 return HostTest {
@@ -799,7 +869,7 @@ impl Netbird {
         &self,
         config: &NetworkConfig,
         device_name: &str,
-        keys: &dyn PeerKeys,
+        keys: &Arc<dyn PeerKeys>,
     ) -> Result<Arc<Node>> {
         config.check()?;
         let mut nodes = self.nodes.lock().await;
@@ -813,6 +883,12 @@ impl Netbird {
         }
         let slot = config.peer_slot();
         let saved = keys.load(&slot);
+        // Only for a peer that signed in: a setup key never expires.
+        let session = if config.provider == TRANSPORT_NETBIRD && saved.is_some() {
+            load_session(keys.as_ref(), config)
+        } else {
+            None
+        };
         if saved.is_none() && config.setup_key.is_none() {
             return Err(CoreError::Transport(format!(
                 "{SIGN_IN_NEEDED} for \"{}\"",
@@ -832,6 +908,7 @@ impl Netbird {
                     .unwrap_or(""),
                 private_key: saved.as_deref().map(String::as_str).unwrap_or(""),
                 device_name,
+                refresh_token: session.as_deref().map(String::as_str).unwrap_or(""),
                 // Into the debug log (see ffi::on_log): enough to see ICE,
                 // relay and handshake changes when a tunnel stops working.
                 log_level: "info",
@@ -848,6 +925,7 @@ impl Netbird {
             server = %config.management_url,
             saved_peer = saved.is_some(),
             setup_key = config.setup_key.is_some(),
+            saved_sign_in = session.is_some(),
             "netbird: starting"
         );
         self.set_state(config.id, Some(NodeState::Starting));
@@ -874,6 +952,11 @@ impl Netbird {
                     ms = t_start.elapsed().as_millis(),
                     "netbird: start failed: {e}"
                 );
+                if e.to_string().contains(SIGN_IN_EXPIRED) {
+                    // The provider refused it for good; a new sign-in
+                    // brings a new one.
+                    save_session(keys.as_ref(), config, None);
+                }
                 self.set_state(config.id, Some(NodeState::Failed(e.to_string())));
                 return Err(e);
             }
@@ -884,9 +967,14 @@ impl Netbird {
         if saved.as_deref() != Some(&*result_key) && !result_key.is_empty() {
             keys.save(&slot, &result_key);
         }
+        let rotated = Zeroizing::new(result.refresh_token.unwrap_or_default());
+        if !rotated.is_empty() && session.as_deref() != Some(&*rotated) {
+            save_session(keys.as_ref(), config, Some(&rotated));
+        }
         tracing::info!(
             network = %config.id,
             registered = result.registered,
+            renewed = result.renewed,
             ms = t_start.elapsed().as_millis(),
             "netbird: started"
         );
@@ -900,7 +988,97 @@ impl Netbird {
         });
         nodes.insert(config.id, node.clone());
         self.set_state(config.id, Some(NodeState::Running));
+        if session.is_some() {
+            self.keep_login(&node, device_name, keys.clone());
+        }
         Ok(node)
+    }
+
+    /// While `node` runs, extend its SSO login shortly before the server's
+    /// login expiry, so a long session never drops and the next start
+    /// needs no renewal.
+    fn keep_login(&self, node: &Arc<Node>, device_name: &str, keys: Arc<dyn PeerKeys>) {
+        let me = self.me.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let weak = Arc::downgrade(node);
+        let device_name = device_name.to_owned();
+        node.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(RENEW_EVERY).await;
+                let (Some(nb), Some(node)) = (me.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                let current = nb
+                    .nodes
+                    .lock()
+                    .await
+                    .get(&node.config.id)
+                    .is_some_and(|n| Arc::ptr_eq(n, &node));
+                if !current || !nb.extend_login(&node, &device_name, keys.as_ref()).await {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// One check of [`Self::keep_login`]; `false` when there is nothing
+    /// more to do (no saved sign-in, the provider refused it, or the
+    /// library can't renew).
+    async fn extend_login(&self, node: &Node, device_name: &str, keys: &dyn PeerKeys) -> bool {
+        let config = &node.config;
+        let Some(token) = load_session(keys, config) else {
+            return false;
+        };
+        let options = Zeroizing::new(
+            match serde_json::to_string(&ExtendOptions {
+                management_url: &config.management_url,
+                refresh_token: &token,
+                device_name,
+                margin_secs: RENEW_MARGIN.as_secs(),
+            }) {
+                Ok(o) => o,
+                Err(_) => return false,
+            },
+        );
+        let path = self.library_path.clone();
+        let handle = node.handle;
+        let out = tokio::task::spawn_blocking(move || {
+            ffi::library(path.as_deref())
+                .ok()
+                .and_then(|lib| lib.extend(handle, &options))
+        })
+        .await
+        .ok()
+        .flatten();
+        match out.map(|r| r.map(Zeroizing::new)) {
+            None => false,
+            Some(Ok(json)) => {
+                let Ok(r) = serde_json::from_str::<ExtendResult>(&json) else {
+                    return false;
+                };
+                if r.extended {
+                    let next = Zeroizing::new(r.refresh_token.unwrap_or_default());
+                    if !next.is_empty() && *next != *token {
+                        save_session(keys, config, Some(&next));
+                    }
+                    tracing::info!(
+                        network = %config.id,
+                        expires_at = r.expires_at,
+                        "netbird: login extended"
+                    );
+                }
+                true
+            }
+            Some(Err(e)) if e.contains(SIGN_IN_EXPIRED) => {
+                tracing::warn!(network = %config.id, "netbird: login not extended: {e}");
+                save_session(keys, config, None);
+                false
+            }
+            Some(Err(e)) => {
+                // Provider or server unreachable for now: try again later.
+                tracing::warn!(network = %config.id, "netbird: login not extended: {e}");
+                true
+            }
+        }
     }
 
     /// Whether this device has joined `config`'s network (a peer key is
@@ -1032,6 +1210,14 @@ impl Netbird {
             .map_err(|e| CoreError::Transport(format!("netbird: bad sign-in result: {e}")))?;
         let key = Zeroizing::new(result.private_key);
         keys.save(&config.peer_slot(), &key);
+        // A new sign-in replaces the old one's refresh token, or drops it
+        // when the provider sent none.
+        let refresh = Zeroizing::new(result.refresh_token.unwrap_or_default());
+        save_session(
+            keys,
+            config,
+            (!refresh.is_empty()).then_some(refresh.as_str()),
+        );
         // A peer that kept running on the old authorization starts afresh.
         if let Some(n) = self.nodes.lock().await.remove(&config.id) {
             self.stop_node(n).await;
@@ -1041,6 +1227,7 @@ impl Netbird {
             network = %config.id,
             ms = started.elapsed().as_millis(),
             timings = %result.timings,
+            renewable = !refresh.is_empty(),
             "netbird: signed in"
         );
         Ok(SignedIn {
@@ -1059,7 +1246,7 @@ impl Netbird {
     async fn dial(&self, d: &Dialer, host: &str, port: u16) -> Result<BoxStream> {
         let config = &d.config;
         let started = Instant::now();
-        let node = self.node(config, &d.device_name, d.keys.as_ref()).await?;
+        let node = self.node(config, &d.device_name, &d.keys).await?;
         let peer_ms = started.elapsed().as_millis();
         node.opened();
         let guard = StreamGuard {
@@ -1497,6 +1684,73 @@ mod tests {
             None
         }
         fn save(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn expired_login_asks_to_sign_in() {
+        // A key-only start once the server's login expiry ran out (Android,
+        // NetBird v0.83): offer the sign-in, not the raw error.
+        assert!(login_refused(
+            "login: rpc error: code = InvalidArgument desc = invalid setup-key or no sso \
+             information provided, err: invalid UUID length: 0"
+        ));
+        assert!(login_refused(
+            "login expired; saved sign-in expired at the identity provider: Token is not valid"
+        ));
+        assert!(!login_refused(
+            "cannot reach the management server at vpn.example.com:443"
+        ));
+    }
+
+    #[derive(Default)]
+    struct MemKeys(Mutex<HashMap<String, String>>);
+    impl PeerKeys for MemKeys {
+        fn load(&self, network: &str) -> Option<Zeroizing<String>> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(network)
+                .cloned()
+                .map(Zeroizing::new)
+        }
+        fn save(&self, network: &str, key: &str) {
+            self.0.lock().unwrap().insert(network.into(), key.into());
+        }
+    }
+
+    #[test]
+    fn sign_in_kept_next_to_the_peer_key() {
+        let keys = MemKeys::default();
+        let c = NetworkConfig::from_entity(&entity("netbird", None, None)).unwrap();
+        assert_eq!(c.session_slot(), format!("{}#sso", c.peer_slot()));
+        assert!(load_session(&keys, &c).is_none());
+        save_session(&keys, &c, Some("refresh"));
+        assert_eq!(
+            load_session(&keys, &c).as_deref().map(String::as_str),
+            Some("refresh")
+        );
+        // Forgotten (a store without delete keeps an empty value).
+        save_session(&keys, &c, None);
+        assert!(load_session(&keys, &c).is_none());
+        // The peer key is untouched.
+        assert!(keys.load(&c.peer_slot()).is_none());
+    }
+
+    #[test]
+    fn results_carry_the_refresh_token() {
+        let r: StartResult =
+            serde_json::from_str(r#"{"private_key":"k","renewed":true,"refresh_token":"r2"}"#)
+                .unwrap();
+        assert!(r.renewed && !r.registered);
+        assert_eq!(r.refresh_token.as_deref(), Some("r2"));
+        // Older libraries send neither.
+        let r: StartResult = serde_json::from_str(r#"{"private_key":"k"}"#).unwrap();
+        assert!(!r.renewed && r.refresh_token.is_none());
+        let l: LoginResult =
+            serde_json::from_str(r#"{"private_key":"k","refresh_token":"r1"}"#).unwrap();
+        assert_eq!(l.refresh_token.as_deref(), Some("r1"));
+        let e: ExtendResult = serde_json::from_str(r#"{"expires_at":0}"#).unwrap();
+        assert!(!e.extended && e.refresh_token.is_none());
     }
 
     #[tokio::test]

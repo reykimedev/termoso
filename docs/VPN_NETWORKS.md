@@ -175,9 +175,10 @@ clicking) one opens its details:
 - **Peers:** the peers this device may reach, with direct or relayed and the
   latency. Only shown while connected.
 - **Actions:** connect, disconnect, sign in (again) and sign out. Signing out
-  leaves the network and forgets this device's peer key, so the next
-  connection asks to sign in again (as another account, say). The peer stays
-  in the NetBird dashboard until its login expires or someone removes it.
+  leaves the network and forgets this device's peer key and saved sign-in, so
+  the next connection asks to sign in again (as another account, say). The
+  peer stays in the NetBird dashboard until its login expires or someone
+  removes it.
 
 The state is computed in one place (`labterm_client::vpn::state`) for every
 client: desktop `vpn_states`, mobile `transportState`.
@@ -201,10 +202,33 @@ The app uses the same sign-in as NetBird's own apps: the authorization code
 flow with PKCE, with the settings the management server hands out
 (`GetPKCEAuthorizationFlow`), and the browser returning to a short-lived
 listener on `localhost` (the server's CLI redirect URLs, usually
-`http://localhost:53000/`). The token is used once, to register this phone's
-WireGuard key for the signed-in user; it is not stored. Later connections log
-in with that key alone until the server's peer login expiry runs out; then
-connecting asks to sign in again, which keeps the same peer.
+`http://localhost:53000/`). The token registers this phone's WireGuard key
+for the signed-in user. Later connections log in with that key alone.
+
+### Staying signed in
+
+NetBird ends an SSO peer's login after the account's *peer login expiry*
+(24 hours by default). So that this doesn't mean a browser sign-in every
+day, the sign-in also keeps the identity provider's refresh token, encrypted
+in the device store next to the peer key and never synced. With it:
+
+- a connected network extends its login in the background, about half an
+  hour before the deadline (NetBird's `ExtendAuthSession`), so a long session
+  doesn't drop;
+- a connection after the deadline (the app was closed, the network idle)
+  first renews the login with a fresh token and then joins as usual.
+
+Only when the provider no longer accepts the refresh token (revoked, expired,
+user disabled) does the network show *Sign-in needed*; signing in again keeps
+the same peer and stores a new token. Signing out forgets the token too.
+
+The app asks for the `offline_access` scope, which is what makes most
+providers (Authentik, Keycloak, Zitadel, Entra ID, Dex) hand out a refresh
+token; for Google it asks for offline access instead. In Authentik, the
+provider's scopes must include the default `offline_access` mapping and its
+*Refresh Token validity* sets how long the app may stay away before a new
+sign-in is needed (30 days by default). A provider that sends no refresh
+token works as before: after the login expiry, connecting asks to sign in.
 
 ### Choosing the account
 

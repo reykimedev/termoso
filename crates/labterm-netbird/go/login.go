@@ -39,7 +39,8 @@ import (
 // the one NetBird's own apps use: authorization code with PKCE, the browser
 // redirecting to a short-lived listener on localhost. The token only
 // registers (or re-authorizes) this device's WireGuard key; later starts log
-// in with that key alone until the server's login expiry asks again.
+// in with that key alone. When the server's login expiry comes, the
+// provider's refresh token renews the login without the browser (renew.go).
 
 type loginOptions struct {
 	// "netbird" (or empty) or "tailscale" (tailscale.go).
@@ -97,7 +98,10 @@ type loginBegin struct {
 type loginResult struct {
 	PrivateKey string `json:"private_key"`
 	Email      string `json:"email,omitempty"`
-	Timings    string `json:"timings,omitempty"`
+	// The identity provider's refresh token, kept device-local so the login
+	// renews without the browser (renew.go); empty when it sent none.
+	RefreshToken string `json:"refresh_token,omitempty"`
+	Timings      string `json:"timings,omitempty"`
 }
 
 // steps records how long each step of a sign-in took.
@@ -323,7 +327,7 @@ func beginLogin(o loginOptions) (*pendingLogin, string, error) {
 				TokenURL: cfg.GetTokenEndpoint(),
 			},
 			RedirectURL: redirect,
-			Scopes:      scopes(cfg.GetScope()),
+			Scopes:      withOfflineAccess(scopes(cfg.GetScope()), cfg.GetAuthorizationEndpoint()),
 		},
 		useID:    cfg.GetUseIDToken(),
 		state:    state,
@@ -337,6 +341,9 @@ func beginLogin(o loginOptions) (*pendingLogin, string, error) {
 	}
 	if a := cfg.GetAudience(); a != "" {
 		params = append(params, oauth2.SetAuthURLParam("audience", a))
+	}
+	if isGoogle(cfg.GetAuthorizationEndpoint()) {
+		params = append(params, oauth2.AccessTypeOffline)
 	}
 	if a := strings.TrimSpace(o.Account); a != "" {
 		// Ask for this user, not whoever the browser is signed in as.
@@ -410,6 +417,27 @@ func scopes(s string) []string {
 	return []string{"openid"}
 }
 
+// withOfflineAccess adds the scope that makes the identity provider hand
+// out a refresh token (Authentik, Keycloak, Zitadel, Entra, Dex, Okta),
+// so the login can renew itself. Google refuses the scope and wants
+// access_type=offline instead (see beginLogin).
+func withOfflineAccess(s []string, authEndpoint string) []string {
+	if isGoogle(authEndpoint) {
+		return s
+	}
+	for _, v := range s {
+		if v == "offline_access" {
+			return s
+		}
+	}
+	return append(s, "offline_access")
+}
+
+func isGoogle(authEndpoint string) bool {
+	u, err := url.Parse(authEndpoint)
+	return err == nil && strings.EqualFold(u.Hostname(), "accounts.google.com")
+}
+
 func page(msg string) string {
 	return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Labterm</title><p style="font:16px system-ui;margin:2em">` + msg + `</p>`
 }
@@ -468,7 +496,12 @@ func finishLogin(p *pendingLogin, timeout time.Duration) (loginResult, error) {
 		return loginResult{}, fmt.Errorf("netbird: %w", err)
 	}
 	st.done("register")
-	return loginResult{PrivateKey: p.key.String(), Email: claims.Email, Timings: st.String()}, nil
+	return loginResult{
+		PrivateKey:   p.key.String(),
+		Email:        claims.Email,
+		RefreshToken: tok.RefreshToken,
+		Timings:      st.String(),
+	}, nil
 }
 
 type tokenClaims struct {

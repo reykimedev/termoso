@@ -22,6 +22,7 @@ type LoginBeginFn = unsafe extern "C" fn(*const c_char, *mut usize) -> *mut c_ch
 type LoginFinishFn = unsafe extern "C" fn(usize, c_int, *mut c_int) -> *mut c_char;
 type LoginCancelFn = unsafe extern "C" fn(usize);
 type StatusFn = unsafe extern "C" fn(usize, *mut c_int) -> *mut c_char;
+type ExtendFn = unsafe extern "C" fn(usize, *const c_char, *mut c_int) -> *mut c_char;
 type ProbeFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int) -> *mut c_char;
 type DialConnFn =
     unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> usize;
@@ -74,6 +75,8 @@ pub(crate) struct Library {
     probe: Option<ProbeFn>,
     /// Missing in libraries older than the ping-based reachability check.
     reach: Option<ProbeFn>,
+    /// Missing in libraries older than the login renewal.
+    extend: Option<ExtendFn>,
 }
 
 // The functions are plain C entry points of a library that is never
@@ -219,6 +222,9 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
             reach: sym("tnb_reach")
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, ProbeFn>(p)),
+            extend: sym("tnb_extend")
+                .ok()
+                .map(|p| std::mem::transmute::<*mut c_void, ExtendFn>(p)),
         })
     }
 }
@@ -354,6 +360,25 @@ impl Library {
         let out = unsafe { status(handle, &mut ok) };
         let text = self.take(out);
         if ok == 1 { Ok(text) } else { Err(text) }
+    }
+
+    /// Extend the running node's SSO login when its deadline is near
+    /// (JSON in and out, see `go/renew.go`). `None` when the library is
+    /// too old to renew.
+    pub(crate) fn extend(
+        &self,
+        handle: usize,
+        options_json: &str,
+    ) -> Option<std::result::Result<String, String>> {
+        let extend = self.extend?;
+        let c = match CString::new(options_json) {
+            Ok(c) => c,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        let mut ok: c_int = 0;
+        let out = unsafe { extend(handle, c.as_ptr(), &mut ok) };
+        let text = self.take(out);
+        Some(if ok == 1 { Ok(text) } else { Err(text) })
     }
 
     /// The connection test's dial to `host:port` (JSON, see `go/probe.go`).

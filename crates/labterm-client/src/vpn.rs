@@ -4,8 +4,9 @@
 //! network (or when the user joins it from the list) and stops when idle;
 //! see `labterm-netbird`.
 //!
-//! What stays on the device, never synced: each network's peer key
-//! (encrypted with the store's key) and the account this device signs in as.
+//! What stays on the device, never synced: each network's peer key and the
+//! sign-in's refresh token that renews its login (both encrypted with the
+//! store's key), and the account this device signs in as.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -318,14 +319,16 @@ pub async fn disconnect(network_id: Uuid) {
     NETBIRD.disconnect(network_id).await;
 }
 
-/// Leave a network and forget this device's peer key for it, so the next
-/// connection asks to sign in again (another account, say). The peer stays
-/// in the NetBird dashboard until its login expires or someone removes it.
+/// Leave a network and forget this device's peer key and saved sign-in for
+/// it, so the next connection asks to sign in again (another account, say).
+/// The peer stays in the NetBird dashboard until its login expires or
+/// someone removes it.
 pub async fn sign_out(store: &Arc<Store>, network_id: Uuid) -> Result<()> {
     let c = network(store, network_id)?;
     sign_in_cancel(network_id);
     NETBIRD.disconnect(network_id).await;
     store.delete_meta(&format!("{PEER_META}{}", c.peer_slot()))?;
+    store.delete_meta(&format!("{PEER_META}{}", c.session_slot()))?;
     Ok(())
 }
 
@@ -461,7 +464,7 @@ pub async fn connect(store: &Arc<Store>, network_id: Uuid) -> Result<()> {
     let c = network(store, network_id)?;
     let name = device_name(store, store.require::<Transport>(network_id)?.vault_id);
     NETBIRD
-        .connect(&c, &name, &StoreKeys(store.clone()))
+        .connect(&c, &name, Arc::new(StoreKeys(store.clone())))
         .await
         .inspect_err(|e| tracing::warn!(network = %network_id, "netbird: connect failed: {e}"))?;
     Ok(())
@@ -486,7 +489,7 @@ pub async fn test_host(store: &Arc<Store>, host_id: Uuid) -> Result<labterm_netb
         .test_host(
             &c,
             &name,
-            &StoreKeys(store.clone()),
+            Arc::new(StoreKeys(store.clone())),
             &address,
             resolved.port(),
         )
