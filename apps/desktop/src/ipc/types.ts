@@ -529,6 +529,13 @@ export interface HostBadges {
   hostKeyTrusted: boolean | null;
 }
 
+export interface WebForm {
+  /** VPN network, for a host without an SSH section to name one. */
+  transportId: Uuid | null;
+  /** SSH host that connects on to this host's address. */
+  viaHostId: Uuid | null;
+}
+
 export interface HostForm {
   id: Uuid | null;
   vaultId: Uuid;
@@ -576,6 +583,8 @@ export interface HostForm {
   webdav: WebDavForm | null;
   /** S3 section: a bucket on an S3-compatible endpoint at the host's address. */
   s3: S3Form | null;
+  /** Web section: how the host's web links are reached; alone = web-only host. */
+  web?: WebForm | null;
   envVariables: [string, string][];
   keepAliveInterval: number | null;
   timeout: number | null;
@@ -711,7 +720,8 @@ export function emptyS3Form(): S3Form {
 }
 
 /** Protocol of a host section. `webdav` and `s3` are file stores, not terminals. */
-export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3";
+/** `web`: a web-only host (only a Web section), opened in a web tab. */
+export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "web";
 
 /** Terminal protocols. */
 export type TerminalProtocol = "ssh" | "telnet";
@@ -722,7 +732,7 @@ export type ConnectProtocol = TerminalProtocol | "mosh";
 /** Terminal protocols a saved host can be opened with (empty for WebDAV-only hosts). */
 export function hostProtocols(h: Pick<HostCard, "protocol" | "telnetPort">): TerminalProtocol[] {
   if (h.protocol === "telnet") return ["telnet"];
-  if (h.protocol === "webdav" || h.protocol === "s3") return [];
+  if (h.protocol === "webdav" || h.protocol === "s3" || h.protocol === "web") return [];
   return h.telnetPort === null ? ["ssh"] : ["ssh", "telnet"];
 }
 

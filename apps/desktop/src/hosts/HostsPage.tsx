@@ -526,6 +526,11 @@ export function HostsPage() {
         { background: background || i > 0, tabGroupId, tabGroupIds: hostTabGroups(h) },
       ),
     );
+    // A web-only host opens its first web UI.
+    for (const h of list) {
+      const first = h.protocol === "web" ? h.webLinks?.[0] : undefined;
+      if (first) openWebLink(h, first);
+    }
     const files = list.filter((h) => hostProtocols(h).length === 0 && (hasWebDav(h) || hasS3(h)));
     files.forEach((h) =>
       hasWebDav(h)

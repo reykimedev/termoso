@@ -37,6 +37,7 @@ import { ServerKeyField } from "./ServerKeyField";
 import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
 import { WebLinksSection } from "./WebLinksSection";
+import { WebSectionCard } from "./WebSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -1101,6 +1102,23 @@ function HostEditor({
 
           {form.ssh && hostId && (
             <MyCredentialsSection vaultId={vaultId} scope="host" targetId={hostId} />
+          )}
+
+          {form.web ? (
+            <WebSectionCard
+              vaultId={vaultId}
+              hostId={hostId}
+              value={form.web}
+              webOnly={!form.ssh && !form.telnet && !form.webdav && !form.s3}
+              inheritedTransportId={inh?.transportId}
+              onChange={(w) => set("web", w)}
+              onRemove={() => set("web", null)}
+            />
+          ) : (
+            <AddSectionButton
+              label={tr("Add Web")}
+              onClick={() => set("web", { transportId: null, viaHostId: null })}
+            />
           )}
 
           <WebLinksSection
