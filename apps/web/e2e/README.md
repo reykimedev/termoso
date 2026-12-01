@@ -102,3 +102,9 @@ team vault with it, with the vault key sealed in the browser. The teammate reads
 vault and asks for access to a second one, which the owner approves and grants. Then the owner
 removes the teammate: the vault key is rotated and the owner's rows are pushed again under it.
 The test also calls the admin endpoints the Team page uses. `node apps/web/e2e/teams.mjs`.
+
+## Duplicate a group
+
+`group-duplicate.mjs` needs only the built app and `serve.mjs` (no server, relay or SSH): it sets
+a lock password, builds a group with SSH defaults, hosts and a sub-group, duplicates it and checks
+that the copy holds the same tree and defaults while the original stays as it was.
