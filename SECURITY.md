@@ -187,6 +187,32 @@ server. A build that opens any other connection is a bug — report it.
   account: linking requires either the password login it is attached to or a
   step-up from the signed-in cabinet, and unlinking requires step-up.
 
+* **"Security keys only" accounts.** An account can turn on Account →
+  Security → *Security keys only* (needs a fresh step-up and two hardware
+  keys). From then on sign-in, new-device approval and step-up take a
+  hardware security key with its PIN (WebAuthn with user verification).
+  Authenticator codes, backup codes and e-mail codes are refused, and so are
+  synced passkeys (backup-eligible credentials), because those are only as
+  safe as the cloud account that syncs them. A phished password plus a
+  phished one-time code is no longer enough, and a WebAuthn signature is bound
+  to the server's origin, so a look-alike site gets nothing it can replay.
+  The recovery phrase stays a way back, but not a way around the key: it
+  starts a 72-hour wait, and every signed-in device and the e-mail address are
+  told and can cancel it (an e-mailed code cancels it without signing in).
+  What it does *not* change:
+  - It gates sign-in, not decryption. Whoever holds the database and
+    `LABTERM_MASTER_KEY` can still guess the password offline (see above).
+    Someone who already has a copy of the recovery-wrapped account key
+    (a database dump) and the recovery phrase does not need to wait.
+  - The server operator is the last way back. The admin `reset-mfa` turns the
+    setting off, clears a waiting recovery, is audited and e-mails the user;
+    anyone with database access can do the same without the audit entry.
+  - Lose both keys and the recovery phrase is the only way in, after the
+    wait. If the server's WebAuthn is turned off, the account can't sign in
+    until an admin runs `reset-mfa`.
+  - Labterm Web can use the account's keys only when the server's WebAuthn
+    rp id is the web host or a parent domain of it.
+
 ## Supported versions
 
 The latest release and `main` receive fixes. Older releases are not patched;
