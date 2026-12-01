@@ -6,7 +6,7 @@ require (
 	github.com/miekg/dns v1.1.73
 	github.com/netbirdio/netbird v0.83.2
 	github.com/sirupsen/logrus v1.10.2
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 	tailscale.com v1.106.1
