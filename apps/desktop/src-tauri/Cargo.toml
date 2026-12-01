@@ -57,7 +57,12 @@ zmodem2 = "0.7"
 tempfile = "3"
 axum = { workspace = true }
 
+# Web tabs: take a certificate the link pins (web.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "2.0"
+
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_System_Console",

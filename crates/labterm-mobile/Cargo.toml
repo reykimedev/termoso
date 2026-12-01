@@ -33,6 +33,7 @@ async-trait = "0.1"
 encoding_rs = "0.8"
 serde = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
 zeroize = { workspace = true }

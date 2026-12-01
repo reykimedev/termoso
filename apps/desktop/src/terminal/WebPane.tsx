@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
@@ -8,7 +8,8 @@ import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import LockOpenRoundedIcon from "@mui/icons-material/LockOpenRounded";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as ipc from "@/ipc/commands";
-import { errorMessage, type Uuid, type WebBounds } from "@/ipc/types";
+import { errorMessage, type CertInfo, type Uuid, type WebBounds } from "@/ipc/types";
+import { CertDialog } from "@/hosts/CertDialog";
 import { tr } from "@/i18n";
 import { useSnackbar } from "@/components/Snackbar";
 import { closePane, patchWebPane, setActivePane, useTerminal } from "./store";
@@ -46,6 +47,10 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** The page's certificate the device refused and no pin names. */
+  const [refused, setRefused] = useState<{ url: string; port: number } | null>(null);
+  const [cert, setCert] = useState<CertInfo | null>(null);
+  const [reading, setReading] = useState(false);
   const snackbar = useSnackbar();
   const target = pane?.target.kind === "web" ? pane.target : null;
 
@@ -122,6 +127,9 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
       if (e.kind === "navigated") {
         setUrl(e.url);
         setLoading(e.loading);
+        if (!e.loading) setRefused((r) => (r && r.url !== e.url ? null : r));
+      } else if (e.kind === "cert_refused") {
+        setRefused({ url: e.url, port: e.port });
       } else if (e.kind === "title") {
         if (e.title.trim()) patchWebPane(paneId, { title: e.title.trim() });
       } else {
@@ -135,6 +143,26 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
       void off.then((u) => u());
     };
   }, [paneId, snackbar]);
+
+  const readCert = () => {
+    if (!refused) return;
+    setReading(true);
+    ipc
+      .webCertRead(paneId, refused.port)
+      .then(setCert)
+      .catch((e: unknown) => snackbar.error(errorMessage(e)))
+      .finally(() => setReading(false));
+  };
+  const trust = () => {
+    if (!refused || !cert) return;
+    ipc
+      .webCertTrust(paneId, refused.port, cert.pin)
+      .then(() => {
+        setCert(null);
+        setRefused(null);
+      })
+      .catch((e: unknown) => snackbar.error(errorMessage(e)));
+  };
 
   if (!target) return null;
   const secure = url?.startsWith("https://") ?? target.scheme === "https";
@@ -233,6 +261,34 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
           </Tooltip>
         )}
       </Stack>
+      {refused && (
+        <Alert
+          severity="warning"
+          sx={{ borderRadius: 0, py: 0 }}
+          action={
+            <Stack direction="row" spacing={0.5}>
+              <Button size="small" color="inherit" disabled={reading} onClick={readCert}>
+                {reading ? tr("Reading…") : tr("Read certificate over SSH")}
+              </Button>
+              <Button size="small" color="inherit" onClick={() => setRefused(null)}>
+                {tr("Dismiss")}
+              </Button>
+            </Stack>
+          }
+        >
+          {tr(
+            "This site's certificate isn't trusted on this device. Read it over the host's SSH connection to check and pin it, or paste it in the link.",
+          )}
+        </Alert>
+      )}
+      {cert && (
+        <CertDialog
+          cert={cert}
+          source={tr("Read over the host's SSH connection, whose host key Labterm checked.")}
+          onTrust={trust}
+          onClose={() => setCert(null)}
+        />
+      )}
       <Box ref={placeRef} sx={{ flex: 1, minHeight: 0, position: "relative" }}>
         {error && (
           <Stack

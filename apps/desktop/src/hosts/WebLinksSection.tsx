@@ -1,8 +1,13 @@
 import { useState } from "react";
 import {
+  Badge,
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   MenuItem,
   Stack,
@@ -14,9 +19,17 @@ import {
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
+import VerifiedUserOutlinedIcon from "@mui/icons-material/VerifiedUserOutlined";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ipc from "@/ipc/commands";
-import { errorMessage, type WebFound, type WebLink, type WebLinkOwner } from "@/ipc/types";
+import {
+  errorMessage,
+  type CertInfo,
+  type WebFound,
+  type WebLink,
+  type WebLinkOwner,
+} from "@/ipc/types";
+import { CertDialog } from "./CertDialog";
 import { SectionCard } from "@/components/ui";
 import { useSnackbar } from "@/components/Snackbar";
 import { tr } from "@/i18n";
@@ -52,6 +65,8 @@ export function WebLinksSection({
     setLinks(own.data ?? []);
   }
   const [found, setFound] = useState<WebFound[] | null>(null);
+  /** The link whose certificate pins are open. */
+  const [pinsOf, setPinsOf] = useState<number | null>(null);
   const [finding, setFinding] = useState(false);
 
   const save = (next: WebLink[]) => {
@@ -157,6 +172,19 @@ export function WebLinksSection({
                     onBlur={commit}
                     sx={{ flex: 1, minWidth: 0 }}
                   />
+                  {l.scheme === "https" && (
+                    <Tooltip title={tr("Trusted certificates")}>
+                      <IconButton size="small" onClick={() => setPinsOf(i)}>
+                        <Badge
+                          badgeContent={l.cert_pins?.length ?? 0}
+                          color="primary"
+                          sx={{ "& .MuiBadge-badge": { fontSize: 10, height: 14, minWidth: 14 } }}
+                        >
+                          <VerifiedUserOutlinedIcon fontSize="small" />
+                        </Badge>
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   <Tooltip title={tr("Through SSH, for UIs that only listen on the host itself")}>
                     <Stack direction="row" sx={{ alignItems: "center" }}>
                       <Switch
@@ -242,6 +270,119 @@ export function WebLinksSection({
           )}
         </Stack>
       )}
+      {pinsOf !== null && links[pinsOf] && (
+        <PinsDialog
+          link={links[pinsOf]}
+          readOnly={readOnly}
+          onChange={(pins) =>
+            save(links.map((x, j) => (j === pinsOf ? { ...x, cert_pins: pins } : x)))
+          }
+          onClose={() => setPinsOf(null)}
+        />
+      )}
     </SectionCard>
+  );
+}
+
+/** A link's pinned server keys: remove one, or paste a certificate to add its key. */
+function PinsDialog({
+  link,
+  readOnly,
+  onChange,
+  onClose,
+}: {
+  link: WebLink;
+  readOnly: boolean;
+  onChange: (pins: string[]) => void;
+  onClose: () => void;
+}) {
+  const snackbar = useSnackbar();
+  const pins = link.cert_pins ?? [];
+  const [pem, setPem] = useState("");
+  const [cert, setCert] = useState<CertInfo | null>(null);
+  const read = () =>
+    ipc
+      .webCertPaste(pem)
+      .then(setCert)
+      .catch((e: unknown) => snackbar.error(errorMessage(e)));
+  return (
+    <>
+      <Dialog open={!cert} onClose={onClose} maxWidth="sm" fullWidth>
+        <DialogTitle>
+          {tr("Trusted certificates for {link}", {
+            link: link.label || `${link.scheme} ${link.port}`,
+          })}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5}>
+            <Typography variant="body2" color="text.secondary">
+              {tr(
+                "When the device doesn't trust a site's certificate (self-signed, a private CA), the tab still opens it if its server key is listed here. Open the link and use Read certificate over SSH, or paste the certificate.",
+              )}
+            </Typography>
+            {pins.length === 0 ? (
+              <Typography variant="body2">{tr("No trusted certificates yet.")}</Typography>
+            ) : (
+              pins.map((p) => (
+                <Stack key={p} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Typography
+                    variant="body2"
+                    sx={{ flex: 1, fontFamily: "monospace", fontSize: 12, wordBreak: "break-all" }}
+                  >
+                    {p}
+                  </Typography>
+                  {!readOnly && (
+                    <Tooltip title={tr("Remove")}>
+                      <IconButton
+                        size="small"
+                        onClick={() => onChange(pins.filter((x) => x !== p))}
+                      >
+                        <CloseRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                </Stack>
+              ))
+            )}
+            {!readOnly && !IS_WEB && (
+              <TextField
+                multiline
+                minRows={3}
+                maxRows={8}
+                label={tr("Paste a certificate")}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                value={pem}
+                onChange={(e) => setPem(e.target.value)}
+                slotProps={{ input: { sx: { fontFamily: "monospace", fontSize: 12 } } }}
+              />
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          {!readOnly && !IS_WEB && (
+            <Button disabled={!pem.trim()} onClick={() => void read()}>
+              {tr("Check certificate")}
+            </Button>
+          )}
+          <Button variant="contained" onClick={onClose}>
+            {tr("Done")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      {cert && (
+        <CertDialog
+          cert={cert}
+          source={tr(
+            "Pasted. Only trust it if you got it from the host itself, for example with: openssl s_client -connect host:port",
+          )}
+          onTrust={() => {
+            if (!pins.includes(cert.pin)) onChange([...pins, cert.pin]);
+            setPem("");
+            setCert(null);
+          }}
+          onClose={() => setCert(null)}
+        />
+      )}
+    </>
   );
 }

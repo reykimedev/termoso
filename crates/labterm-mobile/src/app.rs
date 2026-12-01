@@ -2905,6 +2905,11 @@ impl LabtermApp {
         crate::web::save(&self.store, crate::web::owner(kind, &id)?, links)
     }
 
+    /// A pasted certificate (PEM) as the pin a link stores.
+    pub fn web_cert_paste(&self, text: String) -> Result<crate::web::WebCertItem> {
+        Ok(labterm_client::webcert::parse_pasted(&text)?.into())
+    }
+
     /// "Find web UIs": which common web ports answer, through the host's
     /// path. Blocks for a few seconds; call off the main thread.
     pub fn web_find(&self, host_id: String) -> Result<Vec<WebFoundItem>> {

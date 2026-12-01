@@ -109,7 +109,9 @@ pub fn normalize(links: Vec<WebLink>) -> Result<Vec<WebLink>> {
             l.label.clear();
             l.path.clear();
             l.via_ssh = false;
+            l.cert_pins.clear();
         }
+        l.cert_pins = crate::webcert::normalize(std::mem::take(&mut l.cert_pins))?;
         out.retain(|e| !(e.scheme == l.scheme && e.port == l.port));
         out.push(l);
     }
@@ -263,6 +265,42 @@ pub fn set(store: &Store, owner: Owner, links: Vec<WebLink>) -> Result<Vec<WebLi
     Ok(links)
 }
 
+/// The pins the tab of `host_id` trusts on `port`: its merged HTTPS link's.
+pub fn pins(store: &Store, host_id: Uuid, port: u16) -> Result<Vec<String>> {
+    let r = store.resolve_host(host_id)?;
+    Ok(r.web_links
+        .into_iter()
+        .find(|l| l.scheme == WEB_LINK_HTTPS && l.port == port)
+        .map(|l| l.cert_pins)
+        .unwrap_or_default())
+}
+
+/// Trust `pin` on the host's HTTPS link at `port`. A link the host only
+/// inherits is copied onto the host with the pin, so the group's or tag's
+/// link (and its other hosts) stay as they are.
+pub fn add_pin(store: &Store, host_id: Uuid, port: u16, pin: &str) -> Result<()> {
+    let pin = crate::webcert::normalize(vec![pin.to_owned()])?.remove(0);
+    let mut own = own(store, Owner::Host(host_id))?;
+    match own
+        .iter_mut()
+        .find(|l| l.scheme == WEB_LINK_HTTPS && l.port == port && !l.hidden)
+    {
+        Some(l) => l.cert_pins.push(pin),
+        None => {
+            let r = store.resolve_host(host_id)?;
+            let mut l = r
+                .web_links
+                .into_iter()
+                .find(|l| l.scheme == WEB_LINK_HTTPS && l.port == port)
+                .ok_or_else(|| ClientError::invalid("this host has no such web link"))?;
+            l.cert_pins.push(pin);
+            own.push(l);
+        }
+    }
+    set(store, Owner::Host(host_id), own)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +450,18 @@ mod tests {
             ]
         );
         assert_eq!(got[1].label, "http 3000");
+
+        // Pinning an inherited link copies it onto the host; the group's
+        // link stays unpinned.
+        let pin = format!("sha256/{}", "A".repeat(43) + "=");
+        add_pin(&s, h, 8006, &pin).unwrap();
+        assert_eq!(pins(&s, h, 8006).unwrap(), vec![pin.clone()]);
+        assert!(own(&s, Owner::Group(g)).unwrap()[0].cert_pins.is_empty());
+        let mine = own(&s, Owner::Host(h)).unwrap();
+        assert_eq!(mine.len(), 2);
+        assert_eq!(mine[1].label, "Proxmox");
+        add_pin(&s, h, 8006, &pin).unwrap();
+        assert_eq!(pins(&s, h, 8006).unwrap().len(), 1);
+        assert!(add_pin(&s, h, 3000, &pin).is_err());
     }
 }

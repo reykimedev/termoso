@@ -7,8 +7,9 @@ network ([VPN_NETWORKS.md](VPN_NETWORKS.md)) or an SSH tunnel. The embedded
 VPN networks run inside Labterm only, so the system browser can't reach
 those hosts.
 
-Status: the tab works on desktop and Android. Certificate pins, the team
-CA, "Fill login" and "Remember login" come next, then iOS.
+Status: the tab works on desktop (Windows, Linux) and Android, with
+certificate pins. The team CA, "Fill login" and "Remember login" come next,
+then macOS and iOS.
 
 ## Links
 
@@ -76,6 +77,32 @@ follows the tab on screen. A tab in the background that loads something
 reaches another tab's proxy, which refuses it. When the last tab closes,
 the proxy setting, cookies and site storage are cleared. The WebView needs
 the proxy feature (Android System WebView from 2019 on).
+
+## Certificate pins
+
+The tab checks a site's certificate the way the device does. Many homelab
+UIs (Proxmox, routers, NAS boxes) use a self-signed certificate or a private
+CA, which the device refuses. A link can then pin the server's key: the tab
+opens the site when the refused certificate's public key is one the link
+lists (`sha256/<base64>` of the key, so a renewal with the same key keeps
+working). Pins are per link, so only that host and port are affected.
+
+A pin gets onto a link in two ways, never by opening the site first:
+
+- **Read over SSH:** when a page's certificate is refused, the tab offers
+  "Read certificate over SSH". Labterm connects to the host's SSH (or the
+  Web section's "through SSH host"), whose host key it checked, reads the
+  certificate from there and shows it: names, issuer, validity and
+  fingerprint. "Trust" pins its key on the host's link and reloads. A link
+  the host inherits from a group or tag is copied onto the host with the
+  pin, so other hosts are not affected.
+- **Paste:** the link editor's "Trusted certificates" takes a PEM
+  certificate, for example from `openssl s_client -connect host:port`.
+
+On desktop this uses WebView2's certificate error event (Windows) and
+WebKitGTK's TLS error signal (Linux); macOS refuses as before for now. On
+Android it is the WebView's SSL error callback. Labterm Web keeps pins when
+it edits a link but can't read or paste certificates.
 
 ## The proxy
 

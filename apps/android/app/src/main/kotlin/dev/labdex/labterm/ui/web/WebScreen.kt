@@ -60,6 +60,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.R
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import dev.labdex.labterm.core.WebCertItem
+import android.net.http.SslCertificate
 import dev.labdex.labterm.core.WebTabState
 import dev.labdex.labterm.data.WebTabHandle
 import dev.labdex.labterm.data.userMessage
@@ -93,6 +97,9 @@ fun WebScreen(shell: ShellViewModel, tabId: String, onBack: () -> Unit) {
     val canGoBack by tab.canGoBack.collectAsStateWithLifecycle()
     val canGoForward by tab.canGoForward.collectAsStateWithLifecycle()
     val pageError by tab.pageError.collectAsStateWithLifecycle()
+    val certRefused by tab.certRefused.collectAsStateWithLifecycle()
+    var cert by remember { mutableStateOf<WebCertItem?>(null) }
+    var reading by remember { mutableStateOf(false) }
     var proxied by remember(tabId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
 
@@ -105,6 +112,22 @@ fun WebScreen(shell: ShellViewModel, tabId: String, onBack: () -> Unit) {
     }
 
     BackHandler(enabled = canGoBack) { tab.view?.goBack() }
+    cert?.let { c ->
+        CertDialog(
+            cert = c,
+            source = stringResource(R.string.web_cert_source_ssh),
+            onTrust = {
+                val port = certRefused ?: return@CertDialog
+                cert = null
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { tab.rust.trustCert(port.toUShort(), c.pin) } }
+                        .onSuccess { tab.pageError.value = null; tab.certRefused.value = null; tab.view?.reload() }
+                        .onFailure { shell.notify(it.userMessage()) }
+                }
+            },
+            onDismiss = { cert = null },
+        )
+    }
     prompt?.let { p -> PromptDialog(p) { answer -> scope.launch { tab.answer(p, answer) } } }
 
     fun close() {
@@ -206,7 +229,22 @@ fun WebScreen(shell: ShellViewModel, tabId: String, onBack: () -> Unit) {
                         Centered {
                             Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error)
                             Text(err, style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { tab.pageError.value = null; tab.view?.reload() }) {
+                            val port = certRefused
+                            if (port != null) {
+                                Button(
+                                    enabled = !reading,
+                                    onClick = {
+                                        reading = true
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { tab.rust.readCert(port.toUShort()) } }
+                                                .onSuccess { cert = it }
+                                                .onFailure { shell.notify(it.userMessage()) }
+                                            reading = false
+                                        }
+                                    },
+                                ) { Text(stringResource(if (reading) R.string.web_cert_reading else R.string.web_cert_read_over_ssh)) }
+                            }
+                            OutlinedButton(onClick = { tab.pageError.value = null; tab.view?.reload() }) {
                                 Text(stringResource(R.string.try_again))
                             }
                         }
@@ -218,6 +256,10 @@ fun WebScreen(shell: ShellViewModel, tabId: String, onBack: () -> Unit) {
         }
     }
 }
+
+/** The DER bytes of a WebView certificate (no API before 29 hands them out directly). */
+private fun certDer(cert: SslCertificate?): ByteArray? =
+    cert?.let { SslCertificate.saveState(it).getByteArray("x509-certificate") }
 
 @Composable
 private fun Centered(content: @Composable () -> Unit) {
@@ -278,6 +320,7 @@ private fun newWebView(context: Context, tab: WebTabHandle): WebView = WebView(c
             tab.url.value = url
             tab.loading.value = true
             tab.pageError.value = null
+            tab.certRefused.value = null
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -298,10 +341,16 @@ private fun newWebView(context: Context, tab: WebTabHandle): WebView = WebView(c
         }
 
         // No "proceed anyway": a certificate the device does not trust is
-        // refused. Trusting a host's own certificate comes with pins.
+        // refused unless the link pins its key (read over SSH or pasted).
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            val der = certDer(error.certificate)
+            if (der != null && runCatching { tab.rust.trustsCert(error.url, der) }.getOrDefault(false)) {
+                handler.proceed()
+                return
+            }
             handler.cancel()
-            tab.pageError.value = str(R.string.web_cert_untrusted)
+            tab.certRefused.value = runCatching { Uri.parse(error.url).port }.getOrDefault(-1).let { if (it > 0) it else 443 }
+            tab.pageError.value = str(R.string.web_cert_untrusted_pin)
         }
     }
     webChromeClient = object : WebChromeClient() {

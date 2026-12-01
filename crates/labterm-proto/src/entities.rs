@@ -479,6 +479,12 @@ pub mod payload {
             /// and port) instead of adding one.
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             pub hidden: bool,
+            /// Server keys the tab trusts on this port although the device
+            /// doesn't (a self-signed or private-CA certificate):
+            /// `sha256/<base64>` of the certificate's public key (SPKI),
+            /// read over the host's SSH connection or pasted.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub cert_pins: Vec<String>,
         }
     }
 

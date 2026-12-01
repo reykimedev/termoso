@@ -12,6 +12,8 @@ export interface WebLink {
   path?: string;
   via_ssh?: boolean;
   hidden?: boolean;
+  /** `sha256/<base64>` of a trusted server key (SPKI), see `webcert`. */
+  cert_pins?: string[];
 }
 
 interface WithLinks {
@@ -25,6 +27,25 @@ interface Owner {
 const MAX_LINKS = 32;
 const MAX_LABEL = 64;
 const MAX_PATH = 1024;
+const MAX_PINS = 8;
+
+/** `webcert::normalize`: `sha256/` and 32 bytes of base64, no repeats. */
+function normalizePins(pins: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of pins) {
+    const p = raw.trim();
+    const b = p.startsWith("sha256/") ? p.slice(7) : null;
+    // 32 bytes are 43 characters and one "=" of padded base64, as Rust's decoder wants.
+    if (b === null || !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(b))
+      fail("invalid", 'web link: "{pin}" is not a certificate pin', { pin: p });
+    if (!out.includes(p)) out.push(p);
+  }
+  if (out.length > MAX_PINS)
+    fail("invalid", "at most {n} certificate pins per link", {
+      n: String(MAX_PINS),
+    });
+  return out;
+}
 
 /** Same rules as `weblinks::normalize`: the stored lists match the desktop's byte for byte. */
 export function normalize(links: WebLink[]): WebLink[] {
@@ -48,15 +69,19 @@ export function normalize(links: WebLink[]): WebLink[] {
       fail("invalid", "web link: invalid path");
     let viaSsh = !!raw.via_ssh;
     const hidden = !!raw.hidden;
+    let pins = raw.cert_pins ?? [];
     if (hidden) {
       label = "";
       path = "";
       viaSsh = false;
+      pins = [];
     }
+    pins = normalizePins(pins);
     const l: WebLink = { label, scheme, port };
     if (path) l.path = path;
     if (viaSsh) l.via_ssh = true;
     if (hidden) l.hidden = true;
+    if (pins.length) l.cert_pins = pins;
     const i = out.findIndex((e) => e.scheme === scheme && e.port === port);
     if (i >= 0) out.splice(i, 1);
     out.push(l);
@@ -131,6 +156,7 @@ export function own(owner: Owner): WebLink[] {
     path: l.path ?? "",
     via_ssh: !!l.via_ssh,
     hidden: !!l.hidden,
+    cert_pins: l.cert_pins ?? [],
   }));
 }
 
