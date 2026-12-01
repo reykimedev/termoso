@@ -53,9 +53,15 @@ import { formatSize } from "@/sftp/format";
 import { PersonAvatar, initialsOf } from "@/team/PersonAvatar";
 import { sizes } from "@/theme/theme";
 import { LogViewer, type ViewerHandle } from "./LogViewer";
-import { authorName, authorsOf, recordingState, visibleLogs } from "./team";
+import {
+  authorName,
+  authorsOf,
+  deleteNeedsTeamPermission,
+  recordingState,
+  visibleLogs,
+} from "./team";
 import { tr, trn, trx } from "@/i18n";
-import { requirePerm } from "@/team/perms";
+import { requirePerm, vaultTeam } from "@/team/perms";
 
 function duration(secs: number | null): string {
   if (secs === null) return "—";
@@ -239,7 +245,9 @@ export function Viewer({
     mutationFn: async (job: () => Promise<string | null>) => job(),
     onSuccess: (msg) => {
       void qc.invalidateQueries({ queryKey: keys.bookmarks(log.id) });
-      void qc.invalidateQueries({ queryKey: keys.logs });
+      // Only the list: a prefix match would also refetch this recording's
+      // body, which fails with "not found" right after a delete.
+      void qc.invalidateQueries({ queryKey: keys.logs, exact: true });
       setDialog({ kind: "none" });
       if (msg) snackbar.notify(msg);
     },
@@ -471,7 +479,11 @@ export function Viewer({
           onCancel={() => setDialog({ kind: "none" })}
           onConfirm={() =>
             op.mutate(async () => {
-              if (!requirePerm(log.vaultId, "logs.delete")) return null;
+              if (
+                deleteNeedsTeamPermission(vaultTeam(log.vaultId)) &&
+                !requirePerm(log.vaultId, "logs.delete")
+              )
+                return null;
               await ipc.logDelete(log.id);
               onDeleted();
               return tr("Recording deleted");

@@ -2,6 +2,9 @@ package dev.labdex.labterm.ui.vault
 
 import dev.labdex.labterm.ResourceTest
 import dev.labdex.labterm.core.SessionLogCard
+import dev.labdex.labterm.core.StyledLine
+import dev.labdex.labterm.core.StyledSpan
+import dev.labdex.labterm.core.TerminalPalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,27 +35,17 @@ class SessionLogPresentationTest : ResourceTest() {
     )
 
     @Test
-    fun stripAnsiDropsColorsTitlesAndBells() {
-        val raw = "\u001B]0;root@prod: ~\u0007\u001B[01;32mroot@prod\u001B[00m:\u001B[01;34m~\u001B[00m$ ls\r\n" +
-            "\u001B[0m\u001B[01;34mbin\u001B[0m  etc\u0007\r\n"
-        assertEquals("root@prod:~$ ls\nbin  etc\n", stripAnsi(raw))
-    }
-
-    @Test
-    fun stripAnsiKeepsFinalRedrawOfCarriageReturnLines() {
-        assertEquals("100%", stripAnsi("10%\r50%\r100%"))
-        assertEquals("doneress 42%", stripAnsi("progress 42%\rdone"))
-        assertEquals("done", stripAnsi("progress 42%\rdone\u001B[K"))
-        assertEquals("done", stripAnsi("progress 42%\r\u001B[0Kdone"))
-        assertEquals("axxxb", stripAnsi("axxx\u001B[Kb"))
-        assertEquals("ab", stripAnsi("axxx\ra\u001B[Kb"))
-        assertEquals("a\nb", stripAnsi("a\r\nb"))
-    }
-
-    @Test
-    fun stripAnsiHandlesTwoByteEscapesAndCursorMoves() {
-        assertEquals("ab", stripAnsi("\u001B=a\u001B[2J\u001B[Hb\u001B>"))
-        assertEquals("", stripAnsi("\u001B[?2004h\u001B[?2004l"))
+    fun recordingCopiesAsPlainText() {
+        val palette = TerminalPalette(0xECECEAu, 0x0B0B0Au, 0xF59A23u, List(16) { 0u })
+        val view = RecordingView(
+            palette,
+            listOf(
+                StyledLine(listOf(StyledSpan("dir", 0x5AA9FFu, 0x0B0B0Au, 1u), StyledSpan("  run.sh", 0x3ECF8Eu, 0x0B0B0Au, 0u))),
+                StyledLine(emptyList()),
+                StyledLine(listOf(StyledSpan("done", 0xECECEAu, 0x0B0B0Au, 0u))),
+            ),
+        )
+        assertEquals("dir  run.sh\n\ndone", view.plainText())
     }
 
     @Test
