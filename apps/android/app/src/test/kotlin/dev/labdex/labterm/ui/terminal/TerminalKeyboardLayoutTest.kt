@@ -83,4 +83,34 @@ class TerminalKeyboardLayoutTest {
         assertEquals(KbLayout.US, KbLayout.of("dvorak"))
         assertFalse(KbLayout.entries.any { it.id.isBlank() })
     }
+
+    @Test
+    fun keysStayFingerSizedOnAPhoneHeldUpright() {
+        val m = TerminalKeyboardLayout.metrics(screenHeightDp = 780)
+        assertTrue(m.charHeight >= 36)
+        assertTrue(m.slimHeight >= 30)
+        // Special row, number row, three letter rows and the space row, before the outer padding.
+        val full = TerminalKeyboardLayout.rows(KbLayout.US, KbLayer.LETTERS, compact = false)
+        assertEquals(224, TerminalKeyboardLayout.height(full, m))
+        val compact = TerminalKeyboardLayout.rows(KbLayout.US, KbLayer.LETTERS, compact = true)
+        assertEquals(190, TerminalKeyboardLayout.height(compact, m))
+    }
+
+    @Test
+    fun shortScreensGetSlimmerKeys() {
+        val landscape = TerminalKeyboardLayout.metrics(screenHeightDp = 400)
+        val portrait = TerminalKeyboardLayout.metrics(screenHeightDp = 780)
+        assertTrue(landscape.charHeight < portrait.charHeight)
+        val full = TerminalKeyboardLayout.rows(KbLayout.CH, KbLayer.LETTERS, compact = false)
+        assertTrue(TerminalKeyboardLayout.height(full, landscape) <= 200)
+    }
+
+    @Test
+    fun numberAndFunctionRowsAreSlim() {
+        val rows = TerminalKeyboardLayout.rows(KbLayout.US, KbLayer.LETTERS, compact = false).rows
+        assertTrue(TerminalKeyboardLayout.isSlim(rows.first()))
+        assertFalse(TerminalKeyboardLayout.isSlim(rows[1]))
+        val fn = TerminalKeyboardLayout.rows(KbLayout.US, KbLayer.FUNCTIONS, compact = false).rows
+        assertTrue(TerminalKeyboardLayout.isSlim(fn.first()))
+    }
 }
