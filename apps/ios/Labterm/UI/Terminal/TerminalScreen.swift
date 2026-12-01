@@ -23,6 +23,7 @@ struct TerminalScreen: View {
     @State private var newSession = false
     @State private var commandSheet = false
     @State private var confirmClose: TerminalSession?
+    @State private var pendingPaste: PendingPaste?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -94,6 +95,12 @@ struct TerminalScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("The session is still connected. Running processes in it will be terminated.")
+        }
+        .alert(pendingPaste.map { "Paste \($0.lines.count) lines?" } ?? "", isPresented: pendingPasteShown, presenting: pendingPaste) { pending in
+            Button("Paste") { pending.session.paste(pending.text) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.preview)
         }
         .onChange(of: store.active?.frameTick ?? 0) { _, _ in refreshSuggestions() }
         .onChange(of: store.active?.id) { _, _ in
@@ -350,7 +357,17 @@ struct TerminalScreen: View {
 
     private func paste(into session: TerminalSession) {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        session.paste(text)
+        // An old multi-line clipboard would run every line; ask first, as desktop and Android do.
+        let multiline = text.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isNewline)
+        if multiline, settings.settings?.confirmPasteMultiline ?? true {
+            pendingPaste = PendingPaste(session: session, text: text)
+        } else {
+            session.paste(text)
+        }
+    }
+
+    private var pendingPasteShown: Binding<Bool> {
+        Binding(get: { pendingPaste != nil }, set: { if !$0 { pendingPaste = nil } })
     }
 
     private var promptBinding: Binding<TerminalSession.PendingPrompt?> {
@@ -383,5 +400,21 @@ struct TerminalScreen: View {
 
     private nonisolated static func fetchSuggestions(_ handle: SshSession) async -> [SuggestionItem] {
         await Task.detached(priority: .userInitiated) { handle.suggestions() }.value
+    }
+}
+
+/// A multi-line clipboard paste waiting for the user's OK.
+private struct PendingPaste {
+    let session: TerminalSession
+    let text: String
+
+    var lines: [Substring] {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    }
+
+    /// The first lines, so the user sees what would run.
+    var preview: String {
+        let shown = lines.prefix(5).joined(separator: "\n")
+        return lines.count > 5 ? "\(shown)\n… and \(lines.count - 5) more" : shown
     }
 }

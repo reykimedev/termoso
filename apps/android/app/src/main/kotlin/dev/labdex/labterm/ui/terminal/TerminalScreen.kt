@@ -114,6 +114,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -431,6 +432,8 @@ private fun SessionBar(
     }
 }
 
+private const val PASTE_PREVIEW_LINES = 5
+
 @Composable
 private fun ActiveSession(
     session: TerminalSession,
@@ -565,6 +568,7 @@ private fun ActiveSession(
     LaunchedEffect(panelRequest) { if (panelRequest > 0) panelSheet = true }
     var dropping by remember { mutableStateOf<DropProgress?>(null) }
     var confirmDrop by remember { mutableStateOf<List<Uri>?>(null) }
+    var pendingPaste by remember(session) { mutableStateOf<String?>(null) }
     var zoomDelta by rememberSaveable { mutableStateOf(0) }
     var scrolled by remember { mutableStateOf(false) }
     var arrowHint by remember { mutableStateOf<ArrowHint?>(null) }
@@ -733,13 +737,22 @@ private fun ActiveSession(
         }
     }
 
+    // An old multi-line clipboard would run every line; ask first, as desktop does.
+    fun pasteChecked(text: String) {
+        if (settings.confirmPasteMultiline && text.trimEnd().any { it == '\n' || it == '\r' }) {
+            pendingPaste = text
+        } else {
+            controller.paste(text)
+        }
+    }
+
     fun paste() {
         val clip = context.getSystemService<ClipboardManager>()?.primaryClip
         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val text = item?.coerceToText(context)?.toString()
         val uri = item?.uri?.takeIf { it.scheme == "content" }
         when {
-            !text.isNullOrEmpty() && (uri == null || text != uri.toString()) -> controller.paste(text)
+            !text.isNullOrEmpty() && (uri == null || text != uri.toString()) -> pasteChecked(text)
             // An image or file on the clipboard (gallery "copy", keyboard sticker): upload it instead.
             uri != null -> dropFiles(listOf(uri))
             else -> scope.launch { snackbar.showSnackbar(str(R.string.clipboard_is_empty)) }
@@ -1157,6 +1170,33 @@ private fun ActiveSession(
             text = { Text(stringResource(R.string.copied_to_tmp_on_the_remote_over_this)) },
             confirmButton = { TextButton(onClick = { answer(true) }) { Text(stringResource(R.string.send)) } },
             dismissButton = { TextButton(onClick = { answer(false) }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    pendingPaste?.let { text ->
+        val lines = remember(text) { text.trimEnd().lines() }
+        AlertDialog(
+            onDismissRequest = { pendingPaste = null },
+            title = { Text(stringResource(R.string.paste_lines_title, lines.size)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        lines.take(PASTE_PREVIEW_LINES).joinToString("\n"),
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = PASTE_PREVIEW_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (lines.size > PASTE_PREVIEW_LINES) {
+                        Text(
+                            stringResource(R.string.paste_lines_more, lines.size - PASTE_PREVIEW_LINES),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pendingPaste = null; controller.paste(text) }) { Text(stringResource(R.string.paste_2)) } },
+            dismissButton = { TextButton(onClick = { pendingPaste = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     dropping?.let { p ->
