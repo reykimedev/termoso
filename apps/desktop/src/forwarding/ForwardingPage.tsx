@@ -57,6 +57,7 @@ import { KIND_NAME, emptyRuleForm, routeLine, ruleTitle, ruleToForm } from "./mo
 import { RuleEditor, RuleTile, RuleWizard } from "./ForwardingPanels";
 import { tr, trx, msg } from "@/i18n";
 import { requirePerm } from "@/team/perms";
+import { useScrollMemory } from "@/lib/scrollMemory";
 
 type Panel =
   | { mode: "closed" }
@@ -113,6 +114,7 @@ export function ForwardingPage() {
   const qc = useQueryClient();
   const vault = useActiveVault();
   const vaultId = vault.data?.id ?? null;
+  const scrollRef = useScrollMemory(`forwarding:${vaultId}`);
   const vaultName = vault.data?.name ?? "";
   const readOnly = vault.readOnly;
   const rules = usePfRules(vaultId);
@@ -405,7 +407,7 @@ export function ForwardingPage() {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
+        <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
           {loading ? (
             <Loading />
           ) : loadError ? (

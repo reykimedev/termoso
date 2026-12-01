@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -262,6 +266,17 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boo
     return from != to && tabs.any { it.route == from } && tabs.any { it.route == to }
 }
 
+/**
+ * A bottom tab's page, padded by the bar's last height rather than the live Scaffold padding.
+ * The bar goes away as soon as a page is pushed over a tab; padding by the live value would grow
+ * the tab page's viewport while it slides out, which clamps its scroll position (to the top when
+ * the page was only a little taller than the screen), and back would restore that clamped value.
+ */
+@Composable
+private fun TabPage(bottom: State<Dp>, content: @Composable () -> Unit) {
+    Box(Modifier.padding(bottom = bottom.value)) { content() }
+}
+
 /** Bottom-navigation shell: Hosts · Connections · Tools · Settings, with nested screens. */
 @Composable
 fun MainShell(
@@ -290,6 +305,8 @@ fun MainShell(
     // Browsing into a group keeps the Hosts tab (same destination), so the bar stays.
     val showBar = tabs.any { it.route == currentRoute }
     val snackbar = remember { SnackbarHostState() }
+    // The bar's height, kept while a pushed page hides the bar (see TabPage).
+    val tabBottom = remember { mutableStateOf(0.dp) }
     LaunchedEffect(shell, nav) { shell.vaultSettingsRequests.collect { nav.navigate(Routes.teamVault(it)) } }
 
     val context = LocalContext.current
@@ -603,73 +620,80 @@ fun MainShell(
         val tagArg = navArgument("tag") { type = NavType.StringType; nullable = true; defaultValue = null }
         val targetArg = navArgument("target") { type = NavType.StringType; nullable = true; defaultValue = null }
         val idArg = navArgument("id") { type = NavType.StringType }
+        val barBottom = padding.calculateBottomPadding()
+        SideEffect { if (showBar) tabBottom.value = barBottom }
         NavHost(
             navController = nav,
             startDestination = Routes.HOSTS,
-            modifier = Modifier.padding(bottom = if (showBar) padding.calculateBottomPadding() else 0.dp),
             enterTransition = { if (isTabSwitch()) tabFadeIn else slideInHorizontally(pageSlide) { it } },
             exitTransition = { if (isTabSwitch()) tabFadeOut else slideOutHorizontally(pageSlide) { -it / 4 } },
             popEnterTransition = { if (isTabSwitch()) tabFadeIn else slideInHorizontally(pageSlide) { -it / 4 } },
             popExitTransition = { if (isTabSwitch()) tabFadeOut else slideOutHorizontally(pageSlide) { it } },
         ) {
             composable(Routes.VAULT) {
-                VaultScreen(
-                    shell = shell,
-                    account = account,
-                    onOpenAccount = { nav.navigate(Routes.ACCOUNT) },
-                    onSignIn = { nav.navigate(Routes.signIn(AuthMode.SignIn)) },
-                    onOpenHosts = {
-                        nav.navigate(Routes.hosts(null)) {
-                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                    onOpenKeychain = { nav.navigate(Routes.KEYCHAIN) },
-                    onOpenForwarding = { nav.navigate(Routes.FORWARDING) },
-                    onOpenSnippets = { nav.navigate(Routes.snippets(null)) },
-                    onOpenKnownHosts = { nav.navigate(Routes.KNOWN_HOSTS) },
-                    onOpenProxies = { nav.navigate(Routes.PROXIES) },
-                    onOpenJumpChains = { nav.navigate(Routes.JUMP_CHAINS) },
-                    onOpenOidcProviders = { nav.navigate(Routes.OIDC_PROVIDERS) },
-                    onOpenNetbird = { nav.navigate(Routes.NETBIRD) },
-                    onOpenHistory = { nav.navigate(Routes.HISTORY) },
-                    onOpenLogs = { nav.navigate(Routes.LOGS) },
-                )
+                TabPage(tabBottom) {
+                    VaultScreen(
+                        shell = shell,
+                        account = account,
+                        onOpenAccount = { nav.navigate(Routes.ACCOUNT) },
+                        onSignIn = { nav.navigate(Routes.signIn(AuthMode.SignIn)) },
+                        onOpenHosts = {
+                            nav.navigate(Routes.hosts(null)) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onOpenKeychain = { nav.navigate(Routes.KEYCHAIN) },
+                        onOpenForwarding = { nav.navigate(Routes.FORWARDING) },
+                        onOpenSnippets = { nav.navigate(Routes.snippets(null)) },
+                        onOpenKnownHosts = { nav.navigate(Routes.KNOWN_HOSTS) },
+                        onOpenProxies = { nav.navigate(Routes.PROXIES) },
+                        onOpenJumpChains = { nav.navigate(Routes.JUMP_CHAINS) },
+                        onOpenOidcProviders = { nav.navigate(Routes.OIDC_PROVIDERS) },
+                        onOpenNetbird = { nav.navigate(Routes.NETBIRD) },
+                        onOpenHistory = { nav.navigate(Routes.HISTORY) },
+                        onOpenLogs = { nav.navigate(Routes.LOGS) },
+                    )
+                }
             }
             composable(Routes.CONNECTIONS) {
-                ConnectionsScreen(
-                    openSerial = pendingSerial,
-                    onSerialConsumed = container::consumeSerial,
-                    shell = shell,
-                    onAddHost = { nav.navigate(Routes.hostNew(null)) },
-                    onConnectHost = { connectHost(it) },
-                    onOpenTerminal = ::openTerminal,
-                    onNewSftp = { nav.navigate(Routes.SFTP_PICK) },
-                    onOpenSftp = ::openSftp,
-                    onEditHost = { nav.navigate(Routes.hostEdit(it)) },
-                    onAddHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
-                    onOpenForwarding = { nav.navigate(Routes.FORWARDING) },
-                    onOpenWeb = { nav.navigate(Routes.web(it)) { launchSingleTop = true } },
-                )
+                TabPage(tabBottom) {
+                    ConnectionsScreen(
+                        openSerial = pendingSerial,
+                        onSerialConsumed = container::consumeSerial,
+                        shell = shell,
+                        onAddHost = { nav.navigate(Routes.hostNew(null)) },
+                        onConnectHost = { connectHost(it) },
+                        onOpenTerminal = ::openTerminal,
+                        onNewSftp = { nav.navigate(Routes.SFTP_PICK) },
+                        onOpenSftp = ::openSftp,
+                        onEditHost = { nav.navigate(Routes.hostEdit(it)) },
+                        onAddHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
+                        onOpenForwarding = { nav.navigate(Routes.FORWARDING) },
+                        onOpenWeb = { nav.navigate(Routes.web(it)) { launchSingleTop = true } },
+                    )
+                }
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(
-                    shell = shell,
-                    container = container,
-                    account = account,
-                    onAccount = { nav.navigate(Routes.ACCOUNT) },
-                    onSignIn = { nav.navigate(Routes.signIn(AuthMode.SignIn)) },
-                    onBackup = { nav.navigate(Routes.BACKUP) },
-                    onLock = onLock,
-                    onTerminalAppearance = { nav.navigate(Routes.TERMINAL_APPEARANCE) },
-                    onTerminalInput = { nav.navigate(Routes.TERMINAL_INPUT) },
-                    onLinux = { nav.navigate(Routes.LINUX) },
-                    onSection = { nav.navigate(Routes.settingsSection(it)) },
-                    onTeam = { nav.navigate(Routes.team(it)) },
-                    onTeams = { nav.navigate(Routes.TEAMS) },
-                    onVaults = { nav.navigate(Routes.VAULTS_LIST) },
-                )
+                TabPage(tabBottom) {
+                    SettingsScreen(
+                        shell = shell,
+                        container = container,
+                        account = account,
+                        onAccount = { nav.navigate(Routes.ACCOUNT) },
+                        onSignIn = { nav.navigate(Routes.signIn(AuthMode.SignIn)) },
+                        onBackup = { nav.navigate(Routes.BACKUP) },
+                        onLock = onLock,
+                        onTerminalAppearance = { nav.navigate(Routes.TERMINAL_APPEARANCE) },
+                        onTerminalInput = { nav.navigate(Routes.TERMINAL_INPUT) },
+                        onLinux = { nav.navigate(Routes.LINUX) },
+                        onSection = { nav.navigate(Routes.settingsSection(it)) },
+                        onTeam = { nav.navigate(Routes.team(it)) },
+                        onTeams = { nav.navigate(Routes.TEAMS) },
+                        onVaults = { nav.navigate(Routes.VAULTS_LIST) },
+                    )
+                }
             }
             composable(Routes.SETTINGS_SECTION, arguments = listOf(navArgument("section") { type = NavType.StringType })) { entry ->
                 SettingsScreen(
@@ -839,31 +863,33 @@ fun MainShell(
                 )
             }
             composable(Routes.HOSTS, arguments = listOf(groupArg, tagArg)) { entry ->
-                val group = entry.arguments?.getString("group")
-                HostsScreen(
-                    shell = shell,
-                    groupId = group,
-                    tag = entry.arguments?.getString("tag"),
-                    onOpenTags = { nav.navigate(Routes.TAGS) },
-                    onOpenVaultSettings = { nav.navigate(Routes.teamVault(it)) },
-                    onBack = { nav.popBackStack() },
-                    onOpenGroup = { nav.navigate(Routes.hosts(it)) },
-                    onNewHost = { nav.navigate(Routes.hostNew(group)) },
-                    onNewHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
-                    onEditHost = { nav.navigate(Routes.hostEdit(it)) },
-                    onConnect = { connectHost(it) },
-                    onConnectWith = { id, transport -> connectHost(id, transport) },
-                    onConnectNew = { connectHost(it, newSession = true) },
-                    onConnectMany = { ids, group -> connectHosts(ids, group) },
-                    onSftp = ::sftpHost,
-                    onWebdav = ::webdavHost,
-                    onS3 = ::s3Host,
-                    onOpenSftp = ::openSftp,
-                    onOpenTerminal = ::openTerminal,
-                    onOpenVpn = { nav.navigate(Routes.vpnNetwork(it)) },
-                    onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
-                    onOpenWeb = ::openWeb,
-                )
+                TabPage(tabBottom) {
+                    val group = entry.arguments?.getString("group")
+                    HostsScreen(
+                        shell = shell,
+                        groupId = group,
+                        tag = entry.arguments?.getString("tag"),
+                        onOpenTags = { nav.navigate(Routes.TAGS) },
+                        onOpenVaultSettings = { nav.navigate(Routes.teamVault(it)) },
+                        onBack = { nav.popBackStack() },
+                        onOpenGroup = { nav.navigate(Routes.hosts(it)) },
+                        onNewHost = { nav.navigate(Routes.hostNew(group)) },
+                        onNewHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
+                        onEditHost = { nav.navigate(Routes.hostEdit(it)) },
+                        onConnect = { connectHost(it) },
+                        onConnectWith = { id, transport -> connectHost(id, transport) },
+                        onConnectNew = { connectHost(it, newSession = true) },
+                        onConnectMany = { ids, group -> connectHosts(ids, group) },
+                        onSftp = ::sftpHost,
+                        onWebdav = ::webdavHost,
+                        onS3 = ::s3Host,
+                        onOpenSftp = ::openSftp,
+                        onOpenTerminal = ::openTerminal,
+                        onOpenVpn = { nav.navigate(Routes.vpnNetwork(it)) },
+                        onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
+                        onOpenWeb = ::openWeb,
+                    )
+                }
             }
             composable(Routes.TAGS) {
                 TagsScreen(shell = shell, onBack = { nav.popBackStack() }, onOpenTag = { nav.navigate(Routes.hostsTagged(it)) })

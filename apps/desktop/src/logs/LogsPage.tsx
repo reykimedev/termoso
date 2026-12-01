@@ -679,7 +679,7 @@ export function LogsPage() {
             minHeight: 0,
           }}
         >
-          <PageBody>
+          <PageBody scrollKey={`logs:${vaultId}`}>
             {recordingOff && inVault.length > 0 && (
               <InfoBar
                 action={
