@@ -178,14 +178,6 @@ export const COMMANDS: Command[] = [
     run: () => goToSection("oidcProviders"),
   },
   {
-    id: "nav.webLinks",
-    title: msg("Go to Web links"),
-    group: "Navigation",
-    keywords: "web ui bookmarks browser links",
-    keys: [],
-    run: () => goToSection("webLinks"),
-  },
-  {
     id: "nav.vpnNetworks",
     title: msg("Go to VPN Networks"),
     group: "Navigation",

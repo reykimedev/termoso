@@ -15,7 +15,6 @@ export type Section =
   | "knownHosts"
   | "oidcProviders"
   | "vpnNetworks"
-  | "webLinks"
   | "logs";
 
 /** `terminalStore.activeTabId` is the source of truth for the top tab; the SFTP

@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -98,7 +97,6 @@ fun VaultScreen(
     onOpenNetbird: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenLogs: () -> Unit,
-    onOpenWebLinks: () -> Unit = {},
 ) {
     val vaults by shell.vaults.collectAsStateWithLifecycle()
     val vaultPins by shell.vaultPins.collectAsStateWithLifecycle()
@@ -186,7 +184,6 @@ fun VaultScreen(
                     onOpenSnippets = onOpenSnippets,
                     onOpenHistory = onOpenHistory,
                     onOpenLogs = onOpenLogs,
-                    onOpenWebLinks = onOpenWebLinks,
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -271,7 +268,6 @@ private fun VaultSections(
     onOpenSnippets: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenLogs: () -> Unit,
-    onOpenWebLinks: () -> Unit,
 ) {
     fun Modifier.section(cb: () -> Unit) = clickable(enabled = !vault.locked, onClick = cb)
     SectionCard {
@@ -301,13 +297,6 @@ private fun VaultSections(
             badge = counts.snippets.toString(),
             leading = { IconTile(Icons.Filled.Code) },
             modifier = Modifier.section(onOpenSnippets),
-        )
-        RowDivider()
-        ChevronRow(
-            title = stringResource(R.string.web_links),
-            subtitle = stringResource(R.string.web_links_subtitle),
-            leading = { IconTile(Icons.Filled.Language) },
-            modifier = Modifier.section(onOpenWebLinks),
         )
         RowDivider()
         ChevronRow(

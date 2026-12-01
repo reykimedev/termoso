@@ -4,15 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,23 +29,46 @@ import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
-import dev.labdex.labterm.ui.components.SubScreen
 import dev.labdex.labterm.ui.shell.ShellViewModel
 
 /**
- * Every web link in the vault in one list, like bookmarks: grouped by host
- * group, searchable, a tap opens the tab. Links are edited on their host,
+ * The Hosts screen's Web links tab: the links of every host under [groupId]
+ * (or with [tag]), own and inherited, like bookmarks; grouped by host group,
+ * filtered by [query], a tap opens the tab. Links are edited on their host,
  * group or tag.
  */
 @Composable
-fun WebLinksScreen(shell: ShellViewModel, onBack: () -> Unit, onOpen: (HostItem, WebLinkItem) -> Unit) {
+fun WebLinksList(
+    shell: ShellViewModel,
+    groupId: String?,
+    tag: String?,
+    query: String,
+    padding: PaddingValues,
+    onOpen: (HostItem, WebLinkItem) -> Unit,
+) {
     val revision by shell.repo.revision.collectAsStateWithLifecycle()
     val vaultId by shell.selectedVaultId.collectAsStateWithLifecycle()
     var hosts by remember { mutableStateOf<List<HostItem>>(emptyList()) }
-    var query by remember { mutableStateOf("") }
-    LaunchedEffect(revision, vaultId) {
+    LaunchedEffect(revision, vaultId, groupId, tag) {
         val v = vaultId ?: return@LaunchedEffect
-        runCatching { shell.repo.read { hosts(v) } }
+        runCatching {
+            shell.repo.read {
+                val all = hosts(v)
+                when {
+                    tag != null -> all.filter { h -> h.tags.any { it.equals(tag, ignoreCase = true) } }
+                    groupId == null -> all
+                    else -> {
+                        val groups = groups(v)
+                        val under = mutableSetOf(groupId)
+                        var grew = true
+                        while (grew) {
+                            grew = groups.filter { it.parentId in under }.map { it.id }.let { under.addAll(it) }
+                        }
+                        all.filter { it.groupId in under }
+                    }
+                }
+            }
+        }
             .onSuccess { hosts = it }
             .onFailure { shell.notify(it.userMessage()) }
     }
@@ -65,42 +83,29 @@ fun WebLinksScreen(shell: ShellViewModel, onBack: () -> Unit, onOpen: (HostItem,
         .groupBy { (h, _) -> h.groupPath.joinToString(" / ") }
         .toSortedMap(compareBy<String> { it.isNotEmpty() }.thenBy { it.lowercase() })
 
-    SubScreen(stringResource(R.string.web_links), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
-            item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(stringResource(R.string.search)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                )
-            }
-            if (groups.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                        EmptyState(
-                            title = stringResource(if (q.isEmpty()) R.string.web_links_none else R.string.web_links_no_match),
-                            hint = if (q.isEmpty()) stringResource(R.string.web_links_none_hint) else "",
-                            icon = Icons.Filled.Language,
+    if (groups.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            EmptyState(
+                title = stringResource(if (q.isEmpty()) R.string.web_links_none else R.string.web_links_no_match),
+                hint = if (q.isEmpty()) stringResource(R.string.web_links_none_hint) else "",
+                icon = Icons.Filled.Language,
+            )
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
+        groups.forEach { (group, rows) ->
+            item(key = "g:$group") {
+                SectionLabel(group.ifEmpty { stringResource(R.string.no_group) }, Modifier.padding(top = 8.dp))
+                SectionCard {
+                    rows.forEachIndexed { i, (h, l) ->
+                        if (i > 0) RowDivider()
+                        ListRow(
+                            title = "${h.label.ifBlank { h.address }} · ${l.label}",
+                            subtitle = listOfNotNull(l.url, way(h, l)).joinToString(" · "),
+                            leading = { HostAvatar(h.osName, icon = h.icon, color = h.color) },
+                            modifier = Modifier.clickable { onOpen(h, l) },
                         )
-                    }
-                }
-            }
-            groups.forEach { (group, rows) ->
-                item(key = "g:$group") {
-                    SectionLabel(group.ifEmpty { stringResource(R.string.no_group) }, Modifier.padding(top = 8.dp))
-                    SectionCard {
-                        rows.forEachIndexed { i, (h, l) ->
-                            if (i > 0) RowDivider()
-                            ListRow(
-                                title = "${h.label.ifBlank { h.address }} · ${l.label}",
-                                subtitle = listOfNotNull(l.url, way(h, l)).joinToString(" · "),
-                                leading = { HostAvatar(h.osName, icon = h.icon, color = h.color) },
-                                modifier = Modifier.clickable { onOpen(h, l) },
-                            )
-                        }
                     }
                 }
             }
