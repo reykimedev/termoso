@@ -561,8 +561,11 @@ async fn key_lists_hold_only_published_keys_and_only_move_forward() {
     let s = server!();
     let x = setup(s).await;
     let put = |list| PutKeyListRequest { key_list: list };
-    // A key the account doesn't publish.
-    let stranger = fake_key(SshIdKeyType::Ed25519, rand_seed().wrapping_add(1));
+    // A key the account doesn't publish. The seed is one byte, so a fresh one matches
+    // bob's own key 1 time in 256: draw until it differs.
+    let stranger = std::iter::repeat_with(|| fake_key(SshIdKeyType::Ed25519, rand_seed()))
+        .find(|k| *k != x.bob_key)
+        .unwrap();
     s.expect_status(
         Method::PUT,
         "/account/sshid/key-list",
