@@ -43,12 +43,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.BuildConfig
 import dev.labdex.labterm.data.AppPin
+import dev.labdex.labterm.ui.hosts.ConfirmDialog
 import dev.labdex.labterm.ui.security.PinSetupDialog
 import dev.labdex.labterm.ui.security.SecurityKeysDialog
 import dev.labdex.labterm.R
@@ -166,6 +168,20 @@ fun SettingsScreen(
         )
     }
     var lockBusy by remember { mutableStateOf(false) }
+    // Locking drops every terminal and SFTP connection; ask when any are open.
+    val openSessions by shell.sessions.sessions.collectAsStateWithLifecycle()
+    val openSftp by shell.sftp.connections.collectAsStateWithLifecycle()
+    val openCount = openSessions.size + openSftp.size
+    var confirmLock by remember { mutableStateOf(false) }
+    if (confirmLock) {
+        ConfirmDialog(
+            title = stringResource(R.string.lock_vault_now_title),
+            text = pluralStringResource(R.plurals.close_all_sessions_text, openCount, openCount),
+            confirm = stringResource(R.string.lock_vault_action),
+            onConfirm = { confirmLock = false; onLock() },
+            onDismiss = { confirmLock = false },
+        )
+    }
     val securityKeys by container.securityKeys.collectAsStateWithLifecycle()
     var securityKeysDialog by remember { mutableStateOf(false) }
     if (securityKeysDialog) SecurityKeysDialog(container, notify = shell::notify, onDismiss = { securityKeysDialog = false })
@@ -483,7 +499,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.lock_vault_now),
                         subtitle = stringResource(R.string.disconnects_every_session_and_closes_the_encrypted_database),
                         leading = { IconTile(Icons.Filled.Lock) },
-                        modifier = Modifier.clickable(onClick = onLock),
+                        modifier = Modifier.clickable { if (openCount > 0) confirmLock = true else onLock() },
                     )
                 }
 
