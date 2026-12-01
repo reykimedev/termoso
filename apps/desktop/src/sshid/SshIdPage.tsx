@@ -86,7 +86,7 @@ export function SshIdPage() {
   const v = view.data;
   return (
     <Page>
-      <PageBody>
+      <PageBody scrollKey="settings:sshid">
         <Box sx={{ maxWidth: 760, display: "flex", flexDirection: "column", gap: 1.5 }}>
           {!v.signedIn ? (
             <SignedOut />

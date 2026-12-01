@@ -585,7 +585,7 @@ export function AccountPage() {
   const { pending, onOutcome } = usePendingLogin(status);
 
   return (
-    <PageBody>
+    <PageBody scrollKey="settings:account">
       <Stack spacing={1.5} sx={{ maxWidth: 760 }}>
         {status.isPending ? (
           <Loading />

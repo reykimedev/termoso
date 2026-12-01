@@ -186,7 +186,7 @@ export function TeamPage() {
 
   return (
     <Page>
-      <PageBody>
+      <PageBody scrollKey={`settings:team:${team?.id ?? ""}`}>
         {team ? (
           <TeamView
             team={team}

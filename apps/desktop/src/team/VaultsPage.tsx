@@ -128,7 +128,7 @@ export function VaultsPage() {
   return (
     <Box sx={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0 }}>
       <Page>
-        <PageBody>
+        <PageBody scrollKey="settings:vaults">
           {vaults.isPending ? (
             <Loading />
           ) : vaults.error ? (
