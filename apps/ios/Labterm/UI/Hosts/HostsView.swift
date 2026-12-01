@@ -16,6 +16,8 @@ struct HostsView: View {
     /// A big group's "Connect all" waiting for a yes.
     @State private var confirmConnect: (label: String, hosts: [HostItem])?
     @State private var transfer: TransferRequestState?
+    /// A host or group delete waiting for a yes (Android asks the same way).
+    @State private var confirmDelete: DeleteTarget?
     /// Reachability of hosts whose VPN network connects directly on the LAN, by host id.
     @State private var reach: [String: HostReachItem] = [:]
 
@@ -61,7 +63,7 @@ struct HostsView: View {
                                 .contextMenu {
                                     Button("Connect all", systemImage: "play.fill") { connectAll(group.id, label: group.label) }
                                     transferMenus(hostIds: [], groupIds: [group.id])
-                                    Button("Delete group", systemImage: "trash", role: .destructive) { model.deleteGroup(id: group.id) }
+                                    Button("Delete group", systemImage: "trash", role: .destructive) { confirmDelete = .group(group) }
                                 }
                             }
                         }
@@ -112,6 +114,29 @@ struct HostsView: View {
         }
         .sheet(item: $transfer) { request in
             VaultTransferSheet(model: model, request: request)
+        }
+        .confirmationDialog(
+            confirmDelete?.title ?? "",
+            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: confirmDelete
+        ) { target in
+            switch target {
+            case .host(let host):
+                Button("Delete", role: .destructive) { model.deleteHost(id: host.id) }
+                    .accessibilityIdentifier("hosts.delete.confirm")
+            case .group(let group) where group.hostCount == 0 && group.groupCount == 0:
+                Button("Delete", role: .destructive) { model.deleteGroup(id: group.id) }
+                    .accessibilityIdentifier("hosts.delete.confirm")
+            case .group(let group):
+                Button("Delete group, keep contents") { model.deleteGroup(id: group.id) }
+                    .accessibilityIdentifier("hosts.delete.keepContents")
+                Button("Delete group and contents", role: .destructive) { model.deleteGroup(id: group.id, withContents: true) }
+                    .accessibilityIdentifier("hosts.delete.withContents")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text(target.message)
         }
         .alert("New group", isPresented: Binding(
             get: { newGroupName != nil },
@@ -238,7 +263,7 @@ struct HostsView: View {
         Button("Edit", systemImage: "pencil") { editor = .edit(id: host.id) }
             .accessibilityIdentifier("hosts.menu.edit")
         transferMenus(hostIds: [host.id], groupIds: [])
-        Button("Delete", systemImage: "trash", role: .destructive) { model.deleteHost(id: host.id) }
+        Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = .host(host) }
             .accessibilityIdentifier("hosts.menu.delete")
     }
 
@@ -479,6 +504,30 @@ private struct ActivePillLabelStyle: LabelStyle {
         HStack(spacing: 4) {
             configuration.icon.font(.system(size: 5))
             configuration.title
+        }
+    }
+}
+
+/// What a delete confirmation is about.
+private enum DeleteTarget {
+    case host(HostItem)
+    case group(GroupItem)
+
+    var title: String {
+        switch self {
+        case .host(let host): "Delete \(host.label)?"
+        case .group(let group): "Delete group \(group.label)?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .host:
+            "The host and its settings are removed from the vault."
+        case .group(let group) where group.hostCount == 0 && group.groupCount == 0:
+            "The group is empty."
+        case .group(let group):
+            "It holds \(group.hostCount) host(s) and \(group.groupCount) sub-group(s). Keeping the contents moves them up one level."
         }
     }
 }
