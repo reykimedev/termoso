@@ -631,6 +631,22 @@ private fun ActiveSession(
         zoomDelta = (zoomDelta + delta).coerceIn(6 - fontSize, 40 - fontSize)
     }
 
+    // A zoom only lasts until the app restarts; once the fingers settle, offer to keep the size.
+    LaunchedEffect(zoomDelta) {
+        if (zoomDelta == 0) return@LaunchedEffect
+        delay(1500)
+        val size = (fontSize + zoomDelta).coerceIn(6, 40)
+        val result = snackbar.showSnackbar(
+            str(R.string.keep_text_size_as_default, size),
+            actionLabel = str(R.string.keep),
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            shell.repo.updateSettings { it.copy(terminalFontSize = size.toUInt()) }
+            zoomDelta = 0
+        }
+    }
+
     fun hideIme() {
         context.getSystemService<InputMethodManager>()?.hideSoftInputFromWindow(view.windowToken, 0)
         imeShown = false

@@ -1363,6 +1363,7 @@
     <string name="ctrl_shift" translatable="false">Ctrl+Shift</string>
     <string name="increase_text_size">Increase text size</string>
     <string name="decrease_text_size">Decrease text size</string>
+    <string name="keep_text_size_as_default">Text size %1$d. Keep it as the default?</string>
     <string name="scroll_up">Scroll up</string>
     <string name="scroll_down">Scroll down</string>
     <string name="next_session">Next session</string>
