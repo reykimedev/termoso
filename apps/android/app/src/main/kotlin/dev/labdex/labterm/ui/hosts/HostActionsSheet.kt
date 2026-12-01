@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Language
+import dev.labdex.labterm.core.WebLinkItem
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.Icons
@@ -30,7 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +116,8 @@ fun HostActionsSheet(
     onOpenSftp: (String) -> Unit,
     onOpenTerminal: () -> Unit,
     onForward: () -> Unit,
+    /** Open one of the host's web links in a Labterm web tab. */
+    onOpenWeb: (WebLinkItem) -> Unit = {},
     onEdit: () -> Unit,
     onAddKey: () -> Unit,
     onOpksshSetup: () -> Unit = {},
@@ -138,6 +146,8 @@ fun HostActionsSheet(
     val terminal = !host.protocol.equals("webdav", true) && !host.protocol.equals("s3", true)
 
     fun then(action: () -> Unit): () -> Unit = { onClose(); action() }
+    var links by remember(host.id) { mutableStateOf<List<WebLinkItem>>(emptyList()) }
+    LaunchedEffect(host.id) { links = runCatching { shell.repo.read { webLinks(host.id) } }.getOrDefault(emptyList()) }
 
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(
@@ -216,6 +226,17 @@ fun HostActionsSheet(
                 if (ssh) {
                     RowDivider()
                     ActionRow(Icons.Filled.SwapHoriz, stringResource(R.string.port_forwarding_2), onClick = then(onForward))
+                }
+            }
+
+            if (links.isNotEmpty()) {
+                SectionLabel(stringResource(R.string.web_links))
+                SectionCard {
+                    links.forEachIndexed { i, l ->
+                        if (i > 0) RowDivider()
+                        val via = if (l.viaSsh) " · " + stringResource(R.string.web_via, "SSH") else ""
+                        ActionRow(Icons.Filled.Language, stringResource(R.string.web_open, l.label) + via, onClick = then { onOpenWeb(l) })
+                    }
                 }
             }
 

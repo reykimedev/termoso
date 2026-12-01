@@ -30,6 +30,7 @@ import {
   Typography,
 } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
@@ -149,6 +150,7 @@ import {
   type KnownSuggestion,
 } from "./links";
 import { focusFirstHostItem } from "./keyboardNav";
+import { openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 
 type Panel =
@@ -737,6 +739,7 @@ export function HostsPage() {
               disabled: many || !hasSsh(h),
             },
           ]),
+      ...(many ? [] : webMenuItems(h)),
       ...(hasWebDav(h)
         ? [
             {
@@ -1749,4 +1752,28 @@ export function HostsPage() {
       />
     </Box>
   );
+}
+
+// "Open {name}" for one web link, an "Open web UI" submenu for several.
+function webMenuItems(h: HostCard) {
+  const links = h.webLinks ?? [];
+  const icon = <LanguageRoundedIcon fontSize="small" />;
+  const [l] = links;
+  if (l === undefined) return [];
+  if (links.length === 1) {
+    return [
+      { label: tr("Open {name}", { name: l.label }), icon, onClick: () => openWebLink(h, l) },
+    ];
+  }
+  return [
+    {
+      label: tr("Open web UI"),
+      icon,
+      items: links.map((l) => ({
+        label: `${l.label} · ${l.viaSsh ? tr("via SSH") + " " : ""}${l.port}`,
+        icon,
+        onClick: () => openWebLink(h, l),
+      })),
+    },
+  ];
 }

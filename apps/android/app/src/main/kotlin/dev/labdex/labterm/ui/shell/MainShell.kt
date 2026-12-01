@@ -67,6 +67,11 @@ import dev.labdex.labterm.data.OpenTarget
 import dev.labdex.labterm.data.AiManager
 import dev.labdex.labterm.data.AppContainer
 import dev.labdex.labterm.data.ForwardManager
+import dev.labdex.labterm.data.WebManager
+import dev.labdex.labterm.data.userMessage
+import dev.labdex.labterm.core.HostItem
+import dev.labdex.labterm.core.WebLinkItem
+import dev.labdex.labterm.ui.web.WebScreen
 import dev.labdex.labterm.data.PresenceManager
 import dev.labdex.labterm.data.SessionManager
 import dev.labdex.labterm.data.SftpConnection
@@ -181,6 +186,7 @@ object Routes {
     const val TEAM_VAULT_OVERVIEW = "teamVault/{id}/overview"
     const val SIGN_IN = "signIn/{mode}"
     const val SFTP = "sftp/{id}"
+    const val WEB = "web/{id}"
     const val SFTP_PICK = "sftpPick"
     const val FORWARDING = "forwarding"
     const val PF_WIZARD = "pfWizard"
@@ -217,6 +223,7 @@ object Routes {
     fun teamVault(id: String) = "teamVault/$id"
     fun teamVaultOverview(id: String) = "teamVault/$id/overview"
     fun sftp(id: String) = "sftp/$id"
+    fun web(id: String) = "web/$id"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
     fun pfEdit(id: String) = "pfEdit/$id"
@@ -263,12 +270,13 @@ fun MainShell(
     sessions: SessionManager,
     sftp: SftpManager,
     forwards: ForwardManager,
+    web: WebManager,
     account: AccountManager,
     presence: PresenceManager,
     ai: AiManager,
     onLock: () -> Unit,
 ) {
-    val shell: ShellViewModel = viewModel { ShellViewModel(repo, sessions, sftp, forwards, presence, ai) }
+    val shell: ShellViewModel = viewModel { ShellViewModel(repo, sessions, sftp, forwards, web, presence, ai) }
     val workspaces = sessions.workspaces
     LaunchedEffect(shell) { account.personalVaultsHidden.collect { shell.hidePersonalVaults.value = it } }
     LaunchedEffect(Unit) {
@@ -441,6 +449,15 @@ fun MainShell(
 
     fun openSftp(connectionId: String) {
         nav.navigate(Routes.sftp(connectionId)) { launchSingleTop = true }
+    }
+
+    /** A host's web link in a web tab (the open one, when there is one). */
+    fun openWeb(host: HostItem, link: WebLinkItem) {
+        shell.launch {
+            runCatching { shell.web.open(host.id, host.vaultId, host.label.ifBlank { host.address }, link) }
+                .onSuccess { nav.navigate(Routes.web(it.id)) { launchSingleTop = true } }
+                .onFailure { shell.notify(it.userMessage()) }
+        }
     }
 
     /** SFTP for SSH hosts; a WebDAV-only host has no other browser, so it gets its share. */
@@ -623,6 +640,7 @@ fun MainShell(
                     onEditHost = { nav.navigate(Routes.hostEdit(it)) },
                     onAddHostFrom = { nav.navigate(Routes.hostNewFrom(it)) },
                     onOpenForwarding = { nav.navigate(Routes.FORWARDING) },
+                    onOpenWeb = { nav.navigate(Routes.web(it)) { launchSingleTop = true } },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -834,6 +852,7 @@ fun MainShell(
                     onOpenTerminal = ::openTerminal,
                     onOpenVpn = { nav.navigate(Routes.vpnNetwork(it)) },
                     onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
+                    onOpenWeb = ::openWeb,
                 )
             }
             composable(Routes.TAGS) {
@@ -1012,6 +1031,9 @@ fun MainShell(
                     onBack = { nav.popBackStack() },
                     onOpened = { id -> nav.navigate(Routes.sftp(id)) { popUpTo(Routes.SFTP_PICK) { inclusive = true } } },
                 )
+            }
+            composable(Routes.WEB, arguments = listOf(idArg)) { entry ->
+                WebScreen(shell = shell, tabId = entry.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
             }
             composable(Routes.SFTP, arguments = listOf(idArg)) { entry ->
                 SftpScreen(

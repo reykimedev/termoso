@@ -36,6 +36,7 @@ import { WebDavAuthFields } from "./WebDavAuthFields";
 import { ServerKeyField } from "./ServerKeyField";
 import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
+import { WebLinksSection } from "./WebLinksSection";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -1050,6 +1051,11 @@ function HostEditor({
           {form.ssh && hostId && (
             <MyCredentialsSection vaultId={vaultId} scope="host" targetId={hostId} />
           )}
+
+          <WebLinksSection
+            owner={hostId ? { kind: "host", id: hostId } : null}
+            readOnly={readOnly}
+          />
 
           {form.telnet ? (
             <SectionCard

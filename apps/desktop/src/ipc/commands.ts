@@ -3,6 +3,13 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  WebBounds,
+  WebEvent,
+  WebFound,
+  WebLink,
+  WebLinkOwner,
+  WebLinkView,
+  WebOpened,
   AccessReview,
   AccessReviewDetail,
   AccessReviewItem,
@@ -528,6 +535,29 @@ export const vpnSignIn = (id: Uuid, account: string | null) =>
   invoke<string | null>("vpn_sign_in", { id, account });
 export const vpnSignInCancel = (id: Uuid) => invoke<null>("vpn_sign_in_cancel", { id });
 export const vpnConnect = (id: Uuid) => invoke<null>("vpn_connect", { id });
+
+// Web links and browser tabs; see src-tauri/src/web.rs.
+export const webLinks = (hostId: Uuid) => invoke<WebLinkView[]>("web_links", { hostId });
+export const webLinksOwn = (owner: WebLinkOwner) => invoke<WebLink[]>("web_links_own", { owner });
+export const webLinksSave = (owner: WebLinkOwner, links: WebLink[]) =>
+  invoke<WebLink[]>("web_links_save", { owner, links });
+/** Probes common ports through the host's path; connects and sends HEAD only. */
+export const webFind = (hostId: Uuid) => invoke<WebFound[]>("web_find", { hostId });
+export const webOpen = (
+  paneId: Uuid,
+  hostId: Uuid,
+  vaultId: Uuid | null,
+  scheme: string,
+  port: number,
+  bounds: WebBounds,
+) => invoke<WebOpened>("web_open", { paneId, hostId, vaultId, scheme, port, bounds });
+export const webBounds = (paneId: Uuid, bounds: WebBounds, visible: boolean) =>
+  invoke<null>("web_bounds", { paneId, bounds, visible });
+export const webNav = (paneId: Uuid, action: "back" | "forward" | "reload" | "home") =>
+  invoke<null>("web_nav", { paneId, action });
+export const webClose = (paneId: Uuid) => invoke<null>("web_close", { paneId });
+export const onWebEvent = (cb: (e: WebEvent) => void): Promise<UnlistenFn> =>
+  listen<WebEvent>("web://event", (ev) => cb(ev.payload));
 /** Of `ids`, the networks this app has joined right now. */
 export const vpnRunning = (ids: Uuid[]) => invoke<Uuid[]>("vpn_running", { ids });
 /** Each network's state on this device, by id. */

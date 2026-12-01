@@ -21,7 +21,9 @@ labterm-client = { workspace = true, features = ["fido2", "oidc-cert", "vpn"] }
 labterm-crypto = { workspace = true }
 labterm-proto = { workspace = true }
 
-tauri = { version = "2.12", features = ["tray-icon"] }
+# `unstable`: child web views for the browser tab (web.rs); `macos-proxy`:
+# their proxy setting on macOS 14+.
+tauri = { version = "2.12", features = ["tray-icon", "unstable", "macos-proxy"] }
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-clipboard-manager = "2.5"

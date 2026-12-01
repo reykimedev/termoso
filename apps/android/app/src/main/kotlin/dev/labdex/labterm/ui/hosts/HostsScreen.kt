@@ -112,6 +112,7 @@ import dev.labdex.labterm.core.VaultKind
 import dev.labdex.labterm.ui.components.ItemMoreButton
 import dev.labdex.labterm.ui.components.itemClicks
 import dev.labdex.labterm.core.HostItem
+import dev.labdex.labterm.core.WebLinkItem
 import dev.labdex.labterm.core.Transport
 import dev.labdex.labterm.core.VaultInfo
 
@@ -142,6 +143,8 @@ fun HostsScreen(
     /** The VPN network status page, from a host's VPN badge. */
     onOpenVpn: (String) -> Unit = {},
     onForward: (String) -> Unit,
+    /** Open a host's web link in a web tab. */
+    onOpenWeb: (HostItem, WebLinkItem) -> Unit = { _, _ -> },
     /** Opens the Tags page (toolbar button). */
     onOpenTags: () -> Unit = {},
     /** Show all hosts with this tag label instead of a group level. */
@@ -385,6 +388,7 @@ fun HostsScreen(
             onOpenSftp = onOpenSftp,
             onOpenTerminal = onOpenTerminal,
             onForward = { onForward(d.host.id) },
+            onOpenWeb = { onOpenWeb(d.host, it) },
             onEdit = { onEditHost(d.host.id) },
             onAddKey = { dialog = HostsDialog.AddKey(d.host) },
             onOpksshSetup = { dialog = HostsDialog.OpksshSetup(d.host) },

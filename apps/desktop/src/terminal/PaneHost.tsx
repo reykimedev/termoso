@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Box } from "@mui/material";
 import type { Uuid } from "@/ipc/types";
 import { TerminalPane } from "./TerminalPane";
+import { WebPane } from "./WebPane";
 import { useTerminal } from "./store";
 
 // Every session's pane is rendered exactly once, into a DOM node of its own that
@@ -32,7 +33,11 @@ function nodeFor(paneId: Uuid): HTMLDivElement {
 }
 
 const PanePortal = memo(function PanePortal({ paneId }: { paneId: Uuid }) {
-  return createPortal(<TerminalPane paneId={paneId} />, nodeFor(paneId));
+  const web = useTerminal((s) => s.panes[paneId]?.target.kind === "web");
+  return createPortal(
+    web ? <WebPane paneId={paneId} /> : <TerminalPane paneId={paneId} />,
+    nodeFor(paneId),
+  );
 });
 
 /** Renders every pane's terminal; mount once, outside the tab layouts. */

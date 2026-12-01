@@ -2232,4 +2232,35 @@
     <string name="fingerprint_mismatch">Doesn\'t match. Don\'t add them.</string>
     <string name="transfer_kind_known_host">Known host</string>
     <string name="your_fingerprint">Your fingerprint, for a manager adding you: %1$s</string>
+    <!-- Web tabs: a host's web UI opened in Labterm, through its own proxy. -->
+    <string name="web_links">Web links</string>
+    <string name="web_links_hint_host">Web UIs on this host. They open in a Labterm tab, the same way the SSH connection goes.</string>
+    <string name="web_links_hint_inherited">Web UIs every host here gets. A host can replace or hide them.</string>
+    <string name="web_links_save_first">Save first to add web links.</string>
+    <string name="web_link">Web link</string>
+    <string name="web_link_hides">Hides the inherited %1$s %2$d link</string>
+    <string name="web_add_link">Add link</string>
+    <string name="web_remove_link">Remove link</string>
+    <string name="web_find">Find web UIs</string>
+    <string name="web_finding">Looking…</string>
+    <string name="web_found">Found (connect and HEAD / only, no login):</string>
+    <string name="web_found_none">No web UI answered on the usual ports.</string>
+    <string name="web_added">Added</string>
+    <string name="web_path">Path</string>
+    <string name="web_through_ssh">Through SSH</string>
+    <string name="web_through_ssh_hint">For UIs that only listen on the host itself</string>
+    <string name="web_via">via %1$s</string>
+    <string name="web_secure">Secure connection</string>
+    <string name="web_reload">Reload</string>
+    <string name="web_back">Back</string>
+    <string name="web_forward">Forward</string>
+    <string name="web_home">Start page</string>
+    <string name="web_close_tab">Close tab</string>
+    <string name="web_open_failed">Can\'t open this web UI</string>
+    <string name="web_tab_closed">This tab is closed.</string>
+    <string name="web_no_downloads">Downloads aren\'t supported in web tabs yet.</string>
+    <string name="web_cert_untrusted">This site\'s certificate isn\'t trusted on this device, so Labterm didn\'t open it.</string>
+    <string name="web_tab_unsupported">This device\'s WebView is too old for web tabs. Update Android System WebView.</string>
+    <string name="web_open">Open %1$s</string>
+    <string name="web_tabs">Web tabs</string>
 </resources>

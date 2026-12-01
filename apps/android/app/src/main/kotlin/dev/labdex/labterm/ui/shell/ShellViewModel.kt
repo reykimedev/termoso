@@ -8,6 +8,7 @@ import dev.labdex.labterm.data.SessionManager
 import dev.labdex.labterm.data.Workspace
 import dev.labdex.labterm.data.WorkspaceTarget
 import dev.labdex.labterm.data.ForwardManager
+import dev.labdex.labterm.data.WebManager
 import dev.labdex.labterm.data.PresenceManager
 import dev.labdex.labterm.data.SftpConnection
 import dev.labdex.labterm.data.SftpManager
@@ -51,6 +52,7 @@ class ShellViewModel(
     val sessions: SessionManager,
     val sftp: SftpManager,
     val forwards: ForwardManager,
+    val web: WebManager,
     val presence: PresenceManager,
     val ai: AiManager,
 ) : ViewModel() {

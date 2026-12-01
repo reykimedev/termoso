@@ -6,6 +6,7 @@ import * as acl from "./acl";
 import { fail } from "./errors";
 import { type Ent, type Uuid, get, list, put, remove, require, s, vault } from "./state";
 import { w } from "./wasm";
+import { effective as webLinks } from "./weblinks";
 
 // Payloads, as in labterm-proto's `entities::payload`.
 export interface Host {
@@ -325,6 +326,7 @@ export function hostCard(id: Uuid) {
     lastConnected:
       (s().settings["hatch.lastConnected"] as Record<string, string> | undefined)?.[h.id] ?? null,
     cloudProvider: h.data.cloud_instance_type ?? null,
+    webLinks: webLinks(h.id),
     dirty: h.dirty,
   };
 }

@@ -44,6 +44,7 @@ mod terminal;
 mod themes;
 mod transfer;
 mod unlock;
+mod web;
 mod webdav;
 
 pub use account::*;
@@ -88,3 +89,4 @@ pub use terminal::{
     CELL_BYTES, CursorStyle, Emulator, GridFrame, GridSnapshot, TerminalPalette, flag,
 };
 pub use themes::{LABTERM_DARK, LABTERM_LIGHT, TerminalTheme, terminal_theme, terminal_themes};
+pub use web::{WebFoundItem, WebLinkItem, WebLinkOwnerKind, WebTab, WebTabListener, WebTabState};

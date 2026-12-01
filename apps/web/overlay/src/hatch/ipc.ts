@@ -22,6 +22,7 @@ import * as overlays from "./backend/overlays";
 import * as pins from "./backend/pins";
 import * as policyview from "./backend/policyview";
 import * as vpn from "./backend/vpn";
+import * as weblinks from "./backend/weblinks";
 import * as webauthn from "./backend/webauthn";
 import * as sshid from "./backend/sshid";
 import { defaultSettings } from "./backend/settings";
@@ -463,6 +464,15 @@ const commands: Record<string, Handler> = {
   oidc_provider_save: (a) => opkssh.saveProvider(a.vaultId, a.id ?? null, a.provider),
   oidc_provider_delete: (a) => opkssh.deleteProvider(a.id),
   // VPN networks: edited here, joined only by the desktop and Android apps for now
+  // web links: stored and listed here, opened from the desktop or phone app
+  web_links: (a) => weblinks.effective(a.hostId),
+  web_links_own: (a) => weblinks.own(a.owner),
+  web_links_save: (a) => weblinks.save(a.owner, a.links ?? []),
+  web_find: notInBrowser("Finding web UIs"),
+  web_open: notInBrowser("Web tabs"),
+  web_bounds: () => null,
+  web_nav: () => null,
+  web_close: () => null,
   vpn_available: () => false,
   vpn_networks: (a) => vpn.networks(a.vaultId ?? null),
   vpn_sign_in_only: (a) => vpn.signInOnly(a.vaultId),
