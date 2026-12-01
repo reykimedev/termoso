@@ -31,7 +31,7 @@ struct MainTabView: View {
         .environment(sessions)
         .preferredColorScheme(settings.colorScheme)
         .fullScreenCover(isPresented: $sessions.terminalPresented) {
-            TerminalScreen(store: sessions, settings: settings, uiTestMode: container.uiTestMode)
+            TerminalScreen(store: sessions, settings: settings, uiTestMode: container.uiTestMode, vaults: vaults)
         }
         .task {
             settings.load()

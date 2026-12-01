@@ -9,6 +9,8 @@ struct TerminalScreen: View {
     @Bindable var store: SessionStore
     let settings: SettingsModel
     let uiTestMode: Bool
+    /** Opens the host editor from a failed connection; `nil` hides that button. */
+    var vaults: VaultsModel?
 
     @Environment(\.dismiss) private var dismiss
     @State private var mods = StickyMods()
@@ -20,6 +22,7 @@ struct TerminalScreen: View {
     @State private var suggestionGeneration = 0
     @State private var showMore = false
     @State private var showLongPress = false
+    @State private var editHost: HostEditorTarget?
     @State private var newSession = false
     @State private var commandSheet = false
     @State private var confirmClose: TerminalSession?
@@ -88,6 +91,11 @@ struct TerminalScreen: View {
                 Button("Copy screen text") { UIPasteboard.general.string = session.visibleText.joined(separator: "\n") }
                 Button("Clear screen (Ctrl+L)") { session.send(text: "l", mods: KeyMods(ctrl: true, alt: false, shift: false)) }
                 Button("Jump to bottom") { session.scrollToBottom() }
+            }
+        }
+        .fullScreenCover(item: $editHost) { target in
+            if let vaults {
+                HostEditorView(model: vaults, target: target)
             }
         }
         .alert("Close connected session?", isPresented: confirmCloseShown, presenting: confirmClose) { session in
@@ -255,12 +263,41 @@ struct TerminalScreen: View {
             EmptyView()
         case let .closed(reason):
             finishedOverlay(session, title: "Session closed", detail: reason ?? "The connection was closed.", identifier: "terminal.state.closed")
-        case let .failed(_, message):
-            finishedOverlay(session, title: "Connection failed", detail: message, identifier: "terminal.state.failed")
+        case let .failed(kind, message):
+            finishedOverlay(
+                session,
+                title: Self.failureTitle(kind),
+                detail: message.caseInsensitiveCompare(kind) == .orderedSame ? "" : message,
+                identifier: "terminal.state.failed",
+                fixHost: Self.fixableInHostEditor(kind) ? hostId(of: session) : nil
+            )
         }
     }
 
-    private func finishedOverlay(_ session: TerminalSession, title: String, detail: String, identifier: String) -> some View {
+    /// Plain titles per error kind, as on Android.
+    private static func failureTitle(_ kind: String) -> String {
+        switch kind {
+        case "auth_failed": "Authentication failed"
+        case "host_key_rejected": "Host key rejected"
+        case "io", "network": "Could not connect"
+        case "ssh": "SSH error"
+        case "cancelled": "Cancelled"
+        case "not_found": "Not found"
+        default: "Connection failed"
+        }
+    }
+
+    /// A retry fails the same way; the host editor holds the login and the pinned host key.
+    private static func fixableInHostEditor(_ kind: String) -> Bool {
+        kind == "auth_failed" || kind == "host_key_rejected"
+    }
+
+    private func hostId(of session: TerminalSession) -> String? {
+        guard vaults != nil, case let .host(id, _, _, _) = session.origin else { return nil }
+        return id
+    }
+
+    private func finishedOverlay(_ session: TerminalSession, title: String, detail: String, identifier: String, fixHost: String? = nil) -> some View {
         VStack(spacing: 12) {
             Image(systemName: title == "Session closed" ? "bolt.slash" : "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -273,6 +310,12 @@ struct TerminalScreen: View {
                 .foregroundStyle(Theme.terminalMuted)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier(identifier)
+            if let fixHost {
+                Button("Edit host") { editHost = .edit(id: fixHost) }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.terminalKeyActive)
+                    .accessibilityIdentifier("terminal.editHost")
+            }
             HStack(spacing: 10) {
                 Button("Reconnect") {
                     store.remove(session)

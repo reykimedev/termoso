@@ -9,7 +9,7 @@ import { useSnackbar } from "@/components/Snackbar";
 import { IconTile } from "@/components/ui";
 import { HostGlyph, hostIcon } from "@/hosts/HostAvatar";
 import { hostTarget } from "@/hosts/HostGrid";
-import { requestEditHost } from "@/app/navigation";
+import { goToSection, requestEditHost } from "@/app/navigation";
 import { monoFontFamily } from "@/theme/theme";
 import { closePane, copyText, reconnectPane, type Pane } from "./store";
 import { InlinePrompt } from "@/prompts/PromptHost";
@@ -34,6 +34,11 @@ const pulse = keyframes`
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.55; transform: scale(0.8); }
 `;
+
+/** A rejected host key (desktop `host_key_rejected`, Labterm Web `host_key`): the saved keys are the next stop. */
+function hostKeyFailure(kind: string | null | undefined): boolean {
+  return kind === "host_key_rejected" || kind === "host_key";
+}
 
 function statusLine(pane: Pane): string {
   const p = pane.progress;
@@ -316,6 +321,11 @@ export function ConnectionView({ pane }: { pane: Pane }) {
                     }}
                   >
                     {tr("Edit host")}
+                  </Button>
+                )}
+                {hostKeyFailure(pane.errorKind) && (
+                  <Button variant="text" color="inherit" onClick={() => goToSection("knownHosts")}>
+                    {tr("Show saved keys")}
                   </Button>
                 )}
                 <Button

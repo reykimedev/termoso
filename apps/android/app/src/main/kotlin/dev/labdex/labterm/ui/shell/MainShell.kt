@@ -1058,6 +1058,7 @@ fun MainShell(
                     onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
                     onEditHost = { nav.navigate(Routes.hostEdit(it)) },
                     onAddHost = { nav.navigate(Routes.hostNewFrom(it)) },
+                    onKnownHosts = { nav.navigate(Routes.KNOWN_HOSTS) },
                     onNewSession = {
                         // Leave the terminal first so it is not part of the
                         // saved tab state that restoreState would bring back.
