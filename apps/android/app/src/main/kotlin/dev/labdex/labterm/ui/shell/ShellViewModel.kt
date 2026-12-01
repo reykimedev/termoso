@@ -24,6 +24,7 @@ import dev.labdex.labterm.core.SessionState
 import dev.labdex.labterm.core.SnippetRun
 import dev.labdex.labterm.core.Transport
 import dev.labdex.labterm.core.VaultInfo
+import dev.labdex.labterm.ui.sftp.showsProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -322,5 +323,32 @@ class ShellViewModel(
         val pending = _pendingClose.value ?: return
         _pendingClose.value = null
         if (accept) launch { sessions.closeMany(pending.ids); pending.then() }
+    }
+
+    /** A file-connection close waiting for "stop the running transfers?". */
+    class PendingSftpClose(val ids: List<String>, val transfers: Int, val then: suspend () -> Unit)
+
+    private val _pendingSftpClose = MutableStateFlow<PendingSftpClose?>(null)
+    val pendingSftpClose: StateFlow<PendingSftpClose?> = _pendingSftpClose.asStateFlow()
+
+    /**
+     * Close file connections. Closing stops their transfers and deletes the
+     * partial files, so ask first while any are queued, running or paused.
+     * [then] runs once they are closed.
+     */
+    fun requestCloseSftp(ids: Collection<String>, then: suspend () -> Unit = {}) {
+        val list = ids.distinct()
+        val transfers = list.sumOf { id -> sftp.find(id)?.transfers?.value?.count { it.status.showsProgress } ?: 0 }
+        if (transfers > 0) {
+            _pendingSftpClose.value = PendingSftpClose(list, transfers, then)
+            return
+        }
+        launch { sftp.closeMany(list); then() }
+    }
+
+    fun answerPendingSftpClose(accept: Boolean) {
+        val pending = _pendingSftpClose.value ?: return
+        _pendingSftpClose.value = null
+        if (accept) launch { sftp.closeMany(pending.ids); pending.then() }
     }
 }

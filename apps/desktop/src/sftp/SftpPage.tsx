@@ -35,6 +35,7 @@ import * as ipc from "@/ipc/commands";
 import type { FsEntry, HostCard, Uuid } from "@/ipc/types";
 import { errorMessage, hasS3, hasSsh, hasWebDav } from "@/ipc/types";
 import { useHosts, useSettings } from "@/ipc/hooks";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useSnackbar } from "@/components/Snackbar";
 import { IconTile, Toolbar } from "@/components/ui";
 import { HostAvatar } from "@/hosts/HostAvatar";
@@ -62,12 +63,13 @@ import {
   reconnectSftp,
   setActiveSftp,
   setLeftSource,
+  sftpStore,
   startLeftPick,
   type PaneSide,
   type SftpConn,
   useSftp,
 } from "./store";
-import { tr } from "@/i18n";
+import { tr, trn } from "@/i18n";
 import { skipToken, useQuery } from "@tanstack/react-query";
 
 type Source = { kind: "local" } | { kind: "none" } | { kind: "conn"; conn: SftpConn };
@@ -76,6 +78,20 @@ type Source = { kind: "local" } | { kind: "none" } | { kind: "conn"; conn: SftpC
 type PaneKey = PaneSide;
 
 const otherPane = (p: PaneKey): PaneKey => (p === "left" ? "right" : "left");
+
+interface PendingClose {
+  id: Uuid;
+  running: number;
+  then?: () => void;
+}
+
+/** Transfers of connection `id` that closing it would stop. */
+function activeTransfers(id: Uuid): number {
+  return Object.values(sftpStore.get().transfers).filter(
+    (t) =>
+      t.sftpId === id && (t.status === "queued" || t.status === "running" || t.status === "paused"),
+  ).length;
+}
 
 export function SftpPage() {
   const order = useSftp((s) => s.order);
@@ -90,11 +106,23 @@ export function SftpPage() {
   const [openWith, setOpenWith] = useState<{ pane: PaneKey; entry: FsEntry } | null>(null);
   const [compare, setCompare] = useState<CompareRequest | null>(null);
   const [syncFor, setSyncFor] = useState<Uuid | null>(null);
+  const [closeAsk, setCloseAsk] = useState<PendingClose | null>(null);
   const snack = useSnackbar();
   const settings = useSettings();
   const edits = useSftp((s) => s.edits);
   const editList = useMemo(() => Object.values(edits), [edits]);
   const { enqueue, conflictDialog } = useTransferQueue();
+
+  // Closing a connection stops its transfers; ask first while any are still going.
+  const requestClose = (id: Uuid, then?: () => void) => {
+    const running = activeTransfers(id);
+    if (running > 0) {
+      setCloseAsk({ id, running, then });
+      return;
+    }
+    void closeSftp(id);
+    then?.();
+  };
 
   const onLeftPath = useCallback((p: string) => setLeftPath(p), []);
   const onRightPath = useCallback((p: string) => setRightPath(p), []);
@@ -273,7 +301,7 @@ export function SftpPage() {
             onOpen={onOpen(pane)}
             onCompare={onCompare(pane)}
             editing={editingPaths(editList, conn.id)}
-            onClose={() => void closeSftp(conn.id)}
+            onClose={() => requestClose(conn.id)}
           />
         </PaneFrame>
       );
@@ -290,8 +318,7 @@ export function SftpPage() {
           onBrowseOffline={
             conn && !picking && hid && conn.target.kind !== "offline"
               ? () => {
-                  void closeSftp(conn.id);
-                  openSftpOffline(hid, conn.title, pane);
+                  requestClose(conn.id, () => openSftpOffline(hid, conn.title, pane));
                 }
               : undefined
           }
@@ -328,7 +355,7 @@ export function SftpPage() {
                     ) : undefined
                   }
                   onClick={() => setActiveSftp(id)}
-                  onDelete={() => void closeSftp(id)}
+                  onDelete={() => requestClose(id)}
                 />
               );
             })}
@@ -357,6 +384,26 @@ export function SftpPage() {
       <SyncBar />
       <TransfersPanel />
       {conflictDialog}
+      <ConfirmDialog
+        open={closeAsk !== null}
+        title={tr("Disconnect while transferring?")}
+        confirmLabel={tr("Disconnect")}
+        danger
+        onCancel={() => setCloseAsk(null)}
+        onConfirm={() => {
+          if (closeAsk) {
+            void closeSftp(closeAsk.id);
+            closeAsk.then?.();
+          }
+          setCloseAsk(null);
+        }}
+      >
+        {trn(
+          closeAsk?.running ?? 0,
+          "{count} transfer is still running and will stop.",
+          "{count} transfers are still running and will stop.",
+        )}
+      </ConfirmDialog>
       <SyncDialog
         key={syncFor ?? ""}
         sftpId={syncFor}

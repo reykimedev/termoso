@@ -284,7 +284,7 @@ fun SftpScreen(
                             onRefresh = vm::refresh,
                             onDownloadFolder = { pendingDownload = emptyList(); pickDownloadFolder.launch(null) },
                             onCopyPath = { copyPath(listOf(state.path)) },
-                            onDisconnect = { scope.launch { shell.sftp.close(conn.id); leave() } },
+                            onDisconnect = { shell.requestCloseSftp(listOf(conn.id)) { leave() } },
                         )
                     },
                 )
@@ -342,7 +342,7 @@ fun SftpScreen(
                     state = connState,
                     target = conn.target,
                     onRetry = { scope.launch { shell.sftp.reconnect(conn.id)?.let { currentId = it.id } } },
-                    onClose = { scope.launch { shell.sftp.close(conn.id); leave() } },
+                    onClose = { shell.requestCloseSftp(listOf(conn.id)) { leave() } },
                     onBrowseOffline = if (state.offlineAvailable) vm::browseOffline else null,
                 )
             }
