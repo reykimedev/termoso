@@ -128,7 +128,7 @@ fn user_uuid(s: &str) -> ApiResult<Uuid> {
 
 /// An identity in the log must carry both of the account's registered
 /// public keys: the box key and the published signing key.
-async fn check_identity(
+pub(crate) async fn check_identity(
     tx: &mut Transaction<'_, Postgres>,
     user_id: &str,
     identity: &AccountIdentity,
