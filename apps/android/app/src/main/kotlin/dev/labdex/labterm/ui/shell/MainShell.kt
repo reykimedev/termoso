@@ -491,7 +491,12 @@ fun MainShell(
             val signIn = shell.selectedVaultId.value?.let { v ->
                 runCatching { shell.repo.read { hostTransportSignIn(hostId, v) } }.getOrNull()
             }
-            if (signIn != null) {
+            val host = runCatching { shell.repo.read { host(hostId) } }.getOrNull()
+            if (host != null && host.protocol.equals("web", true)) {
+                // A web-only host has no terminal: "Connect" opens its first web UI.
+                val link = runCatching { shell.repo.read { webLinks(hostId) } }.getOrDefault(emptyList()).firstOrNull()
+                if (link != null) openWeb(host, link) else shell.notify(str(R.string.web_no_links))
+            } else if (signIn != null) {
                 netbirdSignIn = signIn to { connectHost(hostId, transport, newSession = true) }
             } else if (!shell.hasTerminal(hostId)) {
                 shell.openSftpHost(hostId)?.let { openSftp(it.id) }

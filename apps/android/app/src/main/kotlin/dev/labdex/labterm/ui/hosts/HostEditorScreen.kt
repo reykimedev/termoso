@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -79,6 +80,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.WebLinkOwnerKind
+import dev.labdex.labterm.core.WebDraft
+import dev.labdex.labterm.core.HostItem
+import dev.labdex.labterm.core.TransportItem
 import dev.labdex.labterm.ui.web.WebLinksCard
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.saf.FilesIntegration
@@ -378,7 +382,8 @@ private fun HostForm(
         val telnet = draft.telnet
         val webdav = draft.webdav
         val s3 = draft.s3
-        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0)
+        val web = draft.web
+        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0)
         if (draft.ssh) {
             ProtocolHeader("SSH", removable = sections > 1) { vm.update { it.copy(ssh = false) } }
             SshSection(state, draft, vm, inherited, identity)
@@ -532,8 +537,20 @@ private fun HostForm(
             }
         }
 
-        if (!draft.ssh || telnet == null || webdav == null || s3 == null) {
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (web != null) {
+            ProtocolHeader("Web", removable = sections > 1) { vm.update { it.copy(web = null) } }
+            WebSection(
+                draft = web,
+                webOnly = sections == 1,
+                hosts = state.hosts.filter { it.id != draft.id && it.protocol.equals("ssh", true) },
+                networks = rememberVpnNetworks(repo, draft.vaultId),
+                inheritedTransportId = state.inherited?.transportId,
+                onChange = { w -> vm.update { it.copy(web = w) } },
+            )
+        }
+
+        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null) {
+            Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!draft.ssh) {
                     TextButton(onClick = { vm.update { it.copy(ssh = true) } }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
@@ -556,6 +573,12 @@ private fun HostForm(
                     TextButton(onClick = { vm.update { it.copy(s3 = emptyS3Draft()) } }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Text(stringResource(R.string.add_s3))
+                    }
+                }
+                if (web == null) {
+                    TextButton(onClick = { vm.update { it.copy(web = WebDraft(transportId = null, viaHostId = null)) } }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(stringResource(R.string.add_web))
                     }
                 }
             }
@@ -1445,4 +1468,43 @@ private fun TagPickerDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
     )
+}
+
+/** The Web section: how the host's web links are reached; alone it makes a web-only host. */
+@Composable
+private fun WebSection(
+    draft: WebDraft,
+    webOnly: Boolean,
+    hosts: List<HostItem>,
+    networks: List<TransportItem>,
+    inheritedTransportId: String?,
+    onChange: (WebDraft) -> Unit,
+) {
+    SectionCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                stringResource(if (webOnly) R.string.web_only_hint else R.string.web_section_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) +
+                hosts.map { it.id to it.label.ifBlank { it.address } }
+            PickerRow(
+                label = stringResource(R.string.web_through_ssh_host),
+                value = options.labelOf(draft.viaHostId),
+                options = options,
+                selected = draft.viaHostId,
+                onPick = { id -> onChange(draft.copy(viaHostId = id)) },
+                empty = null,
+            )
+            if (webOnly && draft.viaHostId == null) {
+                VpnNetworkPicker(
+                    networks = networks,
+                    selected = draft.transportId,
+                    inheritedId = inheritedTransportId,
+                    onPick = { id -> onChange(draft.copy(transportId = id)) },
+                )
+            }
+        }
+    }
 }
