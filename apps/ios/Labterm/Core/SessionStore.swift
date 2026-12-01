@@ -50,6 +50,8 @@ final class TerminalSession: Identifiable {
     var hostIcon: String?
     var hostColor: String?
     var hostOsName: String?
+    /// The session reached a shell at least once, so ending now is a drop, not a failed connect.
+    var wasConnected = false
 
     init(origin: SessionOrigin) {
         self.origin = origin
@@ -171,7 +173,10 @@ final class SessionBridge: SessionListener, @unchecked Sendable {
     }
 
     func onState(state: SessionState) {
-        onMain { $0.state = state }
+        onMain {
+            $0.state = state
+            if case .connected = state { $0.wasConnected = true }
+        }
     }
 
     func onRender() {
@@ -386,6 +391,28 @@ final class SessionStore {
     func shouldConfirmClose(_ session: TerminalSession) -> Bool {
         guard case .connected = session.state else { return false }
         return (try? repository.settings().confirmCloseSession) ?? true
+    }
+
+    /// The app is in front again. iOS cuts connections in the background; with auto-reconnect on,
+    /// sessions that dropped after connecting come back in their tab. Closed tabs are gone from the
+    /// list, so they stay closed; the terminal is not brought to the front for this.
+    func reconnectDropped() {
+        guard (try? repository.settings().autoReconnect) ?? true else { return }
+        let presented = terminalPresented
+        var active = activeId
+        for old in sessions where !old.isLive && old.wasConnected {
+            if case .local = old.origin { continue }
+            guard let index = sessions.firstIndex(where: { $0.id == old.id }) else { continue }
+            remove(old)
+            let fresh = reopen(old)
+            if let at = sessions.firstIndex(where: { $0.id == fresh.id }) {
+                let moved = sessions.remove(at: at)
+                sessions.insert(moved, at: min(index, sessions.count))
+            }
+            if active == old.id { active = fresh.id }
+        }
+        activeId = active ?? sessions.last?.id
+        terminalPresented = presented && !sessions.isEmpty
     }
 
     /// Disconnect (if live) and forget the session.

@@ -313,6 +313,12 @@ class SessionManager(
         }
     }
 
+    /**
+     * The app came back to the foreground. Android may have cut the connections while it was away
+     * (Doze, a network that changed with the screen off) without a network callback afterwards.
+     */
+    fun onForeground() = reconnectDropped()
+
     private fun reconnectDropped() {
         if (!repo.settings.value.autoReconnect) return
         reconnectJob?.cancel()

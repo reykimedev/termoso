@@ -125,7 +125,8 @@ pub struct MobileSettings {
     pub term_type: String,
     #[serde(default = "default_true")]
     pub terminal_bell: bool,
-    /// Reconnect dropped SSH sessions by itself when the network comes back or changes.
+    /// Reconnect dropped SSH sessions by itself when the network comes back or changes, or the app
+    /// returns to the foreground.
     #[serde(default = "default_true")]
     pub auto_reconnect: bool,
     #[serde(default = "default_true")]

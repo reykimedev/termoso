@@ -981,8 +981,12 @@ export function redrawVisiblePanes() {
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") redrawVisiblePanes();
+    if (document.visibilityState === "visible") {
+      redrawVisiblePanes();
+      resumeDropped();
+    }
   });
+  window.addEventListener("online", resumeDropped);
 }
 
 /** Pin (or release, with `null`) the grid size of a pane — used by multiplayer viewers. */
@@ -1776,6 +1780,7 @@ function startSession(paneId: Uuid, target: OpenTarget) {
       });
       flushPendingInput(paneId);
       retries.delete(paneId);
+      dropped.delete(paneId);
       appendLog(paneId, tr("Session opened"));
       applyPaneLook(paneId);
       if (info.protocol === "multiplayer") {
@@ -2449,6 +2454,29 @@ export function adoptTab(h: TabHandoff, opts: { background?: boolean } = {}) {
 /** Attempts already made for a pane whose session dropped; absent = not auto-reconnecting. */
 const retries = new Map<Uuid, number>();
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Panes whose live session dropped while auto-reconnect is on and that are not back yet. After
+ * sleep the retries may have run out (no network); coming back or going online tries them again.
+ */
+const dropped = new Set<Uuid>();
+
+/** The app is visible again or the network is back: retry the panes that dropped on their own. */
+function resumeDropped() {
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+  const panes = terminalStore.get().panes;
+  for (const id of [...dropped]) {
+    const pane = panes[id];
+    if (!pane || !autoReconnects(pane)) {
+      dropped.delete(id);
+      continue;
+    }
+    if (pane.status === "connecting" || pane.status === "connected") continue;
+    // A fresh round of attempts, starting now.
+    retries.set(id, 0);
+    dequeueReconnect(id);
+    void reconnectPane(id);
+  }
+}
 
 function autoReconnects(pane: Pane): boolean {
   return (
@@ -2520,7 +2548,11 @@ export function closeDisconnected() {
 /** Snackbar "×": stop retrying; the panes keep their buffer and the manual Reconnect button. */
 export function dismissReconnect() {
   const ids = terminalStore.get().reconnect?.paneIds ?? [];
-  for (const id of ids) retries.delete(id);
+  for (const id of ids) {
+    retries.delete(id);
+    // The user stopped retrying: coming back to the app does not start again.
+    dropped.delete(id);
+  }
   update((s) => ({ ...s, reconnect: null }));
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -2645,6 +2677,7 @@ export async function closePane(paneId: Uuid) {
   const pane = terminalStore.get().panes[paneId];
   if (!pane) return;
   patchPane(paneId, { status: "closed" });
+  dropped.delete(paneId);
   removePane(paneId);
   if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
   else await ipc.terminalClose(paneId).catch(() => undefined);
@@ -2983,6 +3016,7 @@ function onSessionEvent(ev: SessionEvent) {
         appendLog(ev.id, ev.message, "error");
         writeSystemLine(ev.id, ev.message, "31");
         if (wasLive) reportDrop(ev.id);
+        if (wasLive && autoReconnects(pane)) dropped.add(ev.id);
         if ((wasLive && autoReconnects(pane)) || retries.has(ev.id)) queueReconnect(ev.id);
       }
       break;
@@ -2993,7 +3027,10 @@ function onSessionEvent(ev: SessionEvent) {
         writeSystemLine(ev.id, tr("[connection closed]"));
         if (wasLive) {
           reportDrop(ev.id);
-          if (autoReconnects(pane)) queueReconnect(ev.id);
+          if (autoReconnects(pane)) {
+            dropped.add(ev.id);
+            queueReconnect(ev.id);
+          }
         }
       }
       break;
