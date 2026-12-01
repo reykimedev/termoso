@@ -69,7 +69,6 @@ import {
   emptyS3Form,
   emptyWebDavForm,
   errorMessage,
-  type ConnectProtocol,
   type HostForm,
   type HostProtocol,
   type IpVersion,
@@ -156,7 +155,11 @@ export function HostEditPanel({ vaultId: activeVault, hostId, initialGroupId, on
   const [newVault, setNewVault] = useState(activeVault);
   const vaultId = hostId === null ? newVault : activeVault;
   const groupId = vaultId === activeVault ? initialGroupId : null;
-  const blank = useMemo(() => emptyHostForm(vaultId, groupId), [vaultId, groupId]);
+  // A new host starts without sections: SSH is added like Telnet and the rest.
+  const blank = useMemo(
+    () => ({ ...emptyHostForm(vaultId, groupId), ssh: false }),
+    [vaultId, groupId],
+  );
   if (hostId !== null && loaded.data === undefined) {
     return (
       <SidePanel title={tr("Host Details")} onClose={onClose} width={sizes.panel}>
@@ -190,12 +193,6 @@ const clampPort = (raw: string) =>
 
 const clampSeconds = (raw: string) =>
   raw === "" ? null : Math.max(0, Math.min(86400, Math.floor(Number(raw) || 0)));
-
-const protocolsOf = (f: HostForm): ConnectProtocol[] => [
-  ...(f.ssh ? (["ssh"] as const) : []),
-  ...(f.ssh && f.useMosh ? (["mosh"] as const) : []),
-  ...(f.telnet ? (["telnet"] as const) : []),
-];
 
 /** What the bottom Connect opens: Mosh when enabled, else the first section; Files for WebDAV-only. */
 const primaryOf = (f: HostForm): ConnectTarget | null =>
@@ -390,7 +387,6 @@ function HostEditor({
   };
 
   const readOnly = useActiveVault().readOnly;
-  const protocols = protocolsOf(form);
   const addressOk = form.address.trim().length > 0;
   const webdavOk =
     form.webdav === null ||
@@ -409,8 +405,8 @@ function HostEditor({
       (form.s3.certificateFingerprint === null ||
         form.s3.certificateFingerprint.trim() === "" ||
         isFingerprint(form.s3.certificateFingerprint)));
-  const hasSection = protocols.length > 0 || form.webdav !== null || form.s3 !== null;
-  const canSave = addressOk && webdavOk && s3Ok && hasSection && !save.isPending && !readOnly;
+  // A host may have no section yet; SSH, Telnet and the rest get added later.
+  const canSave = addressOk && webdavOk && s3Ok && !save.isPending && !readOnly;
   const sshPortPlaceholder = String(inh?.port ?? 22);
   const chainName = (id: Uuid | null) =>
     (chains.data ?? []).find((c) => c.id === id)?.data.label ?? null;
@@ -425,7 +421,11 @@ function HostEditor({
       ? "telnet"
       : form.webdav
         ? "webdav"
-        : "s3";
+        : form.s3
+          ? "s3"
+          : form.web
+            ? "web"
+            : "none";
   const selectedTags = (tags.data ?? []).filter((t) => form.tagIds.includes(t.id));
   const selectedTagIds = new Set(form.tagIds);
 
@@ -500,7 +500,9 @@ function HostEditor({
     }
     persist((card) => connectTo(card, target));
   };
-  const canConnect = id !== null ? !save.isPending : canSave;
+  // Nothing to connect to until a section is added.
+  const hasConnection = primaryOf(form) !== null || form.web !== null;
+  const canConnect = hasConnection && (id !== null ? !save.isPending : canSave);
 
   const onDelete = () => {
     if (!id) return;
@@ -788,17 +790,15 @@ function HostEditor({
                 />
               }
               action={
-                (form.telnet !== null || form.webdav !== null || form.s3 !== null) && (
-                  <Tooltip title={tr("Remove SSH")}>
-                    <IconButton
-                      size="small"
-                      aria-label={tr("Remove SSH")}
-                      onClick={() => set("ssh", false)}
-                    >
-                      <CloseRoundedIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                )
+                <Tooltip title={tr("Remove SSH")}>
+                  <IconButton
+                    size="small"
+                    aria-label={tr("Remove SSH")}
+                    onClick={() => set("ssh", false)}
+                  >
+                    <CloseRoundedIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
               }
             >
               <Divider />

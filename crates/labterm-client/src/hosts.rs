@@ -29,8 +29,8 @@ pub struct HostCard {
     pub address: String,
     pub group_id: Option<Uuid>,
     pub group_path: Vec<String>,
-    /// Primary protocol: `ssh`, or `telnet` / `webdav` / `s3` when the host
-    /// has no SSH section.
+    /// Primary protocol: `ssh`, or `telnet` / `webdav` / `s3` / `web` when
+    /// the host has no SSH section, `none` when it has no section at all yet.
     pub protocol: String,
     /// Effective username of the primary protocol.
     pub username: String,
@@ -916,7 +916,9 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         } else {
             r.port()
         };
-        let username = if webdav_only {
+        let username = if h.data.is_bare() {
+            String::new()
+        } else if webdav_only {
             r.webdav_identity
                 .as_ref()
                 .map(|i| i.data.username.clone())
@@ -929,7 +931,9 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         } else {
             r.username().unwrap_or_default()
         };
-        let protocol = if is_web_only(&h.data) {
+        let protocol = if h.data.is_bare() {
+            "none"
+        } else if is_web_only(&h.data) {
             "web"
         } else if telnet_only {
             "telnet"
@@ -1332,12 +1336,14 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         label: host.data.label,
         address: host.data.address,
         group_id: host.data.group_id,
-        // Hosts without any section (legacy rows) edit as SSH.
+        // Hosts without any section edit as SSH (older rows living on group
+        // or tag defaults), unless they were saved without one on purpose.
         ssh: ssh.is_some()
             || (telnet_cfg.is_none()
                 && webdav_cfg.is_none()
                 && s3_cfg.is_none()
-                && host.data.web.is_none()),
+                && host.data.web.is_none()
+                && !host.data.no_sections),
         port: ssh.as_ref().and_then(|s| s.port),
         username: ssh_login.username,
         password: None,
@@ -1448,11 +1454,10 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     let label = f.label.trim();
     check_oidc_key(store, f.vault_id, f.oidc_key_id)?;
     crate::transports::check(store, f.vault_id, f.transport_id)?;
-    if !f.ssh && f.telnet.is_none() && f.webdav.is_none() && f.s3.is_none() && f.web.is_none() {
-        return Err(ClientError::invalid(
-            "a host needs an SSH, Telnet, WebDAV, S3 or Web section",
-        ));
-    }
+    // A host may have no section yet: SSH, Telnet and the rest are added
+    // later, like any other section.
+    let no_sections =
+        !f.ssh && f.telnet.is_none() && f.webdav.is_none() && f.s3.is_none() && f.web.is_none();
     if let Some(w) = &f.web {
         crate::transports::check(store, f.vault_id, w.transport_id)?;
         check_web_via(store, f.vault_id, f.id, w.via_host_id)?;
@@ -1760,6 +1765,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         transport_id: w.transport_id,
         via_host_id: w.via_host_id,
     });
+    host.no_sections = no_sections;
     host.tag_ids = f.tag_ids.clone();
     host.notes = f.notes.clone();
     host.files_provider = f.files_provider;
@@ -3398,13 +3404,80 @@ mod tests {
         assert_eq!(card.username, "deploy");
         assert_eq!(card.telnet_port, Some(2323));
 
-        // A host needs at least one section.
+        // Without any section it is a host with no connection yet.
         f.ssh = false;
         f.telnet = None;
-        assert!(save(&s, &f).is_err());
+        assert_eq!(save(&s, &f).unwrap().protocol, "none");
         delete(&s, card.id).unwrap();
         let telnets: Vec<Entity<TelnetConfig>> = s.list(Some(vault)).unwrap();
         assert!(telnets.is_empty());
+    }
+
+    #[test]
+    fn hosts_may_start_without_sections() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut f = new_form(vault);
+        f.address = "192.0.2.30".into();
+        f.ssh = false;
+        let card = save(&s, &f).unwrap();
+        assert_eq!(card.protocol, "none");
+        assert_eq!(card.username, "");
+        assert!(!card.use_mosh);
+        let sshs: Vec<Entity<SshConfig>> = s.list(Some(vault)).unwrap();
+        assert!(sshs.is_empty());
+        let r = s.resolve_host(card.id).unwrap();
+        assert_eq!(r.protocol(), "none", "a bare host does not connect as SSH");
+
+        // It stays without sections when edited again.
+        let back = form(&s, card.id).unwrap();
+        assert!(!back.ssh);
+        assert!(back.telnet.is_none());
+
+        // SSH added later makes it an ordinary SSH host.
+        let mut f = back;
+        f.ssh = true;
+        f.username = "deploy".into();
+        let card = save(&s, &f).unwrap();
+        assert_eq!(card.protocol, "ssh");
+        assert_eq!(card.username, "deploy");
+        assert!(!s.require::<Host>(card.id).unwrap().data.no_sections);
+
+        // Telnet alone, then nothing again.
+        let mut f = form(&s, card.id).unwrap();
+        f.ssh = false;
+        f.telnet = Some(TelnetForm::default());
+        assert_eq!(save(&s, &f).unwrap().protocol, "telnet");
+        f.telnet = None;
+        assert_eq!(save(&s, &f).unwrap().protocol, "none");
+    }
+
+    #[test]
+    fn older_hosts_without_sections_stay_ssh() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        // A row from before sections were optional (or another client):
+        // no section and no flag. It lives on group or tag SSH defaults.
+        let id = s
+            .insert(
+                vault,
+                &Host {
+                    label: "old".into(),
+                    address: "192.0.2.31".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let card = cards(&s, Some(vault))
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap();
+        assert_eq!(card.protocol, "ssh");
+        assert_eq!(s.resolve_host(id).unwrap().protocol(), "ssh");
+        let f = form(&s, id).unwrap();
+        assert!(f.ssh, "it edits as SSH, so saving keeps it SSH");
+        assert_eq!(save(&s, &f).unwrap().protocol, "ssh");
     }
 
     #[test]

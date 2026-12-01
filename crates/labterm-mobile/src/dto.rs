@@ -579,11 +579,8 @@ impl HostDraft {
         base.label = self.label;
         base.address = self.address;
         base.group_id = parse_opt_id(&self.group_id)?;
-        base.ssh = self.ssh
-            || (self.telnet.is_none()
-                && self.webdav.is_none()
-                && self.s3.is_none()
-                && self.web.is_none());
+        // No section at all is allowed: the host gets SSH or another one later.
+        base.ssh = self.ssh;
         base.port = self.port;
         base.username = self.username;
         base.password = self.password;

@@ -17,6 +17,13 @@ export function openHost(
     if (first) openWebLink(h, first);
     return;
   }
+  if (h.protocol === "none") {
+    toast(
+      tr("This host has no connection yet. Add SSH, Telnet or another one in its settings."),
+      "info",
+    );
+    return;
+  }
   if (hostProtocols(h).length === 0) {
     openWebDavForHost(h.id, h.label, h.vaultId);
     goToSftp();

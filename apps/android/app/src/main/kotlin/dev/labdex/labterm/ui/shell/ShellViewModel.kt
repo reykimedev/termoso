@@ -219,7 +219,7 @@ class ShellViewModel(
     /** Whether "Connect" on this host means a terminal (false for WebDAV-only hosts, which open Files). */
     suspend fun hasTerminal(hostId: String): Boolean =
         runCatching { repo.read { host(hostId) } }
-            .map { !it.protocol.equals("webdav", true) }
+            .map { !it.protocol.equals("webdav", true) && !it.protocol.equals("none", true) }
             .getOrDefault(true)
 
     /**

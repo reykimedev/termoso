@@ -2386,6 +2386,11 @@ impl LabtermApp {
                 target: ssh_target(&resolved),
                 resolved: Some(Box::new(resolved)),
             },
+            "none" => {
+                return Err(MobileError::invalid(
+                    "this host has no connection yet: add SSH or Telnet in its settings",
+                ));
+            }
             other => {
                 return Err(MobileError::invalid(format!(
                     "{other} hosts are not supported on mobile yet"

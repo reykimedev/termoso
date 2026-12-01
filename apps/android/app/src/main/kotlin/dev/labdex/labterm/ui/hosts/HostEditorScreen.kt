@@ -385,7 +385,7 @@ private fun HostForm(
         val web = draft.web
         val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0)
         if (draft.ssh) {
-            ProtocolHeader("SSH", removable = sections > 1) { vm.update { it.copy(ssh = false) } }
+            ProtocolHeader("SSH") { vm.update { it.copy(ssh = false) } }
             SshSection(state, draft, vm, inherited, identity)
             draft.id?.let { id ->
                 Spacer(Modifier.height(16.dp))
@@ -394,7 +394,7 @@ private fun HostForm(
         }
 
         if (telnet != null) {
-            ProtocolHeader("Telnet", removable = sections > 1) { vm.update { it.copy(telnet = null) } }
+            ProtocolHeader("Telnet") { vm.update { it.copy(telnet = null) } }
             SectionCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormField(
@@ -421,7 +421,7 @@ private fun HostForm(
         }
 
         if (webdav != null) {
-            ProtocolHeader("WebDAV", removable = sections > 1) { vm.update { it.copy(webdav = null) } }
+            ProtocolHeader("WebDAV") { vm.update { it.copy(webdav = null) } }
             SectionCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormField(
@@ -489,7 +489,7 @@ private fun HostForm(
         }
 
         if (s3 != null) {
-            ProtocolHeader("S3", removable = sections > 1) { vm.update { it.copy(s3 = null) } }
+            ProtocolHeader("S3") { vm.update { it.copy(s3 = null) } }
             SectionCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormField(s3.bucket, { v -> vm.updateS3 { it.copy(bucket = v) } }, stringResource(R.string.s3_bucket), placeholder = "my-bucket", keyboard = KeyboardType.Uri)
@@ -538,7 +538,7 @@ private fun HostForm(
         }
 
         if (web != null) {
-            ProtocolHeader("Web", removable = sections > 1) { vm.update { it.copy(web = null) } }
+            ProtocolHeader("Web") { vm.update { it.copy(web = null) } }
             WebSection(
                 draft = web,
                 webOnly = sections == 1,
@@ -549,6 +549,14 @@ private fun HostForm(
             )
         }
 
+        if (sections == 0) {
+            Text(
+                stringResource(R.string.no_sections_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
         if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null) {
             Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!draft.ssh) {
@@ -1102,12 +1110,11 @@ private fun tagSummary(draft: HostDraft, tags: List<TagItem>): String {
 
 /** Section title with an optional "Remove" for the protocol it heads. */
 @Composable
-private fun ProtocolHeader(title: String, removable: Boolean, onRemove: () -> Unit) {
+private fun ProtocolHeader(title: String, onRemove: () -> Unit) {
+    // Every section can go, the last one too: a host may have none yet.
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionLabel(title) }
-        if (removable) {
-            TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_2)) }
-        }
+        TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_2)) }
     }
 }
 

@@ -10,7 +10,7 @@ import * as opkssh from "./opkssh";
 import * as sshid from "./sshid";
 import * as history from "./history";
 import * as policy from "./policy";
-import { type Host, type Resolved, type SshKey, pins } from "./model";
+import { type Host, type Resolved, type SshKey, isBare, pins } from "./model";
 import { resolveToConnect } from "./overlays";
 import * as vpn from "./vpn";
 import * as webauthn from "./webauthn";
@@ -127,6 +127,8 @@ const display = (p: Plan) => `${p.username}@${p.address}${p.port === 22 ? "" : `
 
 /** One leg as the host's own settings describe it: address, login, key and policy. */
 function legPlan(r: Resolved, keepAlive: number): Plan {
+  if (isBare(r.host.data))
+    fail("invalid", "This host has no connection yet. Add SSH in its settings.");
   const keysOnly = policy.keysOnly(r.host.vaultId);
   const auth: Record<string, unknown>[] = [];
   const sshId = !!r.identity?.data.ssh_id;

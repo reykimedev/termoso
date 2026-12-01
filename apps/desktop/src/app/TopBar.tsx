@@ -20,7 +20,7 @@ import DriveFileRenameOutlineRoundedIcon from "@mui/icons-material/DriveFileRena
 import BookmarkAddedRoundedIcon from "@mui/icons-material/BookmarkAddedRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import { Fragment, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import type { HostCard, Uuid } from "@/ipc/types";
+import { hostProtocols, type HostCard, type Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
 import {
   dragStore,
@@ -357,11 +357,11 @@ const ghostIn = keyframes`
 /** Where a drag hovers a tab: reorder before / after it, or drop hosts into it. */
 type DropSide = "before" | "after" | "into" | null;
 
-/** Workspace tabs are terminals, so WebDAV-only hosts are left out. */
+/** Workspace tabs are terminals, so hosts without a terminal section are left out. */
 const hostTargets = (ids: Uuid[], hosts: readonly HostCard[] | undefined) =>
   ids
     .map((id) => hosts?.find((h) => h.id === id))
-    .filter((h): h is HostCard => h !== undefined && h.protocol !== "webdav")
+    .filter((h): h is HostCard => h !== undefined && hostProtocols(h).length > 0)
     .map((h) => ({ kind: "host" as const, host_id: h.id, vault_id: h.vaultId }));
 
 export function TerminalTopTab({

@@ -31,6 +31,8 @@ export interface Host {
   shell_integration?: boolean | null;
   /** The Web section: how web links are reached when not the SSH way. Alone, a web-only host. */
   web?: HostWeb | null;
+  /** Saved without any section on purpose; without it a sectionless host is an older SSH row. */
+  no_sections?: boolean;
   [k: string]: unknown;
 }
 export interface HostWeb {
@@ -293,7 +295,22 @@ export function resolve(hostId: Uuid): Resolved {
 
 // ── hosts ─────────────────────────────────────────────────────────────────
 
+/** No SSH, Telnet, WebDAV, S3, serial or Web section. */
+const sectionless = (h: Host) =>
+  ![
+    h.ssh_config_id,
+    h.telnet_config_id,
+    h.webdav_config_id,
+    h.s3_config_id,
+    h.serial_config_id,
+    h.web,
+  ].some(Boolean);
+
+/** A host saved without any connection yet: nothing to connect to (not SSH). */
+export const isBare = (h: Host) => !!h.no_sections && sectionless(h);
+
 function protocolOf(h: Host): string {
+  if (isBare(h)) return "none";
   if (h.web && !(h.ssh_config_id || h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
     return "web";
   if (h.ssh_config_id || !(h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
@@ -397,11 +414,13 @@ export function hostForm(id: Uuid) {
     label: h.data.label,
     address: h.data.address,
     groupId: h.data.group_id ?? null,
+    // Sectionless rows edit as SSH (they live on group defaults) unless saved bare on purpose.
     ssh:
       ssh !== null ||
-      ![h.data.telnet_config_id, h.data.webdav_config_id, h.data.s3_config_id, h.data.web].some(
+      (![h.data.telnet_config_id, h.data.webdav_config_id, h.data.s3_config_id, h.data.web].some(
         Boolean,
-      ),
+      ) &&
+        !h.data.no_sections),
     port: ssh?.port ?? null,
     username: login.username,
     password: null,
@@ -565,6 +584,9 @@ export function hostSave(f: HostFormIn) {
     shell_integration: f.shellIntegration,
     web: f.web ? { transport_id: f.web.transportId, via_host_id: f.web.viaHostId } : null,
   };
+  // A host may have no section yet; mark it so it doesn't read as an older SSH row.
+  if (sectionless(data)) data.no_sections = true;
+  else delete data.no_sections;
   const h = put<Host>("host", f.vaultId, prev?.id ?? null, data);
   return hostCard(h.id);
 }

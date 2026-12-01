@@ -339,6 +339,31 @@ pub mod payload {
             /// browser tab and has no terminal.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub web: Option<HostWeb>,
+            /// Saved on purpose without any connection section yet (an
+            /// address and notes; SSH, Telnet and the rest get added later).
+            /// Without this flag a host with no section is an older row that
+            /// relies on group or tag SSH defaults, and connects over SSH.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub no_sections: bool,
+        }
+    }
+
+    impl Host {
+        /// The host carries no SSH, Telnet, WebDAV, S3, serial or Web section.
+        pub fn has_no_section(&self) -> bool {
+            self.ssh_config_id.is_none()
+                && self.telnet_config_id.is_none()
+                && self.webdav_config_id.is_none()
+                && self.s3_config_id.is_none()
+                && self.serial_config_id.is_none()
+                && self.web.is_none()
+        }
+
+        /// A host with no connection at all: saved without sections on
+        /// purpose (see [`Host::no_sections`]). It has nothing to connect
+        /// to until a section is added; older rows without sections are SSH.
+        pub fn is_bare(&self) -> bool {
+            self.no_sections && self.has_no_section()
         }
     }
 

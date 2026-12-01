@@ -69,6 +69,7 @@ fun hostSubtitle(h: HostItem): String {
         webdavOnly -> "$target · WebDAV"
         s3Only -> "${h.s3Url ?: target} · S3"
         h.protocol.equals("web", true) -> "${h.address} · Web"
+        h.protocol.equals("none", true) -> h.address
         ssh && h.port == 22.toUShort() -> target
         else -> "$target · ${h.protocol.uppercase()} ${h.port}"
     }
@@ -144,7 +145,7 @@ fun HostActionsSheet(
     val telnet = ssh && host.telnetPort != null
     val webdav = host.webdavUrl != null
     val s3 = host.s3Url != null
-    val terminal = !host.protocol.equals("webdav", true) && !host.protocol.equals("s3", true) && !host.protocol.equals("web", true)
+    val terminal = host.protocol.equals("ssh", true) || host.protocol.equals("telnet", true)
 
     fun then(action: () -> Unit): () -> Unit = { onClose(); action() }
     var links by remember(host.id) { mutableStateOf<List<WebLinkItem>>(emptyList()) }

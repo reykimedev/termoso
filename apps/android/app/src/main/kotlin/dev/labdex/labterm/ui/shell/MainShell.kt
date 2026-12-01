@@ -492,7 +492,11 @@ fun MainShell(
                 runCatching { shell.repo.read { hostTransportSignIn(hostId, v) } }.getOrNull()
             }
             val host = runCatching { shell.repo.read { host(hostId) } }.getOrNull()
-            if (host != null && host.protocol.equals("web", true)) {
+            if (host != null && host.protocol.equals("none", true)) {
+                // No connection yet: open the editor to add SSH or another section.
+                shell.notify(str(R.string.host_no_connection))
+                nav.navigate(Routes.hostEdit(hostId))
+            } else if (host != null && host.protocol.equals("web", true)) {
                 // A web-only host has no terminal: "Connect" opens its first web UI.
                 val link = runCatching { shell.repo.read { webLinks(hostId) } }.getOrDefault(emptyList()).firstOrNull()
                 if (link != null) openWeb(host, link) else shell.notify(str(R.string.web_no_links))

@@ -185,6 +185,8 @@ impl ResolvedHost {
     pub fn protocol(&self) -> &'static str {
         if self.host.data.ssh_config_id.is_some() {
             "ssh"
+        } else if self.host.data.is_bare() {
+            "none"
         } else if self.serial.is_some() {
             "serial"
         } else if self.telnet.is_some() {
