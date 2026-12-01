@@ -8,6 +8,7 @@ import dev.labdex.labterm.ui.netbird.TunnelDialog
 import dev.labdex.labterm.ui.keychain.SetupOpksshForHostFlow
 import dev.labdex.labterm.plural
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,6 +100,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.ui.components.EmptyState
+import dev.labdex.labterm.ui.components.swipeTabs
+import dev.labdex.labterm.ui.components.tabSlide
 import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -315,72 +318,80 @@ fun HostsScreen(
             }
         },
     ) { padding ->
-        when {
-            state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            showWeb -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
-            state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
-                Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.query.isBlank()) {
-                    // Termius-style first host: type the address right here, the form opens prefilled.
-                    var address by rememberSaveable { mutableStateOf("") }
-                    val go = { if (address.isNotBlank()) onNewHostFrom(address.trim()) }
-                    EmptyState(
-                        title = if (state.group == null) stringResource(R.string.no_hosts_yet) else stringResource(R.string.empty_group),
-                        hint = stringResource(R.string.save_a_server_with_its_credentials_to_connect),
-                        icon = Icons.Filled.Dns,
-                        action = {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedTextField(
-                                    value = address,
-                                    onValueChange = { address = it },
-                                    singleLine = true,
-                                    placeholder = { Text(stringResource(R.string.type_ip_address_or_hostname)) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Go, autoCorrectEnabled = false),
-                                    keyboardActions = KeyboardActions(onGo = { go() }),
-                                    modifier = Modifier.fillMaxWidth(0.85f),
-                                )
-                                Button(onClick = go, enabled = address.isNotBlank(), modifier = Modifier.fillMaxWidth(0.85f)) { Text(stringResource(R.string.continue_)) }
-                                TextButton(onClick = onNewHost) { Text(stringResource(R.string.add_host)) }
-                            }
-                        },
-                    )
-                } else {
-                    EmptyState(
-                        title = stringResource(R.string.nothing_found),
-                        hint = stringResource(R.string.try_another_name_address_user_or_tag),
-                        icon = Icons.Filled.Search,
-                    )
+        // Swipe sideways between Hosts and Web links, like tapping the switch.
+        AnimatedContent(
+            targetState = showWeb,
+            transitionSpec = { tabSlide() },
+            label = "hostsTab",
+            modifier = Modifier.fillMaxSize().swipeTabs(if (showWeb) 1 else 0, 2, enabled = !state.selecting) { showWeb = it == 1 },
+        ) { web ->
+            when {
+                state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
+                web -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
+                state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
+                    Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.query.isBlank()) {
+                        // Termius-style first host: type the address right here, the form opens prefilled.
+                        var address by rememberSaveable { mutableStateOf("") }
+                        val go = { if (address.isNotBlank()) onNewHostFrom(address.trim()) }
+                        EmptyState(
+                            title = if (state.group == null) stringResource(R.string.no_hosts_yet) else stringResource(R.string.empty_group),
+                            hint = stringResource(R.string.save_a_server_with_its_credentials_to_connect),
+                            icon = Icons.Filled.Dns,
+                            action = {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedTextField(
+                                        value = address,
+                                        onValueChange = { address = it },
+                                        singleLine = true,
+                                        placeholder = { Text(stringResource(R.string.type_ip_address_or_hostname)) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                                        keyboardActions = KeyboardActions(onGo = { go() }),
+                                        modifier = Modifier.fillMaxWidth(0.85f),
+                                    )
+                                    Button(onClick = go, enabled = address.isNotBlank(), modifier = Modifier.fillMaxWidth(0.85f)) { Text(stringResource(R.string.continue_)) }
+                                    TextButton(onClick = onNewHost) { Text(stringResource(R.string.add_host)) }
+                                }
+                            },
+                        )
+                    } else {
+                        EmptyState(
+                            title = stringResource(R.string.nothing_found),
+                            hint = stringResource(R.string.try_another_name_address_user_or_tag),
+                            icon = Icons.Filled.Search,
+                        )
+                    }
+                }
+                else -> HostList(
+                    repo = shell.repo,
+                    state = state,
+                    openByHost = openByHost,
+                    viewersByHost = viewersByHost,
+                    online = online,
+                    onOnline = { dialog = HostsDialog.Online },
+                    padding = padding,
+                    onOpenGroup = onOpenGroup,
+                    onGroupLongPress = { dialog = HostsDialog.GroupMenu(it) },
+                    badges = badges,
+                    onHostTap = { host ->
+                        if (state.selecting) vm.toggle(host.id) else onConnect(host.id)
+                    },
+                    onHostLongPress = { host ->
+                        if (state.selecting) vm.toggle(host.id) else dialog = HostsDialog.HostMenu(host)
+                    },
+                    onHostMenu = { dialog = HostsDialog.HostMenu(it) },
+                    onOpenVpn = onOpenVpn,
+                    banner = if (teamVault && groupId == null && tag == null && vault?.locked == false) {
+                        { RotationOwedBanner(shell, vault.id) { onOpenVaultSettings(vault.id) } }
+                    } else {
+                        null
+                    },
+                )
             }
-            else -> HostList(
-                repo = shell.repo,
-                state = state,
-                openByHost = openByHost,
-                viewersByHost = viewersByHost,
-                online = online,
-                onOnline = { dialog = HostsDialog.Online },
-                padding = padding,
-                onOpenGroup = onOpenGroup,
-                onGroupLongPress = { dialog = HostsDialog.GroupMenu(it) },
-                badges = badges,
-                onHostTap = { host ->
-                    if (state.selecting) vm.toggle(host.id) else onConnect(host.id)
-                },
-                onHostLongPress = { host ->
-                    if (state.selecting) vm.toggle(host.id) else dialog = HostsDialog.HostMenu(host)
-                },
-                onHostMenu = { dialog = HostsDialog.HostMenu(it) },
-                onOpenVpn = onOpenVpn,
-                banner = if (teamVault && groupId == null && tag == null && vault?.locked == false) {
-                    { RotationOwedBanner(shell, vault.id) { onOpenVaultSettings(vault.id) } }
-                } else {
-                    null
-                },
-            )
         }
     }
 

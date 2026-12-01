@@ -1,5 +1,6 @@
 package dev.labdex.labterm.ui.terminal
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.labdex.labterm.ui.components.swipeTabs
+import dev.labdex.labterm.ui.components.tabSlide
 import dev.labdex.labterm.core.SessionState
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.TerminalSession
@@ -93,9 +96,17 @@ fun TerminalPanelSheet(
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.history)) })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.themes)) })
         }
-        when (tab) {
-            0 -> HistoryTab(shell, session, controller, onClose)
-            else -> ThemesTab(shell, session)
+        // Swipe sideways between History and Themes, like tapping the tabs.
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = { tabSlide() },
+            label = "panelTab",
+            modifier = Modifier.swipeTabs(tab, 2) { tab = it },
+        ) { t ->
+            when (t) {
+                0 -> HistoryTab(shell, session, controller, onClose)
+                else -> ThemesTab(shell, session)
+            }
         }
     }
 }
