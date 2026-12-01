@@ -164,6 +164,7 @@ object Routes {
     const val VPN_NETWORK = "vpn/{id}"
     const val HISTORY = "history"
     const val LOGS = "logs"
+    const val WEB_LINKS = "webLinks"
     const val LOG = "log/{id}"
     const val TERMINAL = "terminal"
     const val ACCOUNT = "account"
@@ -631,6 +632,7 @@ fun MainShell(
                     onOpenNetbird = { nav.navigate(Routes.NETBIRD) },
                     onOpenHistory = { nav.navigate(Routes.HISTORY) },
                     onOpenLogs = { nav.navigate(Routes.LOGS) },
+                    onOpenWebLinks = { nav.navigate(Routes.WEB_LINKS) },
                 )
             }
             composable(Routes.CONNECTIONS) {
@@ -956,6 +958,9 @@ fun MainShell(
             }
             composable(Routes.HISTORY) {
                 HistoryScreen(shell = shell, onBack = { nav.popBackStack() }, onOpenHost = { nav.navigate(Routes.hostEdit(it)) }, onConnect = { connectHost(it) })
+            }
+            composable(Routes.WEB_LINKS) {
+                dev.labdex.labterm.ui.web.WebLinksScreen(shell = shell, onBack = { nav.popBackStack() }, onOpen = ::openWeb)
             }
             composable(Routes.LOGS) {
                 SessionLogsScreen(shell = shell, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.log(it)) })

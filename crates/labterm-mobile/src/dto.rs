@@ -129,6 +129,10 @@ pub struct HostItem {
     pub vpn: Option<HostVpnItem>,
     /// How the host connects (auth, overlay, route, host key), for badges.
     pub badges: HostBadgesItem,
+    /// Web UIs the host's menus offer, own and inherited.
+    pub web_links: Vec<crate::web::WebLinkItem>,
+    /// The SSH host the web links go through (the Web section's), by label.
+    pub web_via: Option<String>,
     pub dirty: bool,
 }
 
@@ -203,6 +207,8 @@ impl From<hosts::HostCard> for HostItem {
                 inherited: v.inherited,
             }),
             badges: c.badges.into(),
+            web_links: c.web_links.into_iter().map(Into::into).collect(),
+            web_via: c.web_via,
             dirty: c.dirty,
         }
     }

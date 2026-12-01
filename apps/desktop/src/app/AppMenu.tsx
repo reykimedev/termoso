@@ -45,6 +45,7 @@ const MENU: { label: string; entries: Entry[] }[] = [
       "nav.knownHosts",
       "nav.oidcProviders",
       "nav.vpnNetworks",
+      "nav.webLinks",
       "nav.logs",
       null,
       "term.zoomIn",

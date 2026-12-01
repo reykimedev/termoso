@@ -9,6 +9,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
@@ -50,6 +51,7 @@ const items: Item[] = [
     label: msg("Sessions"),
     icon: <TerminalRoundedIcon fontSize="small" />,
   },
+  { id: "webLinks", label: msg("Web links"), icon: <LanguageRoundedIcon fontSize="small" /> },
   { id: "sftp", label: msg("SFTP"), icon: <FolderRoundedIcon fontSize="small" /> },
   { id: "keychain", label: msg("Keychain"), icon: <KeyRoundedIcon fontSize="small" /> },
   {

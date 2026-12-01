@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { WebLinksPage } from "@/hosts/WebLinksPage";
 import { Box } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sidebar } from "./Sidebar";
@@ -236,6 +237,7 @@ function UnlockedShell() {
             {section === "knownHosts" && <KnownHostsPage />}
             {section === "oidcProviders" && <OidcProvidersPage />}
             {section === "vpnNetworks" && <VpnNetworksPage />}
+            {section === "webLinks" && <WebLinksPage />}
             {section === "logs" && <LogsPage />}
           </Box>
         </Box>
