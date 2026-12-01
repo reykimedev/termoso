@@ -52,6 +52,11 @@ gateway, jump chain) is not used for web links then.
 
 ## Opening a link
 
+The Hosts page has a **Hosts / Web links** switch. Web links lists the links
+of every host under the open group (or tag), own and inherited, like
+bookmarks: grouped by host group, filtered by the search box and tag filter,
+with how each link is reached. A click opens it.
+
 A host's menu (and on desktop the command palette) lists its links. A link
 opens in a tab: on desktop next to the terminal tabs, where it can also be
 tiled; on Android as its own screen, listed under Connections while open.

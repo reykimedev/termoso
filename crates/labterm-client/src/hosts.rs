@@ -74,6 +74,9 @@ pub struct HostCard {
     /// Web UIs the host's menus offer, own and inherited.
     #[serde(default)]
     pub web_links: Vec<crate::weblinks::WebLinkView>,
+    /// The SSH host the web links go through (the Web section's), by label.
+    #[serde(default)]
+    pub web_via: Option<String>,
     pub dirty: bool,
 }
 
@@ -945,12 +948,30 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             Some(c) => store.get::<SshConfig>(c)?.and_then(|e| e.data.transport_id),
             None => None,
         };
-        let vpn = r.transport.as_ref().map(|t| HostVpn {
-            id: t.id,
-            label: t.data.label.clone(),
-            provider: t.data.provider.clone(),
-            inherited: own_transport != Some(t.id),
-        });
+        // A web-only host's own VPN network is in its Web section.
+        let web_transport = match h.data.web.as_ref().and_then(|w| w.transport_id) {
+            Some(id) if protocol == "web" => store.get::<labterm_core::model::Transport>(id)?,
+            _ => None,
+        };
+        let vpn = web_transport
+            .as_ref()
+            .or(r.transport.as_ref())
+            .map(|t| HostVpn {
+                id: t.id,
+                label: t.data.label.clone(),
+                provider: t.data.provider.clone(),
+                inherited: web_transport.is_none() && own_transport != Some(t.id),
+            });
+        let web_via = match h.data.web.as_ref().and_then(|w| w.via_host_id) {
+            Some(id) => store.get::<Host>(id)?.map(|v| {
+                if v.data.label.is_empty() {
+                    v.data.address
+                } else {
+                    v.data.label
+                }
+            }),
+            None => None,
+        };
         let mut connect = r.clone();
         store.apply_overlays(&mut connect)?;
         let badges = HostBadges {
@@ -995,6 +1016,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             vpn,
             badges,
             web_links: crate::weblinks::views(&h.data.address, &r.web_links),
+            web_via,
             dirty: h.dirty,
         });
     }

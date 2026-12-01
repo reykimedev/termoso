@@ -2258,6 +2258,9 @@
     <string name="web_links_hint_inherited">Web UIs every host here gets. A host can replace or hide them.</string>
     <string name="web_links_save_first">Save first to add web links.</string>
     <string name="web_link">Web link</string>
+    <string name="web_links_none">No web links yet</string>
+    <string name="web_links_no_match">No web links match</string>
+    <string name="web_links_none_hint">Add web UIs on a host, group or tag under Web links, or add a web-only host.</string>
     <string name="web_no_links">This host has no web links yet. Add one in its editor.</string>
     <string name="web_link_hides">Hides the inherited %1$s %2$d link</string>
     <string name="web_add_link">Add link</string>

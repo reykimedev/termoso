@@ -352,6 +352,10 @@ export function hostCard(id: Uuid) {
       (s().settings["hatch.lastConnected"] as Record<string, string> | undefined)?.[h.id] ?? null,
     cloudProvider: h.data.cloud_instance_type ?? null,
     webLinks: webLinks(h.id),
+    webVia: (() => {
+      const via = get<Host>(h.data.web?.via_host_id, "host");
+      return via ? via.data.label || via.data.address : null;
+    })(),
     dirty: h.dirty,
   };
 }

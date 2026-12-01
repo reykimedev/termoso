@@ -504,6 +504,8 @@ export interface HostCard {
   badges?: HostBadges;
   /** Web UIs the host's menus offer, own and inherited. */
   webLinks?: WebLinkView[];
+  /** The SSH host the web links go through (the Web section's), by label. */
+  webVia?: string | null;
   dirty: boolean;
 }
 
