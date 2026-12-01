@@ -675,8 +675,8 @@ export const useServerInfo = () => {
 };
 
 /** Reachability of hosts whose VPN network connects directly on the
- *  host's LAN, by host id. Polled every 5 s; the backend answers from a
- *  cache and checks each host at most every 30 s, so this stays cheap.
+ *  host's LAN, by host id. Polled every second; the backend answers from a
+ *  cache and checks each host at most every 5 s, so this stays cheap.
  *  Hosts without such a network are left out. */
 export function useHostReach(ids: Uuid[]) {
   const sorted = [...new Set(ids)].sort();
@@ -688,9 +688,9 @@ export function useHostReach(ids: Uuid[]) {
       return byId;
     },
     enabled: sorted.length > 0,
-    // Faster while a first check runs, so the badge appears soon.
-    refetchInterval: (q) =>
-      Object.values(q.state.data ?? {}).some((r) => r.state === "checking") ? 1_000 : 5_000,
+    // Every second: reading the cache is cheap, and the backend rechecks
+    // every 5 s, so a new result shows within a second of the ping.
+    refetchInterval: 1_000,
   });
 }
 

@@ -42,10 +42,10 @@ import kotlinx.coroutines.flow.flow
 /**
  * Reachability of hosts whose VPN network connects directly on the host's LAN
  * (labterm-client `reach`): the core answers from a cache and checks each host
- * at most every 30 s in the background, so polling here stays cheap.
+ * at most every 5 s in the background, so polling here stays cheap.
  */
 object HostReach {
-    /** Badges by host id for [hostIds], read every 5 s (every second while a first check runs). */
+    /** Badges by host id for [hostIds], read every second. */
     fun observe(repo: VaultRepository, hostIds: Collection<String>): Flow<Map<String, HostReachItem>> = flow {
         val wanted = hostIds.toList()
         while (true) {
@@ -55,7 +55,9 @@ object HostReach {
                 runCatching { repo.read { hostReach(wanted) } }.getOrDefault(emptyList()).associateBy { it.hostId }
             }
             emit(byId)
-            delay(if (byId.values.any { it.state == HostReachState.CHECKING }) 1_000 else 5_000)
+            // Reading the cache is cheap; the core rechecks every 5 s, so a
+            // new result shows within a second of the ping.
+            delay(1_000)
         }
     }.distinctUntilChanged()
 

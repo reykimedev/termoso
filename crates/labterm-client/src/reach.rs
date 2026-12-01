@@ -29,9 +29,11 @@ use uuid::Uuid;
 use crate::vpn::{self, VpnState};
 
 /// How long a result stands before the host is checked again.
-pub const TTL: Duration = Duration::from_secs(30);
+pub const TTL: Duration = Duration::from_secs(5);
 /// Checks running at once, across all hosts.
-pub const PARALLEL: usize = 4;
+/// Pings are cheap, and a list of 40 hosts should not wait for ten rounds of
+/// slow ones before its last badges show.
+pub const PARALLEL: usize = 16;
 /// Ping through the network: a host behind a running network answers well
 /// within this.
 const VPN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -252,8 +254,14 @@ async fn check(p: &Plan) -> Found {
         vpn_ms: None,
         error: None,
     };
+    // All LAN addresses at once: a name with a dead address first (split
+    // DNS, an old IPv6 lease) would otherwise cost a timeout per address.
+    let mut pings = tokio::task::JoinSet::new();
     for ip in lan {
-        if labterm_ping::ping(ip, LAN_PING_TIMEOUT).await.is_ok() {
+        pings.spawn(async move { labterm_ping::ping(ip, LAN_PING_TIMEOUT).await.map(|_| ip) });
+    }
+    while let Some(done) = pings.join_next().await {
+        if let Ok(Ok(ip)) = done {
             found.state = Reach::Lan;
             found.lan_address = Some(std::net::SocketAddr::new(ip, p.key.port).to_string());
             return found;
