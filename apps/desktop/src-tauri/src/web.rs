@@ -53,6 +53,13 @@ pub enum WebEvent {
     /// The page wanted to leave the host (link, new window, download);
     /// the frontend asks before opening it in the system browser.
     External { pane_id: Uuid, url: String },
+    /// The device doesn't trust the certificate at `url` and no pin of the
+    /// link names it; the tab shows the web view's error page.
+    CertRefused {
+        pane_id: Uuid,
+        url: String,
+        port: u16,
+    },
 }
 
 struct WebTab {
@@ -60,8 +67,14 @@ struct WebTab {
     opened: WebOpened,
     start: Url,
     _proxy: WebProxy,
-    /// SSH connection kept for links that go through SSH.
+    /// SSH connection kept for links that go through SSH (and for reading
+    /// a certificate over SSH).
     conn: Option<HostConnection>,
+    host_id: Uuid,
+    vault_id: Option<Uuid>,
+    address: String,
+    /// The Web section's "through SSH host".
+    via_host: Option<(Uuid, String)>,
 }
 
 /// Open web tabs, by pane id.
@@ -140,7 +153,8 @@ pub async fn web_open(
     let mut target = Target::new(&address);
     let mut scope = weblinks::Scope::new(&address);
     let mut via = String::new();
-    let conn = if let Some((via_id, via_label)) = webproxy::web_via(&store, resolved.host.id)? {
+    let via_host = webproxy::web_via(&store, resolved.host.id)?;
+    let conn = if let Some((via_id, via_label)) = via_host.clone() {
         // The Web section goes through another SSH host: every link is
         // dialled from there.
         let c = sessions::connect_host(&app, pane_id, via_id, vault_id).await?;
@@ -191,6 +205,7 @@ pub async fn web_open(
     let dl_app = app.clone();
     let load_app = app.clone();
     let title_app = app.clone();
+    let check = cert_check(&app, host_id, scope.clone());
     let builder = WebviewBuilder::new(label_for(pane_id), WebviewUrl::External(start.clone()))
         .proxy_url(proxy_url)
         .incognito(true)
@@ -247,6 +262,7 @@ pub async fn web_open(
     let webview = window
         .add_child(builder, r.position, r.size)
         .map_err(|e| DesktopError::new("web", format!("can't open the web view: {e}")))?;
+    hook_certs(&app, &webview, pane_id, check);
     tracing::info!(%pane_id, host = %address, port, %via, "web tab opened");
 
     let opened = WebOpened {
@@ -266,6 +282,10 @@ pub async fn web_open(
             start,
             _proxy: proxy,
             conn,
+            host_id,
+            vault_id,
+            address,
+            via_host,
         },
     );
     if let Some(old) = old {
@@ -389,6 +409,243 @@ pub async fn web_links_save(
     links: Vec<WebLink>,
 ) -> Result<Vec<WebLink>> {
     weblinks::set(&*state.store()?, owner, links)
+}
+
+/// Whether a tab trusts a certificate (DER) its web view refused for a URL:
+/// an HTTPS address the tab may load, whose link pins the certificate's key.
+/// Pins are read fresh each time, so trusting one takes effect on reload.
+type CertCheck = Arc<dyn Fn(&str, &[u8]) -> Option<bool> + Send + Sync>;
+
+fn cert_check<R: Runtime>(app: &AppHandle<R>, host_id: Uuid, scope: weblinks::Scope) -> CertCheck {
+    let app = app.clone();
+    Arc::new(move |url: &str, der: &[u8]| {
+        let port = Url::parse(url)
+            .ok()
+            .filter(|u| u.scheme() == "https" && scope.allows(u))
+            .and_then(|u| u.port_or_known_default())?;
+        let pins = app
+            .try_state::<AppState>()
+            .and_then(|s| s.store().ok())
+            .and_then(|store| weblinks::pins(&store, host_id, port).ok())
+            .unwrap_or_default();
+        Some(labterm_client::webcert::trusts(&pins, der))
+    })
+}
+
+fn refused<R: Runtime>(app: &AppHandle<R>, pane_id: Uuid, url: &str) {
+    let port = Url::parse(url)
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .unwrap_or(443);
+    tracing::info!(%pane_id, port, "web tab: certificate not trusted");
+    let _ = app.emit(
+        WEB_EVENT,
+        WebEvent::CertRefused {
+            pane_id,
+            url: url.to_owned(),
+            port,
+        },
+    );
+}
+
+/// Let the tab's web view take a certificate the device refuses when the
+/// link pins it (WebKitGTK: `load-failed-with-tls-errors`).
+#[cfg(target_os = "linux")]
+fn hook_certs<R: Runtime>(
+    app: &AppHandle<R>,
+    webview: &Webview<R>,
+    pane_id: Uuid,
+    check: CertCheck,
+) {
+    let app = app.clone();
+    let res = webview.with_webview(move |pw| {
+        use webkit2gtk::gio::prelude::TlsCertificateExt;
+        use webkit2gtk::{WebContextExt, WebViewExt};
+        pw.inner()
+            .connect_load_failed_with_tls_errors(move |wv, uri, cert, _flags| {
+                let der = cert.certificate().map(|b| b.to_vec()).unwrap_or_default();
+                let host = Url::parse(uri)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned));
+                match (check(uri, &der), wv.context(), host) {
+                    (Some(true), Some(ctx), Some(host)) => {
+                        ctx.allow_tls_certificate_for_host(cert, &host);
+                        wv.load_uri(uri);
+                        true
+                    }
+                    _ => {
+                        refused(&app, pane_id, uri);
+                        false
+                    }
+                }
+            });
+    });
+    if let Err(e) = res {
+        tracing::warn!(%pane_id, "web tab: can't watch certificates: {e}");
+    }
+}
+
+/// WebView2: `ServerCertificateErrorDetected`.
+#[cfg(windows)]
+fn hook_certs<R: Runtime>(
+    app: &AppHandle<R>,
+    webview: &Webview<R>,
+    pane_id: Uuid,
+    check: CertCheck,
+) {
+    let app = app.clone();
+    let res = webview.with_webview(move |pw| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW, ICoreWebView2_14,
+        };
+        use webview2_com::{ServerCertificateErrorDetectedEventHandler, take_pwstr};
+        use windows::core::{Interface, PWSTR};
+
+        let handler =
+            ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                // SAFETY: COM calls on the event's own arguments, on the UI
+                // thread that raised it.
+                unsafe {
+                    let uri = {
+                        let mut u = PWSTR::null();
+                        args.RequestUri(&mut u)?;
+                        take_pwstr(u)
+                    };
+                    let pem = {
+                        let mut p = PWSTR::null();
+                        args.ServerCertificate()?.ToPemEncoding(&mut p)?;
+                        take_pwstr(p)
+                    };
+                    let der = labterm_client::webcert::der_from_pem(&pem).unwrap_or_default();
+                    if check(&uri, &der) == Some(true) {
+                        args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                    } else {
+                        refused(&app, pane_id, &uri);
+                    }
+                }
+                Ok(())
+            }));
+        // SAFETY: the controller is this web view's, alive for the call.
+        let r: windows::core::Result<()> = unsafe {
+            (|| {
+                let core: ICoreWebView2_14 = pw.controller().CoreWebView2()?.cast()?;
+                let mut token = 0i64;
+                core.add_ServerCertificateErrorDetected(&handler, &mut token)
+            })()
+        };
+        if let Err(e) = r {
+            tracing::warn!(%pane_id, "web tab: can't watch certificates: {e}");
+        }
+    });
+    if let Err(e) = res {
+        tracing::warn!(%pane_id, "web tab: can't watch certificates: {e}");
+    }
+}
+
+/// macOS: not yet (its builds are off for now); a refused certificate
+/// stops the page as before.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn hook_certs<R: Runtime>(_: &AppHandle<R>, _: &Webview<R>, _: Uuid, _: CertCheck) {}
+
+/// Read the certificate the tab's host shows on `port`, over the host's SSH
+/// connection (whose host key was checked): the tab's own, or a new one
+/// kept with the tab.
+#[tauri::command]
+pub async fn web_cert_read(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tabs: State<'_, WebTabs>,
+    pane_id: Uuid,
+    port: u16,
+) -> Result<labterm_client::webcert::CertInfo> {
+    let tab = tabs
+        .tabs
+        .lock()
+        .expect("web tabs poisoned")
+        .get(&pane_id)
+        .map(|t| {
+            (
+                t.host_id,
+                t.vault_id,
+                t.address.clone(),
+                t.via_host.clone(),
+                t.conn.as_ref().map(|c| c.client.clone()),
+            )
+        });
+    let Some((host_id, vault_id, address, via, client)) = tab else {
+        return Err(DesktopError::invalid("this tab is closed"));
+    };
+    let client = match client {
+        Some(c) => c,
+        None => {
+            let to = via.as_ref().map_or(host_id, |(id, _)| *id);
+            if state
+                .store()?
+                .resolve_host_to_connect(to, vault_id)?
+                .protocol()
+                != "ssh"
+            {
+                return Err(DesktopError::invalid(
+                    "this host has no SSH to read the certificate over: paste it in the link instead",
+                ));
+            }
+            let c = sessions::connect_host(&app, pane_id, to, vault_id).await?;
+            let client = c.client.clone();
+            let spare = {
+                let mut all = tabs.tabs.lock().expect("web tabs poisoned");
+                match all.get_mut(&pane_id) {
+                    Some(t) if t.conn.is_none() => {
+                        t.conn = Some(c);
+                        None
+                    }
+                    _ => Some(c),
+                }
+            };
+            if let Some(c) = spare {
+                c.close().await;
+                return Err(DesktopError::invalid("this tab is closed"));
+            }
+            client
+        }
+    };
+    let dial: Box<dyn TransportDial> = match &via {
+        Some((_, label)) => Box::new(SshDial::through(client, label, &address)),
+        None => Box::new(SshDial::new(client)),
+    };
+    labterm_client::webcert::fetch(dial.as_ref(), &address, port).await
+}
+
+/// Trust `pin` on the tab's HTTPS link at `port`, then reload the page.
+#[tauri::command]
+pub async fn web_cert_trust(
+    state: State<'_, AppState>,
+    tabs: State<'_, WebTabs>,
+    pane_id: Uuid,
+    port: u16,
+    pin: String,
+) -> Result<()> {
+    let tab = tabs
+        .tabs
+        .lock()
+        .expect("web tabs poisoned")
+        .get(&pane_id)
+        .map(|t| (t.host_id, t.webview.clone()));
+    let Some((host_id, webview)) = tab else {
+        return Err(DesktopError::invalid("this tab is closed"));
+    };
+    weblinks::add_pin(&*state.store()?, host_id, port, &pin)?;
+    webview
+        .reload()
+        .map_err(|e| DesktopError::new("web", e.to_string()))
+}
+
+/// A pasted certificate (PEM) as the pin a link stores.
+#[tauri::command]
+pub async fn web_cert_paste(text: String) -> Result<labterm_client::webcert::CertInfo> {
+    labterm_client::webcert::parse_pasted(&text)
 }
 
 /// "Find web UIs": probe the common ports through the host's path.

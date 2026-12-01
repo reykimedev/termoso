@@ -31,6 +31,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.labdex.labterm.R
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material3.OutlinedTextField
+import dev.labdex.labterm.core.WebCertItem
 import dev.labdex.labterm.core.WebFoundItem
 import dev.labdex.labterm.core.WebLinkItem
 import dev.labdex.labterm.core.WebLinkOwnerKind
@@ -41,7 +46,7 @@ import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import kotlinx.coroutines.launch
 
-private fun blankLink() = WebLinkItem(label = "", scheme = "https", port = 443.toUShort(), path = "", viaSsh = false, hidden = false, url = "")
+private fun blankLink() = WebLinkItem(label = "", scheme = "https", port = 443.toUShort(), path = "", viaSsh = false, hidden = false, url = "", certPins = emptyList())
 
 /**
  * The web links stored on one host, group or tag. Each change is saved at
@@ -157,6 +162,7 @@ fun WebLinksCard(shell: ShellViewModel, kind: WebLinkOwnerKind, id: String?, rea
     editing?.let { (index, start) ->
         WebLinkDialog(
             start = start,
+            paste = { text -> shell.repo.read { webCertPaste(text) } },
             onDismiss = { editing = null },
             onSave = { l ->
                 editing = null
@@ -168,7 +174,17 @@ fun WebLinksCard(shell: ShellViewModel, kind: WebLinkOwnerKind, id: String?, rea
 }
 
 @Composable
-private fun WebLinkDialog(start: WebLinkItem, onDismiss: () -> Unit, onSave: (WebLinkItem) -> Unit) {
+private fun WebLinkDialog(
+    start: WebLinkItem,
+    paste: suspend (String) -> WebCertItem,
+    onDismiss: () -> Unit,
+    onSave: (WebLinkItem) -> Unit,
+) {
+    var pins by remember { mutableStateOf(start.certPins) }
+    var pem by remember { mutableStateOf("") }
+    var pasted by remember { mutableStateOf<WebCertItem?>(null) }
+    var pasteError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var label by remember { mutableStateOf(start.label) }
     var https by remember { mutableStateOf(start.scheme != "http") }
     var port by remember { mutableStateOf(start.port.toString()) }
@@ -179,7 +195,7 @@ private fun WebLinkDialog(start: WebLinkItem, onDismiss: () -> Unit, onSave: (We
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.web_link)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FormField(label, { label = it.take(64) }, stringResource(R.string.label), placeholder = "Proxmox")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = https, onClick = {
@@ -199,6 +215,45 @@ private fun WebLinkDialog(start: WebLinkItem, onDismiss: () -> Unit, onSave: (We
                     checked = viaSsh,
                     onCheckedChange = { viaSsh = it },
                 )
+                if (https) {
+                    Text(stringResource(R.string.web_cert_pins), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        stringResource(R.string.web_cert_pins_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    pins.forEach { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { pins = pins - p }) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.web_cert_remove))
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = pem,
+                        onValueChange = { pem = it; pasteError = null },
+                        label = { Text(stringResource(R.string.web_cert_paste)) },
+                        placeholder = { Text("-----BEGIN CERTIFICATE-----") },
+                        isError = pasteError != null,
+                        supportingText = if (pasteError != null) {
+                            { Text(pasteError.orEmpty()) }
+                        } else {
+                            null
+                        },
+                        minLines = 2,
+                        maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(enabled = pem.isNotBlank(), onClick = {
+                        scope.launch {
+                            runCatching { paste(pem) }
+                                .onSuccess { pasted = it }
+                                .onFailure { pasteError = it.userMessage() }
+                        }
+                    }) { Text(stringResource(R.string.web_cert_check)) }
+                }
             }
         },
         confirmButton = {
@@ -210,10 +265,23 @@ private fun WebLinkDialog(start: WebLinkItem, onDismiss: () -> Unit, onSave: (We
                         port = (portNumber ?: 443).toUShort(),
                         path = path.trim(),
                         viaSsh = viaSsh,
+                        certPins = if (https) pins else emptyList(),
                     ),
                 )
             }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+    pasted?.let { c ->
+        CertDialog(
+            cert = c,
+            source = stringResource(R.string.web_cert_source_paste),
+            onTrust = {
+                if (c.pin !in pins) pins = pins + c.pin
+                pem = ""
+                pasted = null
+            },
+            onDismiss = { pasted = null },
+        )
+    }
 }

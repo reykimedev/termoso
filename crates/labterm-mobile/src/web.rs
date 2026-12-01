@@ -40,6 +40,38 @@ pub struct WebLinkItem {
     pub hidden: bool,
     /// What the tab loads; empty in an editor.
     pub url: String,
+    /// Only in an editor: server keys trusted on this port although the
+    /// device doesn't trust their certificate (`sha256/…`).
+    pub cert_pins: Vec<String>,
+}
+
+/// A certificate as the pin dialog shows it (`labterm_client::webcert`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebCertItem {
+    pub pin: String,
+    pub subject: String,
+    pub issuer: String,
+    pub names: Vec<String>,
+    /// Unix seconds.
+    pub not_before: i64,
+    pub not_after: i64,
+    pub self_signed: bool,
+    pub fingerprint: String,
+}
+
+impl From<labterm_client::webcert::CertInfo> for WebCertItem {
+    fn from(c: labterm_client::webcert::CertInfo) -> Self {
+        Self {
+            pin: c.pin,
+            subject: c.subject,
+            issuer: c.issuer,
+            names: c.names,
+            not_before: c.not_before,
+            not_after: c.not_after,
+            self_signed: c.self_signed,
+            fingerprint: c.fingerprint,
+        }
+    }
 }
 
 impl From<WebLinkView> for WebLinkItem {
@@ -52,6 +84,7 @@ impl From<WebLinkView> for WebLinkItem {
             via_ssh: v.via_ssh,
             hidden: false,
             url: v.url,
+            cert_pins: Vec::new(),
         }
     }
 }
@@ -66,6 +99,7 @@ impl From<WebLink> for WebLinkItem {
             via_ssh: l.via_ssh,
             hidden: l.hidden,
             url: String::new(),
+            cert_pins: l.cert_pins,
         }
     }
 }
@@ -79,6 +113,7 @@ impl From<WebLinkItem> for WebLink {
             path: i.path,
             via_ssh: i.via_ssh,
             hidden: i.hidden,
+            cert_pins: i.cert_pins,
         }
     }
 }
@@ -206,6 +241,14 @@ struct Live {
     _proxy: WebProxy,
     scope: Scope,
     ssh: Option<(Arc<SshClient>, Vec<Arc<SshClient>>)>,
+    /// For reading a certificate over SSH and pinning it.
+    store: Arc<Store>,
+    settings: MobileSettings,
+    host_id: Uuid,
+    vault_id: Option<Uuid>,
+    address: String,
+    /// The Web section's "through SSH host".
+    via: Option<(Uuid, String)>,
 }
 
 struct Inner {
@@ -325,7 +368,8 @@ async fn open(
     let mut target = Target::new(&address);
     let mut scope = Scope::new(&address);
     let mut via = String::new();
-    let ssh = if let Some((via_id, via_label)) = webproxy::web_via(&store, resolved.host.id)? {
+    let web_via = webproxy::web_via(&store, resolved.host.id)?;
+    let ssh = if let Some((via_id, via_label)) = web_via.clone() {
         // The Web section goes through another SSH host: every link is
         // dialled from there.
         let through = store.resolve_host_to_connect(via_id, vault_id)?;
@@ -382,6 +426,12 @@ async fn open(
             _proxy: proxy,
             scope,
             ssh,
+            store: store.clone(),
+            settings: settings.clone(),
+            host_id: resolved.host.id,
+            vault_id,
+            address,
+            via: web_via,
         },
         ready,
     ))
@@ -427,6 +477,97 @@ impl WebTab {
             .expect("live poisoned")
             .as_ref()
             .is_some_and(|l| l.scope.allows_str(&url))
+    }
+
+    /// Whether the tab trusts the certificate (DER) the device refused for
+    /// `url`: one of its link's pins names the certificate's key. Never a
+    /// certificate merely seen before.
+    pub fn trusts_cert(&self, url: String, der: Vec<u8>) -> bool {
+        let live = self.inner.live.lock().expect("live poisoned");
+        let Some(l) = live.as_ref() else {
+            return false;
+        };
+        let port = url::Url::parse(&url)
+            .ok()
+            .filter(|u| u.scheme() == "https")
+            .and_then(|u| u.port_or_known_default());
+        match port {
+            Some(port) if l.scope.allows_str(&url) => weblinks::pins(&l.store, l.host_id, port)
+                .is_ok_and(|p| labterm_client::webcert::trusts(&p, &der)),
+            _ => false,
+        }
+    }
+
+    /// Read the certificate the host shows on `port` over its SSH
+    /// connection (whose host key was checked), connecting SSH when the tab
+    /// has none yet. Blocks; call off the main thread.
+    pub fn read_cert(&self, port: u16) -> Result<WebCertItem> {
+        self.runtime.block_on(async {
+            let (store, settings, host_id, vault_id, address, via, ssh) = {
+                let live = self.inner.live.lock().expect("live poisoned");
+                let l = live
+                    .as_ref()
+                    .ok_or_else(|| MobileError::invalid("this tab is closed"))?;
+                (
+                    l.store.clone(),
+                    l.settings.clone(),
+                    l.host_id,
+                    l.vault_id,
+                    l.address.clone(),
+                    l.via.clone(),
+                    l.ssh.as_ref().map(|(c, _)| c.clone()),
+                )
+            };
+            let client = match ssh {
+                Some(c) => c,
+                None => {
+                    let to = match &via {
+                        Some((via_id, _)) => store.resolve_host_to_connect(*via_id, vault_id)?,
+                        None => store.resolve_host_to_connect(host_id, vault_id)?,
+                    };
+                    if to.protocol() != "ssh" {
+                        return Err(MobileError::invalid(
+                            "this host has no SSH to read the certificate over: paste it in the link instead",
+                        ));
+                    }
+                    let conn = ssh_to(&self.inner, &settings, &to).await?;
+                    let client = conn.0.clone();
+                    // Kept with the tab, so it closes with it.
+                    let spare = {
+                        let mut live = self.inner.live.lock().expect("live poisoned");
+                        match live.as_mut() {
+                            Some(l) if l.ssh.is_none() => {
+                                l.ssh = Some(conn);
+                                None
+                            }
+                            _ => Some(conn),
+                        }
+                    };
+                    if let Some((c, _)) = spare {
+                        let _ = c.disconnect().await;
+                        return Err(MobileError::invalid("this tab is closed"));
+                    }
+                    client
+                }
+            };
+            let dial: Box<dyn TransportDial> = match &via {
+                Some((_, label)) => Box::new(SshDial::through(client, label, &address)),
+                None => Box::new(SshDial::new(client)),
+            };
+            Ok(labterm_client::webcert::fetch(dial.as_ref(), &address, port)
+                .await?
+                .into())
+        })
+    }
+
+    /// Trust `pin` (from [`Self::read_cert`]) on the host's HTTPS link at
+    /// `port`; reload the page after.
+    pub fn trust_cert(&self, port: u16, pin: String) -> Result<()> {
+        let live = self.inner.live.lock().expect("live poisoned");
+        let l = live
+            .as_ref()
+            .ok_or_else(|| MobileError::invalid("this tab is closed"))?;
+        Ok(weblinks::add_pin(&l.store, l.host_id, port, &pin)?)
     }
 
     /// Reply to a prompt raised through the listener.

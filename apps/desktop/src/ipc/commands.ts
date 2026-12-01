@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   WebBounds,
   WebEvent,
+  CertInfo,
   WebFound,
   WebLink,
   WebLinkOwner,
@@ -558,6 +559,14 @@ export const webBounds = (paneId: Uuid, bounds: WebBounds, visible: boolean) =>
 export const webNav = (paneId: Uuid, action: "back" | "forward" | "reload" | "home") =>
   invoke<null>("web_nav", { paneId, action });
 export const webClose = (paneId: Uuid) => invoke<null>("web_close", { paneId });
+/** Reads the certificate the tab's host shows on `port`, over the host's SSH connection. */
+export const webCertRead = (paneId: Uuid, port: number) =>
+  invoke<CertInfo>("web_cert_read", { paneId, port });
+/** Trusts `pin` on the tab's HTTPS link at `port` and reloads the page. */
+export const webCertTrust = (paneId: Uuid, port: number, pin: string) =>
+  invoke<null>("web_cert_trust", { paneId, port, pin });
+/** A pasted PEM certificate, as the pin a link stores. */
+export const webCertPaste = (text: string) => invoke<CertInfo>("web_cert_paste", { text });
 export const onWebEvent = (cb: (e: WebEvent) => void): Promise<UnlistenFn> =>
   listen<WebEvent>("web://event", (ev) => cb(ev.payload));
 /** Of `ids`, the networks this app has joined right now. */

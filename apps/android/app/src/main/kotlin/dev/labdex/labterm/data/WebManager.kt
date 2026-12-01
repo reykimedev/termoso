@@ -79,6 +79,8 @@ class WebTabHandle(
     val canGoForward = MutableStateFlow(false)
     /** Why the page could not load (certificate, network), until the next load. */
     val pageError = MutableStateFlow<String?>(null)
+    /** The port whose certificate the device refused and no pin names, until the next load. */
+    val certRefused = MutableStateFlow<Int?>(null)
 
     internal var context: MutableContextWrapper? = null
     internal var view: WebView? = null

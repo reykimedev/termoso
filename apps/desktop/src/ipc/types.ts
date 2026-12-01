@@ -3460,6 +3460,22 @@ export interface WebLink {
   via_ssh?: boolean;
   /** Removes a link a tag or group gives the host (same scheme and port). */
   hidden?: boolean;
+  /** Server keys trusted on this port although the device doesn't trust their certificate: `sha256/<base64>` of the public key. */
+  cert_pins?: string[];
+}
+
+/** A certificate as the pin dialog shows it. */
+export interface CertInfo {
+  pin: string;
+  subject: string;
+  issuer: string;
+  names: string[];
+  /** Unix seconds. */
+  notBefore: number;
+  notAfter: number;
+  selfSigned: boolean;
+  /** SHA-256 of the whole certificate, colon hex. */
+  fingerprint: string;
 }
 
 /** A link as a host's menu shows it, with the address it opens. */
@@ -3500,4 +3516,5 @@ export interface WebBounds {
 export type WebEvent =
   | { kind: "navigated"; paneId: Uuid; url: string; loading: boolean }
   | { kind: "title"; paneId: Uuid; title: string }
-  | { kind: "external"; paneId: Uuid; url: string };
+  | { kind: "external"; paneId: Uuid; url: string }
+  | { kind: "cert_refused"; paneId: Uuid; url: string; port: number };

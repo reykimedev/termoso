@@ -4905,9 +4905,11 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "url",
  "uuid",
+ "x509-parser",
  "zeroize",
 ]
 
@@ -5037,6 +5039,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "webkit2gtk",
+ "webview2-com",
  "windows 0.62.2",
  "zeroize",
  "zmodem2",
@@ -5074,6 +5078,7 @@ dependencies = [
  "tracing-oslog",
  "tracing-subscriber",
  "uniffi",
+ "url",
  "uuid",
  "xz2",
  "zeroize",
