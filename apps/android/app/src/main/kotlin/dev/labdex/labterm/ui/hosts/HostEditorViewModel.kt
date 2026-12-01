@@ -144,8 +144,10 @@ data class HostEditorState(
         get() {
             val d = draft ?: return false
             if (saving) return false
-            // Every section, WebDAV included, lives at the host's address.
-            return d.address.isNotBlank()
+            // Every section, WebDAV included, lives at the host's address; a
+            // console-only device (a board on the bench) may have none.
+            val consoleOnly = d.serial != null && !d.ssh && d.telnet == null && d.webdav == null && d.s3 == null && d.web == null
+            return d.address.isNotBlank() || (consoleOnly && d.label.isNotBlank())
         }
 }
 

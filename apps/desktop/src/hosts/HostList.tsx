@@ -191,7 +191,7 @@ export function HostList(p: HostCollectionProps) {
               </TableCell>
               <TableCell align="right">
                 <Typography variant="body2" color="text.secondary" noWrap>
-                  {h.protocol === "webdav" || h.protocol === "none"
+                  {h.protocol === "webdav" || h.protocol === "none" || h.protocol === "serial"
                     ? "—"
                     : h.telnetPort !== null && h.protocol === "ssh"
                       ? `${h.port} / ${h.telnetPort}`

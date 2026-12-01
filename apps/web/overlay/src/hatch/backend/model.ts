@@ -311,6 +311,11 @@ export const isBare = (h: Host) => !!h.no_sections && sectionless(h);
 
 function protocolOf(h: Host): string {
   if (isBare(h)) return "none";
+  if (
+    h.serial_config_id &&
+    !(h.ssh_config_id || h.telnet_config_id || h.webdav_config_id || h.s3_config_id || h.web)
+  )
+    return "serial";
   if (h.web && !(h.ssh_config_id || h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
     return "web";
   if (h.ssh_config_id || !(h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
@@ -448,6 +453,9 @@ export function hostForm(id: Uuid) {
     telnet: null,
     webdav: null,
     s3: null,
+    // Serial consoles open from desktop and Android only; the web keeps the
+    // host's console as it is (hostSave never touches serial_config_id).
+    serial: null,
     web: h.data.web
       ? {
           transportId: h.data.web.transport_id ?? null,
@@ -600,6 +608,8 @@ export function hostDelete(id: Uuid) {
     if (i && !i.data.is_visible) remove(i.id);
     remove(ssh.id);
   }
+  if (h.data.serial_config_id && get(h.data.serial_config_id, "serial_config"))
+    remove(h.data.serial_config_id);
   for (const t of list<{ host_id: Uuid }>("tag_host", h.vaultId))
     if (t.data.host_id === id) remove(t.id);
   remove(id);

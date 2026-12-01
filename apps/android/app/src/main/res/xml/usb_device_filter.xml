@@ -18,6 +18,14 @@
     <usb-device vendor-id="6790" product-id="21795" />
     <usb-device vendor-id="6790" product-id="21972" />
     <usb-device vendor-id="6790" product-id="58659" />
+    <!-- Prolific PL2303 HX/TA and PL2303G (HXN) -->
+    <usb-device vendor-id="1659" product-id="8963" />
+    <usb-device vendor-id="1659" product-id="9123" />
+    <usb-device vendor-id="1659" product-id="9139" />
+    <usb-device vendor-id="1659" product-id="9155" />
+    <usb-device vendor-id="1659" product-id="9171" />
+    <usb-device vendor-id="1659" product-id="9187" />
+    <usb-device vendor-id="1659" product-id="9203" />
     <!-- Any CDC-ACM device -->
     <usb-device class="2" subclass="2" protocol="1" />
 </resources>

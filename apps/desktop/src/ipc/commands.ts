@@ -363,6 +363,8 @@ export const terminalWrite = (id: Uuid, data: string) =>
   invoke<null>("terminal_write", { id, data });
 export const terminalResize = (id: Uuid, cols: number, rows: number) =>
   invoke<null>("terminal_resize", { id, cols, rows });
+/** Break on a serial console (IAC BRK over Telnet). */
+export const terminalSendBreak = (id: Uuid) => invoke<null>("terminal_send_break", { id });
 export const terminalClose = (id: Uuid) => invoke<null>("terminal_close", { id });
 
 export const promptAnswer = (id: Uuid, answer: PromptAnswer) =>

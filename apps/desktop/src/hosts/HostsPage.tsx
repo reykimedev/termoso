@@ -133,6 +133,7 @@ import { CLOUD_PROVIDERS, CloudImportDialog } from "./CloudImportDialog";
 import { LanDiscoveryDialog } from "./LanDiscoveryDialog";
 import { TailnetImportDialog } from "./TailnetImportDialog";
 import { ExportCsvDialog } from "./ExportCsvDialog";
+import { openConsole } from "./console";
 import { TagManagerDialog } from "./TagManagerDialog";
 import { TagsPopover } from "./TagsPopover";
 import { TeamSteps } from "@/team/TeamSteps";
@@ -556,7 +557,13 @@ export function HostsPage() {
   const connectHost = (h: HostCard) => {
     // Nothing to connect to yet: open the editor to add a section.
     if (h.protocol === "none") return editHost(h);
-    if (!attachToHost(h.id)) connectHosts([h]);
+    if (attachToHost(h.id)) return;
+    // A console-only host: its console (Connect all never opens consoles).
+    if (h.protocol === "serial") {
+      if (h.console) void openConsole(h, h.console);
+      return;
+    }
+    connectHosts([h]);
   };
   /** Plain click connects, like a tap on Android; modifier keys select. */
   const openHost = (h: HostCard, e?: MouseEvent<HTMLElement>) => {
@@ -738,7 +745,7 @@ export function HostsPage() {
         : {
             label: tr("Connect"),
             icon: <PlayArrowRoundedIcon fontSize="small" />,
-            items: connectActions(h, connectProtocols(h), hasWebDav(h), hasS3(h)),
+            items: connectActions(h, connectProtocols(h), hasWebDav(h), hasS3(h), h.console),
           },
       ...(!many && openPanes.has(h.id) && hostProtocols(h).length > 0
         ? [

@@ -880,10 +880,8 @@ impl Store {
         };
 
         let serial = match host.data.serial_config_id {
-            Some(cid) if host.data.ssh_config_id.is_none() => {
-                self.get_in::<SerialConfig>(cid, vault)?.map(|c| c.data)
-            }
-            _ => None,
+            Some(cid) => self.get_in::<SerialConfig>(cid, vault)?.map(|c| c.data),
+            None => None,
         };
 
         let webdav = match host.data.webdav_config_id {

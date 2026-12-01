@@ -271,7 +271,7 @@ pub mod payload {
             /// S3 settings (a bucket on this endpoint).
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub s3_config_id: Option<Uuid>,
-            /// Serial settings (local hosts).
+            /// Serial console settings.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub serial_config_id: Option<Uuid>,
             /// Tags.
@@ -592,11 +592,28 @@ pub mod payload {
     }
 
     schema! {
-        /// Serial port settings.
-        #[derive(Default)]
+        /// Serial port settings: a host's console. The line settings sync;
+        /// which port the cable sits on is found again on each device from
+        /// the USB ids below, because device paths differ per machine.
+        #[derive(Default, PartialEq, Eq)]
         pub struct SerialConfig {
-            /// Device path or COM port.
+            /// Device path or COM port. Only quick connects fill it; a host's
+            /// console saves it empty so a path from one machine never syncs.
+            #[serde(default)]
             pub path: String,
+            /// USB vendor id of the console cable, when one was picked.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub usb_vendor_id: Option<u16>,
+            /// USB product id of the console cable.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub usb_product_id: Option<u16>,
+            /// USB serial number of the cable, when it reports one; tells two
+            /// cables of the same model apart.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub usb_serial_number: Option<String>,
+            /// Name of the picked cable for display (`FTDI FT232R`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub port_label: Option<String>,
             /// Baud rate.
             pub baud_rate: u32,
             /// Data bits (5–8).

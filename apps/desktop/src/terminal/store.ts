@@ -99,6 +99,7 @@ import {
   type ReconnectQueue,
 } from "./reconnect";
 import { tr, trn } from "@/i18n";
+import { toast } from "@/components/Snackbar";
 import { requireAnywhere, requirePerm } from "@/team/perms";
 
 export type { SplitDirection, SplitNode } from "./layout";
@@ -512,6 +513,23 @@ export function resetZoom(tabId: string) {
 /** Wipe scrollback and the screen; the shell prompt is redrawn on the next output. */
 export function clearBuffer(paneId: Uuid) {
   runtimes.get(paneId)?.term.clear();
+}
+
+/** Serial consoles and Telnet have a break; SSH and local shells do not. */
+export function canSendBreak(paneId: Uuid): boolean {
+  const pane = terminalStore.get().panes[paneId];
+  return pane?.status === "connected" && (pane.protocol === "serial" || pane.protocol === "telnet");
+}
+
+/** Send a break: ROMMON and password recovery on network gear wait for one. */
+export async function sendBreak(paneId: Uuid): Promise<void> {
+  if (!canSendBreak(paneId)) return;
+  try {
+    await ipc.terminalSendBreak(paneId);
+    toast(tr("Break sent"));
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  }
 }
 
 export function selectAll(paneId: Uuid) {

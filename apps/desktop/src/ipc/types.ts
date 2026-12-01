@@ -485,6 +485,10 @@ export interface HostCard {
   s3Url: string | null;
   /** The SSH section connects over Mosh by default. */
   useMosh: boolean;
+  /** The host's serial console, when it has one. */
+  console?: HostSerial | null;
+  /** `9600 8N1`, when the host has a console. */
+  consoleSummary?: string | null;
   tags: string[];
   osName: string | null;
   /** User-chosen icon id or `custom:data:`; overrides `osName`. */
@@ -585,6 +589,8 @@ export interface HostForm {
   webdav: WebDavForm | null;
   /** S3 section: a bucket on an S3-compatible endpoint at the host's address. */
   s3: S3Form | null;
+  /** Serial console: line settings and the cable by USB ids. */
+  serial: HostSerial | null;
   /** Web section: how the host's web links are reached; alone = web-only host. */
   web?: WebForm | null;
   envVariables: [string, string][];
@@ -724,7 +730,7 @@ export function emptyS3Form(): S3Form {
 /** Protocol of a host section. `webdav` and `s3` are file stores, not terminals. */
 /** `web`: a web-only host (only a Web section), opened in a web tab. */
 /** `none`: a host saved without any section yet; it opens its editor. */
-export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "web" | "none";
+export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "serial" | "web" | "none";
 
 /** Terminal protocols. */
 export type TerminalProtocol = "ssh" | "telnet";
@@ -738,6 +744,7 @@ export function hostProtocols(h: Pick<HostCard, "protocol" | "telnetPort">): Ter
   if (
     h.protocol === "webdav" ||
     h.protocol === "s3" ||
+    h.protocol === "serial" ||
     h.protocol === "web" ||
     h.protocol === "none"
   )
@@ -823,6 +830,54 @@ export interface SerialPortInfo {
   manufacturer: string | null;
   product: string | null;
   serialNumber: string | null;
+  /** USB vendor and product id, for USB ports. */
+  vendorId?: number | null;
+  productId?: number | null;
+}
+
+/**
+ * A host's serial console. The device path is not part of it: paths differ
+ * per machine, so each device finds the cable again from the USB ids.
+ */
+export interface HostSerial {
+  line: SerialLine;
+  /** USB vendor id of the cable; null = ask for the port on open. */
+  usbVendorId: number | null;
+  usbProductId: number | null;
+  /** Tells two cables of the same model apart, when the cable has one. */
+  usbSerialNumber: string | null;
+  /** Cable name for display. */
+  portLabel: string | null;
+}
+
+export function emptyHostSerial(): HostSerial {
+  return {
+    line: defaultSerialLine(),
+    usbVendorId: null,
+    usbProductId: null,
+    usbSerialNumber: null,
+    portLabel: null,
+  };
+}
+
+const emptyToNull = (s: string | undefined) => (s === undefined || s === "" ? null : s);
+
+/** Ports that carry the host's saved cable: same USB ids, and serial number when saved. */
+export function consolePorts(ports: SerialPortInfo[], c: HostSerial): SerialPortInfo[] {
+  if (c.usbVendorId === null || c.usbProductId === null) return [];
+  const serial = emptyToNull(c.usbSerialNumber?.trim());
+  return ports.filter(
+    (p) =>
+      p.vendorId === c.usbVendorId &&
+      p.productId === c.usbProductId &&
+      (serial === null || p.serialNumber?.trim() === serial),
+  );
+}
+
+/** `FTDI FT232R` for a port, or null when the bus names nothing. */
+export function portName(p: SerialPortInfo): string | null {
+  const parts = [p.manufacturer, p.product].filter((s): s is string => !!s);
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 /** Raw `proxy` entity payload. */
@@ -894,6 +949,7 @@ export function emptyHostForm(vaultId: Uuid, groupId: Uuid | null): HostForm {
     telnet: null,
     webdav: null,
     s3: null,
+    serial: null,
     envVariables: [],
     keepAliveInterval: null,
     timeout: null,
@@ -2344,7 +2400,13 @@ export type OpenTarget =
       /** Which section to open; defaults to SSH (or Mosh when enabled) when the host has one. */
       protocol?: ConnectProtocol | null;
     }
-  | { kind: "serial"; path: string; line: SerialLine }
+  | {
+      kind: "serial";
+      path: string;
+      line: SerialLine;
+      /** The saved host whose console this is (titles the tab, links history). */
+      host_id?: Uuid | null;
+    }
   | {
       kind: "quick";
       address: string;

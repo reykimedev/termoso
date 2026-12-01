@@ -141,6 +141,8 @@ fun HostsScreen(
     onSftp: (String) -> Unit,
     onWebdav: (String) -> Unit,
     onS3: (String) -> Unit = {},
+    /** A host's serial console. */
+    onConsole: (HostItem) -> Unit = {},
     onOpenSftp: (String) -> Unit,
     onOpenTerminal: () -> Unit,
     /** The VPN network status page, from a host's VPN badge. */
@@ -394,6 +396,7 @@ fun HostsScreen(
             onSftp = { onSftp(d.host.id) },
             onWebdav = { onWebdav(d.host.id) },
             onS3 = { onS3(d.host.id) },
+            onConsole = { onConsole(d.host) },
             onOpenSftp = onOpenSftp,
             onOpenTerminal = onOpenTerminal,
             onForward = { onForward(d.host.id) },

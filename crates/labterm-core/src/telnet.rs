@@ -285,6 +285,15 @@ impl TerminalSession for TelnetTerminal {
         Ok(())
     }
 
+    async fn send_break(&self) -> Result<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CoreError::Closed);
+        }
+        // IAC BRK (RFC 854): console servers turn it into a line break.
+        self.writer.lock().await.write_all(&[255, 243]).await?;
+        Ok(())
+    }
+
     async fn resize(&self, size: TermSize) -> Result<()> {
         *self.size.lock().unwrap_or_else(|p| p.into_inner()) = size;
         if self.naws.load(Ordering::SeqCst) && !self.closed.load(Ordering::SeqCst) {

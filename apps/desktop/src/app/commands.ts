@@ -8,6 +8,7 @@ import { quitApp } from "@/app/tray";
 import {
   HOME_TAB,
   activeTab,
+  canSendBreak,
   clearBuffer,
   closeTab,
   copySelection,
@@ -21,6 +22,7 @@ import {
   toggleFocus,
   resetZoom,
   selectAll,
+  sendBreak,
   setActiveTab,
   setSidePanel,
   isSearchOpen,
@@ -39,6 +41,7 @@ import {
 import { saveTabAsTemplate } from "@/terminal/workspaces";
 import { openTabInNewWindow } from "@/terminal/tabWindows";
 import { toast } from "@/components/Snackbar";
+import { clearSerialPrefill } from "@/hosts/console";
 import {
   goHome,
   goToNewTab,
@@ -272,7 +275,10 @@ export const COMMANDS: Command[] = [
     group: "Tabs",
     keywords: "serial port com tty usb console",
     keys: ["ctrl+alt+s"],
-    run: goToSerial,
+    run: () => {
+      clearSerialPrefill();
+      goToSerial();
+    },
   },
   {
     id: "tab.close",
@@ -488,6 +494,18 @@ export const COMMANDS: Command[] = [
     keys: ["ctrl+shift+k"],
     enabled: hasTab,
     run: onActivePane(clearBuffer),
+  },
+  {
+    id: "term.sendBreak",
+    title: msg("Send Break"),
+    group: "Terminal",
+    keywords: "serial console telnet rommon break",
+    keys: [],
+    enabled: () => {
+      const t = activeTab();
+      return t !== undefined && canSendBreak(t.activePaneId);
+    },
+    run: onActivePane((id) => void sendBreak(id)),
   },
   {
     id: "term.zoomIn",

@@ -3,13 +3,15 @@ import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import FolderCopyRoundedIcon from "@mui/icons-material/FolderCopyRounded";
 import CloudRoundedIcon from "@mui/icons-material/CloudRounded";
 import SwapHorizRoundedIcon from "@mui/icons-material/SwapHorizRounded";
+import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
 import { Button } from "@mui/material";
 import type { MenuAction } from "@/components/ui";
 import { goToSftp, requestForwardingRule } from "@/app/navigation";
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
 import { openTerminal } from "@/terminal/store";
-import type { ConnectProtocol, HostCard, Uuid } from "@/ipc/types";
+import type { ConnectProtocol, HostCard, HostSerial, Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
+import { openConsole } from "./console";
 
 /** The bits of a saved host an open needs: its id, the vault it came from, a title. */
 export type HostRef = Pick<HostCard, "id" | "vaultId" | "label">;
@@ -20,8 +22,8 @@ export const PROTOCOL_NAME: Record<ConnectProtocol, string> = {
   telnet: "Telnet",
 };
 
-/** What the primary Connect opens: a terminal protocol, or the WebDAV share in Files. */
-export type ConnectTarget = ConnectProtocol | "webdav" | "s3";
+/** What the primary Connect opens: a terminal protocol, the share in Files, or the console. */
+export type ConnectTarget = ConnectProtocol | "webdav" | "s3" | "serial";
 
 /** Opens the host's S3 bucket in the files view. */
 export function openS3(h: HostRef) {
@@ -36,8 +38,10 @@ export function openWebDav(h: HostRef) {
 }
 
 /** Opens a saved host the way its primary section dictates. */
-export function connectTo(h: HostRef, target: ConnectTarget | null) {
-  if (target === "webdav") openWebDav(h);
+export function connectTo(h: HostRef, target: ConnectTarget | null, serial?: HostSerial | null) {
+  if (target === "serial") {
+    if (serial) void openConsole(h, serial);
+  } else if (target === "webdav") openWebDav(h);
   else if (target === "s3") openS3(h);
   else openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId, protocol: target });
 }
@@ -52,6 +56,7 @@ export function connectActions(
   protocols: ConnectProtocol[],
   webdav = false,
   s3 = false,
+  serial: HostSerial | null = null,
 ): MenuAction[] {
   const ssh = protocols.includes("ssh");
   return [
@@ -61,6 +66,15 @@ export function connectActions(
       onClick: () =>
         openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId, protocol: p }),
     })),
+    ...(serial
+      ? [
+          {
+            label: tr("Serial console"),
+            icon: <UsbRoundedIcon fontSize="small" />,
+            onClick: () => void openConsole(h, serial),
+          },
+        ]
+      : []),
     {
       label: ssh ? tr("with SFTP") : tr("with SFTP (needs an SSH section)"),
       icon: <FolderCopyRoundedIcon fontSize="small" />,

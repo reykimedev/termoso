@@ -383,7 +383,8 @@ private fun HostForm(
         val webdav = draft.webdav
         val s3 = draft.s3
         val web = draft.web
-        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0)
+        val serial = draft.serial
+        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0) + (if (serial != null) 1 else 0)
         if (draft.ssh) {
             ProtocolHeader("SSH") { vm.update { it.copy(ssh = false) } }
             SshSection(state, draft, vm, inherited, identity)
@@ -537,6 +538,11 @@ private fun HostForm(
             }
         }
 
+        if (serial != null) {
+            ProtocolHeader(stringResource(R.string.serial_console)) { vm.update { it.copy(serial = null) } }
+            SerialConsoleSection(serial) { c -> vm.update { it.copy(serial = c) } }
+        }
+
         if (web != null) {
             ProtocolHeader("Web") { vm.update { it.copy(web = null) } }
             WebSection(
@@ -557,7 +563,7 @@ private fun HostForm(
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
-        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null) {
+        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null || serial == null) {
             Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!draft.ssh) {
                     TextButton(onClick = { vm.update { it.copy(ssh = true) } }) {
@@ -587,6 +593,12 @@ private fun HostForm(
                     TextButton(onClick = { vm.update { it.copy(web = WebDraft(transportId = null, viaHostId = null)) } }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Text(stringResource(R.string.add_web))
+                    }
+                }
+                if (serial == null) {
+                    TextButton(onClick = { vm.update { it.copy(serial = emptySerialDraft()) } }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(stringResource(R.string.add_serial_console))
                     }
                 }
             }

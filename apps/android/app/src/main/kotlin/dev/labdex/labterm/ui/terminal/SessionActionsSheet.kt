@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -188,6 +189,15 @@ fun SessionActionsSheet(
                         Icons.Filled.Refresh,
                         stringResource(R.string.reconnect),
                         onClick = then { shell.launch { shell.sessions.reconnect(session.id) } },
+                    )
+                    RowDivider()
+                }
+                if (session.serial != null && state is SessionState.Connected) {
+                    // ROMMON and password recovery on network gear wait for a break.
+                    ActionRow(
+                        Icons.AutoMirrored.Filled.KeyboardReturn,
+                        stringResource(R.string.send_break),
+                        onClick = then { shell.launch { shell.sendBreak(session.id) } },
                     )
                     RowDivider()
                 }

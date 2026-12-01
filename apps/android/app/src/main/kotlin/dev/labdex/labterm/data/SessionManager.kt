@@ -49,8 +49,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
-/** Which adapter and line settings a serial console was opened with. */
-data class SerialTarget(val adapterKey: String, val line: SerialLine)
+/**
+ * Which adapter and line settings a serial console was opened with, and the
+ * saved host it is the console of (titles the tab). The session itself has no
+ * `hostId`: that would make it look like an SSH session to the host.
+ */
+data class SerialTarget(val adapterKey: String, val line: SerialLine, val consoleOf: String? = null)
 
 @Suppress("DEPRECATION")
 private inline fun <reified T : android.os.Parcelable> Intent.parcelable(key: String): T? =
@@ -399,8 +403,9 @@ class SessionManager(
      * its bytes are pumped into the Rust terminal; the far side is whatever is
      * on the wire, so nothing is saved except the connection history.
      */
-    suspend fun connectSerial(adapterKey: String, line: SerialLine): TerminalSession {
+    suspend fun connectSerial(adapterKey: String, line: SerialLine, consoleOf: String? = null): TerminalSession {
         repo.perms.requireAnywhere("connect.serial")
+        val host = consoleOf?.let { id -> runCatching { repo.read { host(id) } }.getOrNull() }
         val adapter = UsbSerial.find(context, adapterKey)
             ?: throw IllegalStateException(str(R.string.usb_adapter_not_found))
         if (!UsbSerial.requestPermission(context, adapter.device)) {
@@ -419,8 +424,10 @@ class SessionManager(
                 port.close()
             }
         }
-        val opened = repo.read { connectSerial(adapter.key, adapter.name, line, link, options(Transport.SSH), bridge) }
+        val label = host?.label?.ifBlank { null } ?: adapter.name
+        val opened = repo.read { connectSerial(adapter.key, label, line, link, options(Transport.SSH), bridge) }
         pipe = opened.pipe
+        serialPorts[opened.session.id()] = port
         val reader = Thread({
             val buffer = ByteArray(4096)
             try {
@@ -454,7 +461,7 @@ class SessionManager(
         return register(
             TerminalSession(
                 id = opened.session.id(),
-                label = adapter.name,
+                label = label,
                 target = str(R.string.serial_target, line.baudRate.toLong(), adapter.driver.label),
                 hostId = null,
                 vaultId = null,
@@ -463,9 +470,21 @@ class SessionManager(
                 savedOsName = null,
                 rust = opened.session,
                 bridge = bridge,
-                serial = SerialTarget(adapter.key, line),
+                serial = SerialTarget(adapter.key, line, host?.id),
+                hostIcon = host?.icon,
+                hostColor = host?.color,
             ),
         )
+    }
+
+    /** Open USB ports of serial sessions, for Send Break. */
+    private val serialPorts = java.util.concurrent.ConcurrentHashMap<String, UsbSerial.Port>()
+
+    /** Send a break on a serial console (ROMMON, password recovery on network gear). */
+    suspend fun sendBreak(id: String) {
+        val port = serialPorts[id]?.takeIf { it.isOpen }
+            ?: throw IllegalStateException(str(R.string.serial_break_not_open))
+        withContext(Dispatchers.IO) { port.sendBreak() }
     }
 
     /** A shell on this device (`/system/bin/sh` in [localHome] unless [shell] says otherwise). */
@@ -564,7 +583,7 @@ class SessionManager(
             old.hostId != null && old.vaultId != null -> connectHost(old.hostId, old.vaultId, old.transport)
             old.quick != null -> connectQuick(old.quick)
             old.local != null -> connectLocal(old.local, old.target)
-            old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line)
+            old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line, old.serial.consoleOf)
             else -> null
         }
     }
@@ -578,7 +597,7 @@ class SessionManager(
             old.hostId != null && old.vaultId != null -> connectHost(old.hostId, old.vaultId, old.transport)
             old.quick != null -> connectQuick(old.quick)
             old.local != null -> connectLocal(old.local, old.target)
-            old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line)
+            old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line, old.serial.consoleOf)
             else -> return null
         }
         fresh.tabGroupIds.value = old.tabGroupIds.value
@@ -637,6 +656,7 @@ class SessionManager(
     /** Disconnect and drop the tab. */
     suspend fun close(id: String) {
         val session = find(id) ?: return
+        serialPorts.remove(id)
         _sessions.update { list -> list.filterNot { it.id == id } }
         pruneTabGroups()
         if (_activeId.value == id) _activeId.value = _sessions.value.lastOrNull()?.id
@@ -649,6 +669,7 @@ class SessionManager(
         val wanted = ids.toSet()
         val closing = _sessions.value.filter { it.id in wanted }
         if (closing.isEmpty()) return
+        wanted.forEach { serialPorts.remove(it) }
         _sessions.update { list -> list.filterNot { it.id in wanted } }
         pruneTabGroups()
         if (_activeId.value in wanted) _activeId.value = _sessions.value.lastOrNull()?.id
@@ -705,6 +726,7 @@ class SessionManager(
 
     suspend fun closeAll() {
         val list = _sessions.value
+        serialPorts.clear()
         _sessions.value = emptyList()
         _tabGroups.value = emptyMap()
         _activeId.value = null

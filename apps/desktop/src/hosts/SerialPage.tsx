@@ -31,6 +31,7 @@ import { openTerminal } from "@/terminal/store";
 import { goHome } from "@/app/navigation";
 import { monoFontFamily } from "@/theme/theme";
 import { tr } from "@/i18n";
+import { clearSerialPrefill, useSerialPrefill, type SerialPrefill } from "./console";
 
 const WIDTH = 520;
 
@@ -41,14 +42,20 @@ function describePort(p: SerialPortInfo) {
 
 /**
  * Termius' Serial tab: a centred card with the device, baud rate and an
- * Advanced fold-out, then Close / Connect. Nothing here is saved — a serial
- * console is a local, one-off connection, not a host in the vault.
+ * Advanced fold-out, then Close / Connect. On its own it is a one-off
+ * connection; opened for a host's console (see `openConsole`) it starts from
+ * the host's line settings and only asks which port the cable is on.
  */
 export function SerialPage() {
+  const prefill = useSerialPrefill();
+  return <SerialForm key={prefill?.hostId ?? "quick"} prefill={prefill} />;
+}
+
+function SerialForm({ prefill }: { prefill: SerialPrefill | null }) {
   const ports = useSerialPorts(true);
   const list = ports.data ?? [];
-  const [typed, setTyped] = useState<string | null>(null);
-  const [line, setLine] = useState<SerialLine>(defaultSerialLine);
+  const [typed, setTyped] = useState<string | null>(prefill?.candidates[0] ?? null);
+  const [line, setLine] = useState<SerialLine>(prefill?.line ?? defaultSerialLine);
   const [advanced, setAdvanced] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
@@ -68,7 +75,12 @@ export function SerialPage() {
 
   const connect = () => {
     if (!canConnect) return;
-    openTerminal({ kind: "serial", path: path.trim(), line });
+    openTerminal({ kind: "serial", path: path.trim(), line, host_id: prefill?.hostId ?? null });
+    clearSerialPrefill();
+  };
+  const close = () => {
+    clearSerialPrefill();
+    goHome();
   };
 
   return (
@@ -95,7 +107,22 @@ export function SerialPage() {
           <IconTile size={52}>
             <UsbRoundedIcon />
           </IconTile>
-          <Typography variant="h6">{tr("Serial")}</Typography>
+          <Box>
+            <Typography variant="h6">
+              {prefill ? tr("Console of {label}", { label: prefill.label }) : tr("Serial")}
+            </Typography>
+            {prefill && (
+              <Typography variant="body2" color="text.secondary">
+                {prefill.missingCable
+                  ? tr("{cable} is not plugged in. Plug it in and rescan, or pick another port.", {
+                      cable: prefill.missingCable,
+                    })
+                  : prefill.candidates.length > 1
+                    ? tr("Several cables of the saved model are plugged in. Pick the right port.")
+                    : tr("Pick the port the console cable is on.")}
+              </Typography>
+            )}
+          </Box>
         </Box>
 
         <Box sx={{ display: "flex", alignItems: "center", my: 1 }}>
@@ -332,7 +359,7 @@ export function SerialPage() {
         </Box>
 
         <Box sx={{ display: "flex", justifyContent: "space-between", mt: 1 }}>
-          <Button variant="tonal" onClick={goHome} sx={{ minWidth: 88 }}>
+          <Button variant="tonal" onClick={close} sx={{ minWidth: 88 }}>
             {tr("Close")}
           </Button>
           <Button type="submit" variant="contained" disabled={!canConnect} sx={{ minWidth: 112 }}>

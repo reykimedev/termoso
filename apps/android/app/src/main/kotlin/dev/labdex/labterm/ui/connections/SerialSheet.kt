@@ -48,17 +48,25 @@ import dev.labdex.labterm.core.serialBaudRates
 /**
  * Pick an attached USB-UART adapter and its line settings (115200 8N1 by
  * default), then open it as a terminal. The list follows plug/unplug events.
+ * Opened for a host's console it starts from the host's line settings and
+ * [preferredKeys] (adapters of the saved cable model).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SerialSheet(
     onConnect: (adapterKey: String, line: SerialLine) -> Unit,
     onDismiss: () -> Unit,
+    title: String? = null,
+    hint: String? = null,
+    initialLine: SerialLine? = null,
+    preferredKeys: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     var adapters by remember { mutableStateOf(UsbSerial.adapters(context)) }
-    var selected by remember { mutableStateOf(adapters.firstOrNull()?.key) }
-    var line by remember { mutableStateOf(defaultSerialLine()) }
+    var selected by remember {
+        mutableStateOf(preferredKeys.firstOrNull { k -> adapters.any { it.key == k } } ?: adapters.firstOrNull()?.key)
+    }
+    var line by remember { mutableStateOf(initialLine ?: defaultSerialLine()) }
 
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
@@ -91,7 +99,10 @@ fun SerialSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Filled.Usb, contentDescription = null)
-                Text(stringResource(R.string.serial_usb), style = MaterialTheme.typography.titleLarge)
+                Text(title ?: stringResource(R.string.serial_usb), style = MaterialTheme.typography.titleLarge)
+            }
+            if (hint != null) {
+                Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (adapters.isEmpty()) {
                 Text(stringResource(R.string.no_usb_adapters), style = MaterialTheme.typography.bodyLarge)
