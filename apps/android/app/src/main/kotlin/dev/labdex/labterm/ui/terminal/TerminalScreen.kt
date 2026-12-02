@@ -1082,6 +1082,7 @@ private fun ActiveSession(
                 },
                 trailing = if (ownKeyboardShown) {
                     {
+                        KeyboardToolDivider()
                         KeyboardTool(Icons.Filled.AutoAwesome, stringResource(R.string.ask_ai)) { tap(); askAi = true }
                         KeyboardTool(Icons.Filled.Key, stringResource(R.string.password)) { tap(); hiddenInput = true }
                         KeyboardTool(Icons.Filled.ContentPaste, stringResource(R.string.paste_2)) { tap(); paste() }

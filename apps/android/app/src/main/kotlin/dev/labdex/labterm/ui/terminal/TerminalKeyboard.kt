@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,11 +32,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,10 +46,6 @@ import dev.labdex.labterm.core.KeyMods
 import dev.labdex.labterm.core.SpecialKey
 
 private val KbKeyShape = RoundedCornerShape(7.dp)
-private val KbGap = 5.dp
-private val KbRowGap = 6.dp
-private val KbCharHeight = 40.dp
-private val KbSlimHeight = 34.dp
 /** Hold this long for a key's second symbol (or for auto-repeat to start). */
 private const val HOLD_MS = 380L
 private const val REPEAT_MS = 55L
@@ -77,6 +76,7 @@ fun TerminalKeyboard(
     var altLocked by remember { mutableStateOf(false) }
     val lastModTap = remember { mutableMapOf<StickyMod, Long>() }
     val rows = remember(layout, layer, compact) { TerminalKeyboardLayout.rows(layout, layer, compact) }
+    val metrics = TerminalKeyboardLayout.metrics(LocalConfiguration.current.screenHeightDp)
 
     fun afterKey() {
         if (shift == ModState.ONCE) shift = ModState.OFF
@@ -150,27 +150,28 @@ fun TerminalKeyboard(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(KbRowGap),
+            .padding(start = 3.dp, end = 3.dp, top = 2.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(metrics.rowGap.dp),
     ) {
-        KeyRowOf(rows.special, KbSlimHeight) { k -> KbKeyView(k, state(k), ctrlArmed, upper, ::fire) }
+        val gap = metrics.keyGap.dp
+        KeyRowOf(rows.special, metrics.slimHeight.dp, gap) { k -> KbKeyView(k, state(k), ctrlArmed, upper, slim = true, ::fire) }
         rows.rows.forEach { row ->
-            // The 12-key number and F-key rows are slimmer than the letter rows.
-            val slim = row.size >= 12
-            KeyRowOf(row, if (slim) KbSlimHeight else KbCharHeight) { k -> KbKeyView(k, state(k), ctrlArmed, upper, ::fire) }
+            val slim = TerminalKeyboardLayout.isSlim(row)
+            val height = if (slim) metrics.slimHeight.dp else metrics.charHeight.dp
+            KeyRowOf(row, height, gap) { k -> KbKeyView(k, state(k), ctrlArmed, upper, slim, ::fire) }
         }
     }
 }
 
 @Composable
-private fun KeyRowOf(row: List<KbKey>, height: Dp, content: @Composable (KbKey) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(KbGap)) {
+private fun KeyRowOf(row: List<KbKey>, height: Dp, gap: Dp, content: @Composable (KbKey) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(gap)) {
         row.forEach { k ->
             val below = k.below
             Box(Modifier.weight(k.weight).fillMaxSize()) {
                 if (below != null) {
                     // ↑ over ↓: two half-height keys in one slot, like a laptop's arrow cluster.
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box(Modifier.weight(1f).fillMaxWidth()) { content(k.copy(below = null)) }
                         Box(Modifier.weight(1f).fillMaxWidth()) { content(below) }
                     }
@@ -188,6 +189,7 @@ private fun KbKeyView(
     mod: ModState,
     ctrlArmed: Boolean,
     upper: Boolean,
+    slim: Boolean,
     fire: (KbAction) -> Unit,
 ) {
     if (key.action == KbAction.Gap) return
@@ -275,42 +277,69 @@ private fun KbKeyView(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // The hold symbol, the label and the caption each get their own line, so they never
+        // draw over each other on a narrow key. While Ctrl is armed its hint replaces both
+        // extras, which keeps a letter key at two lines.
+        val top = if (ctrlHint == null) key.holdLabel else null
+        val bottom = ctrlHint ?: key.caption
         val mono = FontFamily.Monospace
-        Text(
-            label,
-            color = foreground,
-            fontFamily = mono,
-            fontSize = when {
-                key.style == KbKeyStyle.CHAR -> 17.sp
-                label.length <= 2 -> 15.sp
-                label.length <= 4 -> 12.sp
-                else -> 11.sp
+        // Keys have a fixed height, so their text ignores the system font scale (as keyboard
+        // apps do); a larger font setting would otherwise push the lines off the key.
+        fun kbSp(size: Float) = (size / density.fontScale).sp
+        val labelSize = kbSp(
+            when {
+                key.style == KbKeyStyle.CHAR -> if (slim || top != null) 15f else 17f
+                label.length <= 2 -> 14f
+                label.length <= 4 -> 12f
+                else -> 11f
             },
-            fontWeight = if (key.style == KbKeyStyle.FUNCTION) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            modifier = if (key.caption != null) Modifier.padding(bottom = 8.dp) else Modifier,
         )
-        key.holdLabel?.let {
+        val smallSize = kbSp(8f)
+        val smallLine = kbSp(9f)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            top?.let {
+                Text(
+                    it,
+                    color = colors.onSurfaceVariant,
+                    fontFamily = mono,
+                    fontSize = smallSize,
+                    lineHeight = smallLine,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+            }
             Text(
-                it,
-                color = colors.onSurfaceVariant,
+                label,
+                color = foreground,
                 fontFamily = mono,
-                fontSize = 9.sp,
+                fontSize = labelSize,
+                lineHeight = labelSize * 1.15f,
+                fontWeight = if (key.style == KbKeyStyle.FUNCTION) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 3.dp),
+                softWrap = false,
+                overflow = TextOverflow.Clip,
             )
-        }
-        (ctrlHint ?: key.caption)?.let {
-            Text(
-                it,
-                color = if (ctrlHint != null) colors.primary else colors.onSurfaceVariant,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
-            )
+            bottom?.let {
+                Text(
+                    it,
+                    color = if (ctrlHint != null) colors.primary else colors.onSurfaceVariant,
+                    fontSize = smallSize,
+                    lineHeight = smallLine,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+            }
         }
     }
+}
+
+/** Separates the scrolling suggestions from the fixed tool buttons, so chips never run under them. */
+@Composable
+fun KeyboardToolDivider() {
+    VerticalDivider(Modifier.height(20.dp).padding(horizontal = 2.dp), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 /** An icon button at the right end of the suggestion strip while [TerminalKeyboard] is shown. */
@@ -318,7 +347,7 @@ private fun KbKeyView(
 fun KeyboardTool(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(36.dp)
+            .size(width = 34.dp, height = AUTOCOMPLETE_STRIP_HEIGHT)
             .clip(KbKeyShape)
             .clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,

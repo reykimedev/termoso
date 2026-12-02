@@ -57,6 +57,12 @@ data class KbKey(
     val below: KbKey? = null,
 )
 
+/**
+ * Key sizes in dp. Letter rows are [charHeight]; the special row and the 12-key number and
+ * F-key rows are [slimHeight].
+ */
+data class KbMetrics(val charHeight: Int, val slimHeight: Int, val rowGap: Int, val keyGap: Int)
+
 /** The rows the keyboard draws, top to bottom. */
 data class KbRows(val special: List<KbKey>, val rows: List<List<KbKey>>)
 
@@ -167,6 +173,24 @@ object TerminalKeyboardLayout {
 
     private fun ctrl(letter: Char, what: String) =
         KbKey("^${letter.uppercaseChar()}", KbAction.Ctrl(letter), style = KbKeyStyle.FUNCTION, caption = what)
+
+    /**
+     * Key sizes for a screen [screenHeightDp] tall. Keys stay at least 36 dp tall on a phone
+     * held upright; a short screen (landscape) gets slimmer keys so the terminal keeps room.
+     */
+    fun metrics(screenHeightDp: Int): KbMetrics = when {
+        screenHeightDp < 500 -> KbMetrics(charHeight = 30, slimHeight = 26, rowGap = 3, keyGap = 4)
+        else -> KbMetrics(charHeight = 36, slimHeight = 30, rowGap = 4, keyGap = 4)
+    }
+
+    /** Total height of [rows] drawn with [m], without the keyboard's outer padding. */
+    fun height(rows: KbRows, m: KbMetrics): Int {
+        val heights = listOf(m.slimHeight) + rows.rows.map { if (isSlim(it)) m.slimHeight else m.charHeight }
+        return heights.sum() + m.rowGap * (heights.size - 1)
+    }
+
+    /** The 12-key number and F-key rows are slimmer than the letter rows. */
+    fun isSlim(row: List<KbKey>): Boolean = row.size >= 12
 
     /** Text a letter key types under the keyboard's own shift (Ctrl+letter stays lower case). */
     fun shifted(text: String, shift: Boolean): String =
