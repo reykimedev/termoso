@@ -1,10 +1,6 @@
 package dev.labdex.labterm.ui.netbird
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.net.Uri
 import android.util.Log
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -430,20 +426,13 @@ internal fun idleChoiceLabel(secs: UInt?): String = when (secs) {
     }
 }
 
-/** Opens [url] in a Custom Tab (falls back to the default browser); false when no browser exists. */
-private fun openBrowser(context: Context, url: String): Boolean =
-    try {
-        CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(url))
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    }
-
 /**
  * Sign in to a NetBird network with the user's own account at the identity provider the
- * NetBird server uses (Authentik, ...). The browser comes back to a short-lived listener on
- * localhost; this device then joins as the user's own peer. Calls [onDone] with true once
- * signed in, false when cancelled or failed.
+ * NetBird server uses (Authentik, ...). The page opens in the app's own private web view
+ * ([VpnSignInPage]), which hands the redirect over without anything listening on localhost;
+ * only "Use browser" (or a phone without WebView profiles) goes to a browser, which comes back
+ * to a short-lived localhost listener. This device then joins as the user's own peer. Calls
+ * [onDone] with true once signed in, false when cancelled or failed.
  */
 @Composable
 fun NetbirdSignInDialog(
@@ -460,16 +449,48 @@ fun NetbirdSignInDialog(
     var starting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var url by remember { mutableStateOf<String?>(null) }
+    // The page shown in the app's own web view; null once in a browser (or not yet).
+    var page by remember { mutableStateOf<String?>(null) }
     var account by remember { mutableStateOf(network.account.orEmpty()) }
 
     fun cancel() {
         // onDone closes the dialog and cancels its scope: start right away and finish regardless.
+        // A sign-in that is still starting is cancelled where its start is caught below.
         if (waiting) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 withContext(NonCancellable) { repo.read { transportSignInCancel(id) } }
             }
         }
+        page = null
         onDone(false)
+    }
+
+    fun useBrowser() {
+        scope.launch {
+            try {
+                val u = repo.read { transportSignInInBrowser(id) }
+                page = null
+                url = u
+                if (!VpnSignInBrowser.openOutside(context, u)) error = str(R.string.netbird_no_browser)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.userMessage()
+            }
+        }
+    }
+
+    page?.let { p ->
+        // Instead of the dialog, so the dialog can't sit on top of the page.
+        VpnSignInPage(
+            title = str(R.string.netbird_sign_in_to, network.label),
+            url = p,
+            // Called on WebView threads; the sign-in takes it or says it isn't its redirect.
+            onRedirect = { target -> repo.app.transportSignInRedirect(id, target) },
+            onUseBrowser = ::useBrowser,
+            onClose = ::cancel,
+        )
+        return
     }
 
     AlertDialog(
@@ -480,6 +501,7 @@ fun NetbirdSignInDialog(
                 Text(
                     stringResource(
                         when {
+                            waiting && url == null -> R.string.netbird_sign_in_waiting_app
                             waiting -> R.string.netbird_sign_in_waiting
                             starting -> R.string.netbird_sign_in_starting
                             else -> R.string.netbird_sign_in_hint
@@ -498,7 +520,10 @@ fun NetbirdSignInDialog(
         },
         confirmButton = {
             if (waiting) {
-                TextButton(onClick = { url?.let { openBrowser(context, it) } }) { Text(stringResource(R.string.netbird_reopen_browser)) }
+                TextButton(onClick = {
+                    val u = url
+                    if (u != null) VpnSignInBrowser.openOutside(context, u) else useBrowser()
+                }) { Text(stringResource(if (url != null) R.string.netbird_reopen_browser else R.string.netbird_use_browser)) }
             } else {
                 TextButton(enabled = !starting, onClick = {
                     error = null
@@ -508,25 +533,35 @@ fun NetbirdSignInDialog(
                             // Keeps the process in the foreground while the browser is in
                             // front: the sign-in's localhost listener lives here.
                             VpnSignIns.add(id, str(R.string.notif_vpn_sign_in, network.label), network.managementUrl ?: "")
-                            val u = try {
-                                repo.read { transportSignInBegin(id, account.trim().ifEmpty { null }) }
+                            val inApp = VpnSignInBrowser.inAppSupported()
+                            val begun = try {
+                                repo.read { transportSignInBegin(id, account.trim().ifEmpty { null }, inApp) }
                             } finally {
                                 starting = false
                             }
-                            url = u
-                            if (!openBrowser(context, u)) {
-                                repo.read { transportSignInCancel(id) }
-                                error = str(R.string.netbird_no_browser)
-                                return@launch
+                            url = null
+                            if (begun.redirectUrl != null) {
+                                page = begun.authUrl
+                            } else {
+                                url = begun.authUrl
+                                if (!VpnSignInBrowser.openOutside(context, begun.authUrl)) {
+                                    repo.read { transportSignInCancel(id) }
+                                    error = str(R.string.netbird_no_browser)
+                                    return@launch
+                                }
                             }
                             waiting = true
                             val email = repo.write { transportSignInFinish(id) }
+                            page = null
                             onNotify(if (email != null) str(R.string.netbird_signed_in_as, email) else str(R.string.netbird_signed_in))
                             onDone(true)
                         } catch (e: CancellationException) {
+                            // Closed while starting: the sign-in may have begun meanwhile.
+                            withContext(NonCancellable) { repo.read { transportSignInCancel(id) } }
                             throw e
                         } catch (e: Exception) {
                             waiting = false
+                            page = null
                             Log.w("LabtermNetbird", "sign-in to ${network.label} failed", e)
                             error = e.userMessage()
                         } finally {

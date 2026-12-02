@@ -1783,9 +1783,9 @@ async fn ssh_connect<R: Runtime>(
                 (None, None) => Some(ui_prompt),
             };
         // A team network this device has not joined yet: sign in first, in
-        // the browser, so the dial below can start the peer.
+        // the app's own sign-in window, so the dial below can start the peer.
         if let Ok(store) = state.store() {
-            crate::vpn::ensure_signed_in(&store, resolved).await?;
+            crate::vpn::ensure_signed_in(app, &store, resolved).await?;
         }
         let opts = ConnectOptions {
             target: target.clone(),

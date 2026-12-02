@@ -15,7 +15,10 @@ use std::time::Duration;
 use labterm_core::model::{Entity, ResolvedHost, Transport};
 use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
-use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED, SignIn};
+pub use labterm_netbird::SignInMode;
+use labterm_netbird::{
+    Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED, SignIn, SignInHandle,
+};
 
 pub use labterm_netbird::{Details, DnsGroup, HostTest, LIBRARY, PeerDetails};
 use uuid::Uuid;
@@ -61,8 +64,32 @@ pub fn set_data_dir(dir: &str) {
 /// computer's host name).
 static DEVICE_NAME: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("Labterm".to_owned()));
 
-/// Sign-ins waiting for the browser, by network.
-static SIGN_INS: LazyLock<Mutex<HashMap<Uuid, SignIn>>> = LazyLock::new(Default::default);
+/// A sign-in in progress. `sign_in` is taken by [`sign_in_finish`]; the
+/// handle stays until it returns, so a cancel, the redirect from the app's
+/// web view and a move to the browser still reach a sign-in that waits.
+struct Pending {
+    sign_in: Option<SignIn>,
+    handle: SignInHandle,
+}
+
+/// Sign-ins in progress, by network.
+static SIGN_INS: LazyLock<Mutex<HashMap<Uuid, Pending>>> = LazyLock::new(Default::default);
+
+fn sign_ins() -> std::sync::MutexGuard<'static, HashMap<Uuid, Pending>> {
+    SIGN_INS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Where to show a sign-in, from [`sign_in_begin`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInPage {
+    /// The identity provider's sign-in page.
+    pub auth_url: String,
+    /// Show the page in the app's own private web view and hand every URL
+    /// it is about to load to [`sign_in_redirect`]; the one this names
+    /// never loads. `None`: open the page in a browser outside the app
+    /// (it comes back to a short-lived listener on localhost).
+    pub redirect_url: Option<String>,
+}
 
 /// Set this device's peer name; empty keeps the current one.
 pub fn set_device_name(name: &str) {
@@ -393,15 +420,21 @@ pub fn needs_sign_in(store: &Arc<Store>, resolved: &ResolvedHost) -> Option<Enti
 }
 
 /// Start signing in to a network as `account` (`None` = anyone): returns
-/// the URL to open in a browser. The account is remembered on this device.
-/// `return_url` is where the browser goes once it handed over the code
-/// (`None` shows a "signed in" page).
+/// the page to show and how. The account is remembered on this device.
+/// `return_url` is where a browser outside the app goes once it handed
+/// over the code (`None` shows a "signed in" page).
+///
+/// [`SignInMode::InApp`] keeps the sign-in inside the app: its own web
+/// view with its own cookies, and no localhost listener at all, so neither
+/// the system browser's sessions nor NetBird's own app on this device get
+/// mixed up with Labterm's sign-in.
 pub async fn sign_in_begin(
     store: &Arc<Store>,
     network_id: Uuid,
     account: Option<String>,
     return_url: Option<&str>,
-) -> Result<String> {
+    mode: SignInMode,
+) -> Result<SignInPage> {
     let c = network(store, network_id)?;
     let name = device_name(store, store.require::<Transport>(network_id)?.vault_id);
     let account = account
@@ -414,47 +447,83 @@ pub async fn sign_in_begin(
             &name,
             account.as_deref(),
             return_url,
+            mode,
             &StoreKeys(store.clone()),
         )
         .await
         .inspect_err(
             |e| tracing::warn!(network = %network_id, "netbird: sign-in start failed: {e}"),
         )?;
-    let url = pending.auth_url.clone();
-    if let Some(old) = SIGN_INS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .insert(network_id, pending)
-    {
-        NETBIRD.cancel_sign_in(old.handle());
+    let page = SignInPage {
+        auth_url: pending.auth_url.clone(),
+        redirect_url: pending.redirect_url.clone(),
+    };
+    let handle = pending.handle();
+    if let Some(old) = sign_ins().insert(
+        network_id,
+        Pending {
+            sign_in: Some(pending),
+            handle,
+        },
+    ) {
+        NETBIRD.cancel_sign_in(old.handle);
     }
-    Ok(url)
+    Ok(page)
+}
+
+/// Hand over a URL the sign-in web view of [`sign_in_begin`] is about to
+/// load. True when it is the sign-in's redirect: the web view must not
+/// load it (the sign-in took it, [`sign_in_finish`] goes on).
+pub fn sign_in_redirect(network_id: Uuid, url: &str) -> bool {
+    let Some(handle) = sign_ins().get(&network_id).map(|p| p.handle) else {
+        return false;
+    };
+    NETBIRD.sign_in_redirect(handle, url)
+}
+
+/// Move a sign-in from the app's web view to a browser outside the app
+/// (an identity provider that refuses embedded web views, or a security
+/// key only the browser can use): returns the page to open there.
+pub fn sign_in_in_browser(network_id: Uuid) -> Result<String> {
+    let handle = sign_ins()
+        .get(&network_id)
+        .map(|p| p.handle)
+        .ok_or_else(|| ClientError::invalid("no sign-in in progress"))?;
+    Ok(NETBIRD.sign_in_in_browser(handle)?)
 }
 
 /// Wait for the browser to come back from [`sign_in_begin`]; returns the
 /// signed-in email when the identity provider gives one.
 pub async fn sign_in_finish(store: &Arc<Store>, network_id: Uuid) -> Result<Option<String>> {
     let c = network(store, network_id)?;
-    let pending = SIGN_INS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&network_id)
+    let pending = sign_ins()
+        .get_mut(&network_id)
+        .and_then(|p| p.sign_in.take())
         .ok_or_else(|| ClientError::invalid("no sign-in in progress"))?;
+    let handle = pending.handle();
     let done = NETBIRD
         .finish_sign_in(pending, &c, &StoreKeys(store.clone()), SIGN_IN_TIMEOUT)
-        .await
+        .await;
+    forget_sign_in(network_id, handle);
+    let done = done
         .inspect_err(|e| tracing::warn!(network = %network_id, "netbird: sign-in failed: {e}"))?;
     Ok(done.email)
 }
 
-/// Give up a sign-in (the user closed the browser).
+/// Drop the entry of a finished sign-in, unless a newer one replaced it.
+fn forget_sign_in(network_id: Uuid, handle: SignInHandle) {
+    let mut all = sign_ins();
+    if all.get(&network_id).is_some_and(|p| p.handle == handle) {
+        all.remove(&network_id);
+    }
+}
+
+/// Give up a sign-in (the user closed the browser or the dialog). This
+/// also ends a [`sign_in_finish`] that waits, and with it the sign-in's
+/// localhost listener, if it has one.
 pub fn sign_in_cancel(network_id: Uuid) {
-    if let Some(p) = SIGN_INS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&network_id)
-    {
-        NETBIRD.cancel_sign_in(p.handle());
+    if let Some(p) = sign_ins().remove(&network_id) {
+        NETBIRD.cancel_sign_in(p.handle);
     }
 }
 

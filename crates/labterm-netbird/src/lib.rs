@@ -258,8 +258,13 @@ pub const SIGN_IN_NEEDED: &str = "VPN sign-in needed";
 
 /// An SSO sign-in waiting for the browser.
 pub struct SignIn {
-    /// Open this in a browser (on Android: a Custom Tab).
+    /// The sign-in page.
     pub auth_url: String,
+    /// With [`SignInMode::InApp`]: the redirect URL the app's own web view
+    /// hands to [`Netbird::sign_in_redirect`] instead of loading it.
+    /// `None` when the sign-in listens on localhost for a browser outside
+    /// the app (that mode, Tailscale, or an older library).
+    pub redirect_url: Option<String>,
     handle: usize,
 }
 
@@ -270,8 +275,19 @@ impl SignIn {
     }
 }
 
+/// Where the sign-in page opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInMode {
+    /// In the app's own private web view, which hands the redirect over:
+    /// nothing listens on localhost.
+    InApp,
+    /// In a browser outside the app, which comes back to a short-lived
+    /// listener on localhost.
+    Browser,
+}
+
 /// Cancels a sign-in, see [`Netbird::cancel_sign_in`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignInHandle(usize);
 
 /// Whether a start error means the server wants the user to sign in again
@@ -314,6 +330,8 @@ struct LoginOptions<'a> {
     account: &'a str,
     /// Where the browser goes after the callback; empty shows a page.
     return_url: &'a str,
+    /// The app's web view hands the redirect over: don't listen.
+    catch_redirect: bool,
 }
 
 #[derive(Deserialize)]
@@ -1100,10 +1118,14 @@ impl Netbird {
         device_name: &str,
         account: Option<&str>,
         return_url: Option<&str>,
+        mode: SignInMode,
         keys: &dyn PeerKeys,
     ) -> Result<SignIn> {
         config.check()?;
         let saved = keys.load(&config.peer_slot());
+        let catch_redirect = mode == SignInMode::InApp
+            && ffi::library(self.library_path.as_deref())
+                .is_ok_and(ffi::Library::can_catch_redirect);
         let options = Zeroizing::new(
             serde_json::to_string(&LoginOptions {
                 provider: &config.provider,
@@ -1114,6 +1136,7 @@ impl Netbird {
                 device_name,
                 account: account.map(str::trim).unwrap_or(""),
                 return_url: return_url.unwrap_or(""),
+                catch_redirect,
             })
             .map_err(|e| CoreError::Invalid(e.to_string()))?,
         );
@@ -1146,6 +1169,8 @@ impl Netbird {
         struct Begin {
             auth_url: String,
             #[serde(default)]
+            redirect_url: String,
+            #[serde(default)]
             timings: String,
         }
         let begin: Begin = serde_json::from_str(&out)
@@ -1169,8 +1194,43 @@ impl Netbird {
         );
         Ok(SignIn {
             auth_url: begin.auth_url,
+            redirect_url: (catch_redirect && !begin.redirect_url.is_empty())
+                .then_some(begin.redirect_url),
             handle,
         })
+    }
+
+    /// Hand over a URL the app's sign-in web view is about to load. True
+    /// when it is the sign-in's redirect: the web view must not load it
+    /// ([`Self::finish_sign_in`] got it).
+    pub fn sign_in_redirect(&self, handle: SignInHandle, url: &str) -> bool {
+        ffi::library(self.library_path.as_deref())
+            .is_ok_and(|lib| lib.login_redirect(handle.0, url))
+    }
+
+    /// Move a sign-in from the app's web view to a browser outside the app
+    /// (an identity provider that refuses embedded web views, a security
+    /// key the web view can't reach): starts the localhost listener and
+    /// returns the page to open there.
+    pub fn sign_in_in_browser(&self, handle: SignInHandle) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Listen {
+            auth_url: String,
+        }
+        let lib = ffi::library(self.library_path.as_deref())
+            .map_err(|e| CoreError::Transport(format!("netbird: {e}")))?;
+        let out = lib
+            .login_listen(handle.0)
+            .map_err(|e| CoreError::Transport(format!("sign-in: {e}")))?;
+        let l: Listen = serde_json::from_str(&out)
+            .map_err(|e| CoreError::Transport(format!("netbird: bad sign-in result: {e}")))?;
+        if !web_url(&l.auth_url) {
+            return Err(CoreError::Transport(
+                "the server's sign-in page is not an https:// address".into(),
+            ));
+        }
+        tracing::info!("netbird: sign-in moved to the browser");
+        Ok(l.auth_url)
     }
 
     /// Wait (up to `timeout`) for the browser to come back, register this

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use labterm_core::model::{Entity, Transport};
-use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED};
+use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED, SignInMode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -141,7 +141,14 @@ async fn sign_in_as(
     account: Option<&str>,
 ) -> Result<Option<String>, String> {
     let pending = nb
-        .sign_in(net, "labterm-e2e-sso", account, None, keys.as_ref())
+        .sign_in(
+            net,
+            "labterm-e2e-sso",
+            account,
+            None,
+            SignInMode::Browser,
+            keys.as_ref(),
+        )
         .await
         .expect("sign-in start");
     assert!(
@@ -149,6 +156,7 @@ async fn sign_in_as(
         "{}",
         pending.auth_url
     );
+    assert!(pending.redirect_url.is_none());
     let url = pending.auth_url.clone();
     let browser = tokio::task::spawn_blocking(move || {
         std::process::Command::new("python3")
@@ -163,7 +171,61 @@ async fn sign_in_as(
         .finish_sign_in(pending, net, keys.as_ref(), Duration::from_secs(60))
         .await;
     assert!(browser.await.unwrap().success(), "browser step failed");
+    // The listener goes with the sign-in.
+    assert!(
+        std::net::TcpStream::connect("127.0.0.1:53000").is_err(),
+        "still listening after the sign-in"
+    );
     done.map(|d| d.email).map_err(|e| e.to_string())
+}
+
+/// Signs in like the app's own web view does: nothing listens on
+/// localhost; the redirect is handed over instead of loaded.
+async fn sign_in_in_app(nb: &Arc<Netbird>, keys: &Arc<MemKeys>, net: &NetworkConfig) {
+    let pending = nb
+        .sign_in(
+            net,
+            "labterm-e2e-sso",
+            None,
+            None,
+            SignInMode::InApp,
+            keys.as_ref(),
+        )
+        .await
+        .expect("sign-in start");
+    let redirect = pending.redirect_url.clone().expect("a redirect to catch");
+    assert!(redirect.starts_with("http://localhost:53000"), "{redirect}");
+    assert!(
+        std::net::TcpStream::connect("127.0.0.1:53000").is_err(),
+        "an in-app sign-in listens on localhost"
+    );
+    let url = pending.auth_url.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("python3")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sso-login.py"))
+            .arg(url)
+            .arg(env("NB_E2E_SSO_USER"))
+            .arg(env("NB_E2E_SSO_PASSWORD"))
+            .arg("--catch")
+            .output()
+            .expect("run sso-login.py")
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "browser step failed");
+    let target = String::from_utf8(out.stdout).unwrap();
+    let handle = pending.handle();
+    // Anything else the web view loads is not the sign-in's business.
+    assert!(!nb.sign_in_redirect(handle, "https://idp.example.com/"));
+    assert!(nb.sign_in_redirect(handle, target.trim()));
+    let email = nb
+        .finish_sign_in(pending, net, keys.as_ref(), Duration::from_secs(60))
+        .await
+        .expect("in-app sign-in");
+    assert_eq!(
+        email.email.as_deref(),
+        Some(env("NB_E2E_SSO_USER").as_str())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -194,9 +256,9 @@ async fn sign_in_joins_as_own_peer() {
     let first = keys.load(&net.peer_slot()).unwrap();
     echo(&nb, &keys, net.clone(), &target).await;
 
-    // Signing in again keeps the same peer.
+    // Signing in again keeps the same peer, here in the app's own web view.
     nb.stop_all().await;
-    sign_in(&nb, &keys, &net).await;
+    sign_in_in_app(&nb, &keys, &net).await;
     assert_eq!(*keys.load(&net.peer_slot()).unwrap(), *first);
     echo(&nb, &keys, net.clone(), &env("NB_E2E_TARGET_NAME")).await;
     nb.stop_all().await;
@@ -290,7 +352,14 @@ async fn expired_login_keeps_or_asks_for_the_sign_in() {
     login_expiry(true);
 
     let pending = nb
-        .sign_in(&net, "labterm-e2e-renew", None, None, keys.as_ref())
+        .sign_in(
+            &net,
+            "labterm-e2e-renew",
+            None,
+            None,
+            SignInMode::Browser,
+            keys.as_ref(),
+        )
         .await
         .expect("sign-in start");
     let url = pending.auth_url.clone();

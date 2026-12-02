@@ -72,7 +72,7 @@ pub use live::{LiveEndReason, LiveListener, LiveParticipantCard, LiveShare, is_l
 pub use netbird::{
     HostReachItem, HostReachState, TransportActive, TransportDetails, TransportDnsGroup,
     TransportHost, TransportHostTest, TransportIdleStop, TransportItem, TransportPeer,
-    TransportState,
+    TransportSignIn, TransportState,
 };
 pub use oidc::{OidcKeyChoice, OidcProviderItem, OidcSessionItem, UrlOpener, set_url_opener};
 pub use presence::{PresenceEntryCard, PresenceSessionCard, TeamPresenceCard};

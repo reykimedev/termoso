@@ -125,7 +125,7 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
               }
             >
               {busy === "signIn"
-                ? tr("Waiting for the browser…")
+                ? tr("Waiting for sign-in…")
                 : signedIn
                   ? tr("Sign in again")
                   : tr("Sign in")}

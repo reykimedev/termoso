@@ -2065,6 +2065,8 @@
     <string name="netbird_sign_in_hint">Sign in with your NetBird account (for example through Authentik). This phone then joins the network as your own device.</string>
     <string name="netbird_sign_in_waiting">Finish signing in in the browser, then come back here.</string>
     <string name="netbird_reopen_browser">Open browser again</string>
+    <string name="netbird_use_browser">Use browser</string>
+    <string name="netbird_sign_in_waiting_app">Finish signing in on the sign-in page. It is private to Labterm and shares no sign-in with your browser or other apps. Use the browser only if you need a passkey or your provider refuses in-app pages.</string>
     <string name="netbird_no_browser">No browser to sign in with</string>
     <string name="netbird_signed_in_as">Signed in to NetBird as %1$s</string>
     <string name="openid_account">Account (optional)</string>

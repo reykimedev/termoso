@@ -2,8 +2,10 @@
 """Plays the browser in the e2e sign-in test: signs in at the NetBird
 server's embedded identity provider (Dex, local passwords) and follows the
 redirect back to the app's localhost listener. Standard library only.
+With --catch it plays the app's own web view instead: it prints the
+redirect URL (which the app hands over without loading) and stops.
 
-Usage: sso-login.py AUTH_URL EMAIL PASSWORD
+Usage: sso-login.py AUTH_URL EMAIL PASSWORD [--catch]
 """
 import http.cookiejar
 import re
@@ -19,6 +21,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def main() -> None:
     auth_url, email, password = sys.argv[1:4]
+    catch = sys.argv[4:5] == ["--catch"]
     jar = http.cookiejar.CookieJar()
     browse = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     page = browse.open(auth_url, timeout=20)
@@ -38,6 +41,9 @@ def main() -> None:
         target = e.headers.get("Location", "")
     if not target.startswith("http://localhost:"):
         sys.exit(f"unexpected redirect: {target}")
+    if catch:
+        print(target)
+        return
     print(urllib.request.urlopen(target, timeout=60).read().decode())
 
 

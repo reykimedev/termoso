@@ -7,15 +7,18 @@
 //! Windows has no build of it yet: there the networks can be edited, and
 //! hosts set to use one say so when connecting.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use labterm_client::transports;
+use labterm_client::vpn::SignInMode;
 use labterm_core::model::{Entity, ResolvedHost, Transport};
 use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use url::Url;
 use uuid::Uuid;
 
 use crate::error::{DesktopError, Result};
@@ -223,26 +226,105 @@ pub fn dialer(
     client::dialer(store, resolved)
 }
 
-/// When the host's network needs this device to sign in first, do it in the
-/// system browser now (as the account this device remembers for it).
-pub async fn ensure_signed_in(store: &Arc<Store>, resolved: Option<&ResolvedHost>) -> Result<()> {
+/// When the host's network needs this device to sign in first, do it now
+/// (as the account this device remembers for it).
+pub async fn ensure_signed_in<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &Arc<Store>,
+    resolved: Option<&ResolvedHost>,
+) -> Result<()> {
     let Some(network) = resolved.and_then(|r| client::needs_sign_in(store, r)) else {
         return Ok(());
     };
-    sign_in(store, network.id, client::account(store, network.id)).await?;
+    sign_in(app, store, network.id, client::account(store, network.id)).await?;
     Ok(())
 }
 
-async fn sign_in(store: &Arc<Store>, id: Uuid, account: Option<String>) -> Result<Option<String>> {
-    // The desktop browser shows the "signed in" page; the user switches back.
-    let url = client::sign_in_begin(store, id, account, None).await?;
-    if let Err(e) = tauri_plugin_opener::open_url(&url, None::<&str>) {
-        client::sign_in_cancel(id);
-        return Err(DesktopError::invalid(format!(
-            "could not open the browser: {e}"
-        )));
+/// Networks whose sign-in window is open. Closing a window that is still
+/// listed cancels the sign-in (the user closed it); the app takes a window
+/// off the list before it closes it itself.
+static SIGN_IN_WINDOWS: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Default::default);
+
+fn sign_in_label(id: Uuid) -> String {
+    format!("vpn-sign-in-{}", id.simple())
+}
+
+/// Close a network's sign-in window without cancelling its sign-in.
+fn close_sign_in_window<R: Runtime>(app: &AppHandle<R>, id: Uuid) {
+    SIGN_IN_WINDOWS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&id);
+    if let Some(w) = app.get_webview_window(&sign_in_label(id)) {
+        let _ = w.close();
     }
-    client::sign_in_finish(store, id).await
+}
+
+/// The sign-in page in a window of the app's own: a private web view with
+/// in-memory cookies of its own (nothing shared with the system browser,
+/// NetBird's own app or web link tabs), and the redirect back to the app
+/// caught before it loads, so nothing listens on localhost.
+fn open_sign_in_window<R: Runtime>(app: &AppHandle<R>, id: Uuid, url: &str) -> Result<()> {
+    let start = Url::parse(url).map_err(|e| DesktopError::invalid(format!("sign-in page: {e}")))?;
+    close_sign_in_window(app, id);
+    let load_check = move |u: &Url| client::sign_in_redirect(id, u.as_str());
+    let window = WebviewWindowBuilder::new(app, sign_in_label(id), WebviewUrl::External(start))
+        .title("Labterm sign-in")
+        .inner_size(520.0, 720.0)
+        .incognito(true)
+        .on_navigation(move |u| !client::sign_in_redirect(id, u.as_str()))
+        // Where a web view doesn't ask about a redirect, catch it as it
+        // starts loading: it has no listener to reach either way.
+        .on_page_load(move |_, payload| {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                load_check(payload.url());
+            }
+        })
+        .build()
+        .map_err(|e| DesktopError::new("vpn", format!("can't open the sign-in window: {e}")))?;
+    SIGN_IN_WINDOWS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(id);
+    window.on_window_event(move |e| {
+        if matches!(e, WindowEvent::Destroyed)
+            && SIGN_IN_WINDOWS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&id)
+        {
+            client::sign_in_cancel(id);
+        }
+    });
+    Ok(())
+}
+
+async fn sign_in<R: Runtime>(
+    app: &AppHandle<R>,
+    store: &Arc<Store>,
+    id: Uuid,
+    account: Option<String>,
+) -> Result<Option<String>> {
+    let page = client::sign_in_begin(store, id, account, None, SignInMode::InApp).await?;
+    let shown = if page.redirect_url.is_some() {
+        open_sign_in_window(app, id, &page.auth_url)
+    } else {
+        // Tailscale (no redirect to catch) or an older library: the system
+        // browser shows the "signed in" page; the user switches back.
+        open_in_browser(&page.auth_url)
+    };
+    if let Err(e) = shown {
+        client::sign_in_cancel(id);
+        return Err(e);
+    }
+    let done = client::sign_in_finish(store, id).await;
+    close_sign_in_window(app, id);
+    done
+}
+
+fn open_in_browser(url: &str) -> Result<()> {
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|e| DesktopError::invalid(format!("could not open the browser: {e}")))
 }
 
 fn state_dto(store: &Arc<Store>, id: Uuid) -> VpnStateDto {
@@ -399,19 +481,33 @@ pub async fn vpn_network_delete(state: State<'_, AppState>, id: Uuid) -> Result<
 /// Sign in to a network in the system browser as `account` (`None` =
 /// whoever signs in); returns the signed-in email when the provider gives one.
 #[tauri::command]
-pub async fn vpn_sign_in(
+pub async fn vpn_sign_in<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     id: Uuid,
     account: Option<String>,
 ) -> Result<Option<String>> {
     let store = state.store()?;
-    sign_in(&store, id, account).await
+    sign_in(&app, &store, id, account).await
 }
 
 /// Give up a sign-in that is waiting for the browser.
 #[tauri::command]
-pub async fn vpn_sign_in_cancel(id: Uuid) {
+pub async fn vpn_sign_in_cancel<R: Runtime>(app: AppHandle<R>, id: Uuid) {
     client::sign_in_cancel(id);
+    close_sign_in_window(&app, id);
+}
+
+/// Continue a sign-in in the system browser instead of the app's window
+/// (an identity provider that refuses embedded web views, or a passkey the
+/// window can't reach). Only then does the sign-in listen on localhost,
+/// briefly and for its own callback only. The system browser shares its
+/// sign-ins with other apps.
+#[tauri::command]
+pub async fn vpn_sign_in_in_browser<R: Runtime>(app: AppHandle<R>, id: Uuid) -> Result<()> {
+    let url = client::sign_in_in_browser(id)?;
+    close_sign_in_window(&app, id);
+    open_in_browser(&url)
 }
 
 /// Join a network now; it stops again when no connection uses it.

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use labterm_core::model::{Entity, Transport};
-use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED};
+use labterm_netbird::{Netbird, NetworkConfig, NodeState, PeerKeys, SIGN_IN_NEEDED, SignInMode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -145,7 +145,14 @@ async fn sign_in_joins_as_own_node() {
     assert!(err.contains(SIGN_IN_NEEDED), "{err}");
 
     let pending = nb
-        .sign_in(&net, "Labterm e2e Phone", None, None, keys.as_ref())
+        .sign_in(
+            &net,
+            "Labterm e2e Phone",
+            None,
+            None,
+            SignInMode::InApp,
+            keys.as_ref(),
+        )
         .await
         .expect("sign-in start");
     let auth_id = pending

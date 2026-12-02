@@ -308,6 +308,10 @@ function NetworkForm({
   const cancelSignIn = () => {
     if (network) void ipc.vpnSignInCancel(network.id);
   };
+  const signInInBrowser = () => {
+    if (network)
+      ipc.vpnSignInInBrowser(network.id).catch((e: unknown) => setError(errorMessage(e)));
+  };
 
   return (
     <Stack spacing={2}>
@@ -449,9 +453,16 @@ function NetworkForm({
                 {tr("Cancel")}
               </Button>
             )}
+            {busy === "signIn" && (
+              // For passkeys or providers that refuse in-app windows; the
+              // system browser shares its sign-ins with other apps.
+              <Button color="inherit" onClick={signInInBrowser}>
+                {tr("Use system browser")}
+              </Button>
+            )}
             <Button variant="contained" disabled={busy !== null} onClick={() => void signIn()}>
               {busy === "signIn"
-                ? tr("Waiting for the browser…")
+                ? tr("Waiting for sign-in…")
                 : network.signedIn
                   ? tr("Sign in again")
                   : tr("Sign in")}

@@ -31,7 +31,7 @@
     <string name="help_vpn_network_body">Labterm joins the NetBird or Tailscale network itself, and only while a connection uses it. Nothing is installed, and the rest of this device keeps using its normal network.\n\nPick the network in a host\'s or group\'s settings. Hosts without one connect as usual.</string>
 
     <string name="help_vpn_sign_in_title">Signing in to the network</string>
-    <string name="help_vpn_sign_in_body">Each device signs in to the network provider in the browser, as you, the same way the provider\'s own app does.\n\nIn a team vault every member signs in themselves. Setup keys aren\'t shared, because anyone holding one could add devices to the network.</string>
+    <string name="help_vpn_sign_in_body">Each device signs in to the network provider as you, the same way the provider\'s own app does.\n\nThe sign-in page opens in a private Labterm page with its own cookies, so it never shares a sign-in with your browser or the provider\'s own app. Use browser if you need a passkey or your provider refuses in-app pages.\n\nIn a team vault every member signs in themselves. Setup keys aren\'t shared, because anyone holding one could add devices to the network.</string>
 
     <string name="help_access_rules_title">Access rules</string>
     <string name="help_access_rules_body">Rules decide what a role, a member or an IdP group sees in this vault: hidden, connect-only (use a host without seeing its password or key), read-only or editable.\n\nThey keep a vault tidy, but they aren\'t encryption: every member holds the vault key. Put hosts that some people must never see in a separate vault.</string>
