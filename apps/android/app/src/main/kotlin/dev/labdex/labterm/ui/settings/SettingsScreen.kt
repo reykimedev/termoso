@@ -66,6 +66,7 @@ import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.components.SwitchRow
+import dev.labdex.labterm.ui.components.rememberPageScroll
 import dev.labdex.labterm.ui.security.AuthResult
 import dev.labdex.labterm.ui.security.authenticateDevice
 import dev.labdex.labterm.ui.security.deviceAuthProblem
@@ -243,7 +244,7 @@ fun SettingsScreen(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(if (section == null) rememberPageScroll("settings") else rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
             if (section == null) {

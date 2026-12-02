@@ -219,7 +219,7 @@ function PreferencesPage({
   const s = settings.data;
 
   return (
-    <PageBody>
+    <PageBody scrollKey={`settings:${page}`}>
       <Box sx={{ maxWidth: 760, display: "flex", flexDirection: "column", gap: 1.5 }}>
         {page === "security" && <SecurityPage s={s} update={update} />}
         {page === "general" && <General s={s} update={update} />}

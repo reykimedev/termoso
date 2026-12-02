@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
@@ -56,6 +55,7 @@ import dev.labdex.labterm.ui.components.HelpTopic
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
+import dev.labdex.labterm.ui.components.rememberPageScroll
 import dev.labdex.labterm.ui.hosts.PresenceStack
 import dev.labdex.labterm.ui.hosts.rememberVaultPresence
 import dev.labdex.labterm.ui.hosts.viewersByHost
@@ -170,7 +170,7 @@ fun VaultScreen(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberPageScroll("tools"))
                 .padding(horizontal = 16.dp),
         ) {
             if (vault != null) {
