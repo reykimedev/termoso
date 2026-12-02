@@ -102,6 +102,7 @@ cd "$here"
 export NB_E2E_LIB="$work/liblabterm_netbird.so" NB_E2E_MANAGEMENT="$mgmt" NB_E2E_SETUP_KEY="$key" \
   NB_E2E_TARGET="$(sed -n 1p "$work/peer.out")" NB_E2E_TARGET_NAME="$(sed -n 2p "$work/peer.out")" \
   NB_E2E_LAN="$lan_ip:$lan_port" NB_E2E_PAT="$pat" NB_E2E_ROUTERS="$routers" \
+  NB_E2E_STORE="$work/data/store.db" \
   NB_E2E_SSO_USER="admin@example.com" NB_E2E_SSO_PASSWORD="Example-passw0rd-123"
 cargo test -p labterm-netbird --test e2e -- --ignored --test-threads=1 ${NB_E2E_FILTER:-}
 # The dials again through the connection API that Windows uses (no socket pair).

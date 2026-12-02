@@ -6,6 +6,7 @@
 //! `NB_E2E_SETUP_KEY`, `NB_E2E_TARGET` (NetBird IP of an echo peer on 2222),
 //! `NB_E2E_TARGET_NAME` (its NetBird DNS name), `NB_E2E_SSO_USER` and
 //! `NB_E2E_SSO_PASSWORD` (a user of the server's embedded identity provider).
+//! `NB_E2E_STORE` (the server's sqlite store, to expire a login).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -227,6 +228,129 @@ async fn sign_in_checks_the_account() {
     nb.stop_all().await;
 }
 
+/// Turn the account's peer login expiry on (one hour, NetBird's shortest)
+/// or off.
+fn login_expiry(on: bool) {
+    let account = api("GET", "/api/accounts", None)[0].clone();
+    let mut settings = account["settings"].clone();
+    settings["peer_login_expiration_enabled"] = on.into();
+    settings["peer_login_expiration"] = 3600.into();
+    let id = account["id"].as_str().unwrap();
+    api(
+        "PUT",
+        &format!("/api/accounts/{id}"),
+        Some(serde_json::json!({ "settings": settings })),
+    );
+}
+
+/// Move every SSO peer's last login two hours back, so their login has
+/// expired (the server has no API for that).
+fn expire_sso_logins() {
+    let ok = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import sqlite3,sys,datetime; d=sqlite3.connect(sys.argv[1]); \
+             t=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(hours=2); \
+             d.execute(\"update peers set last_login=? where user_id<>''\", \
+             (t.strftime('%Y-%m-%d %H:%M:%S.%f+00:00'),)); d.commit()",
+        ])
+        .arg(env("NB_E2E_STORE"))
+        .status()
+        .expect("python3");
+    assert!(ok.success(), "could not expire the logins");
+}
+
+/// Whether the test peer's last login is more than an hour old (expired
+/// under the one-hour expiry). The API's `login_expired` only changes when
+/// the server's expiry job runs, so this reads the store.
+fn sso_peer_expired() -> bool {
+    let out = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import sqlite3,sys,datetime; d=sqlite3.connect(sys.argv[1]); \
+             r=d.execute(\"select last_login from peers where name='labterm-e2e-renew'\").fetchone(); \
+             t=datetime.datetime.fromisoformat(r[0][:26]+'+00:00'); \
+             print(datetime.datetime.now(datetime.timezone.utc)-t>datetime.timedelta(hours=1))",
+        ])
+        .arg(env("NB_E2E_STORE"))
+        .output()
+        .expect("python3");
+    assert!(out.status.success(), "could not read the store");
+    String::from_utf8_lossy(&out.stdout).trim() == "True"
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a NetBird server; run tests/e2e.sh"]
+async fn expired_login_keeps_or_asks_for_the_sign_in() {
+    let lib = Some(env("NB_E2E_LIB"));
+    let target = env("NB_E2E_TARGET");
+    let keys = Arc::new(MemKeys::default());
+    let nb = Netbird::with_options(lib, Duration::from_secs(2));
+    let net = network(Uuid::new_v4(), None);
+    login_expiry(true);
+
+    let pending = nb
+        .sign_in(&net, "labterm-e2e-renew", None, None, keys.as_ref())
+        .await
+        .expect("sign-in start");
+    let url = pending.auth_url.clone();
+    let browser = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("python3")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sso-login.py"))
+            .arg(url)
+            .arg(env("NB_E2E_SSO_USER"))
+            .arg(env("NB_E2E_SSO_PASSWORD"))
+            .status()
+            .expect("run sso-login.py")
+    });
+    nb.finish_sign_in(pending, &net, keys.as_ref(), Duration::from_secs(60))
+        .await
+        .expect("sign-in");
+    assert!(browser.await.unwrap().success(), "browser step failed");
+    // The sign-in kept the provider's refresh token next to the peer key.
+    let first = keys.load(&net.session_slot()).expect("refresh token kept");
+    assert!(!first.is_empty());
+    echo(&nb, &keys, net.clone(), &target).await;
+    nb.stop_all().await;
+
+    // The happy path (the login runs out, the next connection renews it
+    // with the refresh token) can't run here: the test server's embedded
+    // Dex on sqlite deadlocks on any valid refresh (its password connector
+    // reads the store inside the refresh token's transaction, with one
+    // connection). go/renew_test.go covers the token exchange; real
+    // providers (Authentik, Keycloak) answer normally.
+    expire_sso_logins();
+    assert!(sso_peer_expired(), "the login did not expire");
+
+    // A refresh token the provider no longer accepts: ask to sign in, and
+    // drop the token.
+    keys.save(&net.session_slot(), "revoked-example");
+    let err = match nb
+        .dialer(net.clone(), "labterm-e2e-renew", keys.clone())
+        .dial(&target, 2222)
+        .await
+    {
+        Ok(_) => panic!("connected with an expired login"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains(SIGN_IN_NEEDED), "{err}");
+    assert_eq!(
+        keys.load(&net.session_slot())
+            .as_deref()
+            .map(String::as_str),
+        Some("")
+    );
+
+    // Signing in again keeps the peer, renews the login and stores a new
+    // refresh token.
+    sign_in(&nb, &keys, &net).await;
+    assert!(!keys.load(&net.session_slot()).unwrap().is_empty());
+    assert!(!sso_peer_expired(), "the sign-in did not renew the login");
+    echo(&nb, &keys, net.clone(), &target).await;
+    nb.stop_all().await;
+    login_expiry(false);
+}
+
 /// The management API, with the setup's token.
 fn api(method: &str, path: &str, body: Option<serde_json::Value>) -> serde_json::Value {
     let mut cmd = std::process::Command::new("curl");
@@ -390,7 +514,7 @@ async fn names_resolve_through_nameserver_groups() {
         .test_host(
             &net,
             "labterm-e2e",
-            keys.as_ref(),
+            keys.clone(),
             "lan.home.example.com",
             lan_port.parse().unwrap(),
         )

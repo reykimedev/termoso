@@ -198,7 +198,7 @@ async fn names_resolve_through_split_dns() {
         .test_host(
             &net,
             "labterm-e2e",
-            keys.as_ref(),
+            keys.clone(),
             "peer.home.example.com",
             2222,
         )
