@@ -117,7 +117,18 @@ class WebManager(private val repo: VaultRepository) {
     private val _tabs = MutableStateFlow<Map<String, WebTabHandle>>(emptyMap())
     val tabs: StateFlow<Map<String, WebTabHandle>> = _tabs.asStateFlow()
 
-    private var proxyPort: Int? = null
+    private var proxyPort: Int?
+        get() = activePort
+        set(v) {
+            activePort = v
+        }
+
+    companion object {
+        @Volatile private var activePort: Int? = null
+
+        /** Whether the app's WebViews go through a web tab's proxy right now. */
+        val proxyActive: Boolean get() = activePort != null
+    }
 
     fun find(id: String): WebTabHandle? = _tabs.value[id]
 

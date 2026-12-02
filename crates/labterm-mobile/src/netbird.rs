@@ -125,16 +125,57 @@ pub(crate) fn needs_sign_in(store: &Arc<Store>, resolved: &ResolvedHost) -> Opti
 /// App link the sign-in's browser tab ends on (see the Android manifest).
 const RETURN_URL: &str = "labterm://vpn-signed-in";
 
-/// Start signing in to a network as `account` (`None` = anyone): returns
-/// the URL to open in a browser. The account is remembered on this device.
-/// Once the browser handed over the code it opens [`RETURN_URL`], which
-/// brings the app back to the front and closes the browser tab.
+/// Where to show a sign-in.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TransportSignIn {
+    /// The identity provider's sign-in page.
+    pub auth_url: String,
+    /// Show the page in the app's own private web view and pass every URL
+    /// it is about to load to `transport_sign_in_redirect`; this one never
+    /// loads. `None`: open the page in a browser (Custom Tab) instead.
+    pub redirect_url: Option<String>,
+}
+
+/// Start signing in to a network as `account` (`None` = anyone). The
+/// account is remembered on this device. `in_app`: the app shows the page
+/// in its own private web view and nothing listens on localhost. In a
+/// browser outside the app, once it handed over the code it opens
+/// [`RETURN_URL`], which brings the app back and closes the browser tab.
 pub(crate) async fn sign_in_begin(
     store: &Arc<Store>,
     network_id: &str,
     account: Option<String>,
-) -> Result<String> {
-    Ok(vpn::sign_in_begin(store, parse_id(network_id)?, account, Some(RETURN_URL)).await?)
+    in_app: bool,
+) -> Result<TransportSignIn> {
+    let mode = if in_app {
+        vpn::SignInMode::InApp
+    } else {
+        vpn::SignInMode::Browser
+    };
+    let page = vpn::sign_in_begin(
+        store,
+        parse_id(network_id)?,
+        account,
+        Some(RETURN_URL),
+        mode,
+    )
+    .await?;
+    Ok(TransportSignIn {
+        auth_url: page.auth_url,
+        redirect_url: page.redirect_url,
+    })
+}
+
+/// A URL the sign-in web view is about to load: true when it is the
+/// sign-in's redirect (don't load it).
+pub(crate) fn sign_in_redirect(network_id: &str, url: &str) -> bool {
+    parse_id(network_id).is_ok_and(|id| vpn::sign_in_redirect(id, url))
+}
+
+/// Move a sign-in from the app's web view to a browser: returns the page
+/// to open there.
+pub(crate) fn sign_in_in_browser(network_id: &str) -> Result<String> {
+    Ok(vpn::sign_in_in_browser(parse_id(network_id)?)?)
 }
 
 /// Wait for the browser to come back from [`sign_in_begin`]; returns the

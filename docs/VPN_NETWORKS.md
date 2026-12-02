@@ -200,10 +200,45 @@ from before it started. Labterm Web joins no network, so it shows neither.
 
 The app uses the same sign-in as NetBird's own apps: the authorization code
 flow with PKCE, with the settings the management server hands out
-(`GetPKCEAuthorizationFlow`), and the browser returning to a short-lived
-listener on `localhost` (the server's CLI redirect URLs, usually
-`http://localhost:53000/`). The token registers this phone's WireGuard key
-for the signed-in user. Later connections log in with that key alone.
+(`GetPKCEAuthorizationFlow`) and one of the server's CLI redirect URLs
+(usually `http://localhost:53000/`). The token registers this device's
+WireGuard key for the signed-in user. Later connections log in with that key
+alone.
+
+### Kept apart from the browser and NetBird's own app
+
+The sign-in page opens in a private page of Labterm's own: a window with
+in-memory cookies on desktop, a WebView profile used for nothing else on
+Android (wiped before and after each sign-in). It shares no cookies with the
+system browser, NetBird's own app or Labterm's web link tabs. That matters
+when the same phone or computer also runs NetBird's app: with a shared
+browser, Labterm's sign-in (say as `alice-admin`) left the identity provider
+signed in as that user, and NetBird's app then silently got the same user
+and was refused for a peer that belongs to `alice`.
+
+The redirect back to the app never loads: the private page hands it to the
+sign-in before any request, so nothing listens on `localhost` at all. No
+other app on the device can reach the sign-in, and the port stays free for
+NetBird's own app, which uses the same redirect URLs.
+
+*Use browser* (or *Use system browser* on desktop) moves a sign-in to a
+browser outside the app, for a passkey the in-app page can't reach or a
+provider that refuses in-app pages. On Android it asks for an ephemeral
+Custom Tab, which keeps its own cookies in browsers that support it
+(Chrome 136 and later). Only then does the app listen on `localhost`, and
+only:
+
+- on `127.0.0.1` and `::1`, never other interfaces;
+- for `GET` requests whose `Host` is a loopback name on that port (a web
+  page pointing its own name at `127.0.0.1` can't use it);
+- for the callback with this sign-in's random `state` (the code is useless
+  without the PKCE verifier anyway);
+- until the first such callback, a cancel, or at the latest 10 minutes, even
+  when the app never comes back to finish it.
+
+Android also falls back to the browser when its WebView has no profiles, or
+while a web link tab is open (its proxy setting covers every WebView of the
+app). Labterm Web and iOS join no VPN network, so they have no sign-in.
 
 ### Staying signed in
 

@@ -539,6 +539,8 @@ export const vpnNetworkDelete = (id: Uuid) => invoke<null>("vpn_network_delete",
 export const vpnSignIn = (id: Uuid, account: string | null) =>
   invoke<string | null>("vpn_sign_in", { id, account });
 export const vpnSignInCancel = (id: Uuid) => invoke<null>("vpn_sign_in_cancel", { id });
+/** Continue a waiting sign-in in the system browser instead of the app's window. */
+export const vpnSignInInBrowser = (id: Uuid) => invoke<null>("vpn_sign_in_in_browser", { id });
 export const vpnConnect = (id: Uuid) => invoke<null>("vpn_connect", { id });
 
 // Web links and browser tabs; see src-tauri/src/web.rs.

@@ -1102,18 +1102,34 @@ impl LabtermApp {
         Ok(crate::netbird::needs_sign_in(&self.store, &resolved))
     }
 
-    /// Start signing in to a NetBird network: open the returned URL in a
-    /// browser (Custom Tab), then call `transport_sign_in_finish`.
+    /// Start signing in to a VPN network, then call
+    /// `transport_sign_in_finish`. `in_app`: show the page in the app's own
+    /// private web view (see `TransportSignIn::redirect_url`); otherwise
+    /// open it in a browser (Custom Tab).
     pub fn transport_sign_in_begin(
         &self,
         transport_id: String,
         account: Option<String>,
-    ) -> Result<String> {
+        in_app: bool,
+    ) -> Result<crate::TransportSignIn> {
         RUNTIME.block_on(crate::netbird::sign_in_begin(
             &self.store,
             &transport_id,
             account,
+            in_app,
         ))
+    }
+
+    /// A URL the sign-in web view is about to load: true when it is the
+    /// sign-in's redirect, which the web view must not load.
+    pub fn transport_sign_in_redirect(&self, transport_id: String, url: String) -> bool {
+        crate::netbird::sign_in_redirect(&transport_id, &url)
+    }
+
+    /// Move a sign-in from the app's web view to a browser (Custom Tab):
+    /// returns the page to open there.
+    pub fn transport_sign_in_in_browser(&self, transport_id: String) -> Result<String> {
+        crate::netbird::sign_in_in_browser(&transport_id)
     }
 
     /// Wait (up to 5 minutes) for the browser to come back and join the

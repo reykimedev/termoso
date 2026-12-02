@@ -311,7 +311,14 @@ type tsLogin struct {
 	once sync.Once
 	// Set while finish waits (see pendingLogin.finishing).
 	waitingFlag atomic.Bool
+	// The sign-in page; Tailscale has no redirect to catch, so opening it
+	// in a browser instead (listen) just hands it out again.
+	authURL string
 }
+
+func (l *tsLogin) redirectTo(string) bool { return false }
+
+func (l *tsLogin) listen() (string, error) { return l.authURL, nil }
 
 func beginTsLogin(o loginOptions) (*tsLogin, string, error) {
 	store, err := newStateStore(o.PrivateKey)
@@ -352,7 +359,8 @@ func beginTsLogin(o loginOptions) (*tsLogin, string, error) {
 			return nil, "", errors.New(*n.ErrMessage)
 		}
 		if n.BrowseToURL != nil && *n.BrowseToURL != "" {
-			return l, *n.BrowseToURL, nil
+			l.authURL = *n.BrowseToURL
+			return l, l.authURL, nil
 		}
 	}
 }

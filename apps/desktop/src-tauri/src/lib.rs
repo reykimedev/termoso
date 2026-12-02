@@ -314,6 +314,7 @@ pub fn run() {
             vpn::vpn_network_delete,
             vpn::vpn_sign_in,
             vpn::vpn_sign_in_cancel,
+            vpn::vpn_sign_in_in_browser,
             vpn::vpn_connect,
             vpn::vpn_running,
             vpn::host_reach,

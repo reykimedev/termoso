@@ -36,11 +36,24 @@ import (
 // SSO sign-in: each person joins a network as their own peer by signing in
 // at the identity provider the NetBird server is set up with (Authentik, …),
 // so NetBird's users, groups and policies decide who gets in. The flow is
-// the one NetBird's own apps use: authorization code with PKCE, the browser
-// redirecting to a short-lived listener on localhost. The token only
-// registers (or re-authorizes) this device's WireGuard key; later starts log
-// in with that key alone. When the server's login expiry comes, the
-// provider's refresh token renews the login without the browser (renew.go).
+// the one NetBird's own apps use: authorization code with PKCE and a
+// http://localhost:<port> redirect URL from the server's settings. The token
+// only registers (or re-authorizes) this device's WireGuard key; later
+// starts log in with that key alone. When the server's login expiry comes,
+// the provider's refresh token renews the login without the browser
+// (renew.go).
+//
+// The redirect reaches Labterm one of two ways:
+//   - catch_redirect: the app shows the sign-in page in its own private web
+//     view and hands the redirect URL over (tnb_login_redirect) before the
+//     web view loads it. Nothing listens on localhost at all, so no other
+//     app can talk to this sign-in, and the port stays free for NetBird's own
+//     app on the same device.
+//   - otherwise (or after tnb_login_listen): a listener on 127.0.0.1 and ::1
+//     for a browser outside the app. It takes only GET requests for a
+//     loopback Host on its port, only this sign-in's state, closes after the
+//     first valid callback, and goes with the sign-in at the latest after
+//     loginLifetime even if nobody finishes or cancels it.
 
 type loginOptions struct {
 	// "netbird" (or empty) or "tailscale" (tailscale.go).
@@ -56,6 +69,8 @@ type loginOptions struct {
 	// Where the browser goes once it handed over the code (an app link
 	// that brings Labterm back to the front); empty shows a page instead.
 	ReturnURL string `json:"return_url,omitempty"`
+	// The app catches the redirect in its own web view: don't listen.
+	CatchRedirect bool `json:"catch_redirect,omitempty"`
 	// Tailscale only, as in startOptions.
 	DataDir   string `json:"data_dir,omitempty"`
 	NetworkID string `json:"network_id,omitempty"`
@@ -69,6 +84,12 @@ type signIn interface {
 	// cancel frees a sign-in nobody waits for.
 	cancel()
 	waiting() bool
+	// redirectTo takes a URL the app's web view is about to load; true
+	// when it is this sign-in's redirect (the web view must not load it).
+	redirectTo(raw string) bool
+	// listen switches to a browser outside the app: it starts the
+	// localhost listener and returns the sign-in page to open there.
+	listen() (string, error)
 }
 
 func (p *pendingLogin) finish(timeout time.Duration) (loginResult, error) {
@@ -91,6 +112,9 @@ func (l *tsLogin) waiting() bool { return l.waitingFlag.Load() }
 
 type loginBegin struct {
 	AuthURL string `json:"auth_url"`
+	// With catch_redirect: the redirect URL the app's web view must hand
+	// over instead of loading (tnb_login_redirect); empty otherwise.
+	RedirectURL string `json:"redirect_url,omitempty"`
 	// How long each step took, for the log ("probe 120ms, ...").
 	Timings string `json:"timings,omitempty"`
 }
@@ -120,24 +144,53 @@ func (s *steps) done(name string) {
 
 func (s *steps) String() string { return strings.Join(s.out, ", ") }
 
+// How long a sign-in lives at most, finished or not: then its listener
+// closes and a waiting finish fails. Longer than the app's own wait (5
+// minutes) so that one ends first with its own message. A var for tests.
+var loginLifetime = 10 * time.Minute
+
+// flowConfig is what the management server says about its SSO.
+type flowConfig struct {
+	ClientID      string
+	ClientSecret  string
+	AuthEndpoint  string
+	TokenEndpoint string
+	Scope         string
+	Audience      string
+	RedirectURLs  []string
+	UseIDToken    bool
+}
+
 type pendingLogin struct {
-	// Extra listener on [::1]: browsers may try that first for "localhost".
-	listener6 net.Listener
-	opts      loginOptions
-	key       wgtypes.Key
-	oauth     oauth2.Config
-	useID     bool
-	state     string
-	verifier  string
-	server    *http.Server
+	opts     loginOptions
+	key      wgtypes.Key
+	useID    bool
+	state    string
+	verifier string
+	params   []oauth2.AuthCodeOption
+	// The server's http://localhost:<port> redirect URLs, in its order.
+	redirects []string
 	codes     chan string
 	errs      chan error
 	// Step timings of beginLogin, for the log.
 	timings string
 	once    sync.Once
+	expiry  *time.Timer
 	// Set while tnb_login_finish waits; otherwise a cancel closes the
 	// listener itself, so an abandoned sign-in never keeps its port.
 	finishing atomic.Bool
+	// A callback with this sign-in's state came: later ones are ignored.
+	called atomic.Bool
+
+	mu sync.Mutex
+	// oauth.RedirectURL is the redirect in use, redirect its parsed form.
+	oauth    oauth2.Config
+	redirect *url.URL
+	// The listener's server and sockets; nil while catching the redirect
+	// in the app or once closed.
+	server    *http.Server
+	listeners []net.Listener
+	closed    bool
 }
 
 // Sign-ins in progress by handle. A map rather than cgo.Handle so a late
@@ -150,13 +203,45 @@ var (
 
 func (p *pendingLogin) close() {
 	p.once.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = p.server.Shutdown(ctx)
-		if p.listener6 != nil {
-			p.listener6.Close()
+		p.mu.Lock()
+		p.closed = true
+		if p.expiry != nil {
+			p.expiry.Stop()
 		}
+		p.mu.Unlock()
+		p.stopListening()
 	})
+}
+
+// stopListening closes the localhost listener, if one is open.
+func (p *pendingLogin) stopListening() {
+	p.mu.Lock()
+	srv, ls := p.server, p.listeners
+	p.server, p.listeners = nil, nil
+	p.mu.Unlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	for _, l := range ls {
+		l.Close()
+	}
+}
+
+// expire ends a sign-in that outlived loginLifetime: nobody finished or
+// cancelled it (the app went away), so its port must not stay taken.
+func (p *pendingLogin) expire() {
+	p.abort(errors.New("sign-in timed out"))
+	p.close()
+	loginsMu.Lock()
+	defer loginsMu.Unlock()
+	for h, l := range logins {
+		if l == signIn(p) && !p.waiting() {
+			delete(logins, h)
+		}
+	}
 }
 
 // mgmAddr turns a management URL into the host:port and TLS flag the gRPC
@@ -273,44 +358,48 @@ func beginLogin(o loginOptions) (*pendingLogin, string, error) {
 		return nil, "", errors.New("this NetBird server's SSO settings are incomplete")
 	}
 
-	// The first redirect URL whose localhost port is free, as NetBird does.
-	var listener net.Listener
-	var redirect string
-	var busy []string
-	for _, r := range cfg.GetRedirectURLs() {
-		u, err := url.Parse(r)
-		if err != nil || u.Port() == "" {
-			continue
-		}
-		if h := u.Hostname(); h != "localhost" && h != "127.0.0.1" {
-			continue
-		}
-		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", u.Port()))
-		if err != nil {
-			busy = append(busy, u.Port())
-			continue
-		}
-		listener, redirect = l, r
-		break
+	p, authURL, err := newPendingLogin(o, key, flowConfig{
+		ClientID:      cfg.GetClientID(),
+		ClientSecret:  cfg.GetClientSecret(), //nolint:staticcheck
+		AuthEndpoint:  cfg.GetAuthorizationEndpoint(),
+		TokenEndpoint: cfg.GetTokenEndpoint(),
+		Scope:         cfg.GetScope(),
+		Audience:      cfg.GetAudience(),
+		RedirectURLs:  cfg.GetRedirectURLs(),
+		UseIDToken:    cfg.GetUseIDToken(),
+	})
+	if err != nil {
+		return nil, "", err
 	}
-	if listener == nil {
-		if len(busy) > 0 {
-			return nil, "", fmt.Errorf("localhost port %s for the sign-in is in use on this phone "+
-				"(another app, or an unfinished sign-in): close it or restart Labterm", strings.Join(busy, ", "))
+	if o.CatchRedirect {
+		st.done("prepare")
+	} else {
+		st.done("listen")
+	}
+	p.timings = st.String()
+	return p, authURL, nil
+}
+
+// newPendingLogin prepares the PKCE flow for fc. With o.CatchRedirect it
+// opens nothing; otherwise it starts the localhost listener.
+func newPendingLogin(o loginOptions, key wgtypes.Key, fc flowConfig) (*pendingLogin, string, error) {
+	var redirects []string
+	for _, r := range fc.RedirectURLs {
+		if u, err := url.Parse(r); err == nil && loopbackRedirect(u) {
+			redirects = append(redirects, r)
 		}
+	}
+	if len(redirects) == 0 {
 		return nil, "", fmt.Errorf("the NetBird server lists no http://localhost:<port> redirect URL "+
 			"for sign-in (it sent: %q); add http://localhost:53000 to its PKCE settings",
-			cfg.GetRedirectURLs())
+			fc.RedirectURLs)
 	}
-
 	state, err := randomHex(24)
 	if err != nil {
-		listener.Close()
 		return nil, "", err
 	}
 	verifier, err := randomHex(64)
 	if err != nil {
-		listener.Close()
 		return nil, "", err
 	}
 	sum := sha256.Sum256([]byte(verifier))
@@ -320,89 +409,212 @@ func beginLogin(o loginOptions) (*pendingLogin, string, error) {
 		opts: o,
 		key:  key,
 		oauth: oauth2.Config{
-			ClientID:     cfg.GetClientID(),
-			ClientSecret: cfg.GetClientSecret(), //nolint:staticcheck
+			ClientID:     fc.ClientID,
+			ClientSecret: fc.ClientSecret,
 			Endpoint: oauth2.Endpoint{
-				AuthURL:  cfg.GetAuthorizationEndpoint(),
-				TokenURL: cfg.GetTokenEndpoint(),
+				AuthURL:  fc.AuthEndpoint,
+				TokenURL: fc.TokenEndpoint,
 			},
-			RedirectURL: redirect,
-			Scopes:      withOfflineAccess(scopes(cfg.GetScope()), cfg.GetAuthorizationEndpoint()),
+			Scopes: withOfflineAccess(scopes(fc.Scope), fc.AuthEndpoint),
 		},
-		useID:    cfg.GetUseIDToken(),
-		state:    state,
-		verifier: verifier,
-		codes:    make(chan string, 1),
-		errs:     make(chan error, 1),
+		useID:     fc.UseIDToken,
+		state:     state,
+		verifier:  verifier,
+		redirects: redirects,
+		codes:     make(chan string, 1),
+		errs:      make(chan error, 1),
 	}
-	params := []oauth2.AuthCodeOption{
+	p.params = []oauth2.AuthCodeOption{
 		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
 		oauth2.SetAuthURLParam("code_challenge", challenge),
 	}
-	if a := cfg.GetAudience(); a != "" {
-		params = append(params, oauth2.SetAuthURLParam("audience", a))
+	if fc.Audience != "" {
+		p.params = append(p.params, oauth2.SetAuthURLParam("audience", fc.Audience))
 	}
-	if isGoogle(cfg.GetAuthorizationEndpoint()) {
-		params = append(params, oauth2.AccessTypeOffline)
+	if isGoogle(fc.AuthEndpoint) {
+		p.params = append(p.params, oauth2.AccessTypeOffline)
 	}
 	if a := strings.TrimSpace(o.Account); a != "" {
 		// Ask for this user, not whoever the browser is signed in as.
-		params = append(params,
+		p.params = append(p.params,
 			oauth2.SetAuthURLParam("login_hint", a),
 			oauth2.SetAuthURLParam("prompt", "login"))
 	}
-	authURL := p.oauth.AuthCodeURL(state, params...)
 
-	cbPath := "/"
-	if u, err := url.Parse(redirect); err == nil && u.Path != "" {
-		cbPath = u.Path
+	var authURL string
+	if o.CatchRedirect {
+		// Nothing listens, so any port of the server's list will do.
+		p.useRedirect(redirects[0])
+		authURL = p.authURL()
+	} else if authURL, err = p.listen(); err != nil {
+		return nil, "", err
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc(cbPath, func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		var err error
-		switch {
-		// State first: without it, any page open in the browser could end
-		// this sign-in by requesting the redirect URL with an error.
-		case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(p.state)) != 1:
-			http.Error(w, "invalid state", http.StatusBadRequest)
-			return
-		case q.Get("error") != "":
-			err = fmt.Errorf("sign-in failed: %s %s", q.Get("error"), q.Get("error_description"))
-		case q.Get("code") == "":
-			err = errors.New("sign-in failed: no code")
-		}
-		back := func(msg string) {
-			if o.ReturnURL != "" {
-				http.Redirect(w, r, o.ReturnURL, http.StatusFound)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, page(msg))
-		}
-		if err != nil {
-			select {
-			case p.errs <- err:
-			default:
-			}
-			back("Sign-in failed. Go back to Labterm and try again.")
-			return
-		}
+	p.mu.Lock()
+	p.expiry = time.AfterFunc(loginLifetime, p.expire)
+	p.mu.Unlock()
+	return p, authURL, nil
+}
+
+// loopbackRedirect reports whether u is a redirect URL the app can serve
+// or catch: http on localhost or 127.0.0.1 with an explicit port.
+func loopbackRedirect(u *url.URL) bool {
+	if u.Scheme != "http" || u.Port() == "" {
+		return false
+	}
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1"
+}
+
+func loopbackName(h string) bool {
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func (p *pendingLogin) useRedirect(r string) {
+	u, _ := url.Parse(r)
+	p.oauth.RedirectURL = r
+	p.redirect = u
+}
+
+func (p *pendingLogin) authURL() string {
+	return p.oauth.AuthCodeURL(p.state, p.params...)
+}
+
+func (p *pendingLogin) callbackPath() string {
+	if p.redirect.Path == "" {
+		return "/"
+	}
+	return p.redirect.Path
+}
+
+// isCallback reports whether u is this sign-in's redirect: http, a
+// loopback name, the redirect's port and path.
+func (p *pendingLogin) isCallback(u *url.URL) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+	return u.Scheme == "http" && loopbackName(u.Hostname()) &&
+		u.Port() == p.redirect.Port() && path == p.callbackPath()
+}
+
+// deliver passes a callback's result to finish. It returns false when the
+// state is not this sign-in's (nothing happens then): without that check
+// anything that can reach the callback could end this sign-in with an
+// error, or slip in a code of its own.
+func (p *pendingLogin) deliver(q url.Values) (bool, string) {
+	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(p.state)) != 1 {
+		return false, ""
+	}
+	if p.called.Swap(true) {
+		return true, "Signed in. You can go back to Labterm."
+	}
+	// One callback per sign-in: the listener has done its job.
+	go p.stopListening()
+	var err error
+	switch {
+	case q.Get("error") != "":
+		err = fmt.Errorf("sign-in failed: %s %s", q.Get("error"), q.Get("error_description"))
+	case q.Get("code") == "":
+		err = errors.New("sign-in failed: no code")
+	}
+	if err != nil {
 		select {
-		case p.codes <- q.Get("code"):
+		case p.errs <- err:
 		default:
 		}
-		back("Signed in. You can go back to Labterm.")
-	})
-	p.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	if l6, err := net.Listen("tcp", net.JoinHostPort("::1", listenerPort(listener))); err == nil {
-		p.listener6 = l6
-		go func() { _ = p.server.Serve(l6) }()
+		return true, "Sign-in failed. Go back to Labterm and try again."
 	}
-	go func() { _ = p.server.Serve(listener) }()
-	st.done("listen")
-	p.timings = st.String()
-	return p, authURL, nil
+	select {
+	case p.codes <- q.Get("code"):
+	default:
+	}
+	return true, "Signed in. You can go back to Labterm."
+}
+
+// redirectTo is tnb_login_redirect: the app's web view is about to load
+// raw. The callback is taken here and never loaded, so it never leaves
+// the app.
+func (p *pendingLogin) redirectTo(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !p.isCallback(u) {
+		return false
+	}
+	p.deliver(u.Query())
+	return true
+}
+
+// listen starts the localhost listener on the first of the server's
+// redirect ports that is free, as NetBird's own client does, and returns
+// the sign-in page for that redirect. It binds 127.0.0.1 and ::1 only,
+// never all interfaces.
+func (p *pendingLogin) listen() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.called.Load() {
+		return "", errors.New("this sign-in is over: start it again")
+	}
+	if p.server != nil {
+		return p.authURL(), nil
+	}
+	var listener net.Listener
+	var busy []string
+	for _, r := range p.redirects {
+		u, _ := url.Parse(r)
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", u.Port()))
+		if err != nil {
+			busy = append(busy, u.Port())
+			continue
+		}
+		listener = l
+		p.useRedirect(r)
+		break
+	}
+	if listener == nil {
+		return "", fmt.Errorf("localhost port %s for the sign-in is in use on this device "+
+			"(another app, or an unfinished sign-in): close it or restart Labterm", strings.Join(busy, ", "))
+	}
+	p.listeners = []net.Listener{listener}
+	// Browsers may try [::1] first for "localhost".
+	if l6, err := net.Listen("tcp", net.JoinHostPort("::1", listenerPort(listener))); err == nil {
+		p.listeners = append(p.listeners, l6)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(p.callbackPath(), p.serveCallback)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	p.server = srv
+	for _, l := range p.listeners {
+		go func(l net.Listener) { _ = srv.Serve(l) }(l)
+	}
+	return p.authURL(), nil
+}
+
+func (p *pendingLogin) serveCallback(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Only a browser that asked for localhost itself: a web page that
+	// points its own name at 127.0.0.1 (DNS rebinding) sends that name.
+	host, port, err := net.SplitHostPort(r.Host)
+	if err != nil || !loopbackName(strings.Trim(host, "[]")) || port != p.redirect.Port() {
+		http.Error(w, "invalid host", http.StatusBadRequest)
+		return
+	}
+	ok, msg := p.deliver(r.URL.Query())
+	if !ok {
+		http.Error(w, "invalid state", http.StatusBadRequest)
+		return
+	}
+	if p.opts.ReturnURL != "" {
+		http.Redirect(w, r, p.opts.ReturnURL, http.StatusFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, page(msg))
 }
 
 func listenerPort(l net.Listener) string {
@@ -456,7 +668,10 @@ func finishLogin(p *pendingLogin, timeout time.Duration) (loginResult, error) {
 	st.done("browser")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	tok, err := p.oauth.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", p.verifier))
+	p.mu.Lock()
+	oc := p.oauth
+	p.mu.Unlock()
+	tok, err := oc.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", p.verifier))
 	if err != nil {
 		return loginResult{}, fmt.Errorf("sign-in: %w", err)
 	}
@@ -571,7 +786,11 @@ func tnb_login_begin(optsJSON *C.char, handle *C.uintptr_t) *C.char {
 			return cstr(err.Error())
 		}
 		p = nb
-		out, _ = json.Marshal(loginBegin{AuthURL: authURL, Timings: nb.timings})
+		b := loginBegin{AuthURL: authURL, Timings: nb.timings}
+		if o.CatchRedirect {
+			b.RedirectURL = nb.oauth.RedirectURL
+		}
+		out, _ = json.Marshal(b)
 	}
 	loginsMu.Lock()
 	nextLogin++
@@ -629,4 +848,37 @@ func tnb_login_cancel(h C.uintptr_t) {
 		takeLogin(h, true)
 		p.cancel()
 	}
+}
+
+// tnb_login_redirect hands over a URL the app's own sign-in web view is
+// about to load. It returns 1 when that is the sign-in's redirect (the web
+// view must not load it: the sign-in took it) and 0 otherwise.
+//
+//export tnb_login_redirect
+func tnb_login_redirect(h C.uintptr_t, rawURL *C.char) C.int {
+	p := takeLogin(h, false)
+	if p == nil || !p.redirectTo(C.GoString(rawURL)) {
+		return 0
+	}
+	return 1
+}
+
+// tnb_login_listen moves a sign-in to a browser outside the app: it starts
+// the localhost listener (if not yet) and returns a JSON loginBegin with
+// the page to open there. *ok is 0 when the result is an error.
+//
+//export tnb_login_listen
+func tnb_login_listen(h C.uintptr_t, ok *C.int) *C.char {
+	*ok = 0
+	p := takeLogin(h, false)
+	if p == nil {
+		return cstr("no sign-in")
+	}
+	authURL, err := p.listen()
+	if err != nil {
+		return cstr(err.Error())
+	}
+	out, _ := json.Marshal(loginBegin{AuthURL: authURL})
+	*ok = 1
+	return cstr(string(out))
 }

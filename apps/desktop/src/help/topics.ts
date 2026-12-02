@@ -125,7 +125,10 @@ export const HELP = {
     title: msg("Signing in to the network"),
     body: [
       msg(
-        "Each device signs in to the network provider in the browser, as you, the same way the provider's own app does.",
+        "Each device signs in to the network provider as you, the same way the provider's own app does.",
+      ),
+      msg(
+        "The sign-in page opens in a private Labterm window with its own cookies, so it never shares a sign-in with your browser or the provider's own app. Use system browser if you need a passkey or your provider refuses in-app windows.",
       ),
       msg(
         "In a team vault every member signs in themselves. Setup keys aren't shared, because anyone holding one could add devices to the network.",

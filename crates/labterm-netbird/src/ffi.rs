@@ -21,6 +21,8 @@ type FreeFn = unsafe extern "C" fn(*mut c_char);
 type LoginBeginFn = unsafe extern "C" fn(*const c_char, *mut usize) -> *mut c_char;
 type LoginFinishFn = unsafe extern "C" fn(usize, c_int, *mut c_int) -> *mut c_char;
 type LoginCancelFn = unsafe extern "C" fn(usize);
+type LoginRedirectFn = unsafe extern "C" fn(usize, *const c_char) -> c_int;
+type LoginListenFn = unsafe extern "C" fn(usize, *mut c_int) -> *mut c_char;
 type StatusFn = unsafe extern "C" fn(usize, *mut c_int) -> *mut c_char;
 type ExtendFn = unsafe extern "C" fn(usize, *const c_char, *mut c_int) -> *mut c_char;
 type ProbeFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int) -> *mut c_char;
@@ -69,6 +71,9 @@ pub(crate) struct Library {
     login_begin: LoginBeginFn,
     login_finish: LoginFinishFn,
     login_cancel: LoginCancelFn,
+    /// Optional: older libraries always listen on localhost.
+    login_redirect: Option<LoginRedirectFn>,
+    login_listen: Option<LoginListenFn>,
     /// Missing in libraries older than the details page.
     status: Option<StatusFn>,
     /// Missing in libraries older than the connection test.
@@ -213,6 +218,12 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
             login_cancel: std::mem::transmute::<*mut c_void, LoginCancelFn>(sym(
                 "tnb_login_cancel",
             )?),
+            login_redirect: sym("tnb_login_redirect")
+                .ok()
+                .map(|p| std::mem::transmute::<*mut c_void, LoginRedirectFn>(p)),
+            login_listen: sym("tnb_login_listen")
+                .ok()
+                .map(|p| std::mem::transmute::<*mut c_void, LoginListenFn>(p)),
             status: sym("tnb_status")
                 .ok()
                 .map(|p| std::mem::transmute::<*mut c_void, StatusFn>(p)),
@@ -418,6 +429,33 @@ impl Library {
     /// Make a waiting [`Self::login_finish`] return; a no-op once it has.
     pub(crate) fn login_cancel(&self, handle: usize) {
         unsafe { (self.login_cancel)(handle) }
+    }
+
+    /// Whether the library can hand the sign-in's redirect over from the
+    /// app's own web view (else it always listens on localhost).
+    pub(crate) fn can_catch_redirect(&self) -> bool {
+        self.login_redirect.is_some() && self.login_listen.is_some()
+    }
+
+    /// Hand over a URL the app's sign-in web view is about to load; true
+    /// when it was the sign-in's redirect (the web view must not load it).
+    pub(crate) fn login_redirect(&self, handle: usize, url: &str) -> bool {
+        let (Some(f), Ok(c)) = (self.login_redirect, CString::new(url)) else {
+            return false;
+        };
+        unsafe { f(handle, c.as_ptr()) == 1 }
+    }
+
+    /// Move a sign-in to a browser outside the app: starts the localhost
+    /// listener and returns the JSON `{"auth_url":…}` to open there.
+    pub(crate) fn login_listen(&self, handle: usize) -> std::result::Result<String, String> {
+        let Some(f) = self.login_listen else {
+            return Err("this NetBird library can't switch browsers".into());
+        };
+        let mut ok: c_int = 0;
+        let out = unsafe { f(handle, &mut ok) };
+        let text = self.take(out);
+        if ok == 1 { Ok(text) } else { Err(text) }
     }
 }
 
