@@ -133,6 +133,10 @@ fun HostEditorScreen(
     groupId: String?,
     onClose: () -> Unit,
     prefill: QuickTarget? = null,
+    /** "Add as host" on a VPN peer: the network's vault, the peer's label and the network. */
+    prefillVault: String? = null,
+    prefillLabel: String? = null,
+    prefillTransport: String? = null,
     files: FilesIntegration? = null,
     onConnect: (String) -> Unit = {},
     onSftp: (String) -> Unit = {},
@@ -142,7 +146,7 @@ fun HostEditorScreen(
 ) {
     val initialVault by shell.selectedVaultId.collectAsStateWithLifecycle()
     val vm: HostEditorViewModel = viewModel(key = "host/${hostId ?: "new"}") {
-        HostEditorViewModel(shell.repo, hostId, initialVault, groupId, prefill)
+        HostEditorViewModel(shell.repo, hostId, prefillVault ?: initialVault, groupId, prefill, prefillLabel, prefillTransport)
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current

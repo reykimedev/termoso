@@ -82,6 +82,12 @@ Only the SSH connections of hosts set to the network go through it, even
 with an exit node; nothing else on the device does. The details page lists
 the routes the device uses and the peer each one goes through.
 
+While the network is joined, the details page also lists its peers. **Add as
+host** on a peer opens a new host with the peer's DNS name as the address,
+the first part of that name as the label, SSH on and the network set (desktop,
+Android). A peer that a host of the network already points at, by name or
+address, shows that host instead.
+
 ## At home: connect directly
 
 Turn on **Connect directly on the host's LAN** in a network's settings and

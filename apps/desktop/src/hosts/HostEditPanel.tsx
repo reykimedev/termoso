@@ -1,3 +1,4 @@
+import type { HostDraft } from "@/app/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Box,
@@ -147,21 +148,39 @@ interface Props {
   vaultId: Uuid;
   hostId: Uuid | null;
   initialGroupId: Uuid | null;
+  /** Fields a new host starts with (from "Add as host" on a VPN peer). */
+  draft?: HostDraft | null;
   onClose: () => void;
 }
 
 /** Loads the form for an existing host (or starts blank) and hands it to the editor. */
-export function HostEditPanel({ vaultId: activeVault, hostId, initialGroupId, onClose }: Props) {
+export function HostEditPanel({
+  vaultId: activeVault,
+  hostId,
+  initialGroupId,
+  draft,
+  onClose,
+}: Props) {
   const loaded = useHostForm(hostId);
   // A new host may go into another vault; its group belongs to the active one.
-  const [newVault, setNewVault] = useState(activeVault);
+  // A drafted host starts in the vault its VPN network is in.
+  const [newVault, setNewVault] = useState(draft?.vaultId ?? activeVault);
   const vaultId = hostId === null ? newVault : activeVault;
   const groupId = vaultId === activeVault ? initialGroupId : null;
   // A new host starts without sections: SSH is added like Telnet and the rest.
-  const blank = useMemo(
-    () => ({ ...emptyHostForm(vaultId, groupId), ssh: false }),
-    [vaultId, groupId],
-  );
+  // A VPN peer is added to be reached by SSH, so its draft starts with SSH.
+  const blank = useMemo(() => {
+    const empty = { ...emptyHostForm(vaultId, groupId), ssh: false };
+    if (!draft) return empty;
+    return {
+      ...empty,
+      ssh: true,
+      label: draft.label,
+      address: draft.address,
+      // the network lives in its own vault; elsewhere the host can't use it
+      transportId: vaultId === draft.vaultId ? draft.transportId : null,
+    };
+  }, [vaultId, groupId, draft]);
   if (hostId !== null && loaded.data === undefined) {
     return (
       <SidePanel title={tr("Host Details")} onClose={onClose} width={sizes.panel}>
