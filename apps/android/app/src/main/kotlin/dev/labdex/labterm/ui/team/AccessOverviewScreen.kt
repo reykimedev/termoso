@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.labdex.labterm.ui.components.swipeTabs
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.HostAccessCard
 import dev.labdex.labterm.core.HostPolicyCard
@@ -134,7 +135,9 @@ fun AccessOverviewScreen(
                         (q.isEmpty() || h.label.lowercase().contains(q) || h.address.lowercase().contains(q) || h.groupPath.any { it.lowercase().contains(q) })
                 }
                 LazyColumn(
-                    Modifier.fillMaxSize().padding(padding),
+                    // Swipe sideways between All and Only risks, like the switch at the top.
+                    Modifier.fillMaxSize().padding(padding)
+                        .swipeTabs(if (onlyRisks) 1 else 0, 2) { onlyRisks = it == 1 },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     item {
