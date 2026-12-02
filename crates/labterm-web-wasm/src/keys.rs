@@ -179,6 +179,32 @@ pub fn generate_key(
     .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// The key in OpenSSH format, encrypted with `next` (none or empty: unencrypted). `current`
+/// opens it when it is encrypted. For a passphrase change and for an explicit export; the
+/// caller asks for the user's intent first.
+#[wasm_bindgen(js_name = reencryptKey)]
+pub fn reencrypt_key(
+    pem: &str,
+    current: Option<String>,
+    next: Option<String>,
+) -> Result<String, JsValue> {
+    reencrypt(pem, current.as_deref(), next.as_deref()).map_err(|e| JsValue::from_str(&e))
+}
+
+fn reencrypt(pem: &str, current: Option<&str>, next: Option<&str>) -> Result<String, String> {
+    let key = decode(pem.trim(), current)?;
+    let key = match next.filter(|p| !p.is_empty()) {
+        Some(p) => key
+            .encrypt(&mut rand::rng(), p)
+            .map_err(|e| e.to_string())?,
+        None => key,
+    };
+    Ok(key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .map_err(|e| e.to_string())?
+        .to_string())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CertInfo {
@@ -280,5 +306,31 @@ mod generate_tests {
             assert_eq!(k.algorithm().as_str(), want);
         }
         assert!(random_key("dsa").is_err());
+    }
+}
+
+#[cfg(test)]
+mod reencrypt_tests {
+    use super::*;
+
+    #[test]
+    fn passphrase_is_added_changed_and_removed() {
+        let plain = random_key("ed25519")
+            .unwrap()
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap()
+            .to_string();
+        let locked = reencrypt(&plain, None, Some("one")).unwrap();
+        assert!(PrivateKey::from_openssh(&locked).unwrap().is_encrypted());
+        assert!(reencrypt(&locked, None, None).is_err());
+        assert!(reencrypt(&locked, Some("wrong"), None).is_err());
+        let other = reencrypt(&locked, Some("one"), Some("two")).unwrap();
+        let open = reencrypt(&other, Some("two"), Some("")).unwrap();
+        let k = PrivateKey::from_openssh(&open).unwrap();
+        assert!(!k.is_encrypted());
+        assert_eq!(
+            k.public_key(),
+            PrivateKey::from_openssh(&plain).unwrap().public_key()
+        );
     }
 }
