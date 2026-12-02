@@ -87,11 +87,20 @@ const head = viteHtml
 const index = head.replace("<title>Labterm</title>", "<title>Labterm Web</title>").replace(
   "</head>",
   `  <meta http-equiv="Content-Security-Policy" content="${csp}" />
+    <link rel="manifest" href="app.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Labterm" />
     <script type="importmap">${importMap}</script>
     <script src="loader.js" integrity="sha256-${files["loader.js"].sha256}"></script>
   </head>`,
 );
 if (index === head) throw new Error("no </head> in index.html");
+// Installing (app.webmanifest, icons/) adds no second copy of the app: those are release files,
+// hashed below and served by the service worker from the checked release like everything else.
+for (const f of ["app.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"])
+  if (!files[f]) throw new Error(`${f} missing from the build`);
 writeFileSync(join(dist, "index.html"), index);
 const indexBuf = Buffer.from(index);
 files["index.html"] = { size: indexBuf.length, sha256: sha(indexBuf) };
