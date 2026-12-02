@@ -82,6 +82,6 @@
     "vitest": "5.1.2"
   },
   "overrides": {
-    "minimatch": "^11.0.3"
+    "minimatch": "^11.0.10"
   }
 }
