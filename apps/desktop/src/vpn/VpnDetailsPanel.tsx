@@ -16,7 +16,7 @@ import * as ipc from "@/ipc/commands";
 import { errorMessage, type VpnHost, type VpnNetwork, type VpnPeer } from "@/ipc/types";
 import { Loading, SectionCard } from "@/components/ui";
 import { useSnackbar } from "@/components/Snackbar";
-import { requestEditHost } from "@/app/navigation";
+import { requestEditHost, requestNewHost } from "@/app/navigation";
 import { tr } from "@/i18n";
 import { VpnStateChip } from "./VpnStateChip";
 import { vpnProviderName } from "@/hosts/HostBadges";
@@ -265,7 +265,12 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
           ) : (
             <List dense disablePadding>
               {d.peers.map((p) => (
-                <PeerRow key={p.ip || p.fqdn} p={p} />
+                <PeerRow
+                  key={p.ip || p.fqdn}
+                  p={p}
+                  host={hostOfPeer(p, d.hosts)}
+                  onAdd={() => requestNewHost(peerDraft(p, n))}
+                />
               ))}
             </List>
           )}
@@ -298,7 +303,28 @@ function Row({ label, value, mono: m }: { label: string; value: string; mono?: b
   );
 }
 
-function PeerRow({ p }: { p: VpnPeer }) {
+/** The DNS name without the root dot, lower case; "" when there is none. */
+const peerName = (p: VpnPeer) => p.fqdn.replace(/\.$/, "").toLowerCase();
+
+/** A host of this network that already points at the peer, by DNS name or address. */
+export function hostOfPeer(p: VpnPeer, hosts: VpnHost[]): VpnHost | undefined {
+  const names = [peerName(p), p.ip.toLowerCase()].filter(Boolean);
+  return hosts.find((h) => names.includes(h.address.trim().replace(/\.$/, "").toLowerCase()));
+}
+
+/** A new host for the peer: its DNS name as the address (the IP without one),
+ *  its first name label as the label, and this network set. */
+export function peerDraft(p: VpnPeer, n: VpnNetwork) {
+  const name = peerName(p);
+  return {
+    vaultId: n.vaultId,
+    label: name ? (name.split(".")[0] ?? name) : p.ip,
+    address: name || p.ip,
+    transportId: n.id,
+  };
+}
+
+function PeerRow({ p, host, onAdd }: { p: VpnPeer; host?: VpnHost; onAdd: () => void }) {
   const facts = [
     p.ip,
     p.connected ? (p.relayed ? tr("relayed") : tr("direct")) : tr("idle"),
@@ -322,6 +348,18 @@ function PeerRow({ p }: { p: VpnPeer }) {
         secondary={facts}
         slotProps={{ primary: { sx: mono }, secondary: { sx: mono } }}
       />
+      {host ? (
+        <Chip
+          size="small"
+          variant="outlined"
+          label={tr("Host: {label}", { label: host.label || host.address })}
+          onClick={() => requestEditHost(host.id)}
+        />
+      ) : (
+        <Button size="small" onClick={onAdd}>
+          {tr("Add as host")}
+        </Button>
+      )}
     </Box>
   );
 }

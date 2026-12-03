@@ -113,6 +113,8 @@ import {
   goToSettingsWith,
   goToSftp,
   requestForwardingRule,
+  takeHostDraft,
+  type HostDraft,
   useCreateRequests,
   useEditRequests,
   useOpenFileRequests,
@@ -158,7 +160,7 @@ import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
 
 type Panel =
   | { mode: "closed" }
-  | { mode: "new"; groupId: Uuid | null }
+  | { mode: "new"; groupId: Uuid | null; draft?: HostDraft | null }
   | { mode: "edit"; id: Uuid }
   | { mode: "group"; id: Uuid | null; parentId: Uuid | null };
 
@@ -470,8 +472,11 @@ export function HostsPage() {
   };
 
   useCreateRequests(["host", "group"], (kind) => {
-    if (kind === "host") setPanel({ mode: "new", groupId });
-    else setPanel({ mode: "group", id: null, parentId: groupId });
+    if (kind === "host") {
+      const draft = takeHostDraft();
+      // a host for another page (a VPN peer) starts at the top of its vault
+      setPanel({ mode: "new", groupId: draft ? null : groupId, draft });
+    } else setPanel({ mode: "group", id: null, parentId: groupId });
   });
   useEditRequests((id) => setPanel({ mode: "edit", id }));
 
@@ -1543,6 +1548,7 @@ export function HostsPage() {
           vaultId={vaultId}
           hostId={panel.mode === "edit" ? panel.id : null}
           initialGroupId={panel.mode === "new" ? panel.groupId : null}
+          draft={panel.mode === "new" ? (panel.draft ?? null) : null}
           onClose={() => setPanel({ mode: "closed" })}
         />
       )}

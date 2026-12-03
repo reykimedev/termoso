@@ -2171,6 +2171,8 @@
     <string name="vpn_peer_idle">idle</string>
     <string name="vpn_peer_relayed">relayed</string>
     <string name="vpn_peer_direct">direct</string>
+    <string name="vpn_peer_add_host">Add as host</string>
+    <string name="vpn_peer_is_host">Host: %1$s</string>
     <string name="connect_all">Connect all</string>
     <string name="connect_all_n">Connect all (%1$d)</string>
     <string name="connect_all_explain">Opens a session for every host in “%1$s” and its sub-groups.</string>
