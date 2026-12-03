@@ -147,7 +147,7 @@ object Routes {
     const val VAULTS_LIST = "vaults"
     const val HOSTS = "hosts?group={group}&tag={tag}"
     const val TAGS = "tags"
-    const val HOST_NEW = "hostNew?group={group}&target={target}"
+    const val HOST_NEW = "hostNew?group={group}&target={target}&vault={vault}&label={label}&transport={transport}"
     const val HOST_EDIT = "hostEdit/{id}"
     const val KEYCHAIN = "keychain"
     const val KEY_GENERATE = "keyGenerate"
@@ -208,6 +208,10 @@ object Routes {
 
     /** New-host form prefilled from a quick-connect target (`user@host:port`, `telnet://host`). */
     fun hostNewFrom(target: String) = "hostNew?target=${Uri.encode(target)}"
+    /** New-host form for a VPN peer: its name and address, in the network's vault, set to the network. */
+    fun hostNewForPeer(d: dev.labdex.labterm.ui.netbird.PeerHostDraft) =
+        "hostNew?target=${Uri.encode(d.address)}&vault=${Uri.encode(d.vaultId)}" +
+            "&label=${Uri.encode(d.label)}&transport=${Uri.encode(d.transportId)}"
     fun hostEdit(id: String) = "hostEdit/$id"
     fun vpnNetwork(id: String) = "vpn/$id"
     fun key(id: String) = "key/$id"
@@ -665,6 +669,7 @@ fun MainShell(
         val tagArg = navArgument("tag") { type = NavType.StringType; nullable = true; defaultValue = null }
         val targetArg = navArgument("target") { type = NavType.StringType; nullable = true; defaultValue = null }
         val idArg = navArgument("id") { type = NavType.StringType }
+        fun optArg(name: String) = navArgument(name) { type = NavType.StringType; nullable = true; defaultValue = null }
         val barBottom = padding.calculateBottomPadding()
         SideEffect { if (showBar) tabBottom.value = barBottom }
         NavHost(
@@ -940,7 +945,7 @@ fun MainShell(
             composable(Routes.TAGS) {
                 TagsScreen(shell = shell, onBack = { nav.popBackStack() }, onOpenTag = { nav.navigate(Routes.hostsTagged(it)) })
             }
-            composable(Routes.HOST_NEW, arguments = listOf(groupArg, targetArg)) { entry ->
+            composable(Routes.HOST_NEW, arguments = listOf(groupArg, targetArg, optArg("vault"), optArg("label"), optArg("transport"))) { entry ->
                 val target = entry.arguments?.getString("target")
                 val prefill = remember(target) { target?.let { runCatching { parseTarget(it) }.getOrNull() } }
                 HostEditorScreen(
@@ -949,6 +954,9 @@ fun MainShell(
                     groupId = entry.arguments?.getString("group"),
                     onClose = { nav.popBackStack() },
                     prefill = prefill,
+                    prefillVault = entry.arguments?.getString("vault"),
+                    prefillLabel = entry.arguments?.getString("label"),
+                    prefillTransport = entry.arguments?.getString("transport"),
                     files = container.files,
                     onConnect = { connectHost(it) },
                     onSftp = ::sftpHost,
@@ -1028,6 +1036,7 @@ fun MainShell(
                     networkId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onOpenHost = { nav.navigate(Routes.hostEdit(it)) },
+                    onAddHost = { nav.navigate(Routes.hostNewForPeer(it)) },
                 )
             }
             composable(Routes.HISTORY) {

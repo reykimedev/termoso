@@ -73,6 +73,7 @@ fun VpnNetworkScreen(
     networkId: String,
     onBack: () -> Unit,
     onOpenHost: (String) -> Unit,
+    onAddHost: (PeerHostDraft) -> Unit = {},
 ) {
     val revision by shell.repo.revision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -280,9 +281,16 @@ fun VpnNetworkScreen(
                             modifier = Modifier.padding(16.dp),
                         )
                     }
+                    val addresses = d.hosts.map { it.address }
                     d.peers.forEachIndexed { i, p ->
                         if (i > 0) RowDivider()
-                        PeerRow(p)
+                        val host = d.hosts.getOrNull(peerHostIndex(p.fqdn, p.ip, addresses))
+                        PeerRow(
+                            p,
+                            host = host,
+                            onOpenHost = onOpenHost,
+                            onAdd = { onAddHost(peerHostDraft(p.fqdn, p.ip, d.network.vaultId, networkId)) },
+                        )
                     }
                 }
             }
@@ -347,7 +355,7 @@ private fun InfoRow(label: String, value: String, mono: Boolean = false) {
 }
 
 @Composable
-private fun PeerRow(p: TransportPeer) {
+private fun PeerRow(p: TransportPeer, host: TransportHost?, onOpenHost: (String) -> Unit, onAdd: () -> Unit) {
     val facts = listOfNotNull(
         p.ip.ifEmpty { null },
         str(if (!p.connected) R.string.vpn_peer_idle else if (p.relayed) R.string.vpn_peer_relayed else R.string.vpn_peer_direct),
@@ -358,9 +366,16 @@ private fun PeerRow(p: TransportPeer) {
             Modifier.size(8.dp).clip(RoundedCornerShape(4.dp))
                 .background(if (p.connected) TransportState.Connected.color() else MaterialTheme.colorScheme.outlineVariant),
         )
-        Column(Modifier.padding(start = 12.dp)) {
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(p.fqdn.ifEmpty { p.ip }, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
             Text(facts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (host != null) {
+            TextButton(onClick = { onOpenHost(host.id) }) {
+                Text(stringResource(R.string.vpn_peer_is_host, host.label.ifEmpty { host.address }))
+            }
+        } else {
+            TextButton(onClick = onAdd) { Text(stringResource(R.string.vpn_peer_add_host)) }
         }
     }
 }

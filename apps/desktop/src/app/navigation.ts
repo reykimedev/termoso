@@ -33,6 +33,8 @@ interface NavState {
   settingsPage: SettingsPage;
   /** "New …" picked from the top bar; the section page consumes it. */
   pendingCreate: CreateKind | null;
+  /** Fields a "New host" request starts with ("Add as host" on a VPN peer). */
+  pendingHostDraft: HostDraft | null;
   /** Host whose edit panel should open once the hosts page shows. */
   pendingEdit: Uuid | null;
   /** VPN network whose details the networks page should open. */
@@ -66,11 +68,20 @@ export type SettingsIntent =
 
 export type CreateKind = "host" | "group" | "snippet";
 
+/** What a new host starts with when another page creates it. */
+export interface HostDraft {
+  vaultId: Uuid;
+  label: string;
+  address: string;
+  transportId: Uuid | null;
+}
+
 export const navStore = createStore<NavState>({
   section: "hosts",
   settingsOpen: false,
   settingsPage: "account",
   pendingCreate: null,
+  pendingHostDraft: null,
   pendingEdit: null,
   pendingVpnNetwork: null,
   pendingForwardHost: null,
@@ -148,8 +159,22 @@ export function requestCreate(kind: CreateKind) {
     ...s,
     section: kind === "snippet" ? "snippets" : "hosts",
     pendingCreate: kind,
+    pendingHostDraft: null,
   }));
   setActiveTab(HOME_TAB);
+}
+
+/** Open the new-host editor with some fields filled in. */
+export function requestNewHost(draft: HostDraft) {
+  navStore.set((s) => ({ ...s, section: "hosts", pendingCreate: "host", pendingHostDraft: draft }));
+  setActiveTab(HOME_TAB);
+}
+
+/** The draft that came with the "New host" request being taken, if any. */
+export function takeHostDraft(): HostDraft | null {
+  const draft = navStore.get().pendingHostDraft;
+  if (draft) navStore.set((s) => ({ ...s, pendingHostDraft: null }));
+  return draft;
 }
 
 /** Hand a file path to the page that imports that kind of file. */

@@ -172,6 +172,9 @@ class HostEditorViewModel(
     private val groupId: String?,
     /** For a new host: the quick-connect target (`user@host:port`, `telnet://host`) to start the form from. */
     private val prefill: QuickTarget? = null,
+    /** For a new host from a VPN peer: its label and the network it is reached through. */
+    private val prefillLabel: String? = null,
+    private val prefillTransport: String? = null,
 ) : ViewModel() {
     /** Built-in colour schemes plus the user's own from the vault. */
     suspend fun allThemes() = runCatching { repo.read { terminalThemesAll(null) } }.getOrDefault(terminalThemes())
@@ -192,7 +195,9 @@ class HostEditorViewModel(
                 } else {
                     val vault = initialVault ?: vaults.first().id
                     // A new host starts without sections: SSH is added like Telnet and the rest.
-                    newHostDraft(vault, groupId).copy(ssh = false).prefilled(prefill)
+                    newHostDraft(vault, groupId).copy(ssh = false).prefilled(prefill).let { d ->
+                        d.copy(label = prefillLabel ?: d.label, transportId = prefillTransport ?: d.transportId)
+                    }
                 }
                 HostEditorState(
                     loading = false,
