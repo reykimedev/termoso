@@ -14,19 +14,36 @@
 # Labterm
 
 Labterm is the SSH client of the [labdex](https://github.com/labdex-app/labdex) family
-(<https://term.labdex.dev>). It is a fork of [Labterm](https://github.com/termoso/termoso)
+(<https://term.labdex.dev>). It is a hard fork of [Termoso](https://github.com/termoso/termoso)
 by the Termoso contributors, licensed under the same [AGPL-3.0](LICENSE), and keeps
-Labterm's sync protocol: it signs in to the labdex cloud (`sync.labdex.dev`, the default), Termoso Cloud or any
-self-hosted Labterm server.
+Termoso's sync protocol: it signs in to the labdex cloud (`sync.labdex.dev`, the default), Termoso Cloud or any
+self-hosted Labterm or Termoso server.
 
-What the fork adds or changes on top of Labterm:
+### What Labterm adds
 
-* labdex look: the lantern mark and labdex's colours.
-* TODO(Mike): list the fork's features (opkssh certificates, NetBird transport, …) as they land.
+* **opkssh certificates:** OpenID Connect SSH certificates for vault keys, with a chosen account per key; the sign-in runs as a sandboxed plugin ([docs/PLUGINS.md](docs/PLUGINS.md)).
+* **VPN networks:** hosts reached through NetBird or Tailscale, joined in userspace by the app itself, with routes, exit nodes and the network's DNS ([docs/VPN_NETWORKS.md](docs/VPN_NETWORKS.md)).
+* **Sign-in accounts:** sign in as a chosen account for opkssh keys and NetBird ([#18](https://github.com/reykimedev/termoso/pull/18)).
+* **Personal overlays:** your own credentials on team-vault hosts ([#14](https://github.com/reykimedev/termoso/pull/14)), shown in the [access overview](docs/ACCESS_OVERVIEW.md).
+* **Tag and group settings:** settings per tag and per group, on every client ([#4](https://github.com/reykimedev/termoso/pull/4), [#10](https://github.com/reykimedev/termoso/pull/10)).
+* **Labterm Web:** the desktop app in the browser, on a wasm backend and a relay that only pipes encrypted SSH ([docs/web/index.md](docs/web/index.md)).
+* **Restricted groups:** groups inside a vault with their own keys and a signed membership log ([docs/VAULT_POLICIES.md](docs/VAULT_POLICIES.md)).
+* **Security keys:** vault unlock and account sign-in with FIDO2 keys or passkeys, and "security keys only" accounts ([docs/SECURITY_KEYS.md](docs/SECURITY_KEYS.md), [docs/ACCOUNT_SECURITY_KEYS.md](docs/ACCOUNT_SECURITY_KEYS.md), [docs/VAULT_LOCKS.md](docs/VAULT_LOCKS.md)).
+* **Hosts:** web links and web-only hosts opened in a Labterm tab ([docs/WEB_LINKS.md](docs/WEB_LINKS.md)), serial consoles on hosts ([docs/SERIAL_CONSOLES.md](docs/SERIAL_CONSOLES.md)), connect all hosts of a group, tab groups and a command window ([#132](https://github.com/reykimedev/termoso/pull/132)).
+* **Backup and moving servers:** encrypted backups on every client and a guided move to another server ([docs/MOVING_SERVERS.md](docs/MOVING_SERVERS.md)).
+* **Releases:** signed desktop releases and a dev channel on Labterm's own updater feed, and Android builds on a Google Play testing track ([docs/RELEASING.md](docs/RELEASING.md)).
+* **Debug log:** log files with timings and a log file picker on every client ([#128](https://github.com/reykimedev/termoso/pull/128)).
+* **labdex look:** the Labterm mark and labdex's colours.
 
-Internal names (crates, modules, the `labterm://` link scheme, app ids, the
-`LABTERM_*` settings) still say Labterm, so syncing with upstream stays easy.
-Everything below is Labterm's own README and applies to Labterm as well.
+### Names
+
+Crates (`labterm-*`), app ids (`dev.labdex.labterm`), the `labterm://` link scheme and the
+`LABTERM_*` settings say Labterm. What keeps the Termoso name, on purpose: the
+encryption labels inside the vault and sync format (for example the
+`termoso/v1/...` associated data), so vaults and servers stay compatible both ways,
+and the old `TERMOSO_*` settings, which are still read when the new name is unset.
+
+Everything below is Termoso's own README, adapted to Labterm.
 
 ## About Labterm
 
