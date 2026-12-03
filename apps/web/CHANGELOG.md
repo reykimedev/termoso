@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Install Labterm Web as an app: it has a web app manifest and icons, so Chrome, Edge and Safari on iOS offer "Install" or "Add to Home Screen", and it opens in its own window. The manifest and icons are release files, checked by the signed loader like the rest ([docs/web/install.md](../../docs/web/install.md)).
 - Account → Sign-in security keys: list, add and remove the keys that sign in to the Labterm account (through the browser's dialog), turn on "security keys only", and cancel a waiting recovery-phrase reset.
 - SSH ID: claim a handle, and this browser makes its own Ed25519, ECDSA and RSA device keys (kept only in its encrypted copy, never synced) and publishes them under the handle. Add public keys and security keys (ECDSA-SK through the browser's dialog), rotate, remove keys and devices. Hosts whose credential logs in with SSH ID sign in with these keys. Sensitive account changes ask for the password again (and the second factor), and other devices can be signed out from Account → Devices.
 - Single sign-on to the Labterm account: "Continue with …" opens the server's identity provider in a new tab, and the sign-in form picks up the verified email once the provider is done. The Labterm password still unlocks the account, as on the desktop. The sign-in form now loads the preset server's sign-in options right away. Pop-ups must be allowed for the site.
