@@ -1,0 +1,75 @@
+# Opens one issue when upstream Termoso publishes a release newer than the tag
+# recorded in docs/UPSTREAM.md, so upstream fixes (security ones too) don't sit
+# unnoticed. Release text from upstream is untrusted: it only reaches the script
+# through env, and the tag is checked against a strict pattern before use.
+name: Upstream release watch
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM: termoso/termoso
+      LABEL: upstream-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/UPSTREAM.md
+          sparse-checkout-cone-mode: false
+
+      - name: Compare upstream's latest release with ours
+        id: cmp
+        run: |
+          ours=$(sed -n 's/^upstream-tag: *\([^ ]*\) *$/\1/p' docs/UPSTREAM.md)
+          latest=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          tag_re='^v?[0-9]+(\.[0-9]+){1,3}([-.+][0-9A-Za-z.]+)?$'
+          for t in "$ours" "$latest"; do
+            if ! [[ "$t" =~ $tag_re ]]; then
+              echo "::error::Unexpected tag '$t' (docs/UPSTREAM.md or upstream)"
+              exit 1
+            fi
+          done
+          echo "ours=$ours" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "Ours: $ours, upstream latest: $latest"
+
+      - name: Open an issue for a new release
+        if: steps.cmp.outputs.latest != steps.cmp.outputs.ours
+        env:
+          OURS: ${{ steps.cmp.outputs.ours }}
+          LATEST: ${{ steps.cmp.outputs.latest }}
+        run: |
+          title="Upstream Termoso $LATEST released"
+          gh label create "$LABEL" --color 0E8A16 --description "A new upstream Termoso release to look at" 2>/dev/null || true
+          # Any state: a closed issue means it was handled; don't open it again.
+          if gh api "repos/$GH_REPO/issues?labels=$LABEL&state=all&per_page=100" --jq '.[].title' | grep -Fxq "$title"; then
+            echo "Issue for $LATEST exists already"
+            exit 0
+          fi
+          body=$(cat <<EOF
+          Termoso published **$LATEST**. Labterm last took in **$OURS** (see \`docs/UPSTREAM.md\`).
+
+          - Release notes: https://github.com/$UPSTREAM/releases/tag/$LATEST
+          - Changes since $OURS: https://github.com/$UPSTREAM/compare/$OURS...$LATEST
+
+          Check the notes for security fixes first. When the release is taken in or skipped, update \`upstream-tag\` in \`docs/UPSTREAM.md\` and close this issue.
+          EOF
+          )
+          gh issue create --title "$title" --label "$LABEL" --body "$body"
