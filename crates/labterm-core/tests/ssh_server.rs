@@ -310,6 +310,16 @@ impl russh::server::Handler for TestHandler {
                 session.extended_data(channel, 1, Bytes::from_static(b"boom\n"))?;
                 session.exit_status_request(channel, 7)?;
             }
+            // More output than the Agent keeps.
+            "flood" => {
+                session.data(channel, Bytes::from(vec![b'x'; 100_000]))?;
+                session.exit_status_request(channel, 0)?;
+            }
+            // Never ends: the Agent's time budget has to stop it.
+            "hang" => {
+                session.data(channel, Bytes::from_static(b"started\n"))?;
+                return Ok(());
+            }
             "cat" => {
                 // echoes stdin until EOF; handled in `data`/`channel_eof`
                 self.shell_echo.insert(channel, ());
@@ -1754,6 +1764,35 @@ async fn exec_returns_stdout_stderr_and_status() {
         .unwrap();
     assert_eq!(cat.stdout, b"piped");
     assert_eq!(cat.exit_code, Some(0));
+}
+
+#[tokio::test]
+async fn exec_limited_caps_output_and_stops_on_time() {
+    let h = start().await;
+    let c = h.connect_password().await;
+    let ok = c
+        .exec_limited("whoami", 1024, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(ok.stdout, b"tester\n");
+    assert_eq!(ok.exit_code, Some(0));
+    assert!(!ok.truncated && !ok.timed_out);
+
+    let big = c
+        .exec_limited("flood", 1000, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(big.stdout.len(), 1000);
+    assert!(big.truncated);
+    assert_eq!(big.exit_code, Some(0));
+
+    let slow = c
+        .exec_limited("hang", 1024, Duration::from_millis(300))
+        .await
+        .unwrap();
+    assert!(slow.timed_out);
+    assert_eq!(slow.stdout, b"started\n");
+    assert_eq!(slow.exit_code, None);
 }
 
 #[tokio::test]
