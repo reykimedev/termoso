@@ -20,7 +20,14 @@ import type {
   AgentImportForm,
   AgentKeys,
   AgentServerStatus,
+  AgentAnswer,
+  AgentEvent,
+  AgentModels,
+  AgentStartForm,
+  AgentStarted,
   AiCommandResponse,
+  AiKeyCard,
+  AiKeyForm,
   AiStatus,
   AppInfo,
   DebugLogFile,
@@ -983,6 +990,21 @@ export const aiSetEnabled = (enabled: boolean) => invoke<AiStatus>("ai_set_enabl
  */
 export const aiAsk = (prompt: string, sessionId: Uuid | null) =>
   invoke<AiCommandResponse>("ai_ask", { form: { prompt, sessionId } });
+/* Agent tab: Claude working on a host through the session's SSH connection (#323). */
+export const aiAgentModels = () => invoke<AgentModels>("ai_agent_models");
+export const aiAgentStart = (form: AgentStartForm) =>
+  invoke<AgentStarted>("ai_agent_start", { form });
+export const aiAgentPrompt = (id: Uuid, text: string) =>
+  invoke<null>("ai_agent_prompt", { id, text });
+export const aiAgentAnswer = (id: Uuid, callId: string, answer: AgentAnswer) =>
+  invoke<null>("ai_agent_answer", { id, callId, answer });
+export const aiAgentStop = (id: Uuid) => invoke<null>("ai_agent_stop", { id });
+export const aiAgentClose = (id: Uuid) => invoke<null>("ai_agent_close", { id });
+export const onAiAgentEvent = (cb: (e: AgentEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentEvent>("ai-agent://event", (ev) => cb(ev.payload));
+export const aiKeysList = () => invoke<AiKeyCard[]>("ai_keys_list");
+export const aiKeysSave = (form: AiKeyForm) => invoke<AiKeyCard>("ai_keys_save", { form });
+export const aiKeysDelete = (id: Uuid) => invoke<null>("ai_keys_delete", { id });
 export const teamDelete = (teamId: Uuid) => invoke<null>("team_delete", { teamId });
 export const teamLeave = (teamId: Uuid) => invoke<null>("team_leave", { teamId });
 export const teamAcceptInvite = (link: string) => invoke<Team>("team_accept_invite", { link });
