@@ -18,6 +18,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use crate::{Established, Handler, Options, establish, to_js, transport};
+use labterm_agent::Plan;
 
 /// Chunks handed to the page while downloading.
 const CHUNK: usize = 256 * 1024;
@@ -39,7 +40,7 @@ pub struct Entry {
     target_kind: Option<&'static str>,
 }
 
-fn kind(t: FileType) -> &'static str {
+pub(crate) fn kind(t: FileType) -> &'static str {
     match t {
         FileType::Dir => "dir",
         FileType::File => "file",
@@ -89,8 +90,9 @@ fn err(e: impl std::fmt::Display) -> JsValue {
 
 struct Inner {
     sftp: SftpSession,
-    // Keeps the SSH connection open for as long as the SFTP session lives.
-    _handle: client::Handle<Handler>,
+    // Keeps the SSH connection open for as long as the SFTP session lives; the Agent also runs
+    // commands on it.
+    handle: client::Handle<Handler>,
     // Jump hosts under it; dropped after it.
     _jumps: Vec<client::Handle<Handler>>,
 }
@@ -227,6 +229,17 @@ impl Sftp {
         })
     }
 
+    /// Carry out one Agent tool plan (`labterm_agent::Plan` as JSON) on this connection.
+    /// Resolves with `{ content, is_error }` for the model; failures are results, not rejections.
+    #[wasm_bindgen(js_name = agentRun)]
+    pub fn agent_run(&self, plan: JsValue) -> Promise {
+        let plan: Result<Plan, _> = serde_wasm_bindgen::from_value(plan);
+        run(&self.inner, |i| async move {
+            let plan = plan.map_err(err)?;
+            Ok(crate::agent::carry_out(&i.sftp, &i.handle, plan).await)
+        })
+    }
+
     pub fn close(&self) -> Promise {
         run(
             &self.inner,
@@ -255,7 +268,7 @@ pub async fn connect_sftp(
     Ok(Sftp {
         inner: Rc::new(Inner {
             sftp,
-            _handle: handle,
+            handle,
             _jumps: jumps,
         }),
     })

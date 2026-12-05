@@ -4,6 +4,7 @@
 mod account;
 mod agent_server;
 mod ai;
+mod ai_agent;
 mod automations;
 mod avatars;
 mod backup;
@@ -552,6 +553,15 @@ pub fn run() {
             commands_tools::ai_status,
             commands_tools::ai_set_enabled,
             commands_tools::ai_ask,
+            commands_tools::ai_agent_models,
+            commands_tools::ai_agent_start,
+            commands_tools::ai_agent_prompt,
+            commands_tools::ai_agent_answer,
+            commands_tools::ai_agent_stop,
+            commands_tools::ai_agent_close,
+            commands_tools::ai_keys_list,
+            commands_tools::ai_keys_save,
+            commands_tools::ai_keys_delete,
             commands_tools::team_vault_create,
             commands_tools::team_vault_rename,
             commands_tools::team_vault_delete,

@@ -1,0 +1,16 @@
+[package]
+name = "labterm-agent"
+description = "The Agent's model loop without I/O: Claude API requests and streams, tools, the approval gate"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No I/O and no platform code. The desktop app drives it with reqwest and labterm-core's SSH,
+# Labterm Web with fetch and its wasm SSH, the mobile apps through labterm-mobile, so this crate
+# must keep building for wasm32-unknown-unknown.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -3580,3 +3580,100 @@ export type WebEvent =
   | { kind: "title"; paneId: Uuid; title: string }
   | { kind: "external"; paneId: Uuid; url: string }
   | { kind: "cert_refused"; paneId: Uuid; url: string; port: number };
+
+/* ------------------------------------------------------------- Agent tab */
+
+/** A Claude API key in the personal vault (`ai_key`); lists never carry the key. */
+export interface AiKeyCard {
+  id: Uuid;
+  vault_id: Uuid;
+  label: string;
+  provider: string;
+  /** Last four characters of the key. */
+  hint: string;
+  model: string | null;
+  default: boolean;
+}
+
+export interface AiKeyForm {
+  id?: Uuid | null;
+  label: string;
+  /** `null` keeps the stored key when editing. */
+  api_key?: string | null;
+  model?: string | null;
+  default?: boolean;
+}
+
+export interface AgentModels {
+  defaultModel: string;
+  models: { id: string; label: string }[];
+  efforts: string[];
+}
+
+export interface AgentStartForm {
+  sessionId: Uuid;
+  folder?: string | null;
+  keyId?: Uuid | null;
+  model?: string | null;
+  effort?: string | null;
+}
+
+export interface AgentStarted {
+  agentId: Uuid;
+  folder: string;
+  model: string;
+  effort: string;
+  host: string;
+}
+
+export type AgentState = "idle" | "model" | "tools";
+
+export type AgentDecision = { kind: "allow" } | { kind: "ask" } | { kind: "deny"; reason: string };
+
+export type AgentPlan =
+  | { op: "list"; path: string }
+  | { op: "read"; path: string; offset: number; len: number }
+  | { op: "exec"; command: string; timeout_secs: number; max_output: number };
+
+export interface AgentToolResult {
+  content: string;
+  is_error: boolean;
+}
+
+/** One tool call of a response, with the gate's decision. */
+export interface AgentCall {
+  id: string;
+  tool: string;
+  summary: string;
+  kind: "read" | "command" | null;
+  decision: AgentDecision;
+  plan: AgentPlan | null;
+  result: AgentToolResult | null;
+}
+
+export interface AgentUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
+export type AgentDelta =
+  | { type: "text"; index: number; text: string }
+  | { type: "thinking"; index: number; text: string }
+  | { type: "tool_start"; index: number; id: string; name: string }
+  | ({ type: "usage" } & AgentUsage);
+
+export type AgentAnswer = "once" | "session" | "deny";
+
+/** `ai-agent://event`: everything the Agent tab shows. */
+export type AgentEvent = { agentId: Uuid } & (
+  | { type: "state"; state: AgentState }
+  | { type: "delta"; delta: AgentDelta }
+  | { type: "call"; call: AgentCall }
+  | { type: "running"; id: string }
+  | { type: "result"; id: string; result: AgentToolResult }
+  | { type: "done"; stop_reason: string | null; usage: AgentUsage }
+  | { type: "refused"; category: string | null }
+  | { type: "error"; message: string }
+);

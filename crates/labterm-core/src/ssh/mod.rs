@@ -253,6 +253,23 @@ impl ExecOutput {
     }
 }
 
+/// Output of [`SshClient::exec_limited`].
+#[derive(Debug, Clone, Default)]
+pub struct LimitedExec {
+    /// stdout, at most the limit.
+    pub stdout: Vec<u8>,
+    /// stderr, at most the limit.
+    pub stderr: Vec<u8>,
+    /// Exit status if the server reported one.
+    pub exit_code: Option<u32>,
+    /// Signal that ended the command, if any.
+    pub signal: Option<String>,
+    /// Some output was dropped.
+    pub truncated: bool,
+    /// Gave up after the time budget.
+    pub timed_out: bool,
+}
+
 /// A connected and authenticated SSH session.
 pub struct SshClient {
     handle: Handle<ClientHandler>,
@@ -717,6 +734,54 @@ impl SshClient {
                 ChannelMsg::Close => break,
                 _ => {}
             }
+        }
+        Ok(out)
+    }
+
+    /// Run a command without a PTY, keeping at most `max_output` bytes of
+    /// each stream and giving up after `timeout`. Used by the agent, where a
+    /// command may print without end or never exit. On timeout the channel
+    /// is closed; the remote process may keep running if it ignores SIGHUP.
+    pub async fn exec_limited(
+        &self,
+        command: &str,
+        max_output: usize,
+        timeout: Duration,
+    ) -> Result<LimitedExec> {
+        let mut channel = self.handle.channel_open_session().await?;
+        for (k, v) in &self.env {
+            let _ = channel.set_env(false, k.clone(), v.clone()).await;
+        }
+        channel.exec(true, command).await?;
+        channel.eof().await?;
+        let mut out = LimitedExec::default();
+        let keep = |buf: &mut Vec<u8>, data: &[u8], cut: &mut bool| {
+            let room = max_output.saturating_sub(buf.len());
+            if data.len() > room {
+                *cut = true;
+            }
+            buf.extend_from_slice(&data[..data.len().min(room)]);
+        };
+        let collect = async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => keep(&mut out.stdout, &data, &mut out.truncated),
+                    ChannelMsg::ExtendedData { data, .. } => {
+                        keep(&mut out.stderr, &data, &mut out.truncated)
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => out.exit_code = Some(exit_status),
+                    ChannelMsg::ExitSignal { signal_name, .. } => {
+                        out.signal = Some(format!("{signal_name:?}"))
+                    }
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+        };
+        if tokio::time::timeout(timeout, collect).await.is_err() {
+            out.timed_out = true;
+            let _ = channel.signal(russh::Sig::TERM).await;
+            let _ = channel.close().await;
         }
         Ok(out)
     }
