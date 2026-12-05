@@ -64,7 +64,7 @@ pub enum Call {
 }
 
 /// What the app does to carry a call out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Plan {
     /// List a directory over SFTP.

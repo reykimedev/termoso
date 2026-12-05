@@ -5288,6 +5288,7 @@ dependencies = [
  "futures",
  "getrandom 0.2.17",
  "js-sys",
+ "labterm-agent",
  "labterm-crypto",
  "labterm-oidc-cert",
  "labterm-wasm",
