@@ -98,6 +98,7 @@ pub async fn lock<R: Runtime>(app: &AppHandle<R>) -> Result<VaultStatus> {
 
 async fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     crate::multiplayer::stop_all(app).await;
+    app.state::<AppState>().ai_agents.close_all();
     crate::sessions::close_all(app).await;
     crate::web::close_all(app).await;
     crate::sftp::close_all(app).await;

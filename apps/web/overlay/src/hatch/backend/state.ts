@@ -191,7 +191,7 @@ export async function reset(): Promise<void> {
 // ── entity helpers ──────────────────────────────────────────────────────
 
 /** labterm-proto's PERSONAL_ONLY_KINDS: kinds a team vault never holds. */
-const PERSONAL_ONLY_KINDS = new Set(["host_overlay", "vault_pin"]);
+const PERSONAL_ONLY_KINDS = new Set(["host_overlay", "vault_pin", "ai_key"]);
 
 export function list<T>(kind: string, vaultId?: Uuid | null): Ent<T>[] {
   const unlockedVaults = new Set(

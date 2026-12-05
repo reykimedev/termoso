@@ -2241,6 +2241,62 @@ pub async fn ai_ask<R: Runtime>(app: AppHandle<R>, form: AskForm) -> Result<AiCo
 }
 
 #[tauri::command]
+pub fn ai_agent_models() -> crate::ai_agent::Models {
+    crate::ai_agent::models()
+}
+
+#[tauri::command]
+pub async fn ai_agent_start<R: Runtime>(
+    app: AppHandle<R>,
+    form: crate::ai_agent::StartForm,
+) -> Result<crate::ai_agent::Started> {
+    crate::ai_agent::start(&app, form).await
+}
+
+#[tauri::command]
+pub fn ai_agent_prompt(state: State<'_, AppState>, id: Uuid, text: String) -> Result<()> {
+    crate::ai_agent::prompt(&state.ai_agents, id, text)
+}
+
+#[tauri::command]
+pub fn ai_agent_answer(
+    state: State<'_, AppState>,
+    id: Uuid,
+    call_id: String,
+    answer: labterm_agent::Answer,
+) -> Result<()> {
+    crate::ai_agent::answer(&state.ai_agents, id, call_id, answer)
+}
+
+#[tauri::command]
+pub fn ai_agent_stop(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    crate::ai_agent::stop(&state.ai_agents, id)
+}
+
+#[tauri::command]
+pub fn ai_agent_close(state: State<'_, AppState>, id: Uuid) {
+    crate::ai_agent::close(&state.ai_agents, id)
+}
+
+#[tauri::command]
+pub fn ai_keys_list(state: State<'_, AppState>) -> Result<Vec<labterm_client::aikeys::AiKeyCard>> {
+    labterm_client::aikeys::list(&*state.store()?)
+}
+
+#[tauri::command]
+pub fn ai_keys_save(
+    state: State<'_, AppState>,
+    form: labterm_client::aikeys::AiKeyForm,
+) -> Result<labterm_client::aikeys::AiKeyCard> {
+    labterm_client::aikeys::save(&*state.store()?, form)
+}
+
+#[tauri::command]
+pub fn ai_keys_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    labterm_client::aikeys::delete(&*state.store()?, id)
+}
+
+#[tauri::command]
 pub async fn team_vault_create<R: Runtime>(
     app: AppHandle<R>,
     team_id: Uuid,

@@ -43,11 +43,12 @@ pub const KINDS: &[&str] = &[
     "transport",
     "host_overlay",
     "vault_pin",
+    "ai_key",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
 /// team vault must never hold them. Servers refuse them in team vaults.
-pub const PERSONAL_ONLY_KINDS: &[&str] = &["host_overlay", "vault_pin"];
+pub const PERSONAL_ONLY_KINDS: &[&str] = &["host_overlay", "vault_pin", "ai_key"];
 
 /// Whether `kind` is one of [`PERSONAL_ONLY_KINDS`].
 pub fn is_personal_only_kind(kind: &str) -> bool {
@@ -791,6 +792,35 @@ pub mod payload {
             pub expiration_policy: Option<String>,
         }
     }
+
+    schema! {
+        /// API key the Agent uses to call the model (issue #323). Kept in the member's personal
+        /// vault (or the device's local vault when signed out); the app sends it only to the
+        /// provider's API, never to a host or the Labterm server.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct AiKey {
+            /// Label.
+            pub label: String,
+            /// `anthropic` (the Claude API). Others may follow.
+            #[serde(default = "ai_provider_anthropic")]
+            pub provider: String,
+            /// The key itself.
+            pub api_key: String,
+            /// Model the Agent starts with; `None` = the app's default.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub model: Option<String>,
+            /// Used when the Agent opens without a choice.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub default: bool,
+        }
+    }
+
+    fn ai_provider_anthropic() -> String {
+        AI_PROVIDER_ANTHROPIC.into()
+    }
+
+    /// [`AiKey::provider`] of the Claude API.
+    pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
 
     schema! {
         /// Overlay network the app joins by itself, in userspace, to reach

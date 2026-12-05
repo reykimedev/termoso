@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod access;
+pub mod aikeys;
 pub mod backup;
 pub mod error;
 pub mod hosts;

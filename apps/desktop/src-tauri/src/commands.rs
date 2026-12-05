@@ -264,6 +264,7 @@ fn validate_payload(kind: &str, data: &serde_json::Value) -> Result<()> {
         "color_scheme" => m::ColorScheme,
         "oidc_provider" => m::OidcProvider,
         "transport" => m::Transport,
+        "ai_key" => m::AiKey,
     }
     Ok(())
 }
