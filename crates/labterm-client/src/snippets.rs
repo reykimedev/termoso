@@ -460,6 +460,11 @@ pub fn copy_to_vault(store: &Store, id: Uuid, vault_id: Uuid, mv: bool) -> Resul
     if e.vault_id == vault_id {
         return Err(ClientError::invalid("snippet is already in this vault"));
     }
+    if labterm_core::policy::export_to_denied(store, e.vault_id, vault_id)? {
+        return Err(ClientError::invalid(
+            labterm_core::policy::Denied::Export.message(),
+        ));
+    }
     guard(store, &e, if mv { ItemUse::Edit } else { ItemUse::Read })?;
     let new_id = store.insert(
         vault_id,
@@ -504,6 +509,11 @@ pub fn copy_package_to_vault(
     let root = store.require::<SnippetPackage>(id)?;
     if root.vault_id == vault_id {
         return Err(ClientError::invalid("package is already in this vault"));
+    }
+    if labterm_core::policy::export_to_denied(store, root.vault_id, vault_id)? {
+        return Err(ClientError::invalid(
+            labterm_core::policy::Denied::Export.message(),
+        ));
     }
     labterm_core::acl::check_package(store, &root, if mv { ItemUse::Edit } else { ItemUse::Read })?;
     let all_pkgs = store.list::<SnippetPackage>(Some(root.vault_id))?;

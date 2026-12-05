@@ -3,6 +3,7 @@
 // quietly (an exec channel per host, no terminal).
 import { emit } from "@tauri-apps/api/event";
 import * as acl from "./acl";
+import * as policy from "./policy";
 import { asDesktopError, fail } from "./errors";
 import * as st from "./state";
 import type { Host } from "./model";
@@ -336,6 +337,7 @@ export function removePackage(id: Uuid) {
 export function copyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = st.require<Snippet>(id, "snippet");
   if (e.vaultId === vaultId) fail("invalid", "snippet is already in this vault");
+  policy.denyExportTo(e.vaultId, vaultId);
   acl.checkSnippetUse(accessOf(e), mv ? "edit" : "read");
   const copy = st.put<Snippet>("snippet", vaultId, null, { ...e.data, package_id: null });
   if (mv) remove(id);
@@ -346,6 +348,7 @@ export function copyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
 export function copyPackageToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const root = st.require<SnippetPackage>(id, "snippet_package");
   if (root.vaultId === vaultId) fail("invalid", "package is already in this vault");
+  policy.denyExportTo(root.vaultId, vaultId);
   const pkgs = st.list<SnippetPackage>("snippet_package", root.vaultId);
   // A stricter rule further down (a hidden sub-package or snippet) must not leave the vault with
   // its parent: check the subtree before writing.

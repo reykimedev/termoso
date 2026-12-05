@@ -3,6 +3,7 @@
 // needs comes along (its key, certificate and shared identity, deduplicated in the target), and
 // references the target vault cannot see are dropped.
 import * as acl from "./acl";
+import * as policy from "./policy";
 import { fail } from "./errors";
 import {
   type Identity,
@@ -31,6 +32,7 @@ const blob = (k: SshKey) => (k.public_key ?? "").trim().split(/\s+/)[1] ?? "";
 export function keyCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = require<SshKey>(id, "ssh_key");
   if (e.vaultId === vaultId) fail("invalid", "key is already in this vault");
+  policy.denyExportTo(e.vaultId, vaultId);
   acl.checkItem(e.vaultId, id, mv ? "edit" : "read");
   writableTarget(vaultId);
   const agent = e.data.key_type === "agent";
@@ -82,6 +84,7 @@ export function identityCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const e = require<Identity>(id, "identity");
   if (!e.data.is_visible) fail("invalid", "inline credentials are managed by their host");
   if (e.vaultId === vaultId) fail("invalid", "credential is already in this vault");
+  policy.denyExportTo(e.vaultId, vaultId);
   acl.checkItem(e.vaultId, id, mv ? "edit" : "read");
   writableTarget(vaultId);
   const srcKey = e.data.ssh_key_id ? require<SshKey>(e.data.ssh_key_id, "ssh_key") : null;

@@ -152,6 +152,21 @@ pub enum AuthnRedirect {
     },
 }
 
+/// Parse a SAML message and refuse comments and processing instructions.
+/// Canonicalization drops comments, so the signature still verifies with one
+/// inserted, while reading an element's text stops at it: a signed
+/// `ada@example.com.attacker.example` with a comment after `.com` would be
+/// read as `ada@example.com`. No IdP sends either in a message.
+fn parse_strict(xml: &str) -> Result<Document<'_>, SamlError> {
+    let doc = Document::parse(xml).map_err(|e| SamlError::Malformed(e.to_string()))?;
+    if doc.descendants().any(|n| n.is_comment() || n.is_pi()) {
+        return Err(SamlError::Malformed(
+            "comments and processing instructions are not allowed".into(),
+        ));
+    }
+    Ok(doc)
+}
+
 impl ServiceProvider {
     pub fn new(sp: SpConfig, idp: metadata::IdpMetadata) -> anyhow::Result<Self> {
         if sp.sign_requests && sp.key.is_none() {
@@ -277,7 +292,7 @@ impl ServiceProvider {
             .decode(&compact)
             .map_err(|_| SamlError::Malformed("SAMLResponse is not base64".into()))?;
         let xml = String::from_utf8(bytes).map_err(|_| SamlError::Malformed("not UTF-8".into()))?;
-        let doc = Document::parse(&xml).map_err(|e| SamlError::Malformed(e.to_string()))?;
+        let doc = parse_strict(&xml)?;
         let response = doc.root_element();
         if !is(response, NS_PROTOCOL, "Response") {
             return Err(SamlError::Malformed("root is not samlp:Response".into()));
@@ -314,8 +329,7 @@ impl ServiceProvider {
             (0, 1) => {
                 let key = self.sp.key.as_ref().ok_or(SamlError::NoDecryptionKey)?;
                 let wrapped = xmlenc::decrypt_assertion(encrypted[0], key, self.sp.allow_sha1)?;
-                let adoc =
-                    Document::parse(&wrapped).map_err(|e| SamlError::Malformed(e.to_string()))?;
+                let adoc = parse_strict(&wrapped)?;
                 let assertion = adoc
                     .root_element()
                     .children()
@@ -625,7 +639,7 @@ impl ServiceProvider {
         )
         .read_to_string(&mut xml)
         .map_err(|_| SamlError::Malformed(format!("{kind} is not deflated XML")))?;
-        let doc = Document::parse(&xml).map_err(|e| SamlError::Malformed(e.to_string()))?;
+        let doc = parse_strict(&xml)?;
         let msg = self.parse_slo(&doc, now, false)?;
         Ok((msg, relay.map(urldec)))
     }
@@ -645,7 +659,7 @@ impl ServiceProvider {
             .decode(&compact)
             .map_err(|_| SamlError::Malformed("message is not base64".into()))?;
         let xml = String::from_utf8(bytes).map_err(|_| SamlError::Malformed("not UTF-8".into()))?;
-        let doc = Document::parse(&xml).map_err(|e| SamlError::Malformed(e.to_string()))?;
+        let doc = parse_strict(&xml)?;
         self.parse_slo(&doc, now, true)
     }
 
@@ -1325,6 +1339,36 @@ mod tests {
         assert_eq!(id.subject, "ada@example.com");
         assert_eq!(id.name.as_deref(), Some("Ada Lovelace"));
         assert!(id.session_index.is_some());
+    }
+
+    /// A comment does not change the signed bytes but would cut the value
+    /// the parser reads: the identity signed for one user must not become
+    /// another's.
+    #[test]
+    fn comment_in_signed_content_is_refused() {
+        let p = provider(false);
+        let mut s = spec();
+        s.name_id = "ada@example.com.attacker.example".into();
+        let xml = build_response_xml(&s);
+        let forged = xml.replace(
+            "ada@example.com.attacker.example",
+            "ada@example.com<!---->.attacker.example",
+        );
+        assert_ne!(xml, forged);
+        assert!(matches!(
+            p.consume_response(&STANDARD.encode(forged), "_req1", s.now),
+            Err(SamlError::Malformed(_))
+        ));
+        let pi = xml.replace("<saml:Issuer>", "<?x y?><saml:Issuer>");
+        assert!(
+            p.consume_response(&STANDARD.encode(pi), "_req1", s.now)
+                .is_err()
+        );
+        // Untouched, it is accepted as the user the IdP named.
+        let id = p
+            .consume_response(&STANDARD.encode(xml), "_req1", s.now)
+            .unwrap();
+        assert_eq!(id.email, "ada@example.com.attacker.example");
     }
 
     #[test]

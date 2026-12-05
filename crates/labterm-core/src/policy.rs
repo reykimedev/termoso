@@ -152,6 +152,16 @@ pub fn export_denied(store: &Store, vault_id: Uuid) -> bool {
     for_vault(store, vault_id).is_some_and(|p| p.export == "deny")
 }
 
+/// Copying or moving from vault `src` into `dst` would take data out of a
+/// team whose policy is `export = deny`. Within the same team is fine, and
+/// a personal vault can be backed up freely.
+pub fn export_to_denied(store: &Store, src: Uuid, dst: Uuid) -> Result<bool> {
+    if src == dst || !export_denied(store, src) {
+        return Ok(false);
+    }
+    Ok(store.vault(src)?.team_id != store.vault(dst)?.team_id)
+}
+
 /// `offline_cache = deny` for the vault: no local copies of files read from
 /// its hosts.
 pub fn offline_cache_denied(store: &Store, vault_id: Uuid) -> bool {

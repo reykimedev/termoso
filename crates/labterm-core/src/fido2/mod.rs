@@ -454,6 +454,20 @@ impl SkHandle {
         }
     }
 
+    /// Refuse to sign for an application outside the `ssh:` namespace: a
+    /// stored key (a team vault can hold one) must not make the token sign
+    /// under a web site's id. Key generation enforces the same prefix.
+    pub fn check_application(&self) -> Result<()> {
+        if self.application.starts_with("ssh:") {
+            Ok(())
+        } else {
+            Err(CoreError::Key(
+                "this security key entry is not an SSH key (application must start with \"ssh:\")"
+                    .into(),
+            ))
+        }
+    }
+
     /// Touch required for every signature.
     pub fn wants_up(&self) -> bool {
         self.flags & FLAG_USER_PRESENCE != 0

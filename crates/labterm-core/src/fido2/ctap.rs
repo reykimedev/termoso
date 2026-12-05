@@ -1251,6 +1251,7 @@ pub fn sign_with<T: CtapTransport>(
     pin: Option<&str>,
 ) -> Result<Vec<u8>> {
     let handle = SkHandle::of(key)?;
+    handle.check_application()?;
     let pin = pin.filter(|p| !p.is_empty());
     if handle.wants_uv() && pin.is_none() {
         return Err(Fido2Error::PinRequired.into());

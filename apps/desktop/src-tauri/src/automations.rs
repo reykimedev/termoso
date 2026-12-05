@@ -171,9 +171,16 @@ async fn execute<R: Runtime>(app: &AppHandle<R>, run: &ClaimedRun) -> FinishRunR
         let store = state.store()?;
         let key = store.vault_key(run.vault_id)?;
         let key_version = store.vault(run.vault_id)?.key_version;
-        let snippet = store.require::<Snippet>(run.snippet_id)?;
-        let mut ids: Vec<Uuid> = run.host_ids.clone();
+        // The run comes from the server: it may only pair a script and hosts
+        // of the vault it names, never reach into another vault open here.
+        let snippet = store.require_in::<Snippet>(run.snippet_id, run.vault_id)?;
         let hosts = store.list::<Host>(Some(run.vault_id))?;
+        let mut ids: Vec<Uuid> = run
+            .host_ids
+            .iter()
+            .copied()
+            .filter(|id| hosts.iter().any(|h| h.id == *id))
+            .collect();
         if let Some(g) = run.group_id {
             let groups: Vec<(Uuid, Option<Uuid>)> = store
                 .list::<Group>(Some(run.vault_id))?

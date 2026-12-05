@@ -80,7 +80,8 @@ pub async fn member_ids<'e, E: PgExecutor<'e>>(db: E, team_id: Uuid) -> ApiResul
 
 fn validate_name(name: &str) -> ApiResult<String> {
     let n = name.trim();
-    if n.is_empty() || n.chars().count() > 100 {
+    // Names go into invite emails: no line breaks or other control characters.
+    if n.is_empty() || n.chars().count() > 100 || n.chars().any(char::is_control) {
         return Err(Error::bad_request("Invalid team name"));
     }
     Ok(n.to_string())

@@ -2578,14 +2578,32 @@ pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
         return Ok(());
     };
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
-    for c in groups.iter().filter(|c| c.data.parent_id == Some(id)) {
-        delete_group_recursive(store, c.id)?;
-    }
     let hosts: Vec<Entity<Host>> = store.list(Some(g.vault_id))?;
-    for h in hosts.iter().filter(|h| h.data.group_id == Some(id)) {
-        delete(store, h.id)?;
+    // Children before parents, so a failure never leaves orphans.
+    for gid in group_subtree(&groups, id).into_iter().rev() {
+        for h in hosts.iter().filter(|h| h.data.group_id == Some(gid)) {
+            delete(store, h.id)?;
+        }
+        delete_group(store, gid)?;
     }
-    delete_group(store, id)
+    Ok(())
+}
+
+/// `root` and every group below it, parents first. Each group shows once,
+/// so a parent cycle from a sync conflict ends the walk instead of looping.
+fn group_subtree(groups: &[Entity<Group>], root: Uuid) -> Vec<Uuid> {
+    let mut seen = HashSet::from([root]);
+    let mut out = vec![root];
+    let mut next = 0;
+    while let Some(&id) = out.get(next) {
+        next += 1;
+        for c in groups.iter().filter(|c| c.data.parent_id == Some(id)) {
+            if seen.insert(c.id) {
+                out.push(c.id);
+            }
+        }
+    }
+    out
 }
 
 /// What hosts inside `group_id` inherit (ignoring tags).
@@ -3014,6 +3032,19 @@ fn copy_group_tree(
     parent_id: Option<Uuid>,
     label: Option<String>,
 ) -> Result<Uuid> {
+    copy_group_node(store, id, parent_id, label, &mut HashSet::new())
+}
+
+// `seen` holds the source groups already copied: a parent cycle from a sync
+// conflict would otherwise copy the same groups without end.
+fn copy_group_node(
+    store: &Store,
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    label: Option<String>,
+    seen: &mut HashSet<Uuid>,
+) -> Result<Uuid> {
+    seen.insert(id);
     let src = store.require::<Group>(id)?;
     let mut f = group_form(store, id)?;
     f.id = None;
@@ -3036,7 +3067,9 @@ fn copy_group_tree(
     }
     let groups: Vec<Entity<Group>> = store.list(Some(src.vault_id))?;
     for g in groups.iter().filter(|g| g.data.parent_id == Some(id)) {
-        copy_group_tree(store, g.id, Some(new_id), None)?;
+        if !seen.contains(&g.id) {
+            copy_group_node(store, g.id, Some(new_id), None, seen)?;
+        }
     }
     Ok(new_id)
 }
@@ -4536,6 +4569,32 @@ mod tests {
         delete_group_recursive(&s, copy.id).unwrap();
         assert_eq!(groups(&s, Some(vault)).unwrap().len(), 2);
         assert_eq!(cards(&s, Some(vault)).unwrap().len(), 2);
+    }
+
+    // Two devices that each move one group under the other sync into a
+    // parent cycle; the tree walks must end on it.
+    #[test]
+    fn a_parent_cycle_ends_copy_and_delete() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let a = save_group(&s, vault, None, "a", None).unwrap();
+        let b = save_group(&s, vault, None, "b", Some(a.id)).unwrap();
+        let mut f = new_form(vault);
+        f.group_id = Some(b.id);
+        save(&s, &f).unwrap();
+        let mut ga = s.require::<Group>(a.id).unwrap();
+        ga.data.parent_id = Some(b.id);
+        s.update(a.id, &ga.data).unwrap();
+
+        let copy = copy_group_tree(&s, a.id, None, Some("a copy".into())).unwrap();
+        let all: Vec<Entity<Group>> = s.list(Some(vault)).unwrap();
+        assert_eq!(all.len(), 4);
+        assert_eq!(s.list::<Host>(Some(vault)).unwrap().len(), 2);
+
+        delete_group_recursive(&s, copy).unwrap();
+        delete_group_recursive(&s, a.id).unwrap();
+        assert!(s.list::<Group>(Some(vault)).unwrap().is_empty());
+        assert!(s.list::<Host>(Some(vault)).unwrap().is_empty());
     }
 
     #[test]

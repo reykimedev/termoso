@@ -354,8 +354,11 @@ export function HostsPage() {
   );
   const crumbs = useMemo(() => {
     const out: GroupNode[] = [];
+    // `seen` ends the walk on a parent cycle from a sync conflict.
+    const seen = new Set<Uuid>();
     let cur = groupId ? groupById.get(groupId) : undefined;
-    while (cur) {
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
       out.unshift(cur);
       cur = cur.parentId ? groupById.get(cur.parentId) : undefined;
     }
