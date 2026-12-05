@@ -3,6 +3,7 @@
 // copies point at is reused when it already lives in the target vault, copied along, or unlinked.
 // The preview runs the same code without writing, so it lists exactly what the transfer does.
 import * as acl from "./acl";
+import * as policy from "./policy";
 import { fail } from "./errors";
 import { type Group, type Host, groupDelete, hostDelete, hostTagIds } from "./model";
 import * as snippets from "./snippets";
@@ -160,6 +161,8 @@ class Transfer {
   check() {
     const src = this.src;
     if (!src) return;
+    // Team policy `export = deny`: its data doesn't leave the team this way either.
+    policy.denyExportTo(src, this.dst);
     const target = vault(this.dst);
     if (target.kind !== "local" && target.key === null)
       this.block(null, target.name, "target_locked");

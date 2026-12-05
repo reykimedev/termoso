@@ -822,6 +822,11 @@ pub(crate) fn copy_key_into(
     if e.vault_id == vault_id && on_side(store, id, collection)? {
         return Err(ClientError::invalid("key is already in this vault"));
     }
+    if labterm_core::policy::export_to_denied(store, e.vault_id, vault_id)? {
+        return Err(ClientError::invalid(
+            labterm_core::policy::Denied::Export.message(),
+        ));
+    }
     guard(store, e.vault_id, id, ItemUse::Read)?;
     if mv {
         guard(store, e.vault_id, id, ItemUse::Edit)?;
@@ -1286,6 +1291,11 @@ pub(crate) fn copy_identity_into(
     if !e.data.is_visible {
         return Err(ClientError::invalid(
             "inline identities are managed by their host",
+        ));
+    }
+    if labterm_core::policy::export_to_denied(store, e.vault_id, vault_id)? {
+        return Err(ClientError::invalid(
+            labterm_core::policy::Denied::Export.message(),
         ));
     }
     guard(store, e.vault_id, id, ItemUse::Read)?;

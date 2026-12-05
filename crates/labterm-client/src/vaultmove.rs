@@ -543,7 +543,7 @@ impl<'a> Transfer<'a> {
         let source = store.vault(src)?;
         // Team policy `export = deny`: its data doesn't leave the team's
         // vaults this way either (a personal vault can be backed up freely).
-        if source.team_id != target.team_id && labterm_core::policy::export_denied(store, src) {
+        if labterm_core::policy::export_to_denied(store, src, target.id)? {
             return Err(ClientError::invalid(
                 labterm_core::policy::Denied::Export.message(),
             ));
@@ -1399,6 +1399,41 @@ mod tests {
             assert!(apply(&s, &r).is_err());
         }
         assert!(s.list::<Host>(Some(personal)).unwrap().is_empty());
+        // Single keys, credentials and snippets copied on their own, too.
+        let key = s
+            .insert(
+                team,
+                &SshKey {
+                    label: "k".into(),
+                    private_key: "PRIVATE k".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(crate::keychain::copy_to_vault(&s, key, personal, false).is_err());
+        let ident = s
+            .insert(
+                team,
+                &Identity {
+                    label: "i".into(),
+                    username: "root".into(),
+                    is_visible: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(crate::keychain::copy_identity_to_vault(&s, ident, personal, false).is_err());
+        let snippet = s
+            .insert(
+                team,
+                &labterm_core::model::Snippet {
+                    label: "s".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(crate::snippets::copy_to_vault(&s, snippet, personal, false).is_err());
+        assert!(s.list::<SshKey>(Some(personal)).unwrap().is_empty());
         // Into the team's vault is not an export.
         let web = host(&s, personal, "web", None, "pw");
         apply(&s, &req(vec![], vec![web], team, TransferMode::Copy)).unwrap();
