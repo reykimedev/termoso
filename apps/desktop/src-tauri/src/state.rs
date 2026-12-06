@@ -63,6 +63,8 @@ pub struct AppState {
     pub account: AccountRuntime,
     pub multiplayer: Multiplayer,
     pub agent: crate::agent_server::AgentRuntime,
+    /// Open Agent tabs (Claude working on a host).
+    pub ai_agents: crate::ai_agent::AiAgents,
 }
 
 /// App Lock bookkeeping that outlives the store.
@@ -143,6 +145,7 @@ impl AppState {
             account: AccountRuntime::default(),
             multiplayer: Multiplayer::default(),
             agent: Default::default(),
+            ai_agents: Default::default(),
         })
     }
 
@@ -167,6 +170,7 @@ impl AppState {
             account: AccountRuntime::default(),
             multiplayer: Multiplayer::default(),
             agent: Default::default(),
+            ai_agents: Default::default(),
         }
     }
 

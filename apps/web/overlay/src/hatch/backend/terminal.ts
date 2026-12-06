@@ -62,6 +62,11 @@ export function hostOfSession(id: Uuid): Uuid | null {
   return sessions.get(id)?.info.hostId ?? null;
 }
 
+/** A terminal session's info (title, target, host, shell), for the Agent tab. */
+export function sessionInfo(id: Uuid): SessionInfo | null {
+  return sessions.get(id)?.info ?? null;
+}
+
 export const isOpen = (id: Uuid) => !!sessions.get(id)?.ssh;
 const prompts = new Map<string, (answer: Record<string, unknown> | null) => void>();
 const enc = new TextEncoder();

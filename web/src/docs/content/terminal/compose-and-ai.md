@@ -43,4 +43,8 @@ The agent has to be installed on the host and on `PATH`; the setting only runs i
 
 **Ask AI** (the sparkle button, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> on the desktop) turns a sentence into a shell command, shows the command, and inserts it only when you accept. It is off until you sign in to a server that has `LABTERM_AI__*` configured — the free cloud and self-hosted servers alike — and nothing is sent unless you press the button. The prompt and the command are not stored by the server.
 
+## Agent
+
+The **Agent** tab in the terminal side panel (desktop and Labterm Web) lets Claude work on the connected host: it reads files, searches, checks git and runs commands in a folder you choose. Every command it wants to run shows up as a card first: **Run once**, **Always in this chat** or **Deny**. It uses your own Claude API key from the Claude Console, which Labterm keeps in your personal vault and sends only to Anthropic. Nothing is installed on the host. The Agent cannot edit files yet.
+
 Autocomplete, by contrast, is entirely local and does not involve any model: see [Autocomplete](/docs/terminal/autocomplete).

@@ -262,7 +262,7 @@ export function tabTitle(tab: TerminalTab, s: TerminalState = terminalStore.get(
 }
 
 export type SidePanelTab =
-  "search" | "files" | "forwarding" | "snippets" | "history" | "themes" | "ask" | "info";
+  "search" | "files" | "agent" | "forwarding" | "snippets" | "history" | "themes" | "ask" | "info";
 
 export const HOME_TAB = "home";
 

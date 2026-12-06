@@ -20,6 +20,7 @@ labterm-core = { path = "../../../crates/labterm-core" }
 labterm-client = { workspace = true, features = ["fido2", "oidc-cert", "vpn"] }
 labterm-crypto = { workspace = true }
 labterm-proto = { workspace = true }
+labterm-agent = { workspace = true }
 
 # `unstable`: child web views for the browser tab (web.rs); `macos-proxy`:
 # their proxy setting on macOS 14+.
@@ -33,6 +34,9 @@ tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
 
 tokio = { workspace = true }
 tokio-util = { version = "0.7" }
+# Agent tab: streamed Claude API calls (ai_agent.rs); same build as labterm-core.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
 serde = { workspace = true }
 serde_json = { workspace = true }
 plist = "1"

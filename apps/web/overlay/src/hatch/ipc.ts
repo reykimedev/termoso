@@ -5,6 +5,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import * as account from "./backend/account";
+import * as agent from "./backend/agent";
 import * as acl from "./backend/acl";
 import * as backup from "./backend/backup";
 import { withBadges } from "./backend/badges";
@@ -117,6 +118,7 @@ async function lockNow() {
   if (!st.isUnlocked()) return;
   if (idle) clearTimeout(idle);
   idle = null;
+  agent.closeAll();
   term.closeAll();
   sftp.closeAll();
   account.stopSync();
@@ -610,6 +612,17 @@ const commands: Record<string, Handler> = {
   serial_ports: () => [],
   file_cache_settings: () => ({ enabled: false, maxMb: 0 }),
   ai_status: () => ({ enabled: false, available: false }),
+
+  // Agent tab (#323): Claude on a host, with the member's own API key.
+  ai_agent_models: () => agent.models(),
+  ai_agent_start: (a) => agent.start(a.form),
+  ai_agent_prompt: (a) => agent.prompt(a.id, a.text),
+  ai_agent_answer: (a) => agent.answer(a.id, a.callId, a.answer),
+  ai_agent_stop: (a) => agent.stop(a.id),
+  ai_agent_close: (a) => agent.close(a.id),
+  ai_keys_list: () => agent.keysList(),
+  ai_keys_save: (a) => agent.keysSave(a.form),
+  ai_keys_delete: (a) => agent.keysDelete(a.id),
   multiplayer_info: () => null,
 
   // SFTP
