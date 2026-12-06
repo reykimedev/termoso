@@ -46,3 +46,11 @@ export function denyExport(vaultId: Uuid) {
   if (exportDenied(vaultId))
     fail("invalid", "team policy forbids exporting data of this team vault");
 }
+
+/** Copying or moving from `src` into `dst` must not take data out of an `export = deny` team
+ * (labterm-core `export_to_denied`); within the same team is fine. */
+export function denyExportTo(src: Uuid, dst: Uuid) {
+  if (src === dst || !exportDenied(src)) return;
+  const team = (id: Uuid) => s().vaults.find((v) => v.id === id)?.team_id ?? null;
+  if (team(src) !== team(dst)) denyExport(src);
+}

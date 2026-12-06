@@ -684,7 +684,8 @@ async fn ssh_connect(
         via = Some(client);
     }
 
-    let known_hosts = KnownHosts::new(store.clone(), store.local_vault()?.id);
+    let known_hosts = KnownHosts::new(store.clone(), store.local_vault()?.id)
+        .with_host_vault(resolved.map(|r| r.host.vault_id));
     let ssh_cfg = resolved.map(|r| r.ssh.clone()).unwrap_or_default();
     let identity = resolved.and_then(|r| r.identity.clone());
     let mut password: Option<Zeroizing<String>> = identity
@@ -698,15 +699,15 @@ async fn ssh_connect(
         .and_then(|k| k.data.passphrase.clone())
         .filter(|p| !p.is_empty())
         .map(Zeroizing::new);
-    if let Some(p) = &password
+    if let (Some(p), Some(i)) = (&password, &identity)
         && labterm_core::extsecret::is_reference(p)
     {
-        password = Some(labterm_core::extsecret::resolve(p).await?);
+        password = Some(labterm_core::extsecret::resolve_from(store, i.vault_id, p).await?);
     }
-    if let Some(p) = &passphrase
+    if let (Some(p), Some(k)) = (&passphrase, resolved.and_then(|r| r.key.as_ref()))
         && labterm_core::extsecret::is_reference(p)
     {
-        passphrase = Some(labterm_core::extsecret::resolve(p).await?);
+        passphrase = Some(labterm_core::extsecret::resolve_from(store, k.vault_id, p).await?);
     }
     let cache_passphrases = settings.cache_passphrases && key_id.is_some();
     let mut cached_passphrase = false;

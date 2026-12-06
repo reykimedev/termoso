@@ -145,6 +145,9 @@ impl AuditBatch {
     }
 }
 
+/// Most vault cursors one pull may carry.
+const MAX_PULL_VAULTS: usize = 2000;
+
 pub(crate) fn err(id: Uuid, code: &str) -> PushResult {
     PushResult::Error {
         id,
@@ -428,6 +431,12 @@ pub async fn pull(
         .map(|l| l as usize)
         .unwrap_or(MAX_BATCH)
         .clamp(1, MAX_BATCH);
+    // One access check per cursor: cap what a single request can ask for.
+    if req.cursors.len() > MAX_PULL_VAULTS {
+        return Err(Error::too_large(format!(
+            "At most {MAX_PULL_VAULTS} vaults per pull"
+        )));
+    }
     let mut cursors = HashMap::new();
     let mut entities = Vec::new();
     let mut has_more = false;

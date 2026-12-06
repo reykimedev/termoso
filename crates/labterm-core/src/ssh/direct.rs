@@ -193,7 +193,8 @@ async fn trusted_key_at(stream: TcpStream, t: &LanTarget) -> bool {
         port: t.port,
         verdict: tx,
     };
-    let config = super::probe_config(t.post_quantum_kex);
+    let pinned = t.known_hosts.pinned_types(&t.host, t.port);
+    let config = super::probe_config(t.post_quantum_kex, &pinned);
     let handshake = tokio::time::timeout(
         PROBE_TIMEOUT,
         russh::client::connect_stream(config, stream, probe),

@@ -24,8 +24,10 @@ data class SnippetsUiState(
 ) {
     fun packagePath(id: String?): List<SnippetPackageItem> {
         val out = ArrayDeque<SnippetPackageItem>()
+        // `seen` ends the walk on a parent cycle from a sync conflict.
+        val seen = HashSet<String>()
         var cur = id
-        while (cur != null) {
+        while (cur != null && seen.add(cur)) {
             val p = packages.firstOrNull { it.id == cur } ?: break
             out.addFirst(p)
             cur = p.parentId

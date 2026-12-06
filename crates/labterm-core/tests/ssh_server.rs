@@ -33,6 +33,9 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 const USER: &str = "tester";
+
+/// Make the fake server list a hostile file name in `/home/tester/dl`.
+static EVIL_LISTING: AtomicBool = AtomicBool::new(false);
 const PASSWORD: &str = "s3cret";
 
 /// Everything the test server records so tests can assert on it.
@@ -671,7 +674,7 @@ impl russh_sftp::server::Handler for MemSftp {
         if p == "/home" {
             names.insert("tester".into());
         }
-        let entries = names
+        let mut entries: Vec<File> = names
             .into_iter()
             .map(|n| {
                 let full = format!("{prefix}{n}");
@@ -679,6 +682,16 @@ impl russh_sftp::server::Handler for MemSftp {
                 File::new(n, attrs)
             })
             .collect();
+        if p == "/home/tester/dl" && EVIL_LISTING.load(Ordering::SeqCst) {
+            let attrs = Self::attrs_for(&files, "/home/escaped.txt").unwrap_or_default();
+            for n in [
+                "../../escaped.txt",
+                "/home/escaped.txt",
+                "a/../../escaped.txt",
+            ] {
+                entries.push(File::new(n, attrs.clone()));
+            }
+        }
         drop(files);
         let h = self.handle();
         self.dirs.insert(h.clone(), Some(entries));
@@ -2497,4 +2510,29 @@ async fn jump_host_chain() {
     assert!(matches!(err, CoreError::Ssh(_)), "{err:?}");
     assert!(!jump.is_closed());
     let _ = h.store.local_vault().unwrap();
+}
+
+/// A hostile server cannot smuggle path components into a listing: names
+/// that would climb out of a folder being copied are dropped.
+#[tokio::test]
+async fn sftp_listing_drops_hostile_names() {
+    let h = start().await;
+    {
+        let mut f = h.files.lock().await;
+        f.insert("/home/tester/dl/".into(), Vec::new());
+        f.insert("/home/tester/dl/readme.txt".into(), b"ok".to_vec());
+        f.insert("/home/escaped.txt".into(), b"outside".to_vec());
+    }
+    EVIL_LISTING.store(true, Ordering::SeqCst);
+    let c = h.connect_password().await;
+    let sftp = Sftp::open(&c).await.unwrap();
+    let names: Vec<String> = sftp
+        .list("/home/tester/dl")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    EVIL_LISTING.store(false, Ordering::SeqCst);
+    assert_eq!(names, vec!["readme.txt".to_string()]);
 }

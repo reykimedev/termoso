@@ -286,6 +286,7 @@ pub fn sign(
         return winhello::sign(key, data);
     }
     let handle = SkHandle::of(key)?;
+    handle.check_application()?;
     let dev = open(device)?;
     // The library hashes the challenge (SHA-256) into clientDataHash, which
     // is exactly what OpenSSH signs: `message = SHA256(data)`.
@@ -402,6 +403,7 @@ pub fn webauthn_assert(
     pin: Option<&str>,
     device: Option<&str>,
 ) -> std::result::Result<serde_json::Value, Fido2Error> {
+    webauthn::check_rp_id(options.rp_id(), origin)?;
     if winhello::selected(device) {
         return winhello::webauthn_assert(options, origin);
     }
@@ -458,6 +460,7 @@ pub fn webauthn_register(
         return winhello::webauthn_register(options, origin);
     }
     let rp_id = options.rp_id(origin)?;
+    webauthn::check_rp_id(&rp_id, origin)?;
     let (client_data_json, _) =
         webauthn::client_data("webauthn.create", options.challenge(), origin);
     let dev = open(device)?;
@@ -518,6 +521,32 @@ impl SkBackend for UsbBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webauthn_refuses_a_foreign_relying_party() {
+        // The server we sign in to must not get signatures for another site.
+        let options = webauthn::RequestOptions::parse(&serde_json::json!({
+            "publicKey": {
+                "rpId": "other.example.net",
+                "challenge": "AQID",
+                "allowCredentials": [{"type": "public-key", "id": "AQID"}],
+            }
+        }))
+        .unwrap();
+        let err = webauthn_assert(&options, "https://vault.example.com", None, None).unwrap_err();
+        assert!(err.to_string().contains("other.example.net"), "{err}");
+        let create = webauthn::CreationOptions::parse(&serde_json::json!({
+            "publicKey": {
+                "rp": {"id": "other.example.net", "name": "Other"},
+                "user": {"id": "AQID", "name": "a", "displayName": "a"},
+                "challenge": "AQID",
+                "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+            }
+        }))
+        .unwrap();
+        let err = webauthn_register(&create, "https://vault.example.com", None, None).unwrap_err();
+        assert!(err.to_string().contains("other.example.net"), "{err}");
+    }
 
     #[test]
     fn ctap_status_mapping() {

@@ -17,10 +17,11 @@
 //! (`LABTERM_GATEWAY_ALLOW` — optional comma-separated hosts / IPs / CIDRs the
 //! gateway may dial; empty = anything the vaults name).
 //!
-//! `labterm-bridge mcp [--allow-write] [--allow-exec] [--strict-host-key]`
+//! `labterm-bridge mcp [--allow-write] [--allow-exec] [--accept-new-host-keys]`
 //! runs the MCP stdio server instead of the REST API (same credentials file;
 //! `LABTERM_BRIDGE_MCP_WRITE`, `LABTERM_BRIDGE_MCP_EXEC` and
-//! `LABTERM_BRIDGE_MCP_STRICT_HOST_KEY` = `true` are the env equivalents).
+//! `LABTERM_BRIDGE_MCP_ACCEPT_NEW_HOST_KEYS` = `true` are the env equivalents).
+//! Host keys are strict by default; `--strict-host-key` is still accepted.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -200,7 +201,9 @@ async fn run_mcp(args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::
     let mut cfg = McpConfig {
         allow_write: env_flag("LABTERM_BRIDGE_MCP_WRITE"),
         allow_exec: env_flag("LABTERM_BRIDGE_MCP_EXEC"),
-        strict_host_key: env_flag("LABTERM_BRIDGE_MCP_STRICT_HOST_KEY"),
+        // Strict unless explicitly relaxed: the bridge keeps no pins between
+        // calls, so "accept new keys" accepts an unknown key on every call.
+        strict_host_key: !env_flag("LABTERM_BRIDGE_MCP_ACCEPT_NEW_HOST_KEYS"),
     };
     let mut creds_path = PathBuf::from(
         labterm_proto::setting("LABTERM_BRIDGE_CREDENTIALS")
@@ -212,6 +215,7 @@ async fn run_mcp(args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::
             "--allow-write" => cfg.allow_write = true,
             "--allow-exec" => cfg.allow_exec = true,
             "--strict-host-key" => cfg.strict_host_key = true,
+            "--accept-new-host-keys" => cfg.strict_host_key = false,
             "--credentials" | "-c" => {
                 creds_path = PathBuf::from(args.next().ok_or("--credentials needs a path")?);
             }

@@ -1144,7 +1144,16 @@ pub async fn link_identity(
     .bind(&sess.email)
     .execute(&state.db)
     .await?;
-    crate::authz::apply_group_mappings(&state.db, user_id, &sess.groups).await?;
+    // A team's own identity provider speaks for that team only: its groups
+    // must never change the member's role in another team.
+    crate::authz::apply_group_mappings_scoped(
+        &state.db,
+        user_id,
+        &sess.groups,
+        sess.team_id,
+        "idp",
+    )
+    .await?;
     if let Some(team_id) = sess.team_id {
         jit_join(state, team_id, user_id, &sess.groups).await?;
     }

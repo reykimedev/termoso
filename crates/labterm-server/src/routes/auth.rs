@@ -60,6 +60,10 @@ fn valid_display_name(name: &Option<String>) -> ApiResult<Option<String>> {
             if n.chars().count() > 100 {
                 return Err(Error::bad_request("Display name is too long"));
             }
+            // Names go into email headers and bodies: no line breaks.
+            if n.chars().any(char::is_control) {
+                return Err(Error::bad_request("Display name has invalid characters"));
+            }
             Ok(Some(n.to_string()))
         }
     }
@@ -356,7 +360,25 @@ pub async fn register_finish(
     .bind(&email)
     .fetch_optional(&state.db)
     .await?;
-    let takeover = provisioned.is_some() && (sso_sess.is_some() || invite_matches);
+    // A team's own identity provider vouches only for accounts that team
+    // provisioned, never for another team's.
+    let sso_vouches = match (&sso_sess, provisioned) {
+        (Some(s), Some((id,))) => match s.team_id {
+            None => true,
+            Some(team) => {
+                let (member,): (bool,) = sqlx::query_as(
+                    "SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)",
+                )
+                .bind(team)
+                .bind(id)
+                .fetch_one(&state.db)
+                .await?;
+                member
+            }
+        },
+        _ => false,
+    };
+    let takeover = provisioned.is_some() && (sso_vouches || invite_matches);
     let user_id = provisioned
         .filter(|_| takeover)
         .map(|p| p.0)

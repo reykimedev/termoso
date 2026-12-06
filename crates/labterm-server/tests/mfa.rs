@@ -662,6 +662,74 @@ async fn assertion_options(s: &TestServer, mfa_token: &str) -> RequestOptions {
     RequestOptions::parse(&rcr).expect("request options parse")
 }
 
+/// A registration signed over client data for `origin`, skipping the
+/// client's own relying-party check.
+fn foreign_registration<T: labterm_core::fido2::ctap::CtapTransport>(
+    key: &mut Authenticator<T>,
+    options: &CreationOptions,
+    origin: &str,
+) -> serde_json::Value {
+    let rp_id = options.rp_id(origin).expect("rp id");
+    let (client_data_json, client_data_hash) =
+        webauthn::client_data("webauthn.create", options.challenge(), origin);
+    let made = key
+        .make_credential_raw(
+            &labterm_core::fido2::ctap::MakeCredentialRequest {
+                rp_id: &rp_id,
+                rp_name: None,
+                user_id: options.user_id(),
+                user_name: options.user_name(),
+                user_display_name: options.user_name(),
+                algorithms: &options.algorithms(),
+                exclude: &[],
+                resident: options.resident(),
+                user_verification: options.requires_user_verification(),
+                client_data_hash,
+                hmac_secret: false,
+            },
+            Some(SOFT_PIN),
+        )
+        .expect("token signs whatever client data it is given");
+    webauthn::registration_json(
+        made.credential().expect("attested").id,
+        &made.auth_data,
+        client_data_json,
+        "usb",
+    )
+}
+
+/// An assertion signed over client data for `origin`, skipping the
+/// client's own relying-party check.
+fn foreign_assertion<T: labterm_core::fido2::ctap::CtapTransport>(
+    key: &mut Authenticator<T>,
+    options: &RequestOptions,
+    origin: &str,
+) -> serde_json::Value {
+    let (client_data_json, client_data_hash) =
+        webauthn::client_data("webauthn.get", options.challenge(), origin);
+    let allow = options.allowed_credentials();
+    let a = key
+        .get_assertion_raw(
+            &labterm_core::fido2::ctap::GetAssertionRequest {
+                rp_id: options.rp_id(),
+                client_data_hash,
+                allow: &allow,
+                user_presence: true,
+                user_verification: options.requires_user_verification(),
+                hmac_salt: None,
+            },
+            Some(SOFT_PIN),
+        )
+        .expect("token signs");
+    webauthn::assertion_json(
+        a.credential_id,
+        a.data.auth_data,
+        client_data_json,
+        a.data.signature,
+        a.user_id,
+    )
+}
+
 /// The whole security-key life cycle the way the mobile client drives it:
 /// a CTAP2 authenticator answers the server's WebAuthn challenges through
 /// `labterm_core::fido2::webauthn`, never through a browser.
@@ -676,14 +744,20 @@ async fn webauthn_security_key_register_login_and_delete() {
     let options = registration_options(s, u.token()).await;
     assert_eq!(options.rp_id("http://ignored").unwrap(), WEBAUTHN_RP_ID);
     assert!(options.requires_user_verification());
-    let foreign = webauthn::register(
-        &mut auth,
-        &options,
-        "https://evil.example",
-        "usb",
-        Some(SOFT_PIN),
-    )
-    .expect("token signs whatever client data it is given");
+    // The client itself refuses a relying party that isn't the origin's.
+    assert!(
+        webauthn::register(
+            &mut auth,
+            &options,
+            "https://evil.example",
+            "usb",
+            Some(SOFT_PIN),
+        )
+        .is_err()
+    );
+    // Built by hand, as a client without that check would: the server
+    // still refuses it.
+    let foreign = foreign_registration(&mut auth, &options, "https://evil.example");
     s.expect_status(
         Method::POST,
         "/account/mfa/webauthn/register/finish",
@@ -766,8 +840,8 @@ async fn webauthn_security_key_register_login_and_delete() {
     ));
 
     // Wrong origin: valid signature over the wrong client data → 401.
-    let wrong = webauthn::assert(&mut auth, &request, "https://evil.example", Some(SOFT_PIN))
-        .expect("token signs");
+    assert!(webauthn::assert(&mut auth, &request, "https://evil.example", Some(SOFT_PIN)).is_err());
+    let wrong = foreign_assertion(&mut auth, &request, "https://evil.example");
     let (st, _) = verify(
         s,
         &u,

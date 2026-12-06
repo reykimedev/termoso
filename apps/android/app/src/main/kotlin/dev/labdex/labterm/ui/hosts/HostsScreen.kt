@@ -952,9 +952,16 @@ fun GroupPickerDialog(
 
 fun groupPaths(groups: List<GroupItem>): Map<String, String> {
     val byId = groups.associateBy { it.id }
+    // `seen` ends the walk on a parent cycle from a sync conflict.
     fun path(g: GroupItem): String {
-        val parent = g.parentId?.let { byId[it] }
-        return if (parent == null) g.label else "${path(parent)} / ${g.label}"
+        val labels = ArrayDeque<String>()
+        val seen = HashSet<String>()
+        var cur: GroupItem? = g
+        while (cur != null && seen.add(cur.id)) {
+            labels.addFirst(cur.label)
+            cur = cur.parentId?.let { byId[it] }
+        }
+        return labels.joinToString(" / ")
     }
     return groups.associate { it.id to path(it) }
 }

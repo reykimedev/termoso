@@ -425,7 +425,10 @@ impl Sftp {
         let mut links = Vec::new();
         for e in rd {
             let name = e.file_name();
-            if name == "." || name == ".." {
+            if !is_safe_entry_name(&name) {
+                if name != "." && name != ".." {
+                    tracing::warn!(dir = %dir, "skipping directory entry with an unsafe name");
+                }
                 continue;
             }
             let path = join(&dir, &name);
@@ -531,7 +534,7 @@ impl Sftp {
             let rd = self.session.read_dir(&d).await.map_err(sftp_err)?;
             for e in rd {
                 let name = e.file_name();
-                if name == "." || name == ".." {
+                if !is_safe_entry_name(&name) {
                     continue;
                 }
                 let p = join(&d, &name);
@@ -894,5 +897,28 @@ mod tests {
         assert_eq!(off.delay_after(1 << 20, t0), Duration::ZERO);
         let mut none = Throttle::new(None);
         assert_eq!(none.delay_after(1 << 20, t0), Duration::ZERO);
+    }
+}
+
+/// A directory entry name a client may join onto a local or remote path: not
+/// empty, not `.` or `..`, and free of separators and NUL. A server controls
+/// these names; one like `../../.bashrc` or `/etc/x` must never reach a
+/// `Path::join` when a folder is copied.
+pub fn is_safe_entry_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+#[cfg(test)]
+mod entry_name_tests {
+    use super::is_safe_entry_name;
+
+    #[test]
+    fn hostile_names_are_rejected() {
+        for bad in ["", ".", "..", "../x", "a/b", "/etc/passwd", "..\\x", "a\0b"] {
+            assert!(!is_safe_entry_name(bad), "{bad:?}");
+        }
+        for ok in ["a", ".bashrc", "...", "a b", "x..y"] {
+            assert!(is_safe_entry_name(ok), "{ok:?}");
+        }
     }
 }

@@ -24,6 +24,31 @@ pub fn origin_for(server: &Url) -> String {
     server.origin().ascii_serialization()
 }
 
+/// Whether `rp_id` may be used from `origin`: the origin's host itself or a
+/// parent domain of it, as a browser enforces. Without this the server we
+/// sign in to could have the token sign for any other site's id.
+pub fn rp_id_allowed(rp_id: &str, origin: &str) -> bool {
+    let Some(host) = Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    let rp = rp_id.to_ascii_lowercase();
+    // A bare top-level name ("com") is never a valid id for another host.
+    !rp.is_empty() && (host == rp || (rp.contains('.') && host.ends_with(&format!(".{rp}"))))
+}
+
+pub(crate) fn check_rp_id(rp_id: &str, origin: &str) -> std::result::Result<(), Fido2Error> {
+    if rp_id_allowed(rp_id, origin) {
+        Ok(())
+    } else {
+        Err(Fido2Error::Other(format!(
+            "the server asked the security key to sign for \"{rp_id}\", which is not this server"
+        )))
+    }
+}
+
 /// Bytes a relying party exchanges as URL-safe base64.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Bytes(pub Vec<u8>);
@@ -333,6 +358,7 @@ pub fn assert<T: CtapTransport>(
     origin: &str,
     pin: Option<&str>,
 ) -> std::result::Result<serde_json::Value, Fido2Error> {
+    check_rp_id(&options.rp_id, origin)?;
     let (client_data_json, client_data_hash) =
         client_data("webauthn.get", &options.challenge.0, origin);
     let allow = options.allowed_credentials();
@@ -368,6 +394,7 @@ pub fn register<T: CtapTransport>(
     pin: Option<&str>,
 ) -> std::result::Result<serde_json::Value, Fido2Error> {
     let rp_id = options.rp_id(origin)?;
+    check_rp_id(&rp_id, origin)?;
     let (client_data_json, client_data_hash) =
         client_data("webauthn.create", &options.challenge.0, origin);
     let exclude: Vec<Vec<u8>> = options
@@ -410,6 +437,33 @@ pub fn register<T: CtapTransport>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rp_id_must_belong_to_the_origin() {
+        assert!(rp_id_allowed(
+            "vault.example.com",
+            "https://vault.example.com"
+        ));
+        assert!(rp_id_allowed(
+            "example.com",
+            "https://vault.example.com:8443"
+        ));
+        assert!(rp_id_allowed("localhost", "http://localhost:8080"));
+        assert!(rp_id_allowed("Example.com", "https://vault.example.com"));
+        for foreign in [
+            "other.example.net",
+            "com",
+            "",
+            "ample.com",
+            "evil-example.com",
+        ] {
+            assert!(
+                !rp_id_allowed(foreign, "https://vault.example.com"),
+                "{foreign}"
+            );
+        }
+        assert!(!rp_id_allowed("example.com", "not a url"));
+    }
 
     #[test]
     fn client_data_is_what_browsers_send() {
