@@ -241,7 +241,7 @@ func startTailscale(o startOptions, timeout time.Duration) (*tsNode, startResult
 }
 
 func (t *tsNode) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	return t.srv.Dial(ctx, network, addr)
+	return connect(ctx, t.srv.Dial, network, addr)
 }
 
 func (t *tsNode) Stop(context.Context) error { return t.srv.Close() }

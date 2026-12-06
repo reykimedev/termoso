@@ -295,11 +295,11 @@ func nbDial(ctx context.Context, b nbNode, network, addr string, tr *dialTrace) 
 	c := b.c
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return c.Dial(ctx, network, addr)
+		return connect(ctx, c.Dial, network, addr)
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
 		tr.set(host, "address", "")
-		conn, err := c.Dial(ctx, network, addr)
+		conn, err := connect(ctx, c.Dial, network, addr)
 		return conn, explainDial(c, addr, err)
 	}
 	name := strings.TrimSuffix(host, ".")
@@ -321,7 +321,7 @@ func nbDial(ctx context.Context, b nbNode, network, addr string, tr *dialTrace) 
 	}
 	// No search domain answered: let NetBird try the bare name.
 	tr.set(host, "netbird", "")
-	conn, err := c.Dial(ctx, network, addr)
+	conn, err := connect(ctx, c.Dial, network, addr)
 	if err != nil && firstErr != nil {
 		return nil, firstErr
 	}
@@ -358,7 +358,7 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 	}
 	if len(servers) == 0 {
 		tr.set(host, "netbird", "")
-		conn, err := c.Dial(ctx, network, addr)
+		conn, err := connect(ctx, c.Dial, network, addr)
 		if err != nil && pick.matched {
 			return nil, fmt.Errorf("%w (the nameserver group for this name has no server inside the network, so NetBird asked it over this computer's own network)", err)
 		}
@@ -372,7 +372,7 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 	if err != nil {
 		log.Debugf("labterm dns: %s through the tunnel: %v; using NetBird's resolver", host, err)
 		tr.set(host, "netbird", "")
-		conn, nerr := c.Dial(ctx, network, addr)
+		conn, nerr := connect(ctx, c.Dial, network, addr)
 		if nerr != nil {
 			return nil, fmt.Errorf("%w (asking %s through the network first: %v)", nerr, joinServers(servers), err)
 		}
@@ -381,7 +381,7 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 	tr.set(host, "nameserver", server.String())
 	for _, ip := range ips {
 		target := net.JoinHostPort(ip.String(), port)
-		conn, derr := c.Dial(ctx, network, target)
+		conn, derr := connect(ctx, c.Dial, network, target)
 		if derr == nil {
 			return conn, nil
 		}
