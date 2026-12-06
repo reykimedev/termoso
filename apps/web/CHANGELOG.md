@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Keychain: change or remove a key's passphrase, export a private key to the clipboard or as a download (optionally with a new passphrase), and copy a key's public half to a host's `~/.ssh/authorized_keys` ("Export to host"), as on the desktop. Access rules and the team's export policy apply; the public key reaches the host on stdin, never inside the command.
 - Install Labterm Web as an app: it has a web app manifest and icons, so Chrome, Edge and Safari on iOS offer "Install" or "Add to Home Screen", and it opens in its own window. The manifest and icons are release files, checked by the signed loader like the rest ([docs/web/install.md](../../docs/web/install.md)).
 - Account → Sign-in security keys: list, add and remove the keys that sign in to the Labterm account (through the browser's dialog), turn on "security keys only", and cancel a waiting recovery-phrase reset.
 - SSH ID: claim a handle, and this browser makes its own Ed25519, ECDSA and RSA device keys (kept only in its encrypted copy, never synced) and publishes them under the handle. Add public keys and security keys (ECDSA-SK through the browser's dialog), rotate, remove keys and devices. Hosts whose credential logs in with SSH ID sign in with these keys. Sensitive account changes ask for the password again (and the second factor), and other devices can be signed out from Account → Devices.

@@ -14,6 +14,7 @@ import * as db from "./backend/db";
 import * as debuglog from "./backend/debuglog";
 import * as files from "./backend/files";
 import * as history from "./backend/history";
+import * as keytools from "./backend/keytools";
 import { asDesktopError, fail } from "./backend/errors";
 import * as m from "./backend/model";
 import * as oidc from "./backend/oidc";
@@ -480,6 +481,10 @@ const commands: Record<string, Handler> = {
   key_certificate: (a) => m.keyCertificate(a.id),
   key_set_certificate: (a) => m.keySetCertificate(a.id, a.certificate ?? null),
   key_remember_passphrase: (a) => m.keyRememberPassphrase(a.id, a.passphrase ?? null),
+  key_change_passphrase: (a) =>
+    keytools.keyChangePassphrase(a as Parameters<typeof keytools.keyChangePassphrase>[0]),
+  key_export: (a) => keytools.keyExport(a as Parameters<typeof keytools.keyExport>[0]),
+  key_export_to_host: (a) => keytools.keyExportToHost(a.id, a.hostId),
   // OpenID (opkssh) keys and their providers
   oidc_providers: (a) => opkssh.providers(a.vaultId ?? null),
   oidc_provider_save: (a) => opkssh.saveProvider(a.vaultId, a.id ?? null, a.provider),
@@ -530,7 +535,7 @@ const commands: Record<string, Handler> = {
   fido2_load_resident: notInBrowser("Loading resident keys from a security key"),
   key_inspect_file: notInBrowser("Reading key files from disk"),
   key_import_file: notInBrowser("Reading key files from disk"),
-  key_export_file: notInBrowser("Saving files to disk"),
+  key_export_file: (a) => keytools.keyExportFile(a as Parameters<typeof keytools.keyExportFile>[0]),
   agent_keys: () => [],
   agent_server_status: () => null,
 
@@ -636,7 +641,7 @@ const QUIET =
 const ms = (t: number) => Math.round(performance.now() - t);
 
 const WRITE =
-  /(_save|_delete|_duplicate|_move|_generate|_import|_rename|_set_|_remember_|_forget|_pin$|_unpin$|_to_vault$|^backup_restore$|^key_create_opkssh$|^tag_|^tags_merge)/;
+  /(_save|_delete|_duplicate|_move|_generate|_import|_rename|_set_|_remember_|_change_passphrase$|_forget|_pin$|_unpin$|_to_vault$|^backup_restore$|^key_create_opkssh$|^tag_|^tags_merge)/;
 
 mockWindows("main");
 mockIPC(
