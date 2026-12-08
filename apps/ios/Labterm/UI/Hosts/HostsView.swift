@@ -70,6 +70,28 @@ struct HostsView: View {
                     }
                 }
 
+                if groupId == nil && search.isEmpty && tagFilter == nil {
+                    CardSection("Kubernetes") {
+                        NavigationLink {
+                            ClustersView(model: model)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                                Text("Clusters")
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("hosts.clusters")
+                    }
+                }
+
                 let hosts = model.hosts(inGroup: groupId, matching: search, tag: tagFilter)
                 CardSection(search.isEmpty ? "Hosts" : "Results") {
                     if hosts.isEmpty {

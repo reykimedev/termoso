@@ -191,6 +191,9 @@ object Routes {
     const val SIGN_IN = "signIn/{mode}"
     const val SFTP = "sftp/{id}"
     const val WEB = "web/{id}"
+    const val CLUSTER = "cluster/{id}"
+    const val CLUSTER_NEW = "clusterNew"
+    const val CLUSTER_EDIT = "clusterEdit/{id}"
     const val SFTP_PICK = "sftpPick"
     const val FORWARDING = "forwarding"
     const val PF_WIZARD = "pfWizard"
@@ -232,6 +235,8 @@ object Routes {
     fun teamVaultOverview(id: String) = "teamVault/$id/overview"
     fun sftp(id: String) = "sftp/$id"
     fun web(id: String) = "web/$id"
+    fun cluster(id: String) = "cluster/$id"
+    fun clusterEdit(id: String) = "clusterEdit/$id"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
     fun pfEdit(id: String) = "pfEdit/$id"
@@ -939,8 +944,35 @@ fun MainShell(
                         onOpenVpn = { nav.navigate(Routes.vpnNetwork(it)) },
                         onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
                         onOpenWeb = ::openWeb,
+                        onOpenCluster = { nav.navigate(Routes.cluster(it)) { launchSingleTop = true } },
+                        onNewCluster = { nav.navigate(Routes.CLUSTER_NEW) },
+                        onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
                     )
                 }
+            }
+            composable(Routes.CLUSTER, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.clusters.ClusterScreen(
+                    shell = shell,
+                    clusterId = entry.arguments?.getString("id") ?: "",
+                    onBack = { nav.popBackStack() },
+                    onEdit = { nav.navigate(Routes.clusterEdit(it)) },
+                )
+            }
+            composable(Routes.CLUSTER_NEW) {
+                dev.labdex.labterm.ui.clusters.ClusterEditScreen(
+                    shell = shell,
+                    clusterId = null,
+                    onClose = { nav.popBackStack() },
+                    onSaved = { id -> nav.popBackStack(); nav.navigate(Routes.cluster(id)) },
+                )
+            }
+            composable(Routes.CLUSTER_EDIT, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.clusters.ClusterEditScreen(
+                    shell = shell,
+                    clusterId = entry.arguments?.getString("id"),
+                    onClose = { nav.popBackStack() },
+                    onSaved = { nav.popBackStack() },
+                )
             }
             composable(Routes.TAGS) {
                 TagsScreen(shell = shell, onBack = { nav.popBackStack() }, onOpenTag = { nav.navigate(Routes.hostsTagged(it)) })

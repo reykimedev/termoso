@@ -593,6 +593,14 @@ pub fn dialer(
     Some(NETBIRD.dialer(config, name, Arc::new(StoreKeys(store.clone()))))
 }
 
+/// The dialer for a VPN network by id (a cluster's API server on that network).
+pub fn transport_dialer(store: &Arc<Store>, network_id: Uuid) -> Option<Arc<dyn TransportDial>> {
+    let entity = store.get::<Transport>(network_id).ok().flatten()?;
+    let config = config(store, &entity)?;
+    let name = device_name(store, entity.vault_id);
+    Some(NETBIRD.dialer(config, name, Arc::new(StoreKeys(store.clone()))))
+}
+
 /// Sign-out: stop every peer and forget this device's peer keys.
 pub async fn forget(store: &Store) {
     NETBIRD.stop_all().await;

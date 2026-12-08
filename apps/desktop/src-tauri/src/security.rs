@@ -101,6 +101,7 @@ async fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     app.state::<AppState>().ai_agents.close_all();
     crate::sessions::close_all(app).await;
     crate::web::close_all(app).await;
+    crate::clusters::close_all(app).await;
     crate::sftp::close_all(app).await;
     crate::forwarding::stop_all(app).await;
     crate::agent_server::stop(app).await;

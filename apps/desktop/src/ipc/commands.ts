@@ -3,6 +3,10 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ClusterCard,
+  ClusterForm,
+  Dashboard,
+  KubeCandidate,
   WebBounds,
   WebEvent,
   CertInfo,
@@ -1005,6 +1009,25 @@ export const onAiAgentEvent = (cb: (e: AgentEvent) => void): Promise<UnlistenFn>
 export const aiKeysList = () => invoke<AiKeyCard[]>("ai_keys_list");
 export const aiKeysSave = (form: AiKeyForm) => invoke<AiKeyCard>("ai_keys_save", { form });
 export const aiKeysDelete = (id: Uuid) => invoke<null>("ai_keys_delete", { id });
+
+// Kubernetes clusters and their dashboards (src-tauri/src/clusters.rs).
+export const clustersList = (vaultId?: Uuid | null) =>
+  invoke<ClusterCard[]>("clusters_list", { vaultId: vaultId ?? null });
+export const clusterSave = (form: ClusterForm) => invoke<ClusterCard>("cluster_save", { form });
+export const clusterDelete = (id: Uuid) => invoke<null>("cluster_delete", { id });
+export const clusterImportParse = (text: string) =>
+  invoke<KubeCandidate[]>("cluster_import_parse", { text });
+export const clusterImport = (
+  vaultId: Uuid | null,
+  groupId: Uuid | null,
+  picked: KubeCandidate[],
+) => invoke<ClusterCard[]>("cluster_import", { vaultId, groupId, picked });
+/** Read the cluster for the dashboard tab `paneId` (keeps its SSH connection between reads). */
+export const clusterRead = (paneId: Uuid, clusterId: Uuid) =>
+  invoke<Dashboard>("cluster_read", { paneId, clusterId });
+export const clusterClose = (paneId: Uuid) => invoke<null>("cluster_close", { paneId });
+/** The cluster CA (PEM) read from a control-plane node over SSH. */
+export const clusterReadCa = (hostId: Uuid) => invoke<string>("cluster_read_ca", { hostId });
 export const teamDelete = (teamId: Uuid) => invoke<null>("team_delete", { teamId });
 export const teamLeave = (teamId: Uuid) => invoke<null>("team_leave", { teamId });
 export const teamAcceptInvite = (link: string) => invoke<Team>("team_accept_invite", { link });

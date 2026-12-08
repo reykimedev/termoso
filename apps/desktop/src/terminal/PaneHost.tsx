@@ -4,6 +4,7 @@ import { Box } from "@mui/material";
 import type { Uuid } from "@/ipc/types";
 import { TerminalPane } from "./TerminalPane";
 import { WebPane } from "./WebPane";
+import { ClusterPane } from "@/dashboard/ClusterPane";
 import { useTerminal } from "./store";
 
 // Every session's pane is rendered exactly once, into a DOM node of its own that
@@ -33,9 +34,15 @@ function nodeFor(paneId: Uuid): HTMLDivElement {
 }
 
 const PanePortal = memo(function PanePortal({ paneId }: { paneId: Uuid }) {
-  const web = useTerminal((s) => s.panes[paneId]?.target.kind === "web");
+  const kind = useTerminal((s) => s.panes[paneId]?.target.kind);
   return createPortal(
-    web ? <WebPane paneId={paneId} /> : <TerminalPane paneId={paneId} />,
+    kind === "web" ? (
+      <WebPane paneId={paneId} />
+    ) : kind === "cluster" ? (
+      <ClusterPane paneId={paneId} />
+    ) : (
+      <TerminalPane paneId={paneId} />
+    ),
     nodeFor(paneId),
   );
 });

@@ -1,0 +1,197 @@
+//! A cluster read from a stand-in API server over TLS: the pinned CA is enforced before any
+//! credential leaves, the token goes in the header, and the lists end up on the dashboard.
+
+#![cfg(feature = "dashboards")]
+
+use std::sync::{Arc, Mutex};
+
+use labterm_client::clusters::read_api;
+use labterm_core::model::Cluster;
+use labterm_core::transport::{BoxStream, TransportDial};
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_rustls::rustls::{self, pki_types};
+
+/// Dials 127.0.0.1 straight (the app's `DirectDial` lives behind another feature).
+struct Local;
+
+impl TransportDial for Local {
+    fn label(&self) -> String {
+        "test".into()
+    }
+
+    fn dial<'a>(
+        &'a self,
+        _host: &'a str,
+        port: u16,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            Ok(Box::new(s) as BoxStream)
+        })
+    }
+}
+
+struct Pki {
+    ca_pem: String,
+    server: Arc<rustls::ServerConfig>,
+}
+
+fn pki() -> Pki {
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(vec!["localhost".to_owned()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![leaf.der().clone()],
+        pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into()),
+    )
+    .unwrap();
+    Pki {
+        ca_pem: ca_cert.pem(),
+        server: Arc::new(server),
+    }
+}
+
+const NODES: &str = r#"{"kind":"NodeList","items":[{"metadata":{"name":"cp-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#;
+
+/// Serves canned lists on keep-alive connections; records every request head.
+async fn api_server(cfg: Arc<rustls::ServerConfig>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+    let log = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = l.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            let log = log.clone();
+            tokio::spawn(async move {
+                let Ok(mut s) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match s.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                    buf.drain(..end);
+                    log.lock().unwrap().push(head.clone());
+                    let path = head.split(' ').nth(1).unwrap_or("").to_owned();
+                    let (status, body) = if !head.contains("Authorization: Bearer good-token\r\n") {
+                        (
+                            "401 Unauthorized",
+                            r#"{"kind":"Status","message":"Unauthorized"}"#.to_owned(),
+                        )
+                    } else if path == "/api/v1/nodes" {
+                        ("200 OK", NODES.to_owned())
+                    } else if path.contains("metrics.k8s.io") {
+                        ("404 Not Found", "404 page not found".to_owned())
+                    } else {
+                        ("200 OK", r#"{"kind":"List","items":[]}"#.to_owned())
+                    };
+                    // Alternate framings so both paths of the parser run.
+                    let resp = if path.contains("deployments") {
+                        format!(
+                            "HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+                            body.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    if s.write_all(resp.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, seen)
+}
+
+fn cluster(port: u16, ca: &str, token: &str) -> Cluster {
+    Cluster {
+        label: "test".into(),
+        source: "api".into(),
+        server: format!("https://localhost:{port}"),
+        ca_pem: Some(ca.to_owned()),
+        auth: "token".into(),
+        token: Some(token.to_owned()),
+        ..Cluster::default()
+    }
+}
+
+#[tokio::test]
+async fn reads_lists_over_pinned_tls() {
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let d = read_api(&Local, &cluster(port, &p.ca_pem, "good-token"), "API")
+        .await
+        .unwrap();
+    let nodes = d.cards.iter().find(|c| c.id == "nodes").unwrap();
+    assert_eq!(nodes.value, "1/1");
+    assert_eq!(d.tables[0].rows[0].id, "cp-1");
+    // Missing metrics-server is a hint, not an error.
+    assert!(d.notes.iter().any(|n| n.contains("metrics-server")));
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() >= 7);
+    assert!(seen.iter().all(|h| h.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn wrong_ca_never_sends_the_token() {
+    let p = pki();
+    let other = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let err = read_api(&Local, &cluster(port, &other.ca_pem, "good-token"), "API")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("pinned CA"), "{err}");
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bad_token_stops_the_read() {
+    let p = pki();
+    let (port, _) = api_server(p.server.clone()).await;
+    let err = read_api(&Local, &cluster(port, &p.ca_pem, "bad"), "API")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("401"), "{err}");
+}
+
+#[tokio::test]
+async fn no_pin_no_connection() {
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let mut c = cluster(port, &p.ca_pem, "good-token");
+    c.ca_pem = None;
+    let err = read_api(&Local, &c, "API").await.unwrap_err();
+    assert!(err.to_string().contains("Pin the cluster's CA"), "{err}");
+    assert!(seen.lock().unwrap().is_empty());
+}

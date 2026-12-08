@@ -21,6 +21,8 @@ labterm-crypto = { workspace = true, features = ["wasm"] }
 serde_json = { workspace = true }
 # The Agent tab's model loop, shared with the desktop (issue #323).
 labterm-agent = { workspace = true }
+# Cluster dashboards (kubectl over SSH), shared with the desktop.
+labterm-dash = { workspace = true }
 # WebAuthn: the relying party id hash in authenticator data.
 sha2 = { workspace = true }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }

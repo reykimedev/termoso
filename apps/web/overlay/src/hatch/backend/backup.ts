@@ -42,6 +42,7 @@ export const KINDS = [
   "host_overlay",
   "vault_pin",
   "ai_key",
+  "cluster",
 ];
 const KNOWN = new Set(KINDS);
 const NIL = "00000000-0000-0000-0000-000000000000";

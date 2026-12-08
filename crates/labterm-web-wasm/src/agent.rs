@@ -210,7 +210,7 @@ pub(crate) async fn carry_out(
 
 /// Runs `command` without a PTY, keeping at most `max` bytes of each stream, stopped after
 /// `timeout_secs`. Same as the desktop's `SshClient::exec_limited`.
-async fn exec(
+pub(crate) async fn exec(
     handle: &client::Handle<Handler>,
     command: &str,
     max: usize,

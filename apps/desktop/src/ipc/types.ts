@@ -2427,6 +2427,13 @@ export type OpenTarget =
       port: number;
       /** Shown until the page reports its title. */
       label?: string | null;
+    }
+  /** A Kubernetes cluster's dashboard (see `ClusterCard`); read-only, no terminal session. */
+  | {
+      kind: "cluster";
+      cluster_id: Uuid;
+      vault_id?: Uuid | null;
+      label?: string | null;
     };
 
 // ───────────────────────────── multiplayer ─────────────────────────────
@@ -3677,3 +3684,120 @@ export type AgentEvent = { agentId: Uuid } & (
   | { type: "refused"; category: string | null }
   | { type: "error"; message: string }
 );
+
+// ───────────────────────────── clusters & dashboards ─────────────────────────────
+// labterm_client::clusters and labterm_dash::model (docs/DASHBOARDS.md).
+
+export type ClusterSource = "kubectl" | "api";
+/** "" = none. */
+export type ClusterAuth = "" | "token" | "client_cert";
+
+export interface ClusterCard {
+  id: Uuid;
+  vault_id: Uuid;
+  label: string;
+  source: ClusterSource;
+  server: string;
+  tls_server_name: string | null;
+  auth: ClusterAuth;
+  has_token: boolean;
+  has_client_cert: boolean;
+  has_ca: boolean;
+  host_id: Uuid | null;
+  host_label: string | null;
+  transport_id: Uuid | null;
+  context: string | null;
+  namespaces: string[];
+  group_id: Uuid | null;
+  tag_ids: Uuid[];
+  icon: string | null;
+  color: string | null;
+  notes: string;
+  sort_order: number;
+}
+
+/** Secrets: `null`/absent keeps the stored value, `""` clears it. */
+export interface ClusterForm {
+  id?: Uuid | null;
+  vault_id?: Uuid | null;
+  label: string;
+  source: ClusterSource;
+  server: string;
+  tls_server_name?: string | null;
+  ca_pem?: string | null;
+  auth: ClusterAuth;
+  token?: string | null;
+  client_cert_pem?: string | null;
+  client_key_pem?: string | null;
+  host_id?: Uuid | null;
+  transport_id?: Uuid | null;
+  context?: string | null;
+  namespaces: string[];
+  group_id?: Uuid | null;
+  tag_ids?: Uuid[];
+  icon?: string | null;
+  color?: string | null;
+  notes?: string;
+}
+
+export type KubeAuth =
+  | { kind: "token"; token: string }
+  | { kind: "client_cert"; cert_pem: string; key_pem: string }
+  | { kind: "unsupported"; reason: string };
+
+/** One context of an imported kubeconfig. */
+export interface KubeCandidate {
+  context: string;
+  current: boolean;
+  server: string;
+  tls_server_name: string | null;
+  ca_pem: string | null;
+  namespace: string | null;
+  auth: KubeAuth;
+  warnings: string[];
+}
+
+export type DashState = "ok" | "unknown" | "warning" | "failing";
+
+export interface DashCard {
+  id: string;
+  label: string;
+  value: string;
+  detail?: string;
+  state: DashState;
+}
+
+export interface DashColumn {
+  id: string;
+  label: string;
+  numeric?: boolean;
+}
+
+export interface DashCell {
+  text: string;
+  state?: DashState;
+  sort?: number;
+}
+
+export interface DashRow {
+  id: string;
+  state: DashState;
+  cells: DashCell[];
+  details?: { label: string; value: string }[];
+}
+
+export interface DashTable {
+  id: string;
+  title: string;
+  columns: DashColumn[];
+  rows: DashRow[];
+  filter?: string;
+}
+
+export interface Dashboard {
+  source: string;
+  state: DashState;
+  cards: DashCard[];
+  tables: DashTable[];
+  notes: string[];
+}

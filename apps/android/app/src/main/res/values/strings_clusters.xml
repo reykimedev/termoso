@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kubernetes clusters and their dashboards (ui/clusters/). Own file to keep strings.xml merges quiet. -->
+<resources>
+    <string name="clusters">Clusters</string>
+    <string name="clusters_none">No clusters yet</string>
+    <string name="clusters_none_hint">Add a Kubernetes cluster to see its nodes, workloads, pods and events.</string>
+    <string name="clusters_no_match">No cluster matches</string>
+    <string name="cluster_new">New cluster</string>
+    <string name="cluster_edit">Edit cluster</string>
+    <string name="cluster_import_kubeconfig">Import kubeconfig</string>
+    <string name="cluster_delete_title">Delete %1$s?</string>
+    <string name="cluster_delete_text">The cluster and its stored sign-in leave this vault. The cluster itself is not touched.</string>
+    <string name="cluster_kubectl_on">kubectl on %1$s</string>
+    <string name="cluster_api_through">API through %1$s</string>
+    <string name="cluster_api">API</string>
+    <string name="cluster_source">Read through</string>
+    <string name="cluster_source_kubectl">kubectl on an SSH host</string>
+    <string name="cluster_source_api">Kubernetes API</string>
+    <string name="cluster_host">SSH host</string>
+    <string name="cluster_host_through">Through SSH host</string>
+    <string name="cluster_host_none">None (direct or VPN network)</string>
+    <string name="cluster_context">Context</string>
+    <string name="cluster_context_hint">Empty = the host\'s current context</string>
+    <string name="cluster_namespaces">Namespaces</string>
+    <string name="cluster_namespaces_hint">Comma separated; empty = all</string>
+    <string name="cluster_server">API server</string>
+    <string name="cluster_tls_name">TLS server name</string>
+    <string name="cluster_tls_name_hint">Only when the certificate names another host</string>
+    <string name="cluster_ca">Cluster CA (PEM)</string>
+    <string name="cluster_ca_set">A CA is pinned. Paste another to replace it.</string>
+    <string name="cluster_ca_needed">Labterm only trusts this CA for the API server. Without one it does not connect.</string>
+    <string name="cluster_auth">Sign-in</string>
+    <string name="cluster_auth_token">Bearer token</string>
+    <string name="cluster_auth_cert">Client certificate</string>
+    <string name="cluster_token">Token</string>
+    <string name="cluster_secret_set">Stored. Leave empty to keep it.</string>
+    <string name="cluster_cert">Client certificate (PEM)</string>
+    <string name="cluster_key">Client key (PEM)</string>
+    <string name="cluster_paste_file">Open file</string>
+    <string name="cluster_import_paste">Paste a kubeconfig or open the file. Labterm keeps only the contexts you pick, never the file.</string>
+    <string name="cluster_import_read">Read contexts</string>
+    <string name="cluster_import_pick">Contexts to import</string>
+    <string name="cluster_import_do">Import %1$d</string>
+    <string name="cluster_import_unsupported">Sign-in not supported yet: %1$s</string>
+    <string name="cluster_import_no_ca">No CA in the file: pin one before connecting</string>
+    <string name="cluster_import_current">current</string>
+    <string name="cluster_imported">Imported %1$d clusters</string>
+    <string name="cluster_paused">Paused</string>
+    <string name="cluster_pause">Pause</string>
+    <string name="cluster_resume">Resume</string>
+    <string name="cluster_reading">Reading the cluster…</string>
+    <string name="cluster_read_at">Read %1$s</string>
+    <string name="cluster_namespace_all">All namespaces</string>
+    <string name="cluster_nothing">Nothing here</string>
+    <string name="cluster_try_again">Try again</string>
+    <string name="cluster_state_ok">OK</string>
+    <string name="cluster_state_unknown">Unknown</string>
+    <string name="cluster_state_warning">Warning</string>
+    <string name="cluster_state_failing">Failing</string>
+</resources>

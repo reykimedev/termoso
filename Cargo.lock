@@ -2234,7 +2234,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.5",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -4898,6 +4898,7 @@ dependencies = [
  "base64 0.23.1",
  "labterm-core",
  "labterm-crypto",
+ "labterm-dash",
  "labterm-netbird",
  "labterm-oidc-cert",
  "labterm-ping",
@@ -4905,6 +4906,7 @@ dependencies = [
  "labterm-proto",
  "opkssh-plugin",
  "p256 0.14.0",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5011,6 +5013,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "labterm-dash"
+version = "0.12.1"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "labterm-desktop"
 version = "0.12.1"
 dependencies = [
@@ -5024,6 +5037,7 @@ dependencies = [
  "labterm-client",
  "labterm-core",
  "labterm-crypto",
+ "labterm-dash",
  "labterm-proto",
  "notify",
  "plist",
@@ -5070,6 +5084,7 @@ dependencies = [
  "labterm-client",
  "labterm-core",
  "labterm-crypto",
+ "labterm-dash",
  "labterm-proto",
  "lzma-sys",
  "rand 0.10.4",
@@ -5290,6 +5305,7 @@ dependencies = [
  "js-sys",
  "labterm-agent",
  "labterm-crypto",
+ "labterm-dash",
  "labterm-oidc-cert",
  "labterm-wasm",
  "rand 0.10.4",
@@ -8415,9 +8431,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

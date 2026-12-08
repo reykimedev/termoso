@@ -77,6 +77,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -159,6 +160,10 @@ fun HostsScreen(
     tag: String? = null,
     /** A vault's settings page, from the rotation-owed banner. */
     onOpenVaultSettings: (String) -> Unit = {},
+    /** A cluster's dashboard, from the Clusters tab. */
+    onOpenCluster: (String) -> Unit = {},
+    onNewCluster: () -> Unit = {},
+    onEditCluster: (String) -> Unit = {},
 ) {
     val vm: HostsViewModel = viewModel(key = "hosts/${groupId ?: "root"}/${tag ?: ""}") {
         HostsViewModel(shell.repo, shell.selectedVaultId, groupId, tag)
@@ -186,8 +191,9 @@ fun HostsScreen(
     BackHandler(enabled = state.selecting) { vm.clearSelection() }
 
     var searching by remember { mutableStateOf(false) }
-    /** The Web links tab: this level's hosts' links, like bookmarks. */
-    var showWeb by rememberSaveable { mutableStateOf(false) }
+    /** 0 hosts, 1 the Web links tab (this level's hosts' links, like bookmarks), 2 the vault's clusters. */
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var clusterImport by remember { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<HostsDialog?>(null) }
     val otherVaults = vaults.filter { it.id != selectedVaultId && !it.locked }
@@ -297,7 +303,7 @@ fun HostsScreen(
                         )
                     }
                 }
-                if (!state.selecting) HostsWebSwitch(showWeb) { showWeb = it }
+                if (!state.selecting) HostsTabSwitch(tab) { tab = it }
             }
         },
         floatingActionButton = {
@@ -307,6 +313,11 @@ fun HostsScreen(
                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add))
                     }
                     DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
+                        if (tab == 2) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
+                            HorizontalDivider()
+                        }
                         // Create first, then "bring hosts in from somewhere".
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
@@ -320,16 +331,27 @@ fun HostsScreen(
     ) { padding ->
         // Swipe sideways between Hosts and Web links, like tapping the switch.
         AnimatedContent(
-            targetState = showWeb,
+            targetState = tab,
             transitionSpec = { tabSlide() },
             label = "hostsTab",
-            modifier = Modifier.fillMaxSize().swipeTabs(if (showWeb) 1 else 0, 2, enabled = !state.selecting) { showWeb = it == 1 },
-        ) { web ->
+            modifier = Modifier.fillMaxSize().swipeTabs(tab, 3, enabled = !state.selecting) { tab = it },
+        ) { shown ->
             when {
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                web -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
+                shown == 1 -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
+                shown == 2 -> dev.labdex.labterm.ui.clusters.ClustersList(
+                    shell = shell,
+                    query = state.query,
+                    padding = padding,
+                    importOpen = clusterImport,
+                    onImportClosed = { clusterImport = false },
+                    onOpen = onOpenCluster,
+                    onEdit = onEditCluster,
+                    onNew = onNewCluster,
+                    onImport = { clusterImport = true },
+                )
                 state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
                     Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center,
@@ -979,13 +1001,13 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Hosts / Web links switch under the top bar. */
 @Composable
-private fun HostsWebSwitch(web: Boolean, onChange: (Boolean) -> Unit) {
+private fun HostsTabSwitch(tab: Int, onChange: (Int) -> Unit) {
+    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        SegmentedButton(selected = !web, onClick = { onChange(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
-            Text(stringResource(R.string.hosts))
-        }
-        SegmentedButton(selected = web, onClick = { onChange(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-            Text(stringResource(R.string.web_links))
+        labels.forEachIndexed { i, label ->
+            SegmentedButton(selected = tab == i, onClick = { onChange(i) }, shape = SegmentedButtonDefaults.itemShape(i, labels.size)) {
+                Text(stringResource(label))
+            }
         }
     }
 }

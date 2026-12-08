@@ -17,6 +17,7 @@ mod ai;
 mod app;
 mod autocomplete;
 mod backup;
+mod clusters;
 mod connect;
 mod dto;
 mod error;
@@ -54,6 +55,11 @@ pub use autocomplete::{SuggestionItem, SuggestionKind};
 pub use backup::{
     BackupCard, BackupFile, BackupKindCount, BackupRestoreResult, BackupVaultCard,
     backup_min_password,
+};
+pub use clusters::{
+    ClusterDraft, ClusterItem, ClusterView, ClusterViewListener, DashCardItem, DashCellItem,
+    DashColumnItem, DashDetailItem, DashRowItem, DashState, DashTableItem, DashboardItem,
+    KubeContextItem,
 };
 pub use connect::{
     ConnectStage, HostKeyChoice, InteractiveQuestionInfo, PromptAnswer, PromptRequest,

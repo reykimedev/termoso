@@ -1,0 +1,16 @@
+[package]
+name = "labterm-dash"
+description = "Dashboards for Kubernetes clusters (and later Docker hosts): the shared model, kubectl and API readers, kubeconfig import. Sans-IO, builds for wasm32."
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_norway = { workspace = true }
+base64 = { workspace = true }
+thiserror = { workspace = true }

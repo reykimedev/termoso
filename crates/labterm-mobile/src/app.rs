@@ -22,6 +22,9 @@ use crate::account::{
     ServerCard, SsoDiscoverCard, SsoOutcome, SsoStarted, SyncListener, SyncStatus,
 };
 use crate::ai::{AiStatusCard, AiSuggestionCard, AiTarget};
+use crate::clusters::{
+    ClusterDraft, ClusterItem, ClusterLaunch, ClusterView, ClusterViewListener, KubeContextItem,
+};
 use crate::connect::SecretCache;
 use crate::dto::*;
 use crate::error::{MobileError, Result};
@@ -2953,6 +2956,62 @@ impl LabtermApp {
                 vault_id: parse_opt_id(&vault_id)?,
                 scheme,
                 port,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
+    // ── clusters ──
+
+    /// Kubernetes clusters of one vault (all when `None`), for the Clusters list.
+    pub fn clusters(&self, vault_id: Option<String>) -> Result<Vec<ClusterItem>> {
+        crate::clusters::list(&self.store, &vault_id)
+    }
+
+    pub fn cluster(&self, id: String) -> Result<ClusterItem> {
+        crate::clusters::get(&self.store, parse_id(&id)?)
+    }
+
+    /// Create (`draft.id == None`) or update a cluster.
+    pub fn cluster_save(&self, draft: ClusterDraft) -> Result<ClusterItem> {
+        crate::clusters::save(&self.store, draft)
+    }
+
+    pub fn cluster_delete(&self, id: String) -> Result<()> {
+        crate::clusters::delete(&self.store, parse_id(&id)?)
+    }
+
+    /// The contexts of a pasted or opened kubeconfig, without credentials.
+    pub fn cluster_import_parse(&self, text: String) -> Result<Vec<KubeContextItem>> {
+        crate::clusters::import_parse(&text)
+    }
+
+    /// Save the picked contexts of `text` as clusters read from the API.
+    pub fn cluster_import(
+        &self,
+        vault_id: Option<String>,
+        group_id: Option<String>,
+        text: String,
+        contexts: Vec<String>,
+    ) -> Result<Vec<ClusterItem>> {
+        crate::clusters::import(&self.store, &vault_id, &group_id, &text, &contexts)
+    }
+
+    /// Open a cluster's dashboard; read it with [`ClusterView::read`] while
+    /// it is on screen, and `stop()` it when it leaves.
+    pub fn cluster_open(
+        &self,
+        id: String,
+        listener: Arc<dyn ClusterViewListener>,
+    ) -> Result<Arc<ClusterView>> {
+        Ok(ClusterView::launch(
+            RUNTIME.handle().clone(),
+            ClusterLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                cluster_id: parse_id(&id)?,
                 listener,
                 account: Some(self.account.clone()),
             },

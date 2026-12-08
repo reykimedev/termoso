@@ -19,6 +19,7 @@ members = [
     "crates/labterm-relay",
     "crates/labterm-web-wasm",
     "crates/labterm-agent",
+    "crates/labterm-dash",
     "crates/sshplug-abi",
     "crates/sshplug-guest",
     "crates/sshplug-host",
@@ -51,6 +52,7 @@ labterm-netbird = { path = "crates/labterm-netbird" }
 labterm-ping = { path = "crates/labterm-ping" }
 labterm-relay-proto = { path = "crates/labterm-relay-proto" }
 labterm-agent = { path = "crates/labterm-agent" }
+labterm-dash = { path = "crates/labterm-dash" }
 
 # mobile bindings
 uniffi = { version = "0.33.0", default-features = false }

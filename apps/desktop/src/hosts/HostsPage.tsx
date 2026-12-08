@@ -124,6 +124,8 @@ import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
 import { WebLinksList } from "./WebLinksList";
+import { ClustersList } from "@/dashboard/ClustersList";
+import HubRoundedIcon from "@mui/icons-material/HubRounded";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -292,7 +294,7 @@ export function HostsPage() {
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
   /** Hosts, or their web links like bookmarks (same group, search and tags). */
-  const [show, setShow] = useState<"hosts" | "web">("hosts");
+  const [show, setShow] = useState<"hosts" | "web" | "clusters">("hosts");
   // Each group is its own page: opening one starts at the top, going back up to the parent
   // (back, breadcrumbs) lands where the parent was.
   const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${show}:${group ?? ""}`;
@@ -1113,7 +1115,7 @@ export function HostsPage() {
               <ToggleButtonGroup
                 exclusive
                 value={show}
-                onChange={(_e, v: "hosts" | "web" | null) => {
+                onChange={(_e, v: "hosts" | "web" | "clusters" | null) => {
                   if (v) setShow(v);
                 }}
               >
@@ -1124,6 +1126,10 @@ export function HostsPage() {
                 <ToggleButton value="web" sx={{ gap: 0.5, px: 1.25 }}>
                   <LanguageRoundedIcon sx={{ fontSize: 18 }} />
                   {tr("Web links")}
+                </ToggleButton>
+                <ToggleButton value="clusters" sx={{ gap: 0.5, px: 1.25 }}>
+                  <HubRoundedIcon sx={{ fontSize: 18 }} />
+                  {tr("Clusters")}
                 </ToggleButton>
               </ToggleButtonGroup>
               {show === "hosts" && (
@@ -1500,6 +1506,8 @@ export function HostsPage() {
             />
           ) : show === "web" ? (
             <WebLinksList hosts={webHosts} query={deferredSearch} />
+          ) : show === "clusters" ? (
+            <ClustersList query={deferredSearch} vaultId={vaultId} />
           ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
             <EmptyState
               icon={<DnsRoundedIcon />}
