@@ -9,8 +9,13 @@ pub const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
 /// `GET path` with a bearer token if there is one.
 pub fn get(host: &str, path: &str, bearer: Option<&str>) -> Vec<u8> {
+    get_accept(host, path, bearer, "application/json")
+}
+
+/// `GET path` asking for `accept` (a server-side `Table`, say).
+pub fn get_accept(host: &str, path: &str, bearer: Option<&str>, accept: &str) -> Vec<u8> {
     let mut r = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nUser-Agent: labterm-dashboard\r\nConnection: keep-alive\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\nUser-Agent: labterm-dashboard\r\nConnection: keep-alive\r\n"
     );
     if let Some(t) = bearer {
         r.push_str("Authorization: Bearer ");

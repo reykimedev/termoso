@@ -57,13 +57,21 @@ struct ClusterDashboardView: View {
     @State private var filter: String?
     @State private var open: Set<String> = []
     @State private var editing = false
+    @State private var resources = false
 
     private static let pollSeconds = 5.0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let d = dash.dash {
+                Picker("View", selection: $resources) {
+                    Text("Overview").tag(false)
+                    Text("Resources").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if resources, let v = dash.view {
+                    ClusterResourcesView(view: v, refresh: refresh)
+                } else if let d = dash.dash {
                     if let e = dash.error {
                         Text(e).font(.footnote).foregroundStyle(.red)
                     }
@@ -101,7 +109,9 @@ struct ClusterDashboardView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if dash.reading { ProgressView() }
-                Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
+                if !resources {
+                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
+                }
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
                     .disabled(dash.reading)
                 Button("Edit", systemImage: "pencil") { editing = true }
@@ -119,7 +129,7 @@ struct ClusterDashboardView: View {
             }
         }
         .task { openView() }
-        .task(id: PollKey(active: scenePhase == .active, paused: paused, refresh: refresh, open: dash.view != nil)) {
+        .task(id: PollKey(active: scenePhase == .active, paused: paused, refresh: refresh, open: dash.view != nil, resources: resources)) {
             await poll()
         }
         .onDisappear {
@@ -135,6 +145,7 @@ struct ClusterDashboardView: View {
         let paused: Bool
         let refresh: Int
         let open: Bool
+        let resources: Bool
     }
 
     private var subtitle: String {
@@ -165,7 +176,8 @@ struct ClusterDashboardView: View {
     }
 
     private func poll() async {
-        guard let v = dash.view, scenePhase == .active else { return }
+        // Only the overview polls; the resources browser reads when asked.
+        guard let v = dash.view, scenePhase == .active, !resources else { return }
         // Paused: only the refresh button reads.
         if paused && refresh == 0 { return }
         while !Task.isCancelled {
@@ -259,17 +271,34 @@ struct ClusterDashboardView: View {
         }
     }
 
-    /// One row: the name, the first state cell as a chip, the other cells as
-    /// "Label value"; a tap shows the details.
     private func row(_ t: DashTableItem, _ r: DashRowItem, hideCol: Int?) -> some View {
+        let expanded = open.contains(r.id)
+        return DashRowView(table: t, row: r, hideCol: hideCol, expanded: expanded)
+            .onTapGesture {
+                guard !r.details.isEmpty else { return }
+                if expanded { open.remove(r.id) } else { open.insert(r.id) }
+            }
+    }
+}
+
+/// One row: the name, the first state cell as a chip, the other cells as
+/// "Label value", and the details when expanded.
+struct DashRowView: View {
+    let table: DashTableItem
+    let row: DashRowItem
+    let hideCol: Int?
+    let expanded: Bool
+
+    var body: some View {
+        let t = table
+        let r = row
         let nameCol = t.columns.firstIndex { $0.id == "name" || $0.id == "object" } ?? 0
         let stateCol = r.cells.firstIndex { $0.state != nil }.flatMap { $0 == nameCol ? nil : $0 }
         let rest = r.cells.enumerated()
             .filter { i, c in i != nameCol && i != stateCol && i != hideCol && !c.text.isEmpty }
             .map { i, c in ((i < t.columns.count ? t.columns[i].label + " " : "") + c.text) }
             .joined(separator: " · ")
-        let expanded = open.contains(r.id)
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Circle().fill(dashColor(r.state)).frame(width: 8, height: 8)
                 Text(nameCol < r.cells.count ? r.cells[nameCol].text : r.id).lineLimit(1)
@@ -304,9 +333,5 @@ struct ClusterDashboardView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard !r.details.isEmpty else { return }
-            if expanded { open.remove(r.id) } else { open.insert(r.id) }
-        }
     }
 }

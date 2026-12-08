@@ -33,6 +33,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -138,6 +139,8 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
     var reading by remember { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
+    var resources by rememberSaveable { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf(false) }
     val connecting by bridge.connecting.collectAsStateWithLifecycle()
     val prompt by bridge.prompt.collectAsStateWithLifecycle()
     val revision by shell.repo.revision.collectAsStateWithLifecycle()
@@ -164,8 +167,10 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
             }
         }
     }
-    LaunchedEffect(view, paused, refresh) {
+    // Only the overview polls; the resources browser reads when asked.
+    LaunchedEffect(view, paused, refresh, resources) {
         val v = view ?: return@LaunchedEffect
+        if (resources) return@LaunchedEffect
         if (paused && refresh == 0) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -206,13 +211,15 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                     },
                     actions = {
-                        IconButton(onClick = { paused = !paused; refresh = 0 }) {
-                            Icon(
-                                if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                contentDescription = stringResource(if (paused) R.string.cluster_resume else R.string.cluster_pause),
-                            )
+                        if (!resources) {
+                            IconButton(onClick = { paused = !paused; refresh = 0 }) {
+                                Icon(
+                                    if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                    contentDescription = stringResource(if (paused) R.string.cluster_resume else R.string.cluster_pause),
+                                )
+                            }
                         }
-                        IconButton(onClick = { refresh++ }, enabled = view != null && !reading) {
+                        IconButton(onClick = { refresh++ }, enabled = view != null && !reading && !browsing) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
                         }
                         IconButton(onClick = { onEdit(clusterId) }) {
@@ -220,13 +227,18 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
                         }
                     },
                 )
-                if (reading) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.size(4.dp))
+                PrimaryTabRow(selectedTabIndex = if (resources) 1 else 0) {
+                    Tab(selected = !resources, onClick = { resources = false }, text = { Text(stringResource(R.string.cluster_overview)) })
+                    Tab(selected = resources, onClick = { resources = true }, text = { Text(stringResource(R.string.cluster_resources)) })
+                }
+                if (reading || browsing) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.size(4.dp))
             }
         },
     ) { padding ->
         val d = dash
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
+                resources && view != null -> ResourcesBody(view, refresh) { browsing = it }
                 d != null -> DashboardBody(d, error, onRetry = { refresh++ })
                 error != null -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
@@ -370,14 +382,21 @@ private fun DashCard(c: DashCardItem, modifier: Modifier) {
  * the other cells as "Label value" under it; a tap shows the details.
  */
 @Composable
-private fun DashRow(table: DashTableItem, r: DashRowItem, hideCol: Int?, expanded: Boolean, onToggle: () -> Unit) {
+internal fun DashRow(
+    table: DashTableItem,
+    r: DashRowItem,
+    hideCol: Int?,
+    expanded: Boolean,
+    onToggle: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
+) {
     val cols = table.columns
     val nameCol = cols.indexOfFirst { it.id == "name" || it.id == "object" }.takeIf { it >= 0 } ?: 0
     val stateCol = r.cells.indexOfFirst { it.state != null }.takeIf { it >= 0 && it != nameCol }
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = r.details.isNotEmpty(), onClick = onToggle)
+            .clickable(enabled = onClick != null || r.details.isNotEmpty(), onClick = onClick ?: onToggle)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

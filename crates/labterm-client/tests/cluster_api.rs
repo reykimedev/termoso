@@ -105,6 +105,20 @@ async fn api_server(cfg: Arc<rustls::ServerConfig>) -> (u16, Arc<Mutex<Vec<Strin
                             "401 Unauthorized",
                             r#"{"kind":"Status","message":"Unauthorized"}"#.to_owned(),
                         )
+                    } else if path == "/api/v1" {
+                        ("200 OK", r#"{"groupVersion":"v1","resources":[{"name":"pods","namespaced":true,"kind":"Pod","verbs":["list"]},{"name":"secrets","namespaced":true,"kind":"Secret","verbs":["list"]}]}"#.to_owned())
+                    } else if path == "/apis" {
+                        ("200 OK", r#"{"groups":[{"name":"cert-manager.io","preferredVersion":{"groupVersion":"cert-manager.io/v1"}},{"name":"down.example.com","preferredVersion":{"groupVersion":"down.example.com/v1"}}]}"#.to_owned())
+                    } else if path == "/apis/cert-manager.io/v1" {
+                        ("200 OK", r#"{"groupVersion":"cert-manager.io/v1","resources":[{"name":"certificates","namespaced":true,"kind":"Certificate","verbs":["list"]}]}"#.to_owned())
+                    } else if path == "/apis/down.example.com/v1" {
+                        ("503 Service Unavailable", r#"{"kind":"Status","message":"the server is currently unable to handle the request"}"#.to_owned())
+                    } else if path.starts_with("/api/v1/namespaces/app/pods?")
+                        && head.contains("as=Table")
+                    {
+                        ("200 OK", r#"{"kind":"Table","metadata":{},"columnDefinitions":[{"name":"Name","type":"string"},{"name":"Status","type":"string"}],"rows":[{"cells":["web-1","Running"],"object":{"metadata":{"name":"web-1","namespace":"app"}}}]}"#.to_owned())
+                    } else if path == "/api/v1/namespaces/app/secrets/db" {
+                        ("200 OK", r#"{"kind":"Secret","metadata":{"name":"db","namespace":"app"},"data":{"pw":"c2VjcmV0"}}"#.to_owned())
                     } else if path == "/api/v1/nodes" {
                         ("200 OK", NODES.to_owned())
                     } else if path.contains("metrics.k8s.io") {
@@ -194,4 +208,27 @@ async fn no_pin_no_connection() {
     let err = read_api(&Local, &c, "API").await.unwrap_err();
     assert!(err.to_string().contains("Pin the cluster's CA"), "{err}");
     assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn browses_kinds_lists_and_objects() {
+    use labterm_client::clusters::{find_kind, kinds_api, list_api, object_api};
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let mut c = cluster(port, &p.ca_pem, "good-token");
+    c.namespaces = vec!["app".into()];
+    let kinds = kinds_api(&Local, &c).await.unwrap();
+    let ids: Vec<String> = kinds.iter().map(|k| k.id()).collect();
+    // A group whose aggregated API is down is left out, not an error.
+    assert_eq!(ids, ["pods", "secrets", "certificates.cert-manager.io"]);
+    let pods = find_kind(&kinds, "pods").unwrap();
+    let list = list_api(&Local, &c, &pods).await.unwrap();
+    assert_eq!(list.table.rows[0].id, "app/web-1");
+    assert_eq!(list.table.columns[0].id, "namespace");
+    let secrets = find_kind(&kinds, "secrets").unwrap();
+    let yaml = object_api(&Local, &c, &secrets, Some("app"), "db", false)
+        .await
+        .unwrap();
+    assert!(yaml.contains("(hidden)") && !yaml.contains("c2VjcmV0"));
+    assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
 }
