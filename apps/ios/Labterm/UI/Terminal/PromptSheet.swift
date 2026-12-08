@@ -5,8 +5,20 @@ import LabtermCore
 /// PIN, keyboard-interactive questions. Dismissing without answering cancels
 /// the connection.
 struct PromptSheet: View {
-    let session: TerminalSession
     let prompt: TerminalSession.PendingPrompt
+    /// Where the answer goes: a terminal session, or any other connection
+    /// that raised the prompt (a cluster dashboard).
+    let onAnswer: (TerminalSession.PendingPrompt, PromptAnswer) -> Void
+
+    init(session: TerminalSession, prompt: TerminalSession.PendingPrompt) {
+        self.prompt = prompt
+        self.onAnswer = { session.answer($0, $1) }
+    }
+
+    init(prompt: TerminalSession.PendingPrompt, onAnswer: @escaping (TerminalSession.PendingPrompt, PromptAnswer) -> Void) {
+        self.prompt = prompt
+        self.onAnswer = onAnswer
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var secret = ""
@@ -38,7 +50,7 @@ struct PromptSheet: View {
             secretFocused = true
         }
         .onDisappear {
-            if !answered { session.answer(prompt, .cancel) }
+            if !answered { onAnswer(prompt, .cancel) }
         }
     }
 
@@ -226,7 +238,7 @@ struct PromptSheet: View {
     private func answer(_ answer: PromptAnswer) {
         guard !answered else { return }
         answered = true
-        session.answer(prompt, answer)
+        onAnswer(prompt, answer)
         dismiss()
     }
 }

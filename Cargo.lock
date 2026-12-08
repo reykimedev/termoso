@@ -5084,6 +5084,7 @@ dependencies = [
  "labterm-client",
  "labterm-core",
  "labterm-crypto",
+ "labterm-dash",
  "labterm-proto",
  "lzma-sys",
  "rand 0.10.4",

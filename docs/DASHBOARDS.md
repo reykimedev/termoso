@@ -6,9 +6,10 @@ metrics-server runs) CPU and memory, then tables for nodes, workloads, pods
 and events with a namespace filter, sorting and row details.
 
 Status: step 1 of the plan in the design doc. The dashboard only reads. It
-works on desktop and in Labterm Web (kubectl source); Android and iOS
-screens, Docker, `kube login` (OIDC), watches, logs and actions come in
-later steps.
+works on desktop, Android and iOS (both sources) and in Labterm Web (kubectl
+source). Next comes a browser for every resource kind (CRDs included), then
+Alertmanager, VictoriaLogs and Grafana links, then a network policy viewer;
+Docker, `kube login` (OIDC), watches and actions follow.
 
 ## Sources
 
@@ -22,8 +23,8 @@ A cluster is read one of two ways:
 - **Kubernetes API:** Labterm talks to the API server itself, with a bearer
   token or a client certificate stored (encrypted) in the cluster item. It
   reaches the server like a host: directly, through the cluster's VPN network,
-  or through an SSH host (`direct-tcpip`). Desktop only for now; Labterm Web
-  shows "not in the browser yet".
+  or through an SSH host (`direct-tcpip`). Desktop, Android and iOS; Labterm
+  Web shows "not in the browser yet".
 
 Exec plugins in a kubeconfig (`kubelogin`, `aws eks get-token`, ...) are
 never run. Import marks those contexts as unsupported; desktop support with
@@ -67,3 +68,8 @@ tab or locking the vault closes the connection.
 - Desktop: `src-tauri/src/clusters.rs`, `src/dashboard/`.
 - Labterm Web: `labterm-web-wasm` `Sftp.kubeRead` and `kubeconfigParse`,
   overlay `backend/clusters.ts`.
+- Android and iOS: `labterm-mobile` `clusters` (`ClusterView` keeps the SSH
+  connection between reads), `ui/clusters/` (Android: Clusters tab on the
+  Hosts screen) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
+  vault's hosts page). "Read CA over SSH" is desktop only for now; paste the
+  CA or import it with the kubeconfig.
