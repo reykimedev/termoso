@@ -240,6 +240,35 @@ impl Sftp {
         })
     }
 
+    /// Read a Kubernetes cluster with the read-only kubectl script (labterm_dash::kubectl) on
+    /// this connection's host. `now` is the browser's clock in milliseconds, for ages.
+    #[wasm_bindgen(js_name = kubeRead)]
+    pub fn kube_read(
+        &self,
+        context: Option<String>,
+        namespaces: Vec<String>,
+        source: String,
+        now: f64,
+    ) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::{kube, kubectl};
+            let cmd = kubectl::script(context.as_deref(), &namespaces).map_err(err)?;
+            let out = crate::agent::exec(&i.handle, &cmd, kubectl::MAX_OUTPUT, 60)
+                .await
+                .map_err(err)?;
+            if out.timed_out {
+                return Err(err("kubectl did not answer within 60 seconds"));
+            }
+            if out.truncated {
+                return Err(err(
+                    "the cluster is too large to read at once; limit it to some namespaces",
+                ));
+            }
+            let snap = kubectl::parse(&out.stdout).map_err(err)?;
+            Ok(kube::render(&snap, &source, (now / 1000.0) as i64))
+        })
+    }
+
     pub fn close(&self) -> Promise {
         run(
             &self.inner,
@@ -272,6 +301,17 @@ pub async fn connect_sftp(
             _jumps: jumps,
         }),
     })
+}
+
+/// The contexts of a kubeconfig (labterm_dash::kubeconfig), for the import dialog. Nothing in
+/// the file runs.
+#[wasm_bindgen(js_name = kubeconfigParse)]
+pub fn kubeconfig_parse(text: &str) -> Result<JsValue, JsValue> {
+    if text.len() > 4 * 1024 * 1024 {
+        return Err(err("That file is too large for a kubeconfig."));
+    }
+    let found = labterm_dash::kubeconfig::parse(text).map_err(err)?;
+    to_js(&found).map_err(err)
 }
 
 #[cfg(test)]

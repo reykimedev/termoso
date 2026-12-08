@@ -11,6 +11,7 @@ mod backup;
 mod cli;
 mod cloud;
 mod cloud_sync;
+mod clusters;
 mod commands;
 mod commands_tools;
 mod complete;
@@ -122,6 +123,7 @@ pub fn run() {
             app.manage(UpdateHub::default());
             app.manage(tab_windows::Windows::default());
             app.manage(web::WebTabs::default());
+            app.manage(clusters::Dashboards::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
             app.manage(quick::LaunchLinks::from_args(std::env::args().skip(1)));
             #[cfg(target_os = "macos")]
@@ -562,6 +564,14 @@ pub fn run() {
             commands_tools::ai_keys_list,
             commands_tools::ai_keys_save,
             commands_tools::ai_keys_delete,
+            clusters::clusters_list,
+            clusters::cluster_save,
+            clusters::cluster_delete,
+            clusters::cluster_import_parse,
+            clusters::cluster_import,
+            clusters::cluster_read,
+            clusters::cluster_close,
+            clusters::cluster_read_ca,
             commands_tools::team_vault_create,
             commands_tools::team_vault_rename,
             commands_tools::team_vault_delete,

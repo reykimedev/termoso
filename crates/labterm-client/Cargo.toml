@@ -12,6 +12,7 @@ repository.workspace = true
 labterm-core = { workspace = true }
 labterm-proto = { workspace = true }
 labterm-crypto = { workspace = true }
+labterm-dash = { workspace = true }
 base64 = { workspace = true }
 
 serde = { workspace = true }
@@ -51,10 +52,15 @@ oidc-cert = [
 vpn = ["dep:labterm-netbird", "dep:labterm-ping", "dep:tracing", "dep:tokio", "webproxy"]
 # The browser tab's proxy to a host's web links (see `webproxy`).
 webproxy = ["dep:tracing", "dep:tokio", "dep:tokio-rustls"]
+# Reading cluster dashboards (kubectl over SSH, the API server over TLS).
+dashboards = ["dep:tokio", "dep:tokio-rustls"]
 
 
 [dev-dependencies]
 tempfile = "3"
+# tests/cluster_api.rs: a stand-in API server with its own CA.
+rcgen = "0.14"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { workspace = true }
 # tests/opkssh_plugin.rs: PKCE and the CIC signature.
 sha2 = { workspace = true }

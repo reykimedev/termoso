@@ -44,6 +44,7 @@ pub const KINDS: &[&str] = &[
     "host_overlay",
     "vault_pin",
     "ai_key",
+    "cluster",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -821,6 +822,87 @@ pub mod payload {
 
     /// [`AiKey::provider`] of the Claude API.
     pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
+
+    schema! {
+        /// A Kubernetes cluster shown as a dashboard (docs/DASHBOARDS.md). Read-only: Labterm
+        /// lists nodes, workloads, pods and events and changes nothing. The credential lives in
+        /// the entity, so it is end-to-end encrypted with the vault like a host's password.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct Cluster {
+            /// Label.
+            pub label: String,
+            /// How the cluster is read: [`CLUSTER_SOURCE_KUBECTL`] (kubectl on
+            /// [`Cluster::host_id`]) or [`CLUSTER_SOURCE_API`] (the API server, from the app).
+            #[serde(default = "cluster_source_kubectl")]
+            pub source: String,
+            /// API server URL (`https://k8s.example.com:6443`); the API source only.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub server: String,
+            /// Name the server certificate must carry when it differs from the URL's host.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub tls_server_name: Option<String>,
+            /// Pinned CA bundle (PEM) the API server's certificate must chain to. Never
+            /// learned on first use.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub ca_pem: Option<String>,
+            /// [`CLUSTER_AUTH_TOKEN`], [`CLUSTER_AUTH_CLIENT_CERT`] or `none`.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub auth: String,
+            /// Bearer token (a service account's).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub token: Option<String>,
+            /// Client certificate (PEM) from a kubeconfig.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub client_cert_pem: Option<String>,
+            /// The client certificate's private key (PEM).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub client_key_pem: Option<String>,
+            /// kubectl source: the SSH host that runs kubectl. API source: an SSH host to
+            /// tunnel through to the API server (`None` = straight from this device).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub host_id: Option<Uuid>,
+            /// API source: the VPN network that reaches the API server.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// kubectl source: `--context` (`None` = the host's current context).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub context: Option<String>,
+            /// Namespaces to show; empty = all.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub namespaces: Vec<String>,
+            /// Group.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub group_id: Option<Uuid>,
+            /// Tags.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tag_ids: Vec<Uuid>,
+            /// Icon (`kubernetes`, `custom:data:…`); `None` = the Kubernetes icon.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub icon: Option<String>,
+            /// Colour (`#rrggbb`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub color: Option<String>,
+            /// Free-form notes.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
+
+    fn cluster_source_kubectl() -> String {
+        CLUSTER_SOURCE_KUBECTL.into()
+    }
+
+    /// [`Cluster::source`]: kubectl on an SSH host.
+    pub const CLUSTER_SOURCE_KUBECTL: &str = "kubectl";
+    /// [`Cluster::source`]: the API server.
+    pub const CLUSTER_SOURCE_API: &str = "api";
+    /// [`Cluster::auth`]: bearer token.
+    pub const CLUSTER_AUTH_TOKEN: &str = "token";
+    /// [`Cluster::auth`]: client certificate.
+    pub const CLUSTER_AUTH_CLIENT_CERT: &str = "client_cert";
 
     schema! {
         /// Overlay network the app joins by itself, in userspace, to reach

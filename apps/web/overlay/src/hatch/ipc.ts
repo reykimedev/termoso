@@ -8,6 +8,7 @@ import * as account from "./backend/account";
 import * as agent from "./backend/agent";
 import * as acl from "./backend/acl";
 import * as backup from "./backend/backup";
+import * as clusters from "./backend/clusters";
 import { withBadges } from "./backend/badges";
 import { call, normalizeServer } from "./backend/api";
 import { config } from "./backend/config";
@@ -119,6 +120,7 @@ async function lockNow() {
   if (idle) clearTimeout(idle);
   idle = null;
   agent.closeAll();
+  void clusters.closeAll();
   term.closeAll();
   sftp.closeAll();
   account.stopSync();
@@ -623,6 +625,16 @@ const commands: Record<string, Handler> = {
   ai_keys_list: () => agent.keysList(),
   ai_keys_save: (a) => agent.keysSave(a.form),
   ai_keys_delete: (a) => agent.keysDelete(a.id),
+
+  // Kubernetes cluster dashboards (docs/DASHBOARDS.md): kubectl over the browser's SSH.
+  clusters_list: (a) => clusters.listClusters(a.vaultId ?? null),
+  cluster_save: (a) => clusters.save(a.form),
+  cluster_delete: (a) => clusters.del(a.id),
+  cluster_import_parse: (a) => clusters.importParse(a.text),
+  cluster_import: (a) => clusters.importPicked(a.vaultId ?? null, a.groupId ?? null, a.picked),
+  cluster_read: (a) => clusters.read(a.paneId, a.clusterId),
+  cluster_close: (a) => clusters.close(a.paneId),
+  cluster_read_ca: () => clusters.readCa(),
   multiplayer_info: () => null,
 
   // SFTP

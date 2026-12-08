@@ -1,0 +1,278 @@
+// Kubernetes clusters and their dashboards in the browser: the desktop's `clusters_*` and
+// `cluster_*` commands (src-tauri/src/clusters.rs). Clusters are vault entities like on the
+// desktop. A dashboard reads with the read-only kubectl script (labterm-dash, in
+// labterm-web-wasm) over its own SSH connection to the host, with the same host-key check and
+// sign-in as Files. The API server source needs TLS inside the browser through an SSH host or a
+// VPN network; until that lands it says so and points to the kubectl source.
+import { fail } from "./errors";
+import { type Host } from "./model";
+import { LOCAL_VAULT, type Ent, type Uuid, get, list, put, remove, s } from "./state";
+import { prepare } from "./terminal";
+import { loadWasm, w } from "./wasm";
+
+const KIND = "cluster";
+const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const CONTEXT = /^[A-Za-z0-9._@:/-]{1,253}$/;
+
+interface Cluster {
+  label: string;
+  source: "kubectl" | "api";
+  server?: string;
+  tls_server_name?: string | null;
+  ca_pem?: string | null;
+  auth?: string;
+  token?: string | null;
+  client_cert_pem?: string | null;
+  client_key_pem?: string | null;
+  host_id?: Uuid | null;
+  transport_id?: Uuid | null;
+  context?: string | null;
+  namespaces?: string[];
+  group_id?: Uuid | null;
+  tag_ids?: Uuid[];
+  icon?: string | null;
+  color?: string | null;
+  notes?: string;
+  sort_order?: number;
+  [k: string]: unknown;
+}
+
+interface ClusterForm {
+  id?: Uuid | null;
+  vault_id?: Uuid | null;
+  label: string;
+  source: string;
+  server: string;
+  tls_server_name?: string | null;
+  ca_pem?: string | null;
+  auth: string;
+  token?: string | null;
+  client_cert_pem?: string | null;
+  client_key_pem?: string | null;
+  host_id?: Uuid | null;
+  transport_id?: Uuid | null;
+  context?: string | null;
+  namespaces: string[];
+  group_id?: Uuid | null;
+  tag_ids?: Uuid[];
+  icon?: string | null;
+  color?: string | null;
+  notes?: string;
+}
+
+type KubeAuth =
+  | { kind: "token"; token: string }
+  | { kind: "client_cert"; cert_pem: string; key_pem: string }
+  | { kind: "unsupported"; reason: string };
+
+interface Candidate {
+  context: string;
+  current: boolean;
+  server: string;
+  tls_server_name?: string | null;
+  ca_pem?: string | null;
+  namespace?: string | null;
+  auth: KubeAuth;
+  warnings: string[];
+}
+
+const hostName = (id: Uuid | null | undefined): string | null => {
+  const h = get<Host>(id, "host");
+  if (!h) return null;
+  return h.data.label || h.data.address;
+};
+
+function card(e: Ent<Cluster>) {
+  const d = e.data;
+  return {
+    id: e.id,
+    vault_id: e.vaultId,
+    label: d.label,
+    source: d.source,
+    server: d.server ?? "",
+    tls_server_name: d.tls_server_name ?? null,
+    auth: d.auth ?? "",
+    has_token: !!d.token,
+    has_client_cert: !!d.client_cert_pem && !!d.client_key_pem,
+    has_ca: !!d.ca_pem,
+    host_id: d.host_id ?? null,
+    host_label: hostName(d.host_id),
+    transport_id: d.transport_id ?? null,
+    context: d.context ?? null,
+    namespaces: d.namespaces ?? [],
+    group_id: d.group_id ?? null,
+    tag_ids: d.tag_ids ?? [],
+    icon: d.icon ?? null,
+    color: d.color ?? null,
+    notes: d.notes ?? "",
+    sort_order: d.sort_order ?? 0,
+  };
+}
+
+function homeVault(): Uuid {
+  return s().vaults.find((v) => v.kind === "personal" && v.key && v.key_self)?.id ?? LOCAL_VAULT;
+}
+
+export const listClusters = (vaultId: Uuid | null) =>
+  list<Cluster>(KIND, vaultId)
+    .sort(
+      (a, b) =>
+        (a.data.sort_order ?? 0) - (b.data.sort_order ?? 0) ||
+        a.data.label.localeCompare(b.data.label),
+    )
+    .map(card);
+
+const opt = (v: string | null | undefined) => {
+  const t = v?.trim();
+  if (!t) return null;
+  return t;
+};
+
+function validate(d: Cluster) {
+  if (!d.label) fail("invalid", "Give the cluster a name.");
+  for (const ns of d.namespaces ?? [])
+    if (!NAMESPACE.test(ns)) fail("invalid", "Not a namespace name: {ns}", { ns });
+  if (d.source === "kubectl") {
+    if (!d.host_id) fail("invalid", "Pick the SSH host that runs kubectl.");
+    if (d.context && !CONTEXT.test(d.context))
+      fail("invalid", "Not a usable context name: {context}", { context: d.context });
+    return;
+  }
+  if (!/^https:\/\/[^/@\s]+/.test(d.server ?? ""))
+    fail("invalid", "the API server address must start with https://");
+  if (d.ca_pem && !d.ca_pem.includes("-----BEGIN CERTIFICATE-----"))
+    fail("invalid", "The CA must be one or more PEM certificates (-----BEGIN CERTIFICATE-----).");
+  if (d.auth === "token" && !d.token) fail("invalid", "Enter the token.");
+  if (d.auth === "client_cert" && (!d.client_cert_pem || !d.client_key_pem))
+    fail("invalid", "Enter the client certificate and its key.");
+}
+
+export function save(form: ClusterForm) {
+  const prev = form.id ? get<Cluster>(form.id, KIND) : null;
+  if (form.id && !prev) fail("not_found", "Not found: {kind}", { kind: KIND });
+  const d: Cluster = { ...(prev?.data ?? { label: "", source: "kubectl" }) };
+  const label = form.label.trim();
+  if (label) d.label = label;
+  d.source = form.source === "api" ? "api" : "kubectl";
+  d.server = form.server.trim();
+  d.tls_server_name = opt(form.tls_server_name);
+  if (form.ca_pem != null) d.ca_pem = opt(form.ca_pem);
+  d.auth = ["token", "client_cert"].includes(form.auth) ? form.auth : "";
+  if (form.token != null) d.token = opt(form.token);
+  if (form.client_cert_pem != null) d.client_cert_pem = opt(form.client_cert_pem);
+  if (form.client_key_pem != null) d.client_key_pem = opt(form.client_key_pem);
+  d.host_id = form.host_id ?? null;
+  d.transport_id = form.transport_id ?? null;
+  d.context = opt(form.context);
+  d.namespaces = [...new Set(form.namespaces.map((n) => n.trim()).filter(Boolean))];
+  d.group_id = form.group_id ?? null;
+  d.tag_ids = form.tag_ids ?? [];
+  d.icon = opt(form.icon);
+  d.color = opt(form.color);
+  d.notes = form.notes ?? "";
+  validate(d);
+  const e = put<Cluster>(KIND, prev?.vaultId ?? form.vault_id ?? homeVault(), prev?.id ?? null, d);
+  return card(e);
+}
+
+export function del(id: Uuid) {
+  if (!get<Cluster>(id, KIND)) fail("not_found", "Not found: {kind}", { kind: KIND });
+  remove(id);
+  return null;
+}
+
+export async function importParse(text: string): Promise<Candidate[]> {
+  await loadWasm();
+  return w.kubeconfigParse(text) as Candidate[];
+}
+
+export function importPicked(vaultId: Uuid | null, groupId: Uuid | null, picked: Candidate[]) {
+  return picked.map((c) => {
+    const notes = [...c.warnings];
+    const d: Cluster = {
+      label: c.context,
+      source: "api",
+      server: c.server,
+      tls_server_name: c.tls_server_name ?? null,
+      ca_pem: c.ca_pem ?? null,
+      namespaces: c.namespace ? [c.namespace] : [],
+      group_id: groupId,
+      auth: "",
+    };
+    if (c.auth.kind === "token") {
+      d.auth = "token";
+      d.token = c.auth.token;
+    } else if (c.auth.kind === "client_cert") {
+      d.auth = "client_cert";
+      d.client_cert_pem = c.auth.cert_pem;
+      d.client_key_pem = c.auth.key_pem;
+    } else notes.push(`Sign-in: ${c.auth.reason}`);
+    d.notes = notes.join("\n");
+    validate(d);
+    return card(put<Cluster>(KIND, vaultId ?? homeVault(), null, d));
+  });
+}
+
+// ── dashboards ───────────────────────────────────────────────────────────
+
+type WasmSftp = Awaited<ReturnType<typeof w.connectSftp>>;
+
+/** One SSH connection per open dashboard tab, kept between reads. */
+const tabs = new Map<Uuid, { clusterId: Uuid; conn: WasmSftp }>();
+
+async function drop(paneId: Uuid) {
+  const t = tabs.get(paneId);
+  tabs.delete(paneId);
+  if (!t) return;
+  await (t.conn.close() as Promise<unknown>).catch(() => undefined);
+  t.conn.free();
+}
+
+export async function read(paneId: Uuid, clusterId: Uuid) {
+  const c = get<Cluster>(clusterId, KIND);
+  if (!c) fail("not_found", "Not found: {kind}", { kind: KIND });
+  if (c.data.source !== "kubectl")
+    fail(
+      "unsupported",
+      "Labterm Web reads clusters with kubectl on an SSH host for now. Switch this cluster to that, or open it in Labterm on your computer.",
+    );
+  const hostId = c.data.host_id;
+  if (!hostId || !get<Host>(hostId, "host"))
+    fail("invalid", "Pick the SSH host that runs kubectl.");
+  let t = tabs.get(paneId);
+  if (t && t.clusterId !== clusterId) {
+    await drop(paneId);
+    t = undefined;
+  }
+  if (!t) {
+    const { options, prompt } = await prepare(paneId, { kind: "host", host_id: hostId });
+    const conn = await w.connectSftp(options, () => undefined, prompt);
+    t = { clusterId, conn };
+    tabs.set(paneId, t);
+  }
+  try {
+    return (await t.conn.kubeRead(
+      c.data.context ?? undefined,
+      c.data.namespaces ?? [],
+      `kubectl on ${hostName(hostId) ?? "host"}`,
+      Date.now(),
+    )) as unknown;
+  } catch (e) {
+    // A broken connection is opened again on the next read.
+    await drop(paneId);
+    throw e;
+  }
+}
+
+export async function close(paneId: Uuid) {
+  await drop(paneId);
+  return null;
+}
+
+export async function closeAll() {
+  for (const id of [...tabs.keys()]) await drop(id);
+}
+
+export function readCa(): never {
+  fail("unsupported", "Reading the CA over SSH is not in the browser yet. Paste the CA instead.");
+}

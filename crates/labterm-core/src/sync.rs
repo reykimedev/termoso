@@ -55,6 +55,7 @@ fn kind_label(kind: &str) -> &str {
         "host_overlay" => "personal host settings",
         "vault_pin" => "pinned vaults",
         "ai_key" => "Agent API keys",
+        "cluster" => "clusters",
         other => other,
     }
 }

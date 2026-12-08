@@ -54,6 +54,7 @@ payloads! {
     HostOverlay => "host_overlay",
     VaultPin => "vault_pin",
     AiKey => "ai_key",
+    Cluster => "cluster",
 }
 
 /// Decrypted entity as handed to the UI.

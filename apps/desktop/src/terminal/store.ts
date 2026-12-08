@@ -394,6 +394,14 @@ function tabOf(s: TerminalState, paneId: Uuid) {
 }
 
 /** What a web tab reports about itself (title, address, state). */
+/** A dashboard pane reports its title and state. */
+export function patchClusterPane(
+  id: Uuid,
+  patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
+) {
+  if (terminalStore.get().panes[id]?.target.kind === "cluster") patchPane(id, patch);
+}
+
 export function patchWebPane(
   id: Uuid,
   patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
@@ -1735,6 +1743,8 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
       return { title: tr("Multiplayer"), subtitle: tr("joining…") };
     case "web":
       return { title: target.label ?? `${target.scheme} ${target.port}`, subtitle: tr("opening…") };
+    case "cluster":
+      return { title: target.label ?? tr("Cluster"), subtitle: tr("dashboard") };
   }
 }
 
@@ -1771,7 +1781,8 @@ function writeOutput(paneId: Uuid, bytes: Uint8Array) {
 function startSession(paneId: Uuid, target: OpenTarget) {
   // A web tab opens its web view itself once its pane has a place on screen
   // (see WebPane); there is no terminal session.
-  if (target.kind === "web") return;
+  // Dashboards read the cluster themselves (see ClusterPane).
+  if (target.kind === "web" || target.kind === "cluster") return;
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
@@ -2698,6 +2709,7 @@ export async function closePane(paneId: Uuid) {
   dropped.delete(paneId);
   removePane(paneId);
   if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
+  else if (pane.target.kind === "cluster") await ipc.clusterClose(paneId).catch(() => undefined);
   else await ipc.terminalClose(paneId).catch(() => undefined);
 }
 
