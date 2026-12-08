@@ -546,10 +546,12 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
                 "unknown".to_owned()
             };
             let mut line = format!(
-                "{now_state}, {} restarts, image {}",
-                n(c, &["restartCount"]).unwrap_or(0),
-                s(c, &["image"]).unwrap_or("")
+                "{now_state}, {} restarts",
+                n(c, &["restartCount"]).unwrap_or(0)
             );
+            if let Some(image) = s(c, &["image"]).filter(|i| !i.is_empty()) {
+                line.push_str(&format!(", image {image}"));
+            }
             if let Some(last) = c.get("lastState").and_then(|l| l.get("terminated")) {
                 line.push_str(&format!(
                     "; last exit: {} (code {})",
@@ -820,6 +822,10 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         .iter()
         .filter(|c| c.id != "events")
         .fold(State::Ok, |a, c| a.worst(c.state));
+    // Fields a source didn't report (no IP yet, no QoS) would only show as bare labels.
+    for row in tables.iter_mut().flat_map(|t| t.rows.iter_mut()) {
+        row.details.retain(|d| !d.value.trim().is_empty());
+    }
     let mut notes = snap.notes.clone();
     if snap.node_metrics.is_none() && snap.pod_metrics.is_none() {
         notes.push("CPU and memory need metrics-server in the cluster.".into());

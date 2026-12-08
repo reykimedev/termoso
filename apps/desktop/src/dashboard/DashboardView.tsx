@@ -135,7 +135,9 @@ function TableView({ table, query }: { table: DashTable; query: string }) {
           label={table.columns[filterCol]?.label}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          sx={{ minWidth: 200, mb: 1 }}
+          // "" is the "All" choice, so the label must not sit inside the field.
+          slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+          sx={{ width: 240, mb: 1, mt: 1 }}
         >
           <MenuItem value="">{tr("All")}</MenuItem>
           {filterValues.map((v) => (
