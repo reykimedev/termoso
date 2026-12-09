@@ -11,7 +11,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use labterm_crypto::ticket::TicketAction;
 use labterm_host::config::{CONFIG_PATH, Config};
-use labterm_host::keys::{Cache, verify};
+use labterm_host::keys::{Cache, agent_fresh, verify};
 use labterm_host::shell::{Plan, check_ticket, plan, spend_nonce};
 use labterm_host::{Error, now, passwd, syslog};
 use sha2::{Digest, Sha256};
@@ -42,6 +42,23 @@ fn base_command(program: &Path, user: &passwd::Passwd) -> Command {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
     c
+}
+
+/// No setuid program (sudo, su, pkexec, ...) can raise the child's
+/// privileges. For `checks` and `read` this holds even if sudoers or a
+/// setuid bug would allow more.
+fn no_new_privs(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: prctl is async-signal-safe and touches no memory of ours.
+    unsafe {
+        c.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
 }
 
 fn exit_code(status: std::process::ExitStatus) -> u8 {
@@ -84,6 +101,7 @@ fn main() -> ExitCode {
             );
             let mut c = base_command(program, &user);
             c.args(args);
+            no_new_privs(&mut c);
             c
         }
         Plan::Read { command } => {
@@ -97,6 +115,7 @@ fn main() -> ExitCode {
             );
             let mut c = base_command(Path::new("/bin/sh"), &user);
             c.arg("-c").arg(command);
+            no_new_privs(&mut c);
             c
         }
         Plan::Write { command, ticket } => {
@@ -104,10 +123,14 @@ fn main() -> ExitCode {
             // last login's labterm-keys run cached, under the same age rules.
             let t = now();
             let state = Cache::load(&Cache::path(&cfg))
-                .filter(|c| c.fetched_at.saturating_add(agent.max_answer_age) >= t)
-                .ok_or_else(|| Error::Answer("no recent verified answer".into()))
+                .ok_or_else(|| Error::Answer("no verified answer".into()))
                 .and_then(|c| {
-                    verify(&cfg, &c.pin, &c.answer, &Default::default(), t).map(|v| v.state)
+                    let v = verify(&cfg, &c.pin, &c.answer, &Default::default(), t)?;
+                    if agent_fresh(&agent, &v, c.fetched_at, t) {
+                        Ok(v.state)
+                    } else {
+                        Err(Error::Answer("no recent verified answer".into()))
+                    }
                 });
             let state = match state {
                 Ok(s) => s,
@@ -133,6 +156,9 @@ fn main() -> ExitCode {
             );
             let mut c = base_command(&agent.sudo, &user);
             c.args(["-n", "--", "/bin/sh", "-c"]).arg(command);
+            // The ticket signs the command, not the session's input: a
+            // ticket for `sh` or `tee` must not run whatever arrives on stdin.
+            c.stdin(Stdio::null());
             c
         }
     };

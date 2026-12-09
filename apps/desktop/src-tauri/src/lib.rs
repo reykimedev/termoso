@@ -28,6 +28,7 @@ mod mosh;
 mod multiplayer;
 mod policy_view;
 mod presence;
+mod projects;
 mod prompts;
 mod quick;
 mod rotation;
@@ -125,6 +126,7 @@ pub fn run() {
             app.manage(tab_windows::Windows::default());
             app.manage(web::WebTabs::default());
             app.manage(clusters::Dashboards::default());
+            app.manage(projects::ProjectHosts::default());
             app.manage(docker::DockerTabs::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
             app.manage(quick::LaunchLinks::from_args(std::env::args().skip(1)));
@@ -585,6 +587,13 @@ pub fn run() {
             docker::docker_read,
             docker::docker_close,
             clusters::cluster_read_ca,
+            projects::projects_list,
+            projects::project_save,
+            projects::project_delete,
+            projects::project_sessions,
+            projects::project_start_command,
+            projects::project_attach_command,
+            projects::projects_close,
             commands_tools::team_vault_create,
             commands_tools::team_vault_rename,
             commands_tools::team_vault_delete,

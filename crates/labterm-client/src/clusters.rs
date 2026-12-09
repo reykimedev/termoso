@@ -6,7 +6,7 @@
 use labterm_core::model::{
     CLUSTER_AUTH_CLIENT_CERT, CLUSTER_AUTH_TOKEN, CLUSTER_SOURCE_API, CLUSTER_SOURCE_KUBECTL,
     CLUSTER_TOOL_ALERTMANAGER, CLUSTER_TOOL_GRAFANA, CLUSTER_TOOL_VICTORIALOGS, Cluster,
-    ClusterTool, Entity, Host,
+    ClusterTool, Entity, Group, Host,
 };
 use labterm_core::store::Store;
 use labterm_dash::kubeconfig::{self, Auth, Candidate};
@@ -101,8 +101,37 @@ fn host_label(store: &Store, id: Option<Uuid>) -> Option<String> {
     })
 }
 
+/// `group_id` when that group still exists in the cluster's vault. A group deleted elsewhere
+/// (an older app, a sync conflict) leaves the cluster at the top level instead of nowhere.
+pub(crate) fn live_group(store: &Store, vault_id: Uuid, group_id: Option<Uuid>) -> Option<Uuid> {
+    let g = store.get::<Group>(group_id?).ok().flatten()?;
+    (g.vault_id == vault_id).then_some(g.id)
+}
+
+/// Whether `group_id` is a restricted group (its rows live under the group's own key).
+pub(crate) fn group_restricted(store: &Store, group_id: Option<Uuid>) -> Result<bool> {
+    let Some(gid) = group_id else {
+        return Ok(false);
+    };
+    Ok(store.row(gid)?.is_some_and(|r| r.collection_id.is_some()))
+}
+
+/// Refuse a cluster in a restricted group: its token or key would stay under the vault key,
+/// readable by every member, until clusters can move under the group's key.
+pub(crate) fn check_group(store: &Store, group_id: Option<Uuid>) -> Result<()> {
+    if group_restricted(store, group_id)? {
+        return Err(ClientError::invalid(RESTRICTED_GROUP));
+    }
+    Ok(())
+}
+
+/// Why a cluster can't go into a restricted group yet.
+pub const RESTRICTED_GROUP: &str =
+    "Clusters can't go into a restricted group yet. Pick another group.";
+
 fn card(store: &Store, e: &Entity<Cluster>) -> ClusterCard {
     let d = &e.data;
+    let group_id = live_group(store, e.vault_id, d.group_id);
     ClusterCard {
         id: e.id,
         vault_id: e.vault_id,
@@ -119,7 +148,7 @@ fn card(store: &Store, e: &Entity<Cluster>) -> ClusterCard {
         transport_id: d.transport_id,
         context: d.context.clone(),
         namespaces: d.namespaces.clone(),
-        group_id: d.group_id,
+        group_id,
         tag_ids: d.tag_ids.clone(),
         icon: d.icon.clone(),
         color: d.color.clone(),
@@ -408,6 +437,7 @@ fn validate(d: &Cluster) -> Result<()> {
 
 /// Add or edit a cluster.
 pub fn save(store: &Store, form: &ClusterForm) -> Result<ClusterCard> {
+    check_group(store, form.group_id)?;
     let id = match form.id {
         Some(id) => {
             let existing = store.require::<Cluster>(id)?;
@@ -457,6 +487,7 @@ pub fn import(
         Some(v) => v,
         None => home_vault(store)?,
     };
+    check_group(store, group_id)?;
     let mut out = Vec::new();
     for c in picked {
         let mut d = Cluster {

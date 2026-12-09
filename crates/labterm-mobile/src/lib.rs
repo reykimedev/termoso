@@ -33,6 +33,7 @@ mod netbird;
 mod oidc;
 mod policy_view;
 mod presence;
+mod projects;
 mod quiet;
 mod s3;
 mod serial;
@@ -83,6 +84,10 @@ pub use netbird::{
 };
 pub use oidc::{OidcKeyChoice, OidcProviderItem, OidcSessionItem, UrlOpener, set_url_opener};
 pub use presence::{PresenceEntryCard, PresenceSessionCard, TeamPresenceCard};
+pub use projects::{
+    ClaudeSessionItem, ProjectDraft, ProjectItem, ProjectSessionsItem, ProjectsView,
+    ProjectsViewListener, claude_session_attach_command,
+};
 pub use session::*;
 pub use settings::{KeyGroup, MobileSettings, PanelKeyDef};
 pub use sftp::*;
