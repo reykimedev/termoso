@@ -50,6 +50,7 @@ import {
   goToSettings,
   goToSftp,
   requestCreate,
+  toggleNavExpanded,
 } from "./navigation";
 import { commandForEvent, registerCommands, tabDigit, vaultDigit, type Command } from "./shortcuts";
 import { selectPinnedVault } from "./vault";
@@ -102,6 +103,14 @@ const onActiveTab = (f: (tabId: string) => void) => () => {
 
 export const COMMANDS: Command[] = [
   // Navigation
+  {
+    id: "nav.toggleSidebar",
+    title: msg("Expand or collapse the sidebar next to terminals"),
+    group: "Navigation",
+    keywords: "sidebar navigation strip icons",
+    keys: ["ctrl+shift+b"],
+    run: () => toggleNavExpanded(),
+  },
   {
     id: "palette.commands",
     title: msg("Command palette"),

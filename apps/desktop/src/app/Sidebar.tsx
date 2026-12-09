@@ -1,7 +1,9 @@
 import {
+  Badge,
   Box,
   CircularProgress,
   Divider,
+  IconButton,
   List,
   ListItemButton,
   ListItemIcon,
@@ -24,13 +26,25 @@ import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import CloudDoneRoundedIcon from "@mui/icons-material/CloudDoneRounded";
 import CloudSyncRoundedIcon from "@mui/icons-material/CloudSyncRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
+import KeyboardDoubleArrowLeftRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowLeftRounded";
+import KeyboardDoubleArrowRightRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowRightRounded";
 import { Fragment, type ReactNode } from "react";
 import { useAccount, useAppInfo, useTeams } from "@/ipc/hooks";
 import type { AccountStatus } from "@/ipc/types";
 import { sizes } from "@/theme/theme";
 import { useTerminal } from "@/terminal/store";
 import { isOpen } from "@/terminal/openSessions";
-import { goToSection, goToSettings, goToSftp, isSftpTab, useNav, type Section } from "./navigation";
+import {
+  goToSection,
+  goToSettings,
+  goToSftp,
+  isSftpTab,
+  toggleNavExpanded,
+  useNav,
+  type Section,
+} from "./navigation";
+import { withHint } from "./shortcuts";
+import { HOME_TAB } from "@/terminal/store";
 import { useActiveVault, vaultAudience, vaultName } from "./vault";
 import { tr, msg } from "@/i18n";
 import { VpnStatusStrip } from "@/vpn/VpnStatusStrip";
@@ -77,13 +91,31 @@ const items: Item[] = [
   { id: "logs", group: true, label: msg("Logs"), icon: <ArticleRoundedIcon fontSize="small" /> },
 ];
 
-export function Sidebar() {
+const go = (id: Item["id"]) =>
+  id === "sftp" ? goToSftp() : id === "settings" ? goToSettings() : goToSection(id);
+
+/**
+ * Section navigation. `compact` = the icon strip shown next to terminals (labels in
+ * tooltips); `collapsible` adds the button that goes back to the strip.
+ */
+export function Sidebar({
+  compact = false,
+  collapsible = false,
+}: {
+  compact?: boolean;
+  collapsible?: boolean;
+}) {
   const section = useNav((s) => s.section);
   const settingsOpen = useNav((s) => s.settingsOpen);
   const sftp = useTerminal((s) => isSftpTab(s.activeTabId));
+  const home = useTerminal((s) => s.activeTabId === HOME_TAB);
   const openCount = useTerminal((s) => Object.values(s.panes).filter(isOpen).length);
   const { data: info } = useAppInfo();
   const { data: account } = useAccount();
+  // Next to a terminal no section is "current": the page is hidden behind the tab.
+  const isSelected = (id: Item["id"]) => (id === "sftp" ? sftp : home && !sftp && section === id);
+
+  if (compact) return <IconStrip isSelected={isSelected} openCount={openCount} />;
 
   return (
     <Box
@@ -106,19 +138,26 @@ export function Sidebar() {
             <NavItem
               item={item}
               count={item.id === "sessions" ? openCount : undefined}
-              selected={item.id === "sftp" ? sftp : !sftp && section === item.id}
-              onClick={() =>
-                item.id === "sftp"
-                  ? goToSftp()
-                  : item.id === "settings"
-                    ? goToSettings()
-                    : goToSection(item.id)
-              }
+              selected={isSelected(item.id)}
+              onClick={() => go(item.id)}
             />
           </Fragment>
         ))}
       </List>
       <Box sx={{ px: 1, pb: 1 }}>
+        {collapsible && (
+          <Tooltip title={withHint(tr("Collapse sidebar"), "nav.toggleSidebar")} placement="right">
+            <ListItemButton onClick={toggleNavExpanded} sx={{ my: 0.25, minHeight: 30 }}>
+              <ListItemIcon sx={{ color: "text.secondary" }}>
+                <KeyboardDoubleArrowLeftRoundedIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText
+                primary={tr("Collapse sidebar")}
+                slotProps={{ primary: { variant: "body2", color: "text.secondary" } }}
+              />
+            </ListItemButton>
+          </Tooltip>
+        )}
         <VpnStatusStrip />
         <NavItem
           item={{
@@ -151,6 +190,103 @@ export function Sidebar() {
           </ListItemButton>
         </Tooltip>
       </Box>
+    </Box>
+  );
+}
+
+/** Icons only, next to terminals: one click to any section, labels in tooltips. */
+function IconStrip({
+  isSelected,
+  openCount,
+}: {
+  isSelected: (id: Item["id"]) => boolean;
+  openCount: number;
+}) {
+  const settingsOpen = useNav((s) => s.settingsOpen);
+  const { data: account } = useAccount();
+  const icon = (item: Item, selected: boolean, onClick: () => void, count?: number) => (
+    <Tooltip key={item.id} title={tr(item.label)} placement="right">
+      <IconButton
+        aria-label={tr(item.label)}
+        onClick={onClick}
+        sx={{
+          borderRadius: 1.5,
+          width: 36,
+          height: 36,
+          color: selected ? "text.primary" : "text.secondary",
+          bgcolor: selected ? "action.selected" : undefined,
+        }}
+      >
+        <Badge
+          badgeContent={count}
+          invisible={!count}
+          color="primary"
+          sx={{ "& .MuiBadge-badge": { fontSize: 10, height: 16, minWidth: 16, px: 0.5 } }}
+        >
+          {item.icon}
+        </Badge>
+      </IconButton>
+    </Tooltip>
+  );
+  return (
+    <Box
+      component="nav"
+      aria-label={tr("Sections")}
+      sx={{
+        width: sizes.sidebarStrip,
+        flexShrink: 0,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        bgcolor: "surface.lowest",
+        borderRight: 1,
+        borderColor: "border.light",
+        py: 1,
+        gap: 0.25,
+      }}
+    >
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 0.25,
+        }}
+      >
+        {items.map((item) => (
+          <Fragment key={item.id}>
+            {item.group && <Divider flexItem sx={{ my: 0.5, mx: 1 }} />}
+            {icon(
+              item,
+              isSelected(item.id),
+              () => go(item.id),
+              item.id === "sessions" ? openCount : undefined,
+            )}
+          </Fragment>
+        ))}
+      </Box>
+      {icon(
+        { id: "settings", label: tr("Settings"), icon: <SettingsRoundedIcon fontSize="small" /> },
+        settingsOpen,
+        () => goToSettings(),
+      )}
+      <Tooltip title={footerTip(account)} placement="right">
+        <IconButton aria-label={tr("Account")} onClick={() => goToSettings("account")}>
+          <FooterIcon account={account} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title={withHint(tr("Expand sidebar"), "nav.toggleSidebar")} placement="right">
+        <IconButton
+          aria-label={tr("Expand sidebar")}
+          onClick={toggleNavExpanded}
+          sx={{ color: "text.secondary" }}
+        >
+          <KeyboardDoubleArrowRightRoundedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 }
