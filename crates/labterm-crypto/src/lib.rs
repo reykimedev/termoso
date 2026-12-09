@@ -55,6 +55,7 @@ pub mod opaque;
 pub mod recovery;
 pub mod sealed;
 pub mod signing;
+pub mod suite2;
 pub mod vault_lock;
 
 pub use error::CryptoError;
