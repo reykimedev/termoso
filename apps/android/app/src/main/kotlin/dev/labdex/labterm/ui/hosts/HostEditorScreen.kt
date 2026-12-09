@@ -162,6 +162,7 @@ fun HostEditorScreen(
     }
     LaunchedEffect(state.saved) {
         if (!state.saved) return@LaunchedEffect
+        state.savedMessage?.let(shell::notify)
         onClose()
         val id = state.savedId
         val next = afterSave

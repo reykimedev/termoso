@@ -72,6 +72,8 @@ data class IdentityEditorState(
     val sshIdKeyType: SshIdKeyKind? = null,
     val working: Boolean = false,
     val done: Boolean = false,
+    /** Toast once the editor closes. */
+    val doneMessage: String? = null,
     val error: String? = null,
 ) {
     /** A team access rule limits this credential (`connect` or `read`): no changes. */
@@ -147,7 +149,10 @@ class IdentityEditorViewModel(
                         ),
                     )
                 }
-            }.onSuccess { _state.update { it.copy(working = false, done = true) } }
+            }.onSuccess {
+                val msg = str(if (s.existing == null) R.string.feedback_credential_created else R.string.feedback_credential_saved)
+                _state.update { it.copy(working = false, done = true, doneMessage = msg) }
+            }
                 .onFailure { e -> _state.update { it.copy(working = false, error = e.userMessage()) } }
         }
     }
@@ -157,7 +162,7 @@ class IdentityEditorViewModel(
         _state.update { it.copy(working = true) }
         viewModelScope.launch {
             runCatching { repo.write { deleteIdentity(id) } }
-                .onSuccess { _state.update { it.copy(working = false, done = true) } }
+                .onSuccess { _state.update { it.copy(working = false, done = true, doneMessage = str(R.string.feedback_credential_deleted)) } }
                 .onFailure { e -> _state.update { it.copy(working = false, error = e.userMessage()) } }
         }
     }
@@ -175,7 +180,12 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
     var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(s.error) { s.error?.let { shell.notify(it); vm.errorShown() } }
-    LaunchedEffect(s.done) { if (s.done) onClose() }
+    LaunchedEffect(s.done) {
+        if (s.done) {
+            s.doneMessage?.let(shell::notify)
+            onClose()
+        }
+    }
 
     EditScreen(
         title = if (identityId == null) stringResource(R.string.new_identity) else stringResource(R.string.edit_identity),

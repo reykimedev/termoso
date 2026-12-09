@@ -4,7 +4,8 @@ import { useState } from "react";
 
 import { Field, SectionCard } from "@/components/ui";
 import * as ipc from "@/ipc/commands";
-import type { FileCacheSettings, Uuid } from "@/ipc/types";
+import { errorMessage, type FileCacheSettings, type Uuid } from "@/ipc/types";
+import { useSnackbar } from "@/components/Snackbar";
 import { tr } from "@/i18n";
 
 export function fmtBytes(n: number): string {
@@ -69,6 +70,7 @@ function PathListField({
  */
 export function LocalCopiesSection({ hostId }: { hostId: Uuid }) {
   const qc = useQueryClient();
+  const snackbar = useSnackbar();
   const q = useQuery({
     queryKey: ["fileCacheSettings", hostId],
     queryFn: () => ipc.fileCacheSettings(hostId),
@@ -83,7 +85,9 @@ export function LocalCopiesSection({ hostId }: { hostId: Uuid }) {
       setEdited(null);
       void qc.invalidateQueries({ queryKey: ["fileCacheSettings", hostId] });
       void qc.invalidateQueries({ queryKey: ["fileCacheOverview"] });
+      snackbar.saved();
     },
+    onError: (e) => snackbar.error(errorMessage(e)),
   });
   if (!draft?.allowed) return null;
   const commit = (next: FileCacheSettings) => {

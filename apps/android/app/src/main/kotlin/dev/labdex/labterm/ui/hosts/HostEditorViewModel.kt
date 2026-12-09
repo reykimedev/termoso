@@ -2,6 +2,8 @@ package dev.labdex.labterm.ui.hosts
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.labdex.labterm.R
+import dev.labdex.labterm.str
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.core.EnvVar
@@ -128,6 +130,8 @@ data class HostEditorState(
     val saved: Boolean = false,
     /** Id of the host just written by [HostEditorViewModel.save], for "save, then connect" flows. */
     val savedId: String? = null,
+    /** Toast for the finished form ("Host saved", "Host added", …). */
+    val savedMessage: String? = null,
     /** Offline-copy settings (device-local, saved with the host); null until loaded. */
     val fileCache: FileCacheSettings? = null,
     val error: String? = null,
@@ -532,23 +536,26 @@ class HostEditorViewModel(
                     host
                 }
             }
-                .onSuccess { host -> _state.update { it.copy(saving = false, saved = true, savedId = host.id) } }
+                .onSuccess { host ->
+                    val msg = str(if (hostId == null) R.string.feedback_host_added else R.string.feedback_host_saved)
+                    _state.update { it.copy(saving = false, saved = true, savedId = host.id, savedMessage = msg) }
+                }
                 .onFailure { e -> _state.update { it.copy(saving = false, error = e.userMessage()) } }
         }
     }
 
     /** Existing hosts only: a copy next to the original, then the form closes. */
-    fun duplicate() = finishWith { id -> repo.write { duplicateHost(id) } }
+    fun duplicate() = finishWith(str(R.string.feedback_host_duplicated)) { id -> repo.write { duplicateHost(id) } }
 
     /** Existing hosts only: remove the host, then the form closes. */
-    fun delete() = finishWith { id -> repo.write { deleteHosts(listOf(id)) } }
+    fun delete() = finishWith(str(R.string.feedback_host_deleted)) { id -> repo.write { deleteHosts(listOf(id)) } }
 
-    private fun finishWith(block: suspend (String) -> Unit) {
+    private fun finishWith(message: String, block: suspend (String) -> Unit) {
         val id = _state.value.draft?.id ?: return
         _state.update { it.copy(saving = true) }
         viewModelScope.launch {
             runCatching { block(id) }
-                .onSuccess { _state.update { it.copy(saving = false, saved = true) } }
+                .onSuccess { _state.update { it.copy(saving = false, saved = true, savedMessage = message) } }
                 .onFailure { e -> _state.update { it.copy(saving = false, error = e.userMessage()) } }
         }
     }

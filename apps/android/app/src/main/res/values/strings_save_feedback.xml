@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Save confirmations shown as a toast after a save (same feedback as desktop and Web). -->
+<resources>
+    <string name="feedback_host_saved">Host saved</string>
+    <string name="feedback_host_added">Host added</string>
+    <string name="feedback_host_duplicated">Host duplicated</string>
+    <string name="feedback_host_deleted">Host deleted</string>
+    <string name="feedback_credential_saved">Credential saved</string>
+    <string name="feedback_credential_created">Credential created</string>
+    <string name="feedback_credential_deleted">Credential deleted</string>
+    <string name="feedback_key_renamed">Key renamed</string>
+</resources>
