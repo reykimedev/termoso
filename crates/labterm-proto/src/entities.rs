@@ -353,6 +353,11 @@ pub mod payload {
             /// relies on group or tag SSH defaults, and connects over SSH.
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             pub no_sections: bool,
+            /// Fields a newer client wrote that this build doesn't know.
+            /// Kept and written back as they are, so editing a host here
+            /// never deletes what a newer client added.
+            #[serde(flatten)]
+            pub unknown: serde_json::Map<String, serde_json::Value>,
         }
     }
 

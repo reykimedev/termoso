@@ -601,11 +601,23 @@ pub fn serial_summary(c: &SerialConfig) -> String {
     format!("{} {}{parity}{}", l.baud_rate, l.data_bits, l.stop_bits)
 }
 
-/// Stored `ip_version` (`""`, `4`, `6`) → form value.
+/// Stored `ip_version` (`""`, `4`, `6`) → form value. Older Android and
+/// Labterm Web builds wrote `ipv4`/`ipv6` and `v4`/`v6`; those read as the
+/// same choice, so the next save stores them the canonical way.
 fn ip_version_of(stored: &str) -> String {
-    match stored {
-        "4" | "6" => stored.to_string(),
-        _ => default_ip_version(),
+    match stored_ip_version(stored) {
+        "" => default_ip_version(),
+        v => v.to_string(),
+    }
+}
+
+/// Canonical stored `ip_version` for any spelling a client ever wrote:
+/// `4`, `6`, or `""` for Auto.
+fn stored_ip_version(v: &str) -> &'static str {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "4" | "v4" | "ipv4" => "4",
+        "6" | "v6" | "ipv6" => "6",
+        _ => "",
     }
 }
 
@@ -1989,10 +2001,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     host.icon = clean_icon(&f.icon)?;
     host.color = clean_color(f.color.clone())?;
     host.backspace = clean_scheme(&f.backspace);
-    host.ip_version = match f.ip_version.as_str() {
-        "4" | "6" => f.ip_version.clone(),
-        _ => String::new(),
-    };
+    host.ip_version = stored_ip_version(&f.ip_version).to_string();
     host.startup_snippet_id = f.startup_snippet_id;
     let host_id = match &existing {
         Some(e) => {
@@ -4070,6 +4079,58 @@ mod tests {
         assert_eq!(card.icon, None);
         assert_eq!(card.ip_version, "auto");
         assert_eq!(s.require::<Host>(card.id).unwrap().data.ip_version, "");
+    }
+
+    #[test]
+    fn ip_version_legacy_spellings_keep_the_choice() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        for (written, stored) in [("ipv4", "4"), ("IPv6", "6"), ("v4", "4"), ("v6", "6")] {
+            // As an older Android or Labterm Web build saved it.
+            let id = s
+                .insert(
+                    vault,
+                    &Host {
+                        label: "nas".into(),
+                        address: "192.0.2.10".into(),
+                        ip_version: written.into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let f = form(&s, id).unwrap();
+            assert_eq!(f.ip_version, stored, "{written} shows as {stored}");
+            save(&s, &f).unwrap();
+            assert_eq!(s.require::<Host>(id).unwrap().data.ip_version, stored);
+        }
+        // The form value an Android picker used to send.
+        let mut f = new_form(vault);
+        f.ip_version = "ipv6".into();
+        let card = save(&s, &f).unwrap();
+        assert_eq!(s.require::<Host>(card.id).unwrap().data.ip_version, "6");
+    }
+
+    #[test]
+    fn saving_keeps_fields_from_newer_clients() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut newer: Host = serde_json::from_value(serde_json::json!({
+            "label": "nas",
+            "address": "nas.example.com",
+            "extra_addresses": ["192.0.2.10", "2001:db8::10"],
+        }))
+        .unwrap();
+        newer.ip_version = "6".into();
+        let id = s.insert(vault, &newer).unwrap();
+        let mut f = form(&s, id).unwrap();
+        f.notes = "edited by an older build".into();
+        save(&s, &f).unwrap();
+        let back = serde_json::to_value(s.require::<Host>(id).unwrap().data).unwrap();
+        assert_eq!(
+            back["extra_addresses"],
+            serde_json::json!(["192.0.2.10", "2001:db8::10"])
+        );
+        assert_eq!(back["notes"], "edited by an older build");
     }
 
     #[test]
