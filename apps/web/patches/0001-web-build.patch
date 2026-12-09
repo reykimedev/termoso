@@ -154,10 +154,10 @@ index f593605..c35963c 100644
  import {
    hostLink,
    looksLikeTarget,
-@@ -1104,16 +1104,21 @@ export function HostsPage() {
-               })),
-             ]}
-           />
+@@ -1248,16 +1248,21 @@ export function HostsPage() {
+               ]}
+             />
+           )}
 -          <Button
 -            variant="tonal"
 -            startIcon={<TerminalRoundedIcon />}
