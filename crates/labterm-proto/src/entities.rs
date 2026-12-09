@@ -45,6 +45,7 @@ pub const KINDS: &[&str] = &[
     "vault_pin",
     "ai_key",
     "cluster",
+    "project",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -939,6 +940,33 @@ pub mod payload {
     pub const CLUSTER_TOOL_VICTORIALOGS: &str = "victorialogs";
     /// [`ClusterTool::kind`]: Grafana, as a web link.
     pub const CLUSTER_TOOL_GRAFANA: &str = "grafana";
+
+    schema! {
+        /// A folder on a host where Claude Code runs (docs/CLAUDE_CODE.md). Labterm lists the
+        /// Claude Code sessions in it and opens them in a terminal; the conversations stay on
+        /// the host. One kind for every feature that works in a host folder.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct Project {
+            /// Label; empty = the folder's last part.
+            pub label: String,
+            /// The SSH host the folder is on.
+            pub host_id: Uuid,
+            /// Absolute path on the host, or `~/…` for the login user's home.
+            pub path: String,
+            /// Icon (`custom:data:…`); `None` = the default project icon.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub icon: Option<String>,
+            /// Colour (`#rrggbb`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub color: Option<String>,
+            /// Free-form notes.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
 
     fn cluster_source_kubectl() -> String {
         CLUSTER_SOURCE_KUBECTL.into()

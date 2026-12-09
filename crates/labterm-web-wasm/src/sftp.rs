@@ -240,6 +240,30 @@ impl Sftp {
         })
     }
 
+    /// What the host runs of tmux and Claude Code, and its Claude Code sessions, with the
+    /// read-only list script (`labterm_agent::claude_code`, docs/CLAUDE_CODE.md).
+    #[wasm_bindgen(js_name = claudeCodeList)]
+    pub fn claude_code_list(&self) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_agent::claude_code as cc;
+            let out = crate::agent::exec(
+                &i.handle,
+                &cc::list_script(),
+                cc::MAX_OUTPUT,
+                cc::LIST_TIMEOUT_SECS as u32,
+            )
+            .await
+            .map_err(err)?;
+            if out.timed_out {
+                return Err(err(format!(
+                    "The host did not list its sessions within {} seconds.",
+                    cc::LIST_TIMEOUT_SECS
+                )));
+            }
+            Ok(cc::parse_list(&out.stdout))
+        })
+    }
+
     /// Read a Kubernetes cluster with the read-only kubectl script (labterm_dash::kubectl) on
     /// this connection's host. `now` is the browser's clock in milliseconds, for ages.
     #[wasm_bindgen(js_name = kubeRead)]
@@ -515,4 +539,35 @@ mod tests {
         assert_eq!(join("/home/u", "x"), "/home/u/x");
         assert_eq!(join("/", "x"), "/x");
     }
+}
+
+/// The Claude Code sessions of `state` (from `claudeCodeList`) working in `path`.
+#[wasm_bindgen(js_name = claudeCodeInProject)]
+pub fn claude_code_in_project(state: JsValue, path: &str) -> Result<JsValue, JsValue> {
+    let st: labterm_agent::claude_code::HostState =
+        serde_wasm_bindgen::from_value(state).map_err(err)?;
+    to_js(&st.in_project(path)).map_err(err)
+}
+
+/// Checks a project folder (absolute or `~/…`); throws the reason when it is not one.
+#[wasm_bindgen(js_name = claudeCodeCheckPath)]
+pub fn claude_code_check_path(path: &str) -> Result<(), JsValue> {
+    labterm_agent::claude_code::check_path(path).map_err(err)
+}
+
+/// What to type into a new terminal to start Claude Code in `path`, in a tmux session named
+/// from `label` and the random `nonce`.
+#[wasm_bindgen(js_name = claudeCodeStart)]
+pub fn claude_code_start(path: &str, label: &str, nonce: u32) -> Result<String, JsValue> {
+    use labterm_agent::claude_code as cc;
+    cc::start_command(path, &cc::session_name(label, nonce)).map_err(err)
+}
+
+/// What to type to open a listed session; throws for one Labterm cannot open.
+#[wasm_bindgen(js_name = claudeCodeAttach)]
+pub fn claude_code_attach(session: JsValue) -> Result<String, JsValue> {
+    use labterm_agent::claude_code as cc;
+    let s: cc::Session = serde_wasm_bindgen::from_value(session).map_err(err)?;
+    cc::attach_command(&s)
+        .ok_or_else(|| err("This session runs in a terminal Labterm cannot open."))
 }

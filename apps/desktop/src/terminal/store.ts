@@ -262,7 +262,16 @@ export function tabTitle(tab: TerminalTab, s: TerminalState = terminalStore.get(
 }
 
 export type SidePanelTab =
-  "search" | "files" | "agent" | "forwarding" | "snippets" | "history" | "themes" | "ask" | "info";
+  | "search"
+  | "files"
+  | "agent"
+  | "claude"
+  | "forwarding"
+  | "snippets"
+  | "history"
+  | "themes"
+  | "ask"
+  | "info";
 
 export const HOME_TAB = "home";
 
@@ -1641,6 +1650,39 @@ function handleSuggestKey(paneId: Uuid, ev: KeyboardEvent): boolean {
 // ───────────────────────────── input ─────────────────────────────
 
 /** Type `command` and run it in the pane (honours broadcast). */
+/** Shell integration usually announces itself within this after connect. */
+const RUN_AFTER_CONNECT_MS = 2500;
+
+/**
+ * Open a terminal for `target` and type `command` once its shell is up (the Claude Code
+ * panel's New session and Attach). Gives up quietly when the connection fails.
+ */
+export function openTerminalRunning(target: OpenTarget, command: string): Uuid | null {
+  const paneId = openTerminal(target);
+  if (!paneId) return null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let sent = false;
+  const send = () => {
+    if (sent) return;
+    sent = true;
+    off();
+    if (timer) clearTimeout(timer);
+    runCommand(paneId, command);
+  };
+  const off = terminalStore.subscribe(() => {
+    const p = terminalStore.get().panes[paneId];
+    if (!p || p.status === "error" || p.status === "closed" || p.status === "exited") {
+      off();
+      if (timer) clearTimeout(timer);
+      return;
+    }
+    if (p.status !== "connected") return;
+    if (p.integration) send();
+    else timer ??= setTimeout(send, RUN_AFTER_CONNECT_MS);
+  });
+  return paneId;
+}
+
 export function runCommand(paneId: Uuid, command: string) {
   if (terminalStore.get().panes[paneId]?.status !== "connected") return;
   focusPane(paneId);

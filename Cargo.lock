@@ -4861,6 +4861,7 @@ name = "labterm-client"
 version = "0.12.1"
 dependencies = [
  "base64 0.23.1",
+ "labterm-agent",
  "labterm-core",
  "labterm-crypto",
  "labterm-dash",
@@ -5050,6 +5051,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures-util",
+ "labterm-agent",
  "labterm-client",
  "labterm-core",
  "labterm-crypto",

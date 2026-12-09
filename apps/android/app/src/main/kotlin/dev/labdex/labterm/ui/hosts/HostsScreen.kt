@@ -163,6 +163,7 @@ fun HostsScreen(
     /** A cluster's dashboard, from the Clusters tab. */
     onOpenCluster: (String) -> Unit = {},
     onNewCluster: () -> Unit = {},
+    onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
 ) {
     val vm: HostsViewModel = viewModel(key = "hosts/${groupId ?: "root"}/${tag ?: ""}") {
@@ -194,6 +195,7 @@ fun HostsScreen(
     /** 0 hosts, 1 the Web links tab (this level's hosts' links, like bookmarks), 2 the vault's clusters. */
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var clusterImport by remember { mutableStateOf(false) }
+    var projectEditor by remember { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<HostsDialog?>(null) }
     val otherVaults = vaults.filter { it.id != selectedVaultId && !it.locked }
@@ -318,6 +320,10 @@ fun HostsScreen(
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
                             HorizontalDivider()
                         }
+                        if (tab == 3) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.project_new)) }, onClick = { fabMenu = false; projectEditor = true })
+                            HorizontalDivider()
+                        }
                         // Create first, then "bring hosts in from somewhere".
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
@@ -334,7 +340,7 @@ fun HostsScreen(
             targetState = tab,
             transitionSpec = { tabSlide() },
             label = "hostsTab",
-            modifier = Modifier.fillMaxSize().swipeTabs(tab, 3, enabled = !state.selecting) { tab = it },
+            modifier = Modifier.fillMaxSize().swipeTabs(tab, 4, enabled = !state.selecting) { tab = it },
         ) { shown ->
             when {
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -351,6 +357,15 @@ fun HostsScreen(
                     onEdit = onEditCluster,
                     onNew = onNewCluster,
                     onImport = { clusterImport = true },
+                )
+                shown == 3 -> dev.labdex.labterm.ui.claude.ProjectsList(
+                    shell = shell,
+                    query = state.query,
+                    padding = padding,
+                    editorOpen = projectEditor,
+                    onEditorClosed = { projectEditor = false },
+                    onOpen = onOpenProject,
+                    onNew = { projectEditor = true },
                 )
                 state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
                     Modifier.fillMaxSize().padding(padding),
@@ -1002,7 +1017,7 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
 /** Hosts / Web links switch under the top bar. */
 @Composable
 private fun HostsTabSwitch(tab: Int, onChange: (Int) -> Unit) {
-    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters)
+    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters, R.string.projects)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         labels.forEachIndexed { i, label ->
             SegmentedButton(selected = tab == i, onClick = { onChange(i) }, shape = SegmentedButtonDefaults.itemShape(i, labels.size)) {

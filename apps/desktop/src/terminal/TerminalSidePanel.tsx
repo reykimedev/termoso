@@ -38,6 +38,7 @@ import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
+import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SnippetCard, Uuid } from "@/ipc/types";
 import { errorMessage, isPostQuantumKex } from "@/ipc/types";
@@ -57,6 +58,7 @@ import { SearchBar } from "./SearchBar";
 import { AskAiPanel } from "./AskAiPanel";
 import { FilesPanel } from "./FilesPanel";
 import { AgentPanel } from "@/agent/AgentPanel";
+import { ClaudeCodePanel } from "@/claude/ClaudeCodePanel";
 import { VariablesDialog } from "@/snippets/SnippetsPage";
 import { ALL_HOSTS, CommandHistoryList, ConnectionHistoryList } from "@/history/ShellHistory";
 import { RunTargets } from "@/snippets/RunStatus";
@@ -88,6 +90,7 @@ const TABS: { id: SidePanelTab; label: string; icon: React.ReactNode }[] = [
   { id: "search", label: msg("Terminal"), icon: <RocketLaunchOutlinedIcon /> },
   { id: "files", label: msg("Files"), icon: <FolderRoundedIcon /> },
   { id: "agent", label: msg("Agent"), icon: <SmartToyOutlinedIcon /> },
+  { id: "claude", label: msg("Claude Code"), icon: <TerminalRoundedIcon /> },
   { id: "forwarding", label: msg("Port forwarding"), icon: <SwapHorizRoundedIcon /> },
   { id: "snippets", label: msg("Snippets"), icon: <DataObjectRoundedIcon /> },
   { id: "history", label: msg("History"), icon: <HistoryRoundedIcon /> },
@@ -104,7 +107,10 @@ export function TerminalSidePanel({ tab }: { tab: TerminalTab }) {
     <Box sx={{ flexShrink: 0, display: "flex", minHeight: 0, py: 0.75, pr: 0.75 }}>
       <Box
         sx={{
-          width: panel === "files" || panel === "agent" ? FILES_PANEL_WIDTH : SIDE_PANEL_WIDTH,
+          width:
+            panel === "files" || panel === "agent" || panel === "claude"
+              ? FILES_PANEL_WIDTH
+              : SIDE_PANEL_WIDTH,
           display: "flex",
           flexDirection: "column",
           minHeight: 0,
@@ -152,6 +158,7 @@ export function TerminalSidePanel({ tab }: { tab: TerminalTab }) {
           {panel === "search" && <TerminalPanel pane={pane} />}
           {panel === "files" && <FilesPanel pane={pane} />}
           {panel === "agent" && <AgentPanel pane={pane} />}
+          {panel === "claude" && <ClaudeCodePanel pane={pane} />}
           {panel === "forwarding" && <ForwardingPanel pane={pane} />}
           {panel === "snippets" && <SnippetsPanel pane={pane} />}
           {panel === "history" && <HistoryPanel pane={pane} />}
