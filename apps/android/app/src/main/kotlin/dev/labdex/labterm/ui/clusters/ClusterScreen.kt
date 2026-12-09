@@ -271,13 +271,17 @@ fun ClusterScreen(
         },
     ) { padding ->
         val d = dash
+        // Locals: smart casts don't work on delegated state properties.
+        val v = view
+        val am = alertmanager
+        val vl = victorialogs
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                mode == "resources" && view != null -> ResourcesBody(view, refresh) { browsing = it }
-                mode == "alerts" && view != null && alertmanager != null ->
-                    AlertsBody(view, alertmanager, refresh, paused) { browsing = it }
-                mode == "logs" && view != null && victorialogs != null ->
-                    LogsBody(view, victorialogs, refresh) { browsing = it }
+                mode == "resources" && v != null -> ResourcesBody(v, refresh) { browsing = it }
+                mode == "alerts" && v != null && am != null ->
+                    AlertsBody(v, am, refresh, paused) { browsing = it }
+                mode == "logs" && v != null && vl != null ->
+                    LogsBody(v, vl, refresh) { browsing = it }
                 d != null -> DashboardBody(d, error, onRetry = { refresh++ })
                 error != null -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
