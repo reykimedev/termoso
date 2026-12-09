@@ -669,7 +669,7 @@ fn union(
 fn pointer_rgba(p: &ironrdp_graphics::pointer::DecodedPointer) -> Vec<u8> {
     // IronRDP hands premultiplied alpha; canvases take straight alpha.
     let mut out = p.bitmap_data.clone();
-    for px in out.chunks_exact_mut(4) {
+    for px in out.as_chunks_mut::<4>().0 {
         let a = u16::from(px[3]);
         if a != 0 && a != 255 {
             for c in &mut px[..3] {
