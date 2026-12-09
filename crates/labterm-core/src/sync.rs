@@ -56,6 +56,7 @@ fn kind_label(kind: &str) -> &str {
         "vault_pin" => "pinned vaults",
         "ai_key" => "Agent API keys",
         "cluster" => "clusters",
+        "project" => "projects",
         other => other,
     }
 }

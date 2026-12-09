@@ -92,6 +92,25 @@ struct HostsView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("hosts.clusters")
                     }
+                    CardSection("Claude Code") {
+                        NavigationLink {
+                            ClaudeProjectsView(model: model)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "apple.terminal")
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                                Text("Projects")
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("hosts.projects")
+                    }
                 }
 
                 let hosts = model.hosts(inGroup: groupId, matching: search, tag: tagFilter)
