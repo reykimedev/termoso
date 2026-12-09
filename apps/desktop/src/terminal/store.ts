@@ -12,7 +12,7 @@ import {
   type TabGroup,
 } from "./commandTargets";
 import { layoutIndependentInput } from "./layoutKeys";
-import { suggestKeyAction } from "./suggestKeys";
+import { suggestKeyAction, tabGoesToShell } from "./suggestKeys";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Terminal, type IBuffer, type IDisposable } from "@xterm/xterm";
 import type { QueryClient } from "@tanstack/react-query";
@@ -226,6 +226,8 @@ export interface SuggestState {
   paneWidth: number;
   /** Shown to the user. Always true except for the `tab` style before Tab is pressed. */
   open: boolean;
+  /** The user moved the highlight (or opened the `tab` list): Tab may insert a history line. */
+  picked: boolean;
 }
 
 export interface TerminalTab {
@@ -1488,6 +1490,7 @@ function showSuggest(paneId: Uuid, items: Suggestion[]) {
         above,
         paneWidth: rt.container.clientWidth,
         open,
+        picked: kept !== -1 && !!prev?.picked,
       },
     };
   });
@@ -1569,14 +1572,19 @@ export function moveSuggest(step: 1 | -1) {
   update((s) => {
     if (!s.suggest) return s;
     const n = s.suggest.items.length;
-    return { ...s, suggest: { ...s.suggest, selected: (s.suggest.selected + step + n) % n } };
+    return {
+      ...s,
+      suggest: { ...s.suggest, selected: (s.suggest.selected + step + n) % n, picked: true },
+    };
   });
 }
 
 /** Show a hidden list (the `tab` style). */
 export function openSuggest() {
   update((s) =>
-    s.suggest && !s.suggest.open ? { ...s, suggest: { ...s.suggest, open: true } } : s,
+    s.suggest && !s.suggest.open
+      ? { ...s, suggest: { ...s.suggest, open: true, picked: true } }
+      : s,
   );
 }
 
@@ -1616,7 +1624,8 @@ export function dismissSuggest(paneId: Uuid) {
 function handleSuggestKey(paneId: Uuid, ev: KeyboardEvent): boolean {
   const sg = terminalStore.get().suggest;
   if (sg?.paneId !== paneId) return false;
-  const action = suggestKeyAction(suggestStyle(), sg.open, sg.items.length, ev);
+  const tabToShell = tabGoesToShell(sg.items[sg.selected]?.kind, sg.picked);
+  const action = suggestKeyAction(suggestStyle(), sg.open, sg.items.length, ev, tabToShell);
   switch (action?.type) {
     case "move":
       moveSuggest(action.step);

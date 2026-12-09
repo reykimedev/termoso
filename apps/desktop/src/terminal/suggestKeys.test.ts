@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { suggestKeyAction, type KeyLike } from "./suggestKeys";
+import { complete } from "./autocomplete";
+import { suggestKeyAction, tabGoesToShell, type KeyLike } from "./suggestKeys";
 
 const key = (code: string, mods: Partial<KeyLike> = {}): KeyLike => ({
   code,
@@ -57,5 +58,36 @@ describe("suggestKeyAction", () => {
     expect(suggestKeyAction("bar", true, 3, key("Enter"))).toEqual({ type: "hide" });
     expect(suggestKeyAction("bar", true, 3, key("Tab", { ctrlKey: true }))).toBeNull();
     expect(suggestKeyAction("bar", true, 0, key("Tab"))).toBeNull();
+  });
+
+  it("leaves Tab to the shell while an unpicked history line is highlighted", () => {
+    // `cd /et` + Tab must be bash's `/etc/`, not an old command from history.
+    const { items } = complete({
+      line: "cd /et",
+      history: ["cd /etc/nginx/sites-enabled"],
+      snippets: [],
+    });
+    expect(items[0]?.kind).toBe("history");
+    const toShell = tabGoesToShell(items[0]?.kind, false);
+    expect(toShell).toBe(true);
+    for (const style of ["bar", "popup"] as const) {
+      expect(suggestKeyAction(style, true, items.length, key("Tab"), toShell)).toBeNull();
+    }
+    // The tab style opens the list instead of typing a lone history line.
+    expect(suggestKeyAction("tab", false, 1, key("Tab"), toShell)).toEqual({ type: "open" });
+    // Picking it by number still works.
+    expect(suggestKeyAction("bar", true, 1, key("Digit1", { altKey: true }), toShell)).toEqual({
+      type: "accept",
+      index: 0,
+    });
+  });
+
+  it("lets Tab insert a history line once the user moved onto it", () => {
+    expect(tabGoesToShell("history", true)).toBe(false);
+    expect(tabGoesToShell("command", false)).toBe(false);
+    expect(tabGoesToShell("path", false)).toBe(false);
+    expect(suggestKeyAction("bar", true, 3, key("Tab"), tabGoesToShell("history", true))).toEqual({
+      type: "accept",
+    });
   });
 });
