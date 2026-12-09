@@ -211,7 +211,9 @@ mod tests {
             users: BTreeMap::new(),
             checks_dir: "/usr/local/lib/labterm-checks".into(),
             ticket_signers: vec!["mike".into()],
+            accounts: vec![],
             max_answer_age: 3600,
+            max_checkpoint_age: 3600,
             nonce_dir: "/tmp".into(),
             sudo: "/usr/bin/sudo".into(),
         }
