@@ -22,8 +22,13 @@ This page covers the host side, built in phase 1:
   against the pinned login log (`labterm_crypto::loginlog`), keeps the last good
   answer, and fails closed when the newest manager checkpoint is older than
   `max_checkpoint_age` (7 days). Agent users fail closed after
-  `agent.max_answer_age` (24 hours) without a fresh answer. Their keys get
-  `restrict,command="/usr/local/bin/labterm-agent-shell"`.
+  `agent.max_answer_age` (24 hours) without a fresh answer, and when the
+  newest manager checkpoint is older than `agent.max_checkpoint_age`
+  (24 hours). Their keys get
+  `restrict,command="/usr/local/bin/labterm-agent-shell"`. A user in the
+  `labterm-agent` group without a mode in `agent.users` gets no key at all,
+  and the keys of accounts listed in `agent.accounts` are only ever given
+  to agent users.
 - **`labterm-agent-shell`**: that forced command. It refuses interactive
   logins, decides by the user's mode, logs every command to syslog (tag
   `labterm-agent`) and runs it with a clean environment.
@@ -43,6 +48,10 @@ tickets) is phase 2 and later. Until then a ticket can only be made with
 - Ticket signers are listed by account id in `agent.ticket_signers`; their
   public keys come only from the signed log. The agent's own account can't sign
   its tickets unless an admin lists it there.
+- An agent's revocation reaches the host through the server. A server that
+  holds it back, or a blocked network, can delay it by at most
+  `agent.max_checkpoint_age` (24 hours by default). `/etc/labterm/deny` acts
+  at once and needs no server.
 - The config path is fixed (`/etc/labterm/host.toml`) and the agent shell reads
   no environment variable, because the SSH client can set some (`AcceptEnv`).
 
@@ -55,12 +64,22 @@ Run as root. Replace the values from your setup snippet.
 install -m 0755 labterm-keys labterm-agent-shell /usr/local/bin/
 
 # Users. `usermod -p '*'` leaves them without a password but not locked:
-# sshd refuses locked accounts (`passwd -l`) when UsePAM is off.
+# sshd refuses locked accounts (`passwd -l`) when UsePAM is off. Every agent
+# user must be in labterm-agent: sshd and labterm-keys use the group, not
+# only host.toml, to keep them on the agent shell.
 useradd --system --no-create-home --shell /usr/sbin/nologin labterm
 groupadd --system labterm-agent
 useradd --system --create-home --shell /bin/sh --groups labterm-agent agent
 useradd --system --create-home --shell /bin/sh --groups labterm-agent agent-adm
 usermod -p '*' agent && usermod -p '*' agent-adm
+
+# No cron or at jobs that would outlive a revoked agent.
+printf 'agent\nagent-adm\n' >> /etc/cron.deny
+printf 'agent\nagent-adm\n' >> /etc/at.deny
+loginctl disable-linger agent agent-adm 2>/dev/null || true
+
+# Check scripts: root-owned, not writable by anyone else.
+install -d -o root -g root -m 0755 /usr/local/lib/labterm-checks
 
 # State. The setgid bit gives the cache the labterm-agent group, so the agent
 # shell can read it (it holds only signed, public data).
@@ -77,7 +96,10 @@ genesis = "<base64 hash from the setup snippet>"
 [agent]
 users = { agent = "read", agent-adm = "write" }
 ticket_signers = ["<your account id>"]
+# The agent's account id: its keys are never given to any other Unix user.
+accounts = ["<agent account id>"]
 EOF
+chmod 0644 /etc/labterm/host.toml
 
 # Host token (one-time code from the manager's setup snippet)
 install -o labterm -m 0600 /dev/null /etc/labterm/host.token
@@ -94,7 +116,20 @@ Then in `/etc/ssh/sshd_config` (or a file in `sshd_config.d/`):
 ```text
 AuthorizedKeysCommand /usr/local/bin/labterm-keys %u
 AuthorizedKeysCommandUser labterm
+
+# Agent users: only Labterm keys, only the agent shell, nothing else.
+Match Group labterm-agent
+    AuthorizedKeysFile none
+    ForceCommand /usr/local/bin/labterm-agent-shell
+    AuthenticationMethods publickey
+    DisableForwarding yes
+    PermitTTY no
+    PermitUserRC no
 ```
+
+The `Match` block goes at the end of `sshd_config`. It keeps the agent shell
+even if a key lands in `~agent-adm/.ssh/authorized_keys` or the user drops
+out of `host.toml`; `ForceCommand` still passes `SSH_ORIGINAL_COMMAND`.
 
 Check with `sshd -t` and reload sshd. Keep an existing way in (your own key in
 `authorized_keys`) until a Labterm login works.
@@ -108,10 +143,16 @@ labterm-ticket <base64url ticket JSON> <command>
 ```
 
 as the SSH command for `agent-adm`. The shell checks, in order: a recent
-verified login log in the cache, the signer is listed and pinned in the log,
+verified login log in the cache (fetched within `agent.max_answer_age`, with
+a manager checkpoint within `agent.max_checkpoint_age`), the signer is listed and pinned in the log,
 the Ed25519 signature, vault, host, Unix user, the SHA-256 of `<command>`, the
 time window (at most 5 minutes, 60 s skew), and that the nonce is unused. Then
-it runs `sudo -n -- /bin/sh -c <command>` and logs the exit code.
+it runs `sudo -n -- /bin/sh -c <command>` with stdin closed and logs the exit
+code. The ticket covers the command text only, so the command gets no input
+from the session.
+
+`checks` and `read` commands run with the kernel's no-new-privileges flag:
+`sudo`, `su` and other setuid programs can't raise their rights.
 
 ## Logs
 
@@ -127,13 +168,21 @@ and ticket nonce, then the exit code. Refusals are logged with the reason.
 - Remove the agent from the grant in Labterm (signed log): the next login
   gets no key.
 - On the host, at once: add the account id or key fingerprint to
-  `/etc/labterm/deny`, or remove the user from `agent.users`.
+  `/etc/labterm/deny`, then end what is still running with
+  `pkill -KILL -u agent -u agent-adm`.
+- To take an agent user away for good, remove
+  `/etc/sudoers.d/labterm-agent` first, then the user. Removing a user from
+  `agent.users` alone leaves it with no key, not a normal login.
 - Remove a signer from `agent.ticket_signers` to stop their tickets.
 
 ## Limits
 
 - Anything `agent-adm` runs is root. The ticket, not a command list, is the
   protection.
+- The ticket signs the command text, not the files it reads. A command that
+  runs a script from `/tmp`, `/var/tmp`, `/dev/shm` or the `agent` user's
+  home runs whatever is there when it starts, which `agent` can change after
+  approval. Approve commands that only name root-owned files.
 - Read mode can read whatever any local user can read. Keep secrets root-only.
 - The write check uses the answer cached at this session's login (at most
   `max_answer_age` old); it doesn't call the server again per command.
