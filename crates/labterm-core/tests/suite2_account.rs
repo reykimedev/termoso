@@ -5,6 +5,7 @@
 mod common;
 
 use common::{login, register, unique_email};
+use labterm_core::account;
 use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::kdf::{Label, derive_key};
 use labterm_crypto::keys::{KeyPair, SymmetricKey};
@@ -179,4 +180,98 @@ async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
         again.api.account().await.unwrap().keys.wrapped_private_key,
         keys.wrapped_private_key
     );
+}
+
+/// CNSA 2.0 step 4: a team vault made by the core starts in suite 2 when
+/// every member has suite 2 keys; members open it, and a rotation keeps it
+/// in suite 2.
+#[tokio::test]
+async fn team_vaults_start_in_suite2() {
+    use labterm_core::vault_seal;
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::VaultRole;
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("s2-team-a");
+    let bob_email = unique_email("s2-team-b");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (b, _) = register(s, &bob_email, PASSWORD).await;
+    for (email, d) in [(&alice_email, &a), (&bob_email, &b)] {
+        s.verify_email_if_mail(email, &d.store.account_secrets().unwrap().token)
+            .await;
+    }
+    let alice = a.store.account().unwrap().unwrap();
+    let bob = b.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest { name: "PQ".into() })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    b.api
+        .accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+
+    let keys = vault_seal::team_keys(&a.api, team.id).await.unwrap();
+    assert!(
+        keys.values().all(|k| k.kem_public_key.is_some()),
+        "both accounts publish suite 2 keys at sign-up"
+    );
+    let me = vault_seal::account_secret(&a.store).unwrap();
+    let req = vault_seal::new_team_vault(
+        &me,
+        alice.user_id,
+        "Post-quantum".into(),
+        &[(bob.user_id, VaultRole::Editor, keys[&bob.user_id].clone())],
+    )
+    .unwrap();
+    let vault = a.api.create_team_vault(team.id, &req).await.unwrap();
+    assert_eq!(vault.suite, 2);
+    assert_eq!(Some(vault.id), req.id);
+
+    for d in [&a, &b] {
+        let unlocked = account::refresh_vaults(&d.api, &d.store).await.unwrap();
+        assert!(unlocked.contains(&vault.id));
+    }
+    assert_eq!(
+        a.store.vault_key(vault.id).unwrap().as_bytes(),
+        b.store.vault_key(vault.id).unwrap().as_bytes()
+    );
+
+    // A rotation stays in suite 2 and reaches both members.
+    let rot = vault_seal::rotation(&a.api, &a.store, vault.id)
+        .await
+        .unwrap();
+    assert!(
+        rot.members
+            .iter()
+            .all(|m| sealed_len(&m.sealed_key) == 1617)
+    );
+    a.api.rotate_vault_key(vault.id, &rot).await.unwrap();
+    for d in [&a, &b] {
+        account::refresh_vaults(&d.api, &d.store).await.unwrap();
+        assert_eq!(d.store.vault(vault.id).unwrap().key_version, 2);
+    }
+    assert_eq!(
+        a.store.vault_key(vault.id).unwrap().as_bytes(),
+        b.store.vault_key(vault.id).unwrap().as_bytes()
+    );
+    assert_eq!(a.api.vault(vault.id).await.unwrap().suite, 2);
+}
+
+fn sealed_len(b64: &str) -> usize {
+    labterm_crypto::encoding::unb64(b64).unwrap().len()
 }

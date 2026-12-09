@@ -46,6 +46,7 @@ async fn gateway_relays_for_vault_members_only() {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Lab".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: owner.id(),

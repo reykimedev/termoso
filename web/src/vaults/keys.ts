@@ -5,10 +5,28 @@ import {
   generateVaultKey,
   loadCrypto,
   openVaultKey,
+  ownKemPublicKey,
   sealVaultKey,
-  sealVaultKeySelf,
+  sealVaultKeySelfFor,
+  sealVaultKeyTo,
   sealedKeyIsSelf,
 } from "@/crypto";
+
+/** A member's account keys: X25519 and, once they have suite 2 keys, ML-KEM-1024. */
+export interface MemberKeys {
+  user_id: string;
+  public_key: string;
+  kem_public_key?: string | null;
+}
+
+/** Suite 2 (ML-KEM-1024) when every member has suite 2 keys, else 1 (docs/CNSA2.md). */
+function suiteFor(members: MemberKeys[]): number {
+  return members.every((m) => m.kem_public_key) ? 2 : 1;
+}
+
+function sealTo(m: MemberKeys, vaultId: string, suite: number, key: string): string {
+  return sealVaultKeyTo(m.public_key, m.kem_public_key ?? undefined, vaultId, suite, key);
+}
 
 /** Opens the caller's copy of a vault key; throws when the key is still pending. */
 export async function openMyVaultKey(vault: Vault): Promise<string> {
@@ -29,35 +47,49 @@ export async function openMyVaultKey(vault: Vault): Promise<string> {
 }
 
 /**
- * Creates a fresh vault key and seals it to each recipient's public key. For
- * the personal vault the only recipient is us and the envelope must be
- * self-authenticated, otherwise our own devices refuse the rotation.
+ * A new team vault: a fresh key sealed to each member, in suite 2 when all of them have suite 2
+ * keys. The vault id is chosen here because suite 2 keys are bound to it.
  */
-export async function newSealedVaultKey(
-  recipients: { user_id: string; public_key: string }[],
-  selfPrivateKey?: string,
-) {
+export async function newTeamVault(members: (MemberKeys & { role: VaultMember["role"] })[]) {
   await loadCrypto();
+  const vaultId = crypto.randomUUID();
   const vaultKey = generateVaultKey();
-  return recipients.map((r) => ({
-    user_id: r.user_id,
-    sealed_key: selfPrivateKey
-      ? sealVaultKeySelf(selfPrivateKey, vaultKey)
-      : sealVaultKey(r.public_key, vaultKey),
-  }));
+  const suite = suiteFor(members);
+  return {
+    vaultId,
+    members: members.map((m) => ({
+      user_id: m.user_id,
+      role: m.role,
+      sealed_key: sealTo(m, vaultId, suite, vaultKey),
+    })),
+  };
 }
 
 /**
  * Creates a team's first vault, named after the team, with the creator as its
  * only manager. The vault key is generated here and sealed to the creator's
- * public key; the server marks the team's first vault as the default one.
+ * keys; the server marks the team's first vault as the default one.
  */
 export async function createDefaultTeamVault(
   team: Team,
   me: { user_id: string; public_key: string },
 ): Promise<Vault> {
-  const members = (await newSealedVaultKey([me])).map((s) => ({ ...s, role: "manager" as const }));
-  return teamsApi.createVault(team.id, team.name, members);
+  const privateKey = await requireUnlocked();
+  await loadCrypto();
+  const own = {
+    ...me,
+    kem_public_key: ownKemPublicKey(privateKey) ?? null,
+    role: "manager" as const,
+  };
+  const v = await newTeamVault([own]);
+  return teamsApi.createVault(team.id, team.name, v.members, v.vaultId);
+}
+
+/** Our own keys as a vault member, from the unlocked account secret. */
+export async function ownMemberKeys(me: { user_id: string; public_key: string }) {
+  const privateKey = await requireUnlocked();
+  await loadCrypto();
+  return { ...me, kem_public_key: ownKemPublicKey(privateKey) ?? null };
 }
 
 /** Seals the vault key for a member who joined without one (e.g. via invite). */
@@ -67,14 +99,14 @@ export async function grantPendingKey(vault: Vault, pending: PendingVaultKey): P
     vault.id,
     pending.user_id,
     pending.role,
-    sealVaultKey(pending.public_key, vaultKey),
+    sealTo(pending, vault.id, vault.suite ?? 1, vaultKey),
   );
 }
 
 /** Adds or re-roles a member, sealing the current vault key to them. */
 export async function upsertMemberWithKey(
   vault: Vault,
-  member: { user_id: string; public_key: string },
+  member: MemberKeys,
   role: VaultMember["role"],
 ): Promise<void> {
   const vaultKey = await openMyVaultKey(vault);
@@ -82,13 +114,16 @@ export async function upsertMemberWithKey(
     vault.id,
     member.user_id,
     role,
-    sealVaultKey(member.public_key, vaultKey),
+    sealTo(member, vault.id, vault.suite ?? 1, vaultKey),
   );
 }
 
-/** Vaults an API bridge can be given: the caller can write to them and holds the current key. */
+/**
+ * Vaults an API bridge can be given: the caller can write to them and holds the current key.
+ * Bridges have only an X25519 key so far, so suite 2 vaults are left out.
+ */
 export function bridgeEligible(vaults: Vault[]): Vault[] {
-  return vaults.filter((v) => v.my_role !== "viewer" && !!v.sealed_key);
+  return vaults.filter((v) => v.my_role !== "viewer" && !!v.sealed_key && (v.suite ?? 1) === 1);
 }
 
 /**
@@ -115,10 +150,18 @@ export async function sealVaultKeysFor(
  */
 export async function rotateVaultKey(vault: Vault, members: VaultMember[]): Promise<number> {
   const privateKey = await requireUnlocked();
-  const sealed = await newSealedVaultKey(
-    members.filter((m) => !m.pending),
-    vault.kind === "personal" ? privateKey : undefined,
-  );
+  await loadCrypto();
+  const holders = members.filter((m) => !m.pending);
+  const vaultKey = generateVaultKey();
+  // Suite 2 once everyone who holds the key has suite 2 keys; never back to suite 1.
+  const suite = Math.max(vault.suite ?? 1, suiteFor(holders));
+  const sealed = holders.map((m) => ({
+    user_id: m.user_id,
+    sealed_key:
+      vault.kind === "personal"
+        ? sealVaultKeySelfFor(privateKey, vault.id, vaultKey)
+        : sealTo(m, vault.id, suite, vaultKey),
+  }));
   const r = await vaultsApi.rotateKey(vault.id, vault.key_version, sealed);
   return r.key_version;
 }

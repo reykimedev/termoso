@@ -29,6 +29,8 @@ pub struct Access {
     pub key_version: i32,
     /// Member row exists but the key has not been sealed to them yet.
     pub pending: bool,
+    /// Key suite, see [`labterm_proto::vault::Vault::suite`].
+    pub suite: u8,
 }
 
 /// Look up `user_id`'s membership in `vault_id`. Team admins get implicit
@@ -50,12 +52,14 @@ pub async fn access<'e, E: PgExecutor<'e>>(
         Option<String>,
         bool,
         bool,
+        i16,
     )> = sqlx::query_as(
         "SELECT v.kind, v.team_id, v.key_version, vm.role, vm.sealed_key IS NULL,
                 (SELECT r.permissions FROM team_roles r WHERE r.id = tm.role_id),
                 (SELECT p.mfa FROM team_policies p WHERE p.team_id = v.team_id),
                 EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.totp_enabled),
-                EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = $2)
+                EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = $2),
+                v.suite
          FROM vaults v
          LEFT JOIN vault_members vm ON vm.vault_id = v.id AND vm.user_id = $2
          LEFT JOIN team_members tm ON tm.team_id = v.team_id AND tm.user_id = $2
@@ -66,8 +70,18 @@ pub async fn access<'e, E: PgExecutor<'e>>(
     .bind(user_id)
     .fetch_optional(db)
     .await?;
-    let Some((kind, team_id, key_version, vrole, pending, trole, mfa_level, has_totp, has_passkey)) =
-        row
+    let Some((
+        kind,
+        team_id,
+        key_version,
+        vrole,
+        pending,
+        trole,
+        mfa_level,
+        has_totp,
+        has_passkey,
+        suite,
+    )) = row
     else {
         return Err(Error::not_found("Vault"));
     };
@@ -102,6 +116,7 @@ pub async fn access<'e, E: PgExecutor<'e>>(
         role,
         key_version,
         pending: pending.unwrap_or(true),
+        suite: suite as u8,
     })
 }
 
@@ -138,14 +153,48 @@ fn validate_name(name: &str) -> ApiResult<String> {
     Ok(n.to_string())
 }
 
-fn validate_sealed(sealed: &str) -> ApiResult<()> {
+/// Length of a suite 2 vault key sealed to its owner
+/// (`labterm_crypto::sealed::seal_vault_key_self_v2`).
+const SELF_SEALED_V2_LEN: usize =
+    1 + labterm_crypto::suite2::SALT_LEN + 32 + labterm_crypto::suite2::TAG_LEN;
+
+/// The suite of a sealed vault key, by length (docs/CNSA2.md): suite 2 is an
+/// ML-KEM-1024 sealed key or a self-sealed v2 envelope; suite 1 envelopes
+/// are other short boxes.
+pub(crate) fn sealed_suite(sealed: &str) -> ApiResult<u8> {
     let b = unb64(sealed).map_err(|_| Error::bad_request("sealed_key is not valid base64"))?;
-    // Suite 1 envelopes are short; a suite 2 ML-KEM-1024 sealed key is
-    // exactly SEALED_KEY_LEN (docs/CNSA2.md).
-    if b.len() != labterm_crypto::suite2::SEALED_KEY_LEN && (b.len() < 48 || b.len() > 512) {
-        return Err(Error::bad_request("sealed_key has an unexpected length"));
+    match b.len() {
+        labterm_crypto::suite2::SEALED_KEY_LEN | SELF_SEALED_V2_LEN => Ok(2),
+        48..=512 => Ok(1),
+        _ => Err(Error::bad_request("sealed_key has an unexpected length")),
+    }
+}
+
+/// A sealed key for a vault of `suite`.
+fn validate_sealed(sealed: &str, suite: u8) -> ApiResult<()> {
+    if sealed_suite(sealed)? != suite {
+        return Err(Error::bad_request(if suite == 2 {
+            "This vault uses suite 2 (ML-KEM-1024) keys: the member needs an updated Labterm app"
+        } else {
+            "sealed_key is not in this vault's key suite"
+        }));
     }
     Ok(())
+}
+
+/// The one suite all of `keys` share.
+fn common_suite<'a>(keys: impl IntoIterator<Item = &'a str>) -> ApiResult<u8> {
+    let mut suite = None;
+    for k in keys {
+        let s = sealed_suite(k)?;
+        if suite.is_some_and(|x| x != s) {
+            return Err(Error::bad_request(
+                "All sealed keys must use the same key suite",
+            ));
+        }
+        suite = Some(s);
+    }
+    Ok(suite.unwrap_or(1))
 }
 
 // ───────────────────────────── list / get ─────────────────────────────
@@ -153,8 +202,8 @@ fn validate_sealed(sealed: &str) -> ApiResult<()> {
 #[utoipa::path(get, path = "/api/v1/vaults", tag = "vaults", responses((status = 200, body = VaultList)))]
 pub async fn list(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<VaultList>> {
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(Uuid, String, Option<Uuid>, String, OffsetDateTime, String, Option<String>, i32, bool, bool, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT v.id, v.kind, v.team_id, v.name, v.created_at, vm.role, vm.sealed_key, v.key_version, v.session_logging, v.is_default, v.color, v.icon
+    let rows: Vec<(Uuid, String, Option<Uuid>, String, OffsetDateTime, String, Option<String>, i32, bool, bool, Option<String>, Option<String>, i16)> = sqlx::query_as(
+        "SELECT v.id, v.kind, v.team_id, v.name, v.created_at, vm.role, vm.sealed_key, v.key_version, v.session_logging, v.is_default, v.color, v.icon, v.suite
          FROM vaults v JOIN vault_members vm ON vm.vault_id = v.id
          WHERE vm.user_id = $1 AND v.deleted_at IS NULL
          ORDER BY v.kind, v.created_at",
@@ -179,6 +228,7 @@ pub async fn list(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<V
                     is_default,
                     color,
                     icon,
+                    suite,
                 )| Vault {
                     id,
                     kind: if kind == "team" {
@@ -196,6 +246,7 @@ pub async fn list(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<V
                     is_default,
                     color,
                     icon,
+                    suite: suite as u8,
                 },
             )
             .collect(),
@@ -210,7 +261,7 @@ pub async fn get(
 ) -> ApiResult<Json<Vault>> {
     let a = access(&state.db, id, auth.user_id()).await?;
     #[allow(clippy::type_complexity)]
-    let (name, created_at, sealed_key, session_logging, is_default, color, icon): (
+    let (name, created_at, sealed_key, session_logging, is_default, color, icon, suite): (
         String,
         OffsetDateTime,
         Option<String>,
@@ -218,8 +269,9 @@ pub async fn get(
         bool,
         Option<String>,
         Option<String>,
+        i16,
     ) = sqlx::query_as(
-        "SELECT v.name, v.created_at, vm.sealed_key, v.session_logging, v.is_default, v.color, v.icon FROM vaults v
+        "SELECT v.name, v.created_at, vm.sealed_key, v.session_logging, v.is_default, v.color, v.icon, v.suite FROM vaults v
          LEFT JOIN vault_members vm ON vm.vault_id = v.id AND vm.user_id = $2 WHERE v.id = $1",
     )
     .bind(id)
@@ -239,6 +291,7 @@ pub async fn get(
         is_default,
         color,
         icon,
+        suite: suite as u8,
     }))
 }
 
@@ -264,13 +317,18 @@ pub async fn create_team_vault(
     if me.role != VaultRole::Manager {
         return Err(Error::bad_request("The creator must be a manager"));
     }
+    let suite = common_suite(req.members.iter().map(|m| m.sealed_key.as_str()))?;
     for m in &req.members {
-        validate_sealed(&m.sealed_key)?;
         teams::my_role(&state.db, team_id, m.user_id)
             .await
             .map_err(|_| Error::bad_request("All members must belong to the team"))?;
     }
-    let id = Uuid::new_v4();
+    // Suite 2 keys are bound to the vault id, so the client picks it.
+    let id = match (req.id, suite) {
+        (Some(id), _) => id,
+        (None, 1) => Uuid::new_v4(),
+        (None, _) => return Err(Error::bad_request("A suite 2 vault needs its id")),
+    };
     let mut tx = state.db.begin().await?;
     // Serialise per team so exactly one vault becomes the default.
     sqlx::query("SELECT 1 FROM teams WHERE id = $1 FOR UPDATE")
@@ -278,16 +336,19 @@ pub async fn create_team_vault(
         .execute(&mut *tx)
         .await?;
     let (created_at, is_default): (OffsetDateTime, bool) = sqlx::query_as(
-        "INSERT INTO vaults (id, kind, team_id, name, is_default)
-         VALUES ($1, 'team', $2, $3, NOT EXISTS (
+        "INSERT INTO vaults (id, kind, team_id, name, suite, is_default)
+         VALUES ($1, 'team', $2, $3, $4, NOT EXISTS (
              SELECT 1 FROM vaults WHERE team_id = $2 AND kind = 'team' AND is_default AND deleted_at IS NULL))
+         ON CONFLICT (id) DO NOTHING
          RETURNING created_at, is_default",
     )
     .bind(id)
     .bind(team_id)
     .bind(&name)
-    .fetch_one(&mut *tx)
-    .await?;
+    .bind(suite as i16)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| Error::conflict("A vault with this id exists"))?;
     for m in &req.members {
         sqlx::query(
             "INSERT INTO vault_members (vault_id, user_id, role, sealed_key, key_version, added_by) VALUES ($1, $2, $3, $4, 1, $5)",
@@ -331,6 +392,7 @@ pub async fn create_team_vault(
         is_default,
         color: None,
         icon: None,
+        suite,
     }))
 }
 
@@ -512,10 +574,11 @@ pub async fn members(
         OffsetDateTime,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.email, u.display_name, u.avatar_tag, vm.role, vm.key_version, vm.sealed_key IS NULL, u.public_key, vm.added_at,
-                u.sign_public_key, u.sign_key_proof
+                u.sign_public_key, u.sign_key_proof, u.suite2_kem_public
          FROM vault_members vm JOIN users u ON u.id = vm.user_id WHERE vm.vault_id = $1
          ORDER BY vm.added_at LIMIT $2 OFFSET $3",
     )
@@ -549,6 +612,7 @@ pub async fn members(
                     added_at,
                     sign_public_key,
                     sign_key_proof,
+                    kem_public_key,
                 )| VaultMember {
                     user_id,
                     email,
@@ -558,6 +622,7 @@ pub async fn members(
                     key_version,
                     pending,
                     public_key,
+                    kem_public_key,
                     sign_public_key,
                     sign_key_proof,
                     added_at,
@@ -584,7 +649,7 @@ pub async fn upsert_member(
     if req.user_id != user_id {
         return Err(Error::bad_request("user_id mismatch"));
     }
-    validate_sealed(&req.sealed_key)?;
+    validate_sealed(&req.sealed_key, a.suite)?;
     let team_id = a
         .team_id
         .ok_or_else(|| Error::Internal(anyhow::anyhow!("team vault without team")))?;
@@ -738,8 +803,8 @@ pub async fn reseal_my_key(
     Path(id): Path<Uuid>,
     Body(req): Body<ResealMyKeyRequest>,
 ) -> ApiResult<NoContent> {
-    validate_sealed(&req.sealed_key)?;
     let a = access(&state.db, id, auth.user_id()).await?;
+    validate_sealed(&req.sealed_key, a.suite)?;
     if a.pending {
         return Err(Error::forbidden("You do not hold a key for this vault"));
     }
@@ -779,8 +844,15 @@ pub async fn rotate_key(
     }
     let current = member_ids(&state.db, id).await?;
     let provided: std::collections::HashSet<Uuid> = req.members.iter().map(|m| m.user_id).collect();
+    // A rotation may move the vault to suite 2 (never back): the new key is
+    // sealed to every member's ML-KEM-1024 key.
+    let suite = common_suite(req.members.iter().map(|m| m.sealed_key.as_str()))?;
+    if suite < a.suite {
+        return Err(Error::bad_request(
+            "A suite 2 vault cannot go back to suite 1",
+        ));
+    }
     for m in &req.members {
-        validate_sealed(&m.sealed_key)?;
         if !current.contains(&m.user_id) {
             return Err(Error::bad_request("Unknown member in rotation set"));
         }
@@ -794,11 +866,12 @@ pub async fn rotate_key(
     let new_version = a.key_version + 1;
     let mut tx = state.db.begin().await?;
     let updated = sqlx::query(
-        "UPDATE vaults SET key_version = $2, updated_at = now() WHERE id = $1 AND key_version = $3",
+        "UPDATE vaults SET key_version = $2, suite = $4, updated_at = now() WHERE id = $1 AND key_version = $3",
     )
     .bind(id)
     .bind(new_version)
     .bind(req.base_key_version)
+    .bind(suite as i16)
     .execute(&mut *tx)
     .await?;
     if updated.rows_affected() == 0 {

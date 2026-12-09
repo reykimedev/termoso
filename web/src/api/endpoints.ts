@@ -422,8 +422,8 @@ export const teamsApi = {
     http.get<{ groups: ScimGroupInfo[]; total: number }>(`/teams/${id}/scim/groups`, { query: p }),
   setScimGroupVaults: (id: string, gid: string, vaults: ScimGroupVault[]) =>
     http.put<ScimGroupInfo>(`/teams/${id}/scim/groups/${gid}/vaults`, { vaults }),
-  createVault: (id: string, name: string, members: VaultMemberUpsert[]) =>
-    http.post<Vault>(`/teams/${id}/vaults`, { name, members }),
+  createVault: (id: string, name: string, members: VaultMemberUpsert[], vaultId?: string) =>
+    http.post<Vault>(`/teams/${id}/vaults`, { id: vaultId, name, members }),
   invitePreview: (token: string) =>
     http.get<InvitePreview>(`/invites/${encodeURIComponent(token)}`, anon),
   acceptInvite: (token: string) => http.post<Team>(`/invites/${encodeURIComponent(token)}/accept`),

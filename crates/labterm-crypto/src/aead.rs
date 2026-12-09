@@ -98,8 +98,16 @@ impl Aad {
     }
 }
 
-/// Encrypt `plaintext` under `key`, binding `aad`. Returns a binary envelope.
+/// Encrypt `plaintext` under `key`, binding `aad`. Returns a binary
+/// envelope: v2 (AES-256-GCM, CNSA 2.0, [`crate::suite2::encrypt`]) since
+/// step 4 of `docs/CNSA2.md`. [`decrypt`] still opens v1.
 pub fn encrypt(key: &SymmetricKey, aad: &Aad, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    crate::suite2::encrypt(key, aad, plaintext)
+}
+
+/// Encrypt into a v1 envelope (XChaCha20-Poly1305). Only for tests and
+/// tools that must produce data in the old format.
+pub fn encrypt_v1(key: &SymmetricKey, aad: &Aad, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
     let mut nonce = [0u8; NONCE_LEN];
     crate::random_bytes(&mut nonce);
@@ -259,8 +267,13 @@ mod tests {
         let last = ct.len() - 1;
         ct[last] ^= 1;
         assert!(decrypt(&k, &aad, &ct).is_err());
-        ct[0] = 0x02;
+        // An unknown version byte is a malformed envelope, for both formats.
+        ct[0] = 0x07;
         assert!(matches!(decrypt(&k, &aad, &ct), Err(CryptoError::Envelope)));
+        let mut v1 = encrypt_v1(&k, &aad, b"secret").unwrap();
+        assert_eq!(decrypt(&k, &aad, &v1).unwrap(), b"secret");
+        v1[0] = 0x07;
+        assert!(matches!(decrypt(&k, &aad, &v1), Err(CryptoError::Envelope)));
     }
 
     #[test]

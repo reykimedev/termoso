@@ -56,6 +56,7 @@ async fn export_and_scheduled_deletion() {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Prod".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: owner.id(),

@@ -98,6 +98,7 @@ async fn entity_acl_is_resolved_and_enforced() {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Ops".into(),
                 members: vec![
                     upsert(&key, &owner, VaultRole::Manager),

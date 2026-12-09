@@ -486,13 +486,15 @@ pub async fn members(
         String,
         bool,
         bool,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.email, u.display_name, u.avatar_tag, m.role, u.public_key, m.joined_at,
                 r.id, r.slug, r.name, m.role_source,
                 u.totp_enabled
                 OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id),
-                u.managed_by_team_id IS NOT DISTINCT FROM m.team_id
+                u.managed_by_team_id IS NOT DISTINCT FROM m.team_id,
+                u.suite2_kem_public
          FROM team_members m JOIN users u ON u.id = m.user_id
          JOIN team_roles r ON r.id = m.role_id
          WHERE m.team_id = $1 ORDER BY m.joined_at LIMIT $2 OFFSET $3",
@@ -529,6 +531,7 @@ pub async fn members(
                     role_source,
                     mfa,
                     managed,
+                    kem_public_key,
                 )| {
                     TeamMember {
                         role_ref: Some(RoleRef {
@@ -543,6 +546,7 @@ pub async fn members(
                         avatar,
                         role: parse_team_role(&role),
                         public_key,
+                        kem_public_key,
                         joined_at,
                         mfa_enabled: (sees_mfa || user_id == auth.user_id()).then_some(mfa),
                         managed,
@@ -1284,17 +1288,19 @@ pub async fn pending_keys(
          WHERE v.team_id = $1 AND v.deleted_at IS NULL AND vm.sealed_key IS NULL
            AND ($3 OR EXISTS (SELECT 1 FROM vault_members me WHERE me.vault_id = v.id AND me.user_id = $2
                               AND me.role = 'manager' AND me.sealed_key IS NOT NULL))";
-    let rows: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT vm.vault_id, vm.user_id, u.public_key, vm.role {FROM}
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(Uuid, Uuid, String, String, Option<String>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT vm.vault_id, vm.user_id, u.public_key, vm.role, u.suite2_kem_public {FROM}
          ORDER BY vm.vault_id, vm.user_id LIMIT $4 OFFSET $5"
-    )))
-    .bind(id)
-    .bind(auth.user_id())
-    .bind(me.has("vaults.members"))
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
+        )))
+        .bind(id)
+        .bind(auth.user_id())
+        .bind(me.has("vaults.members"))
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await?;
     let total = if pq.limit.is_some() {
         let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT count(*) {FROM}")))
             .bind(id)
@@ -1310,12 +1316,15 @@ pub async fn pending_keys(
         total,
         items: rows
             .into_iter()
-            .map(|(vault_id, user_id, public_key, role)| PendingVaultKey {
-                vault_id,
-                user_id,
-                public_key,
-                role: parse_vault_role(&role),
-            })
+            .map(
+                |(vault_id, user_id, public_key, role, kem_public_key)| PendingVaultKey {
+                    vault_id,
+                    user_id,
+                    public_key,
+                    kem_public_key,
+                    role: parse_vault_role(&role),
+                },
+            )
             .collect(),
     }))
 }

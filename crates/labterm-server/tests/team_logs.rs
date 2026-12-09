@@ -153,6 +153,7 @@ async fn team_vault(
             &format!("/teams/{}/vaults", team.id),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Ops vault".into(),
                 members: list,
             }),

@@ -82,7 +82,17 @@ schema! {
         /// Icon: a built-in id or a `custom:data:` image; see [`crate::style`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub icon: Option<String>,
+        /// Crypto suite of the vault's keys (`docs/CNSA2.md`): 1 = X25519
+        /// sealed boxes, 2 = ML-KEM-1024. Every sealed copy of a suite 2
+        /// vault key is suite 2, so members need suite 2 account keys.
+        #[serde(default = "suite_one")]
+        pub suite: u8,
     }
+}
+
+/// Vaults from servers that predate suites are suite 1.
+pub fn suite_one() -> u8 {
+    1
 }
 
 schema! {
@@ -106,6 +116,11 @@ schema! {
 schema! {
     /// `POST /teams/{team_id}/vaults`
     pub struct CreateVaultRequest {
+        /// Id chosen by the client. Required for a suite 2 vault, whose
+        /// sealed keys are bound to the vault id; the server picks one
+        /// otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub id: Option<Uuid>,
         /// Name.
         pub name: String,
         /// Initial members with sealed keys. Must include the creator.
@@ -152,6 +167,10 @@ schema! {
         pub pending: bool,
         /// Their public key (so a manager can seal the vault key).
         pub public_key: String,
+        /// Their ML-KEM-1024 key (base64), once their account has suite 2
+        /// keys: suite 2 vault keys are sealed to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_public_key: Option<String>,
         /// Their Ed25519 signing key (base64), once their client published it.
         /// Pin it together with `public_key` and compare fingerprints.
         #[serde(default, skip_serializing_if = "Option::is_none")]

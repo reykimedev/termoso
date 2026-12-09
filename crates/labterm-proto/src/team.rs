@@ -135,6 +135,9 @@ schema! {
         pub role_source: Option<String>,
         /// X25519 public key (base64).
         pub public_key: String,
+        /// ML-KEM-1024 public key (base64), once the account has suite 2 keys.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_public_key: Option<String>,
         /// Joined.
         #[serde(with = "crate::timestamp::serde")]
         pub joined_at: OffsetDateTime,
@@ -326,6 +329,10 @@ schema! {
         pub user_id: Uuid,
         /// Their public key.
         pub public_key: String,
+        /// Their ML-KEM-1024 key, once their account has suite 2 keys. A
+        /// suite 2 vault key can only be sealed when it is present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_public_key: Option<String>,
         /// Role that was granted.
         pub role: crate::vault::VaultRole,
     }

@@ -221,11 +221,13 @@ pub(crate) fn verify_suite2(
     })
 }
 
-/// A wrapped account secret that holds the suite 2 seed: a v1 envelope of
-/// 64 bytes (1 + 24 + 64 + 16).
+/// A wrapped account secret that holds the suite 2 seed: 64 bytes in a v1
+/// envelope (1 + 24 + 64 + 16) or, from CNSA 2.0 step 4, a v2 envelope
+/// (1 + 32 + 64 + 16).
 fn check_seeded_wrap(wrapped: &str) -> ApiResult<()> {
     match unb64(wrapped) {
         Ok(b) if b.len() == 105 && b[0] == labterm_crypto::aead::ENVELOPE_V1 => Ok(()),
+        Ok(b) if b.len() == 113 && b[0] == labterm_crypto::suite2::ENVELOPE_V2 => Ok(()),
         _ => Err(Error::bad_request(
             "wrapped_private_key must hold the account key and the suite 2 seed",
         )),
