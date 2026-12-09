@@ -20,6 +20,7 @@ members = [
     "crates/labterm-web-wasm",
     "crates/labterm-agent",
     "crates/labterm-dash",
+    "crates/labterm-host",
     "crates/sshplug-abi",
     "crates/sshplug-guest",
     "crates/sshplug-host",
