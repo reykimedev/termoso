@@ -496,7 +496,7 @@ pub use labterm_dash::resources::Kind;
 pub use read::{
     FoundTools, ResourceList, alerts_api, alerts_kubectl, api_target, find_kind, kinds_api,
     kinds_kubectl, list_api, list_kubectl, logs_api, logs_kubectl, object_api, object_kubectl,
-    read_api, read_kubectl, tools_api, tools_kubectl,
+    policies_api, policies_kubectl, read_api, read_kubectl, tools_api, tools_kubectl,
 };
 
 #[cfg(feature = "dashboards")]
@@ -510,7 +510,7 @@ mod read {
     use labterm_dash::kube::{Snapshot, render};
     use labterm_dash::resources::{self, Kind};
     use labterm_dash::tools::{self, Tool};
-    use labterm_dash::{Dashboard, api, http, kubectl};
+    use labterm_dash::{Dashboard, api, http, kubectl, policies};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::client::TlsStream;
     use tokio_rustls::rustls::{self, RootCertStore, pki_types};
@@ -1003,6 +1003,32 @@ mod read {
         let sub = tools::logs_path(query, range).map_err(dash)?;
         let body = proxy_kubectl(client, c, tool, &sub).await?;
         tools::logs(body.as_bytes(), source).map_err(dash)
+    }
+
+    /// Network policies and Kyverno, read through the API.
+    pub async fn policies_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let mut a = Api::new(dial, c)?;
+        let mut inputs = policies::Inputs::default();
+        for r in policies::requests(a.prefix(), &c.namespaces).map_err(dash)? {
+            let resp = a.get(&r.path, "application/json").await?;
+            inputs.add(r.part, resp.status, &resp.body).map_err(dash)?;
+        }
+        Ok(policies::render(&inputs, source))
+    }
+
+    /// Network policies and Kyverno, read with kubectl on the cluster's host.
+    pub async fn policies_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let cmd = policies::kubectl_script(c.context.as_deref(), &c.namespaces).map_err(dash)?;
+        let inputs = policies::kubectl_parse(&run_kubectl(client, &cmd).await?).map_err(dash)?;
+        Ok(policies::render(&inputs, source))
     }
 
     /// The kind with this id among `kinds` (from [`kinds_api`] / [`kinds_kubectl`]).

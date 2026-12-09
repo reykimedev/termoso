@@ -69,12 +69,15 @@ struct ClusterDashboardView: View {
                 Picker("View", selection: $mode) {
                     Text("Overview").tag("overview")
                     Text("Resources").tag("resources")
+                    Text("Policies").tag("policies")
                     if alertmanager != nil { Text("Alerts").tag("alerts") }
                     if victorialogs != nil { Text("Logs").tag("logs") }
                 }
                 .pickerStyle(.segmented)
                 if mode == "resources", let v = dash.view {
                     ClusterResourcesView(view: v, refresh: refresh)
+                } else if mode == "policies", let v = dash.view {
+                    ClusterPoliciesView(view: v, refresh: refresh)
                 } else if mode == "alerts", let v = dash.view, let t = alertmanager {
                     ClusterAlertsView(view: v, tool: t, refresh: refresh, paused: paused)
                 } else if mode == "logs", let v = dash.view, let t = victorialogs {

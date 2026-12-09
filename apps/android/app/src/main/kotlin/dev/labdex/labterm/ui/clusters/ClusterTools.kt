@@ -69,6 +69,24 @@ internal fun AlertsBody(view: ClusterView, tool: ClusterToolItem, refresh: Int, 
     ToolResult(dash, error, R.string.cluster_reading) { retry++ }
 }
 
+/**
+ * Network policies (what each pod may reach) and Kyverno policies and reports.
+ * Read when shown and on refresh; policies change rarely, so no polling.
+ */
+@Composable
+internal fun PoliciesBody(view: ClusterView, refresh: Int, onReading: (Boolean) -> Unit) {
+    var dash by remember(view) { mutableStateOf<DashboardItem?>(null) }
+    var error by remember(view) { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(view, refresh, retry) {
+        onReading(true)
+        val r = withContext(Dispatchers.IO) { runCatching { view.policies() } }
+        onReading(false)
+        r.onSuccess { dash = it; error = null }.onFailure { error = it.userMessage() }
+    }
+    ToolResult(dash, error, R.string.cluster_policies_reading) { retry++ }
+}
+
 /** A LogsQL query on the cluster's VictoriaLogs, newest lines first; runs when asked. */
 @Composable
 internal fun LogsBody(view: ClusterView, tool: ClusterToolItem, refresh: Int, onReading: (Boolean) -> Unit) {

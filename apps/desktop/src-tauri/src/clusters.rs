@@ -88,6 +88,7 @@ enum Op {
         reveal: bool,
     },
     Tools,
+    Policies,
     Alerts(Tool),
     Logs {
         tool: Tool,
@@ -174,6 +175,7 @@ async fn run(
                     clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal).await?,
                 ),
                 Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
+                Op::Policies => Out::Dashboard(clusters::policies_api(d, &c, &label).await?),
                 Op::Alerts(t) => {
                     let label = format!("{}, {label}", t.label());
                     Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
@@ -214,6 +216,10 @@ async fn run(
                     .await?,
                 ),
                 Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
+                Op::Policies => {
+                    let label = format!("kubectl on {}", host_name(&v.data));
+                    Out::Dashboard(clusters::policies_kubectl(client, &c, &label).await?)
+                }
                 Op::Alerts(t) => {
                     let label = format!("{} via kubectl on {}", t.label(), host_name(&v.data));
                     Out::Dashboard(clusters::alerts_kubectl(client, &c, &t, &label).await?)
@@ -329,6 +335,20 @@ pub async fn cluster_tools(
 ) -> Result<FoundTools> {
     match run(&app, &dashboards, pane_id, cluster_id, Op::Tools).await? {
         Out::Tools(t) => Ok(t),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Network policies and Kyverno, as a dashboard.
+#[tauri::command]
+pub async fn cluster_policies(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+) -> Result<Dashboard> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::Policies).await? {
+        Out::Dashboard(d) => Ok(d),
         _ => Err(unexpected()),
     }
 }

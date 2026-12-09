@@ -45,6 +45,32 @@ struct ClusterAlertsView: View {
     }
 }
 
+/// Network policies (what each pod may reach) and Kyverno policies and
+/// reports. Read when shown and on refresh; no polling.
+struct ClusterPoliciesView: View {
+    let view: ClusterView
+    let refresh: Int
+
+    @State private var dash: DashboardItem?
+    @State private var error: String?
+    @State private var retry = 0
+
+    var body: some View {
+        ToolResultView(dash: dash, error: error) { retry += 1 }
+            .task(id: refresh * 1000 + retry) {
+                let v = view
+                let r: Result<DashboardItem, Error> = await Task.detached { Result { try v.policies() } }.value
+                switch r {
+                case let .success(d):
+                    dash = d
+                    error = nil
+                case let .failure(e):
+                    error = userMessage(for: e)
+                }
+            }
+    }
+}
+
 /// A LogsQL query on the cluster's VictoriaLogs, newest lines first; runs
 /// when asked.
 struct ClusterLogsView: View {

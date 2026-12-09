@@ -423,6 +423,20 @@ export function tools(paneId: Uuid, clusterId: Uuid) {
   });
 }
 
+/** Network policies and Kyverno, read with kubectl on the cluster's host. */
+export function policies(paneId: Uuid, clusterId: Uuid) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn, hostId) =>
+      (await conn.kubePolicies(
+        c.context ?? undefined,
+        c.namespaces ?? [],
+        `kubectl on ${hostName(hostId) ?? "host"}`,
+      )) as unknown,
+  );
+}
+
 export function alerts(paneId: Uuid, clusterId: Uuid, tool: ToolRef) {
   return onTab(
     paneId,

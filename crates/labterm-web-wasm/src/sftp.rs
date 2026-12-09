@@ -347,6 +347,23 @@ impl Sftp {
         })
     }
 
+    /// Network policies and Kyverno (kubectl on the host), as a dashboard.
+    #[wasm_bindgen(js_name = kubePolicies)]
+    pub fn kube_policies(
+        &self,
+        context: Option<String>,
+        namespaces: Vec<String>,
+        source: String,
+    ) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::policies;
+            let cmd = policies::kubectl_script(context.as_deref(), &namespaces).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            let inputs = policies::kubectl_parse(&out).map_err(err)?;
+            Ok(policies::render(&inputs, &source))
+        })
+    }
+
     /// Alertmanager's alerts through the service proxy (`kubectl get --raw`), as a dashboard.
     #[wasm_bindgen(js_name = kubeAlerts)]
     pub fn kube_alerts(
