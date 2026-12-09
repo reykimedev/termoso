@@ -25,8 +25,8 @@ labterm-agent = { workspace = true }
 
 # `unstable`: child web views for the browser tab (web.rs); `macos-proxy`:
 # their proxy setting on macOS 14+.
-tauri = { version = "2.12", features = ["tray-icon", "unstable", "macos-proxy"] }
-tauri-plugin-dialog = "2.8"
+tauri = { version = "2.13", features = ["tray-icon", "unstable", "macos-proxy"] }
+tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
 tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-deep-link = "2.6"
@@ -64,7 +64,7 @@ axum = { workspace = true }
 
 # Web tabs: take a certificate the link pins (web.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+webkit2gtk = "3"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
