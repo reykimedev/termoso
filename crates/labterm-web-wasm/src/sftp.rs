@@ -330,6 +330,67 @@ impl Sftp {
         })
     }
 
+    /// Alertmanager and VictoriaLogs Services among `kubectl get services -A`, for the kinds
+    /// in `look` (`labterm_dash::tools::find`).
+    #[wasm_bindgen(js_name = kubeTools)]
+    pub fn kube_tools(&self, context: Option<String>, look: Vec<String>) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::tools;
+            let cmd = tools::kubectl_services_script(context.as_deref()).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            let body = tools::kubectl_raw(&out).map_err(err)?;
+            let found = tools::find(body.as_bytes()).map_err(err)?;
+            Ok(found
+                .into_iter()
+                .filter(|t| look.contains(&t.kind))
+                .collect::<Vec<_>>())
+        })
+    }
+
+    /// Alertmanager's alerts through the service proxy (`kubectl get --raw`), as a dashboard.
+    #[wasm_bindgen(js_name = kubeAlerts)]
+    pub fn kube_alerts(
+        &self,
+        context: Option<String>,
+        tool: JsValue,
+        source: String,
+        now: f64,
+    ) -> Promise {
+        let tool: Result<labterm_dash::tools::Tool, _> = serde_wasm_bindgen::from_value(tool);
+        run(&self.inner, |i| async move {
+            use labterm_dash::tools;
+            let tool = tool.map_err(err)?;
+            let path = tool.proxy_path("", tools::ALERTS_PATH).map_err(err)?;
+            let cmd = tools::kubectl_raw_script(context.as_deref(), &path).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            let body = tools::kubectl_raw(&out).map_err(err)?;
+            tools::alerts(body.as_bytes(), &source, (now / 1000.0) as i64).map_err(err)
+        })
+    }
+
+    /// A LogsQL query on VictoriaLogs through the service proxy, as a dashboard.
+    #[wasm_bindgen(js_name = kubeLogs)]
+    pub fn kube_logs(
+        &self,
+        context: Option<String>,
+        tool: JsValue,
+        query: String,
+        range: String,
+        source: String,
+    ) -> Promise {
+        let tool: Result<labterm_dash::tools::Tool, _> = serde_wasm_bindgen::from_value(tool);
+        run(&self.inner, |i| async move {
+            use labterm_dash::tools;
+            let tool = tool.map_err(err)?;
+            let sub = tools::logs_path(&query, &range).map_err(err)?;
+            let path = tool.proxy_path("", &sub).map_err(err)?;
+            let cmd = tools::kubectl_raw_script(context.as_deref(), &path).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            let body = tools::kubectl_raw(&out).map_err(err)?;
+            tools::logs(body.as_bytes(), &source).map_err(err)
+        })
+    }
+
     pub fn close(&self) -> Promise {
         run(
             &self.inner,
@@ -385,6 +446,30 @@ pub async fn connect_sftp(
             _jumps: jumps,
         }),
     })
+}
+
+/// Reads a cluster tool setting (`labterm_dash::tools::parse_spec`): `null` = look for it by
+/// name, `{ off: true }`, or `{ off: false, tool }` with the Service.
+#[wasm_bindgen(js_name = clusterToolSpec)]
+pub fn cluster_tool_spec(kind: &str, spec: &str) -> Result<JsValue, JsValue> {
+    use labterm_dash::tools::{Spec, parse_spec};
+    #[derive(Serialize)]
+    struct Parsed {
+        off: bool,
+        tool: Option<labterm_dash::tools::Tool>,
+    }
+    let parsed = match parse_spec(kind, spec).map_err(err)? {
+        Spec::Find => return Ok(JsValue::NULL),
+        Spec::Off => Parsed {
+            off: true,
+            tool: None,
+        },
+        Spec::Service(t) => Parsed {
+            off: false,
+            tool: Some(t),
+        },
+    };
+    to_js(&parsed).map_err(err)
 }
 
 /// The contexts of a kubeconfig (labterm_dash::kubeconfig), for the import dialog. Nothing in

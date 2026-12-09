@@ -60,6 +60,13 @@ export function ClusterEditDialog({
   const [transportId, setTransportId] = useState<Uuid>(cluster?.transport_id ?? "");
   const [groupId, setGroupId] = useState<Uuid>(cluster?.group_id ?? "");
   const [notes, setNotes] = useState(cluster?.notes ?? "");
+  const [alertmanager, setAlertmanager] = useState(cluster?.alertmanager ?? "");
+  const [victorialogs, setVictorialogs] = useState(cluster?.victorialogs ?? "");
+  const [grafana, setGrafana] = useState(
+    cluster?.grafana?.host_id
+      ? `${cluster.grafana.host_id} ${cluster.grafana.scheme} ${cluster.grafana.port}`
+      : "",
+  );
   const [caHost, setCaHost] = useState<Uuid>(cluster?.host_id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +85,18 @@ export function ClusterEditDialog({
       (hosts.data ?? [])
         .filter((h) => h.protocol === "ssh")
         .sort((a, b) => (a.label || a.address).localeCompare(b.label || b.address)),
+    [hosts.data],
+  );
+
+  // Every host web link, for the Grafana picker.
+  const webLinks = useMemo(
+    () =>
+      (hosts.data ?? []).flatMap((h) =>
+        (h.webLinks ?? []).map((l) => ({
+          value: `${h.id} ${l.scheme} ${l.port}`,
+          label: `${h.label || h.address} · ${l.label || `${l.scheme} ${l.port}`}`,
+        })),
+      ),
     [hosts.data],
   );
 
@@ -121,6 +140,14 @@ export function ClusterEditDialog({
       icon: cluster?.icon ?? null,
       color: cluster?.color ?? null,
       notes,
+      alertmanager,
+      victorialogs,
+      grafana: (() => {
+        const [host, scheme, port] = grafana.split(" ");
+        return host && scheme && port
+          ? { host_id: host, scheme, port: Number(port) }
+          : { host_id: null, scheme: "", port: 0 };
+      })(),
     };
     try {
       const saved = await ipc.clusterSave(form);
@@ -313,6 +340,48 @@ export function ClusterEditDialog({
               placeholder={tr("All namespaces")}
               helperText={tr("Comma-separated. Limit large clusters to the namespaces you need.")}
             />
+          </Field>
+          <Typography variant="subtitle2" sx={{ pt: 1 }}>
+            {tr("Monitoring")}
+          </Typography>
+          <Field label={tr("Alertmanager")}>
+            <TextField
+              value={alertmanager}
+              onChange={(e) => setAlertmanager(e.target.value)}
+              placeholder={tr("Found by name")}
+              helperText={tr(
+                "namespace/service:port, like monitoring/alertmanager:9093; off to hide it. Read through the API server's service proxy.",
+              )}
+              slotProps={{ htmlInput: { spellCheck: false } }}
+            />
+          </Field>
+          <Field label={tr("VictoriaLogs")}>
+            <TextField
+              value={victorialogs}
+              onChange={(e) => setVictorialogs(e.target.value)}
+              placeholder={tr("Found by name")}
+              helperText={tr("Like logs/victoria-logs:9428; off to hide it.")}
+              slotProps={{ htmlInput: { spellCheck: false } }}
+            />
+          </Field>
+          <Field label={tr("Grafana")}>
+            <TextField
+              select
+              value={grafana}
+              onChange={(e) => setGrafana(e.target.value)}
+              helperText={tr("A host's web link; opens in a browser tab.")}
+              slotProps={{ select: { displayEmpty: true } }}
+            >
+              <MenuItem value="">{tr("None")}</MenuItem>
+              {grafana && !webLinks.some((l) => l.value === grafana) && (
+                <MenuItem value={grafana}>{tr("(a link that is gone)")}</MenuItem>
+              )}
+              {webLinks.map((l) => (
+                <MenuItem key={l.value} value={l.value}>
+                  {l.label}
+                </MenuItem>
+              ))}
+            </TextField>
           </Field>
           <Field label={tr("Group")}>
             <TextField select value={groupId} onChange={(e) => setGroupId(e.target.value)}>

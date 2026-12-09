@@ -53,33 +53,37 @@ struct ClusterDashboardView: View {
     @State private var paused = false
     @State private var refresh = 0
     @State private var bridge: ClusterBridge?
-    @State private var table = 0
-    @State private var filter: String?
-    @State private var open: Set<String> = []
     @State private var editing = false
-    @State private var resources = false
+    /// overview, resources, alerts or logs
+    @State private var mode = "overview"
+    @State private var tools: [ClusterToolItem] = []
+    private var resources: Bool { mode != "overview" }
+    private var alertmanager: ClusterToolItem? { tools.first { $0.kind == "alertmanager" } }
+    private var victorialogs: ClusterToolItem? { tools.first { $0.kind == "victorialogs" } }
 
     private static let pollSeconds = 5.0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("View", selection: $resources) {
-                    Text("Overview").tag(false)
-                    Text("Resources").tag(true)
+                Picker("View", selection: $mode) {
+                    Text("Overview").tag("overview")
+                    Text("Resources").tag("resources")
+                    if alertmanager != nil { Text("Alerts").tag("alerts") }
+                    if victorialogs != nil { Text("Logs").tag("logs") }
                 }
                 .pickerStyle(.segmented)
-                if resources, let v = dash.view {
+                if mode == "resources", let v = dash.view {
                     ClusterResourcesView(view: v, refresh: refresh)
+                } else if mode == "alerts", let v = dash.view, let t = alertmanager {
+                    ClusterAlertsView(view: v, tool: t, refresh: refresh, paused: paused)
+                } else if mode == "logs", let v = dash.view, let t = victorialogs {
+                    ClusterLogsView(view: v, tool: t, refresh: refresh)
                 } else if let d = dash.dash {
                     if let e = dash.error {
                         Text(e).font(.footnote).foregroundStyle(.red)
                     }
-                    cards(d)
-                    ForEach(d.notes, id: \.self) { n in
-                        Text(n).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    tables(d)
+                    DashboardContent(dash: d)
                 } else if let e = dash.error {
                     VStack(spacing: 12) {
                         Text(e).foregroundStyle(.red)
@@ -109,7 +113,7 @@ struct ClusterDashboardView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if dash.reading { ProgressView() }
-                if !resources {
+                if mode == "overview" || mode == "alerts" {
                     Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
                 }
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
@@ -129,6 +133,7 @@ struct ClusterDashboardView: View {
             }
         }
         .task { openView() }
+        .task(id: dash.dash != nil) { await loadTools() }
         .task(id: PollKey(active: scenePhase == .active, paused: paused, refresh: refresh, open: dash.view != nil, resources: resources)) {
             await poll()
         }
@@ -175,6 +180,13 @@ struct ClusterDashboardView: View {
         }
     }
 
+    /// Which tools the cluster has: once, after the first read connected it.
+    private func loadTools() async {
+        guard dash.dash != nil, tools.isEmpty, let v = dash.view else { return }
+        let r: Result<ClusterToolsItem, Error> = await Task.detached { Result { try v.tools() } }.value
+        if case let .success(t) = r { tools = t.tools }
+    }
+
     private func poll() async {
         // Only the overview polls; the resources browser reads when asked.
         guard let v = dash.view, scenePhase == .active, !resources else { return }
@@ -198,8 +210,25 @@ struct ClusterDashboardView: View {
             try? await Task.sleep(for: .seconds(Self.pollSeconds))
         }
     }
+}
 
-    // MARK: Drawing
+/// A dashboard's cards, notes and tables (one at a time, with a namespace
+/// filter); rows with details open on tap.
+struct DashboardContent: View {
+    let dash: DashboardItem
+    @State private var table = 0
+    @State private var filter: String?
+    @State private var open: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !dash.cards.isEmpty { cards(dash) }
+            ForEach(dash.notes, id: \.self) { n in
+                Text(n).font(.footnote).foregroundStyle(.secondary)
+            }
+            tables(dash)
+        }
+    }
 
     @ViewBuilder
     private func cards(_ d: DashboardItem) -> some View {
