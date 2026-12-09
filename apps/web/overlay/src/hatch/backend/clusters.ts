@@ -148,7 +148,8 @@ function card(e: Ent<Cluster>) {
     transport_id: d.transport_id ?? null,
     context: d.context ?? null,
     namespaces: d.namespaces ?? [],
-    group_id: d.group_id ?? null,
+    // A group deleted elsewhere leaves the cluster at the top level (labterm-client `live_group`).
+    group_id: d.group_id && get(d.group_id, "group")?.vaultId === e.vaultId ? d.group_id : null,
     tag_ids: d.tag_ids ?? [],
     icon: d.icon ?? null,
     color: d.color ?? null,

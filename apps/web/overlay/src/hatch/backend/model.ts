@@ -847,6 +847,9 @@ function copyGroupTree(
   const src = require<Group>(id, "group");
   // Read the children first: the copy must not pick up what it creates itself.
   const hosts = list<Host>("host", src.vaultId).filter((h) => h.data.group_id === id);
+  const clusters = list<{ group_id?: Uuid | null }>("cluster", src.vaultId).filter(
+    (c) => c.data.group_id === id,
+  );
   const groups = list<Group>("group", src.vaultId).filter((g) => g.data.parent_id === id);
   const f = groupForm(id);
   // The form type is the editor's (an existing id, no password); a new copy needs both widened.
@@ -859,6 +862,7 @@ function copyGroupTree(
     totpSecret: null,
   } as unknown as Parameters<typeof groupSaveForm>[0]);
   for (const h of hosts) copyHost(h.id, node.id);
+  for (const c of clusters) put("cluster", src.vaultId, null, { ...c.data, group_id: node.id });
   for (const g of groups) if (!seen.has(g.id)) copyGroupTree(g.id, node.id, undefined, seen);
   return node.id;
 }
@@ -872,6 +876,13 @@ export function groupDelete(id: Uuid, recursive: boolean, seen = new Set<Uuid>()
   for (const h of list<Host>("host", g.vaultId).filter((x) => x.data.group_id === id)) {
     if (recursive) hostDelete(h.id);
     else put<Host>("host", h.vaultId, h.id, { ...h.data, group_id: parent });
+  }
+  // Clusters live in groups too (labterm-client `delete_group`).
+  for (const c of list<{ group_id?: Uuid | null }>("cluster", g.vaultId).filter(
+    (x) => x.data.group_id === id,
+  )) {
+    if (recursive) remove(c.id);
+    else put("cluster", c.vaultId, c.id, { ...c.data, group_id: parent });
   }
   for (const c of list<Group>("group", g.vaultId).filter((x) => x.data.parent_id === id)) {
     if (!recursive) put<Group>("group", c.vaultId, c.id, { ...c.data, parent_id: parent });

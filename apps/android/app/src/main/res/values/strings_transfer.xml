@@ -9,6 +9,7 @@
     <string name="transfer_action_reuse">Already there, reused</string>
     <string name="transfer_action_rewrite">Your personal overlay follows</string>
     <string name="transfer_action_unlink">Unlinked: set it up in the target vault</string>
+    <string name="transfer_blocked_cluster">Clusters can\'t go into a restricted group yet.</string>
     <string name="transfer_blocked_connect_only">Your access lets you connect, not move or copy it.</string>
     <string name="transfer_blocked_hidden">The selection holds hosts that are hidden from you.</string>
     <string name="transfer_blocked_mixed_vaults">The selection comes from more than one vault.</string>
@@ -40,4 +41,5 @@
     <string name="transfer_no_other_vaults">No other vault you can write to.</string>
     <string name="transfer_originals_removed">the originals are removed here</string>
     <string name="transfer_summary">Groups: %1$d · hosts: %2$d</string>
+    <string name="transfer_summary_clusters">clusters: %1$d</string>
 </resources>

@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use labterm_core::model::{
-    ClientCertificate, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy, S3Config,
-    SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig, WebDavConfig,
+    ClientCertificate, Cluster, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy,
+    S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig,
+    WebDavConfig,
 };
 use labterm_core::store::Store;
 use labterm_core::webdav::client_certificate_fingerprint;
@@ -159,7 +160,7 @@ pub struct WebForm {
 
 /// A web-only host has a Web section and no other: it opens in a browser
 /// tab and has no terminal.
-fn is_web_only(h: &Host) -> bool {
+pub(crate) fn is_web_only(h: &Host) -> bool {
     h.web.is_some()
         && h.ssh_config_id.is_none()
         && h.telnet_config_id.is_none()
@@ -2552,7 +2553,7 @@ pub fn save_tag_form(store: &Store, f: &TagForm) -> Result<TagInfo> {
     tag_update(store, f.id, label, f.color.clone())
 }
 
-/// Delete a group; its hosts and sub-groups move to the parent.
+/// Delete a group; its hosts, clusters and sub-groups move to the parent.
 pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2561,6 +2562,11 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     for mut h in hosts.into_iter().filter(|h| h.data.group_id == Some(id)) {
         h.data.group_id = g.data.parent_id;
         store.update(h.id, &h.data)?;
+    }
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
+    for mut c in clusters.into_iter().filter(|c| c.data.group_id == Some(id)) {
+        c.data.group_id = g.data.parent_id;
+        store.update(c.id, &c.data)?;
     }
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     for mut c in groups.into_iter().filter(|c| c.data.parent_id == Some(id)) {
@@ -2572,17 +2578,21 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Delete a group with everything inside it (hosts and sub-groups).
+/// Delete a group with everything inside it (hosts, clusters and sub-groups).
 pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
     };
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     let hosts: Vec<Entity<Host>> = store.list(Some(g.vault_id))?;
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
     // Children before parents, so a failure never leaves orphans.
     for gid in group_subtree(&groups, id).into_iter().rev() {
         for h in hosts.iter().filter(|h| h.data.group_id == Some(gid)) {
             delete(store, h.id)?;
+        }
+        for c in clusters.iter().filter(|c| c.data.group_id == Some(gid)) {
+            store.delete(c.id)?;
         }
         delete_group(store, gid)?;
     }
@@ -3064,6 +3074,23 @@ fn copy_group_node(
     let hosts: Vec<Entity<Host>> = store.list(Some(src.vault_id))?;
     for h in hosts.iter().filter(|h| h.data.group_id == Some(id)) {
         copy_host(store, h.id, src.vault_id, Some(new_id), None)?;
+    }
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(src.vault_id))?;
+    let inside: Vec<_> = clusters
+        .into_iter()
+        .filter(|c| c.data.group_id == Some(id))
+        .collect();
+    if !inside.is_empty() {
+        crate::clusters::check_group(store, Some(new_id))?;
+    }
+    for c in inside {
+        store.insert(
+            src.vault_id,
+            &Cluster {
+                group_id: Some(new_id),
+                ..c.data
+            },
+        )?;
     }
     let groups: Vec<Entity<Group>> = store.list(Some(src.vault_id))?;
     for g in groups.iter().filter(|g| g.data.parent_id == Some(id)) {
@@ -4668,5 +4695,64 @@ mod tests {
         assert!(w.url.is_empty());
         assert_eq!(w.port, Some(8080));
         assert!(w.http);
+    }
+
+    fn cluster_in(s: &Store, vault: Uuid, group: Option<Uuid>) -> Uuid {
+        s.insert(
+            vault,
+            &Cluster {
+                label: "k3s".into(),
+                source: labterm_core::model::CLUSTER_SOURCE_API.into(),
+                server: "https://k8s.example.com:6443".into(),
+                group_id: group,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn deleting_a_group_moves_its_clusters_up() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        let c = cluster_in(&s, vault, Some(child.id));
+        delete_group(&s, child.id).unwrap();
+        assert_eq!(
+            s.require::<Cluster>(c).unwrap().data.group_id,
+            Some(root.id)
+        );
+    }
+
+    #[test]
+    fn deleting_a_group_with_contents_deletes_its_clusters() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        let c = cluster_in(&s, vault, Some(child.id));
+        let keep = cluster_in(&s, vault, None);
+        delete_group_recursive(&s, root.id).unwrap();
+        assert!(s.get::<Cluster>(c).unwrap().is_none());
+        assert!(s.get::<Cluster>(keep).unwrap().is_some());
+    }
+
+    #[test]
+    fn duplicating_a_group_copies_its_clusters() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        cluster_in(&s, vault, Some(child.id));
+        let copy = duplicate_group(&s, root.id).unwrap();
+        let all: Vec<Entity<Cluster>> = s.list(Some(vault)).unwrap();
+        assert_eq!(all.len(), 2);
+        let copied_child = groups(&s, Some(vault))
+            .unwrap()
+            .into_iter()
+            .find(|g| g.parent_id == Some(copy.id))
+            .unwrap();
+        assert!(all.iter().any(|c| c.data.group_id == Some(copied_child.id)));
     }
 }

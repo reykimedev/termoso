@@ -3497,7 +3497,8 @@ export type TransferBlocker =
   | "source_read_only"
   | "connect_only"
   | "hidden"
-  | "restricted";
+  | "restricted"
+  | "cluster";
 
 export type TransferAction =
   "reuse" | "copy" | "leave_out" | "unlink" | "move_along" | "rewrite" | "remove" | "breaks";
@@ -3514,6 +3515,8 @@ export interface TransferPlan {
   targetVaultId: Uuid;
   hosts: number;
   groups: number;
+  /** Clusters inside the groups that go. */
+  clusters: number;
   blocked: { id: Uuid | null; label: string; reason: TransferBlocker }[];
   dependencies: TransferDependency[];
 }

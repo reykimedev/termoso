@@ -27,7 +27,7 @@ pub struct TransferBlockedCard {
     pub label: String,
     /// `nothing`, `same_vault`, `mixed_vaults`, `target_locked`,
     /// `target_read_only`, `target_group`, `source_read_only`,
-    /// `connect_only`, `hidden` or `restricted`.
+    /// `connect_only`, `hidden`, `restricted` or `cluster`.
     pub reason: String,
 }
 
@@ -38,6 +38,8 @@ pub struct TransferPlanCard {
     pub target_vault_id: String,
     pub hosts: u32,
     pub groups: u32,
+    /// Clusters inside the groups that go.
+    pub clusters: u32,
     pub blocked: Vec<TransferBlockedCard>,
     pub dependencies: Vec<TransferDependencyCard>,
 }
@@ -55,6 +57,7 @@ pub(crate) fn card(p: TransferPlan) -> TransferPlanCard {
         target_vault_id: p.target_vault_id.to_string(),
         hosts: p.hosts,
         groups: p.groups,
+        clusters: p.clusters,
         blocked: p
             .blocked
             .into_iter()
