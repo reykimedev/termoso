@@ -316,16 +316,17 @@ fun HostsScreen(
                     }
                     DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
                         if (tab == 2) {
+                            // The Clusters tab adds clusters only.
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
+                        } else {
+                            // Create first, then "bring hosts in from somewhere".
+                            DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
                             HorizontalDivider()
+                            DropdownMenuItem(text = { Text(stringResource(R.string.import_hosts)) }, onClick = { fabMenu = false; dialog = HostsDialog.QuickImport })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.discover_on_local_network)) }, onClick = { fabMenu = false; dialog = HostsDialog.Discover })
                         }
-                        // Create first, then "bring hosts in from somewhere".
-                        DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text(stringResource(R.string.import_hosts)) }, onClick = { fabMenu = false; dialog = HostsDialog.QuickImport })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.discover_on_local_network)) }, onClick = { fabMenu = false; dialog = HostsDialog.Discover })
                     }
                 }
             }
