@@ -1,0 +1,37 @@
+[package]
+name = "labterm-host"
+description = "Host tools for Labterm login grants: labterm-keys (sshd AuthorizedKeysCommand) and labterm-agent-shell (forced command for AI agent users)"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+# Runs on every enrolled host as root-adjacent code: keep it small, Linux only,
+# and free of anything the server or the SSH client can steer (no env config).
+[dependencies]
+labterm-crypto = { workspace = true }
+labterm-proto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+# Same client the bridge uses; blocking because each run answers one sshd call.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "labterm-keys"
+path = "src/bin/labterm-keys.rs"
+
+[[bin]]
+name = "labterm-agent-shell"
+path = "src/bin/labterm-agent-shell.rs"

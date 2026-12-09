@@ -40,4 +40,7 @@ pub enum CryptoError {
     /// A login grant log entry, key list or checkpoint breaks the rules.
     #[error("login grant rejected: {0}")]
     Login(&'static str),
+    /// An agent command ticket is malformed or doesn't match.
+    #[error("command ticket rejected: {0}")]
+    Ticket(&'static str),
 }

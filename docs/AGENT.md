@@ -59,3 +59,10 @@ and opens its own SSH connection to the session's host for the tools, with
 the same host-key check and sign-in as the Files panel. The default
 `HATCH_CSP_CONNECT` (`'self' https: wss:`) allows `api.anthropic.com`; a
 deployment that narrows it must add `https://api.anthropic.com`.
+
+## Own users on the host (coming)
+
+Today the Agent runs commands over the session's own connection, as your
+user. The next steps give agents their own `agent` / `agent-adm` users, with
+root commands only through tickets you sign per command. The host tools for
+that are in [AGENT_HOST_ACCESS.md](AGENT_HOST_ACCESS.md).

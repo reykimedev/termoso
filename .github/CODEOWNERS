@@ -9,6 +9,8 @@
 /crates/labterm-mobile/             @reykimedev
 /crates/labterm-bridge/             @reykimedev
 /crates/labterm-wasm/               @reykimedev
+# Runs on enrolled hosts as sshd's AuthorizedKeysCommand and the agent forced command.
+/crates/labterm-host/               @reykimedev
 
 /apps/desktop/                      @reykimedev
 /apps/android/                      @reykimedev
