@@ -27,6 +27,8 @@ import type {
   PendingVaultKey,
   PermissionInfo,
   ReauthStartResponse,
+  PublishSigningKeyRequest,
+  PublishSuite2KeysRequest,
   RecoveryRotate,
   RecoveryStartResponse,
   RegisterFinishRequest,
@@ -217,6 +219,10 @@ export const accountApi = {
       query: before ? { before, limit: String(limit) } : { limit: String(limit) },
     }),
   rotateRecovery: (req: RecoveryRotate) => http.post<undefined>("/account/recovery/rotate", req),
+  putSigningKey: (req: PublishSigningKeyRequest) =>
+    http.put<undefined>("/account/signing-key", req),
+  putSuite2Keys: (req: PublishSuite2KeysRequest) =>
+    http.put<undefined>("/account/suite2-keys", req),
   cancelStartOver: () => http.post<undefined>("/account/start-over/cancel"),
   /** Resolves to `"code_sent"` (202: a confirmation code was mailed) or `"deleted"` (204). */
   delete: async (code?: string): Promise<"code_sent" | "deleted"> => {

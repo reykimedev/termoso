@@ -16,6 +16,8 @@ use labterm_crypto::kdf::{Label, derive_key};
 use labterm_crypto::keys::{KeyPair, SymmetricKey, public_key_from_b64};
 use labterm_crypto::opaque::{self, ClientLoginState, ClientRegistrationState};
 use labterm_crypto::recovery::RecoveryKey;
+use labterm_crypto::signing::AccountSigner;
+use labterm_crypto::suite2::{AccountSecret, AccountSuite2};
 use labterm_crypto::{CryptoError, sealed};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -55,9 +57,19 @@ fn symmetric(b64_key: &str) -> Result<SymmetricKey, WasmError> {
     SymmetricKey::from_b64(b64_key).map_err(js_err)
 }
 
-fn keypair(private_b64: &str) -> Result<KeyPair, WasmError> {
+/// The account "private key" string JS holds is the whole account secret:
+/// 32 bytes (X25519 only) or 64 (X25519 ‖ suite 2 seed), see [`AccountSecret`].
+fn account_secret(private_b64: &str) -> Result<AccountSecret, WasmError> {
     let secret = Zeroizing::new(unb64(private_b64).map_err(js_err)?);
-    KeyPair::from_secret_bytes(&secret).map_err(js_err)
+    AccountSecret::from_bytes(&secret).map_err(js_err)
+}
+
+fn secret_b64(secret: &AccountSecret) -> String {
+    b64(&secret.to_bytes())
+}
+
+fn keypair(private_b64: &str) -> Result<KeyPair, WasmError> {
+    Ok(account_secret(private_b64)?.key_pair)
 }
 
 fn account_kek(export_key_b64: &str) -> Result<SymmetricKey, WasmError> {
@@ -239,27 +251,28 @@ export interface GeneratedKeyPair {
 #[wasm_bindgen(unchecked_return_type = "NewAccountKeys")]
 pub fn create_account_keys(export_key: &str) -> Result<JsValue, WasmError> {
     let kek = account_kek(export_key)?;
-    let pair = KeyPair::generate();
+    let mut secret = AccountSecret {
+        key_pair: KeyPair::generate(),
+        seed: None,
+    };
+    secret.ensure_seed();
     let recovery = RecoveryKey::generate();
     let recovery_kek = recovery.kek().map_err(js_err)?;
     let vault_key = SymmetricKey::generate();
-    let secret = SymmetricKey::from_bytes(pair.secret_bytes());
 
     let keys = NewAccountKeys {
-        public_key: pair.public_b64(),
-        wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)
+        public_key: secret.key_pair.public_b64(),
+        wrapped_private_key: secret
+            .wrap(&kek, &Aad::account_private_key())
             .map_err(js_err)?,
-        recovery_wrapped_private_key: aead::wrap_key(
-            &recovery_kek,
-            &Aad::recovery_private_key(),
-            &secret,
-        )
-        .map_err(js_err)?,
+        recovery_wrapped_private_key: secret
+            .wrap(&recovery_kek, &Aad::recovery_private_key())
+            .map_err(js_err)?,
         recovery_verifier: recovery.verifier_b64().map_err(js_err)?,
-        personal_vault_sealed_key: sealed::seal_vault_key_self(&pair, &vault_key)
+        personal_vault_sealed_key: sealed::seal_vault_key_self(&secret.key_pair, &vault_key)
             .map_err(js_err)?,
         recovery_phrase: recovery.phrase(),
-        private_key: secret.to_b64(),
+        private_key: secret_b64(&secret),
         personal_vault_key: vault_key.to_b64(),
     };
     to_js(&keys)
@@ -274,10 +287,10 @@ pub fn unlock_account(
     public_key: &str,
 ) -> Result<String, WasmError> {
     let kek = account_kek(export_key)?;
-    let secret =
-        aead::unwrap_key(&kek, &Aad::account_private_key(), wrapped_private_key).map_err(js_err)?;
+    let secret = AccountSecret::unwrap(&kek, &Aad::account_private_key(), wrapped_private_key)
+        .map_err(js_err)?;
     check_public(&secret, public_key)?;
-    Ok(secret.to_b64())
+    Ok(secret_b64(&secret))
 }
 
 /// Unwrap the account private key with the recovery phrase (password reset).
@@ -289,19 +302,18 @@ pub fn unlock_with_recovery(
 ) -> Result<String, WasmError> {
     let recovery = RecoveryKey::parse(recovery_phrase).map_err(js_err)?;
     let kek = recovery.kek().map_err(js_err)?;
-    let secret = aead::unwrap_key(
+    let secret = AccountSecret::unwrap(
         &kek,
         &Aad::recovery_private_key(),
         recovery_wrapped_private_key,
     )
     .map_err(js_err)?;
     check_public(&secret, public_key)?;
-    Ok(secret.to_b64())
+    Ok(secret_b64(&secret))
 }
 
-fn check_public(secret: &SymmetricKey, public_key: &str) -> Result<(), WasmError> {
-    let pair = KeyPair::from_secret_bytes(secret.as_bytes()).map_err(js_err)?;
-    if pair.public_b64() != public_key {
+fn check_public(secret: &AccountSecret, public_key: &str) -> Result<(), WasmError> {
+    if secret.key_pair.public_b64() != public_key {
         return Err(WasmError::new("account key does not match public key"));
     }
     Ok(())
@@ -312,8 +324,9 @@ fn check_public(secret: &SymmetricKey, public_key: &str) -> Result<(), WasmError
 #[wasm_bindgen]
 pub fn rewrap_private_key(private_key: &str, new_export_key: &str) -> Result<String, WasmError> {
     let kek = account_kek(new_export_key)?;
-    let secret = symmetric(private_key)?;
-    aead::wrap_key(&kek, &Aad::account_private_key(), &secret).map_err(js_err)
+    account_secret(private_key)?
+        .wrap(&kek, &Aad::account_private_key())
+        .map_err(js_err)
 }
 
 /// A freshly generated recovery key bound to the account private key.
@@ -331,12 +344,13 @@ pub struct RecoveryRotation {
 /// Generate a new recovery phrase for an existing account.
 #[wasm_bindgen(unchecked_return_type = "RecoveryRotation")]
 pub fn rotate_recovery(private_key: &str) -> Result<JsValue, WasmError> {
-    let secret = symmetric(private_key)?;
+    let secret = account_secret(private_key)?;
     let recovery = RecoveryKey::generate();
     let kek = recovery.kek().map_err(js_err)?;
     to_js(&RecoveryRotation {
         recovery_phrase: recovery.phrase(),
-        recovery_wrapped_private_key: aead::wrap_key(&kek, &Aad::recovery_private_key(), &secret)
+        recovery_wrapped_private_key: secret
+            .wrap(&kek, &Aad::recovery_private_key())
             .map_err(js_err)?,
         recovery_verifier: recovery.verifier_b64().map_err(js_err)?,
     })
@@ -380,6 +394,118 @@ pub fn generate_key_pair() -> Result<JsValue, WasmError> {
 #[wasm_bindgen]
 pub fn public_key_of(private_key: &str) -> Result<String, WasmError> {
     Ok(keypair(private_key)?.public_b64())
+}
+
+// ───────────────────────────── suite 2 (CNSA 2.0) ─────────────────────────────
+
+#[wasm_bindgen(typescript_custom_section)]
+const SUITE2_TS: &'static str = r#"
+export interface AccountSuite2Keys {
+  privateKey: string;
+  added: boolean;
+  fingerprint: string;
+  shortFingerprint: string;
+  signingKey: { sign_public: string; proof: string };
+  suite2: {
+    kem_public: string;
+    sign_public: string;
+    proof_ed25519: string;
+    proof_ml_dsa: string;
+    wrapped_private_key?: string;
+  };
+}
+"#;
+
+#[derive(Serialize)]
+struct SigningKeyRequest {
+    sign_public: String,
+    proof: String,
+}
+
+#[derive(Serialize)]
+struct Suite2KeysRequest {
+    kem_public: String,
+    sign_public: String,
+    proof_ed25519: String,
+    proof_ml_dsa: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wrapped_private_key: Option<String>,
+}
+
+/// An account's suite 2 keys, ready to publish.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSuite2Keys {
+    /// The account secret, now with a seed (base64, 64 bytes).
+    pub private_key: String,
+    /// Whether the seed was made just now. The account then needs its
+    /// wrapped copy replaced, and its recovery copy still lacks the seed.
+    pub added: bool,
+    /// Account fingerprint v2 (SHA-384, hex).
+    pub fingerprint: String,
+    /// Short form for people to compare.
+    pub short_fingerprint: String,
+    signing_key: SigningKeyRequest,
+    suite2: Suite2KeysRequest,
+}
+
+/// Suite 2 keys for `private_key` and the requests that publish them
+/// (`PUT /account/signing-key`, then `PUT /account/suite2-keys`).
+///
+/// An account without a seed gets a fresh one (`added`). With `export_key`
+/// the seeded secret is also wrapped for `wrapped_private_key` (sign-in
+/// upgrade); without, the caller wraps it itself (recovery reset).
+#[wasm_bindgen(unchecked_return_type = "AccountSuite2Keys")]
+pub fn account_suite2_keys(
+    private_key: &str,
+    user_id: &str,
+    export_key: Option<String>,
+) -> Result<JsValue, WasmError> {
+    to_js(&suite2_keys(private_key, user_id, export_key.as_deref())?)
+}
+
+fn suite2_keys(
+    private_key: &str,
+    user_id: &str,
+    export_key: Option<&str>,
+) -> Result<AccountSuite2Keys, WasmError> {
+    let mut secret = account_secret(private_key)?;
+    let added = secret.ensure_seed();
+    let suite2 = AccountSuite2::derive(&secret).map_err(js_err)?;
+    let identity = suite2.identity();
+    let signer = AccountSigner::derive(&secret.key_pair).map_err(js_err)?;
+    let proof = suite2.binding_proof(user_id).map_err(js_err)?;
+    let wrapped_private_key = match (export_key, added) {
+        (Some(k), true) => Some(
+            secret
+                .wrap(&account_kek(k)?, &Aad::account_private_key())
+                .map_err(js_err)?,
+        ),
+        _ => None,
+    };
+    Ok(AccountSuite2Keys {
+        private_key: secret_b64(&secret),
+        added,
+        fingerprint: identity.fingerprint_hex(),
+        short_fingerprint: identity.short_fingerprint(),
+        signing_key: SigningKeyRequest {
+            sign_public: b64(&signer.identity().sign_public),
+            proof: b64(&signer.binding_proof(user_id)),
+        },
+        suite2: Suite2KeysRequest {
+            kem_public: b64(&identity.kem.to_bytes()),
+            sign_public: b64(&identity.sign.to_bytes()),
+            proof_ed25519: b64(&proof.ed25519),
+            proof_ml_dsa: b64(&proof.ml_dsa),
+            wrapped_private_key,
+        },
+    })
+}
+
+/// Whether the account secret already holds a suite 2 seed.
+#[wasm_bindgen]
+pub fn has_suite2_seed(private_key: &str) -> Result<bool, WasmError> {
+    Ok(account_secret(private_key)?.seed.is_some())
 }
 
 // ───────────────────────────── vault keys ─────────────────────────────
@@ -549,5 +675,57 @@ mod tests {
             unlock_with_recovery(&phrase.to_uppercase(), &wrapped, &pair.public_b64()).unwrap();
         assert_eq!(got, secret.to_b64());
         assert!(recovery_verifier("not a phrase").is_err());
+    }
+
+    #[test]
+    fn suite2_upgrade_native() {
+        use labterm_crypto::suite2::{AccountIdentity2, BindingProof, KemPublicKey, VerifyingKey};
+        let export = b64(&[7u8; 64]);
+        let kek = account_kek(&export).unwrap();
+        let pair = KeyPair::generate();
+        let legacy = SymmetricKey::from_bytes(pair.secret_bytes());
+        let wrapped = aead::wrap_key(&kek, &Aad::account_private_key(), &legacy).unwrap();
+        let old = unlock_account(&export, &wrapped, &pair.public_b64()).unwrap();
+        assert!(!has_suite2_seed(&old).unwrap());
+
+        let up = suite2_keys(&old, "user-1", Some(&export)).unwrap();
+        assert!(up.added);
+        assert!(has_suite2_seed(&up.private_key).unwrap());
+        // The new wrapped copy holds the seed; unlocking it gives the same keys.
+        let rewrapped = up.suite2.wrapped_private_key.as_deref().unwrap();
+        let again = unlock_account(&export, rewrapped, &pair.public_b64()).unwrap();
+        assert_eq!(again, up.private_key);
+        let same = suite2_keys(&again, "user-1", Some(&export)).unwrap();
+        assert!(!same.added);
+        assert!(same.suite2.wrapped_private_key.is_none());
+        assert_eq!(same.fingerprint, up.fingerprint);
+
+        // The published proof verifies against the published keys.
+        let signer = AccountSigner::derive(&pair).unwrap();
+        let id = AccountIdentity2 {
+            suite1: *signer.identity(),
+            kem: KemPublicKey::from_bytes(&unb64(&up.suite2.kem_public).unwrap()).unwrap(),
+            sign: VerifyingKey::from_bytes(&unb64(&up.suite2.sign_public).unwrap()).unwrap(),
+        };
+        let proof = BindingProof {
+            ed25519: unb64(&up.suite2.proof_ed25519).unwrap().try_into().unwrap(),
+            ml_dsa: unb64(&up.suite2.proof_ml_dsa).unwrap(),
+        };
+        id.verify_binding("user-1", &proof).unwrap();
+        assert!(id.verify_binding("user-2", &proof).is_err());
+        assert_eq!(id.fingerprint_hex(), up.fingerprint);
+
+        // Old suite 1 calls keep working on a seeded secret.
+        let vk = generate_vault_key();
+        let sealed = seal_vault_key_self(&up.private_key, &vk).unwrap();
+        assert_eq!(open_vault_key(&up.private_key, &sealed).unwrap(), vk);
+        assert!(sealed_key_is_self(&up.private_key, &sealed).unwrap());
+        assert_eq!(public_key_of(&up.private_key).unwrap(), pair.public_b64());
+        let new_export = b64(&[9u8; 64]);
+        let w2 = rewrap_private_key(&up.private_key, &new_export).unwrap();
+        assert_eq!(
+            unlock_account(&new_export, &w2, &pair.public_b64()).unwrap(),
+            up.private_key
+        );
     }
 }

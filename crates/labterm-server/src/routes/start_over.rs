@@ -398,6 +398,8 @@ pub async fn finish(
     let mut tx = state.db.begin().await?;
     let res = sqlx::query(
         "UPDATE users SET opaque_record = $2, public_key = $3, sign_public_key = NULL, sign_key_proof = NULL,
+             suite2_kem_public = NULL, suite2_sign_public = NULL, suite2_proof_ed25519 = NULL,
+             suite2_proof_ml_dsa = NULL, suite2_fingerprint = NULL,
              wrapped_private_key = $4,
              recovery_wrapped_private_key = $5, recovery_verifier_hash = $6,
              key_version = key_version + 1,

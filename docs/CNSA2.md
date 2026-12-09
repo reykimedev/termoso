@@ -24,7 +24,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 ## Plan
 
 1. **Building blocks** (`labterm-crypto::suite2`). Nothing on the wire changes. *Done.*
-2. Account suite 2 keys: a 32-byte account seed, ML-KEM-1024 and ML-DSA-87 public keys with a binding proof, and identity fingerprint v2. Protocol version bump.
+2. **Account suite 2 keys:** a 32-byte account seed, ML-KEM-1024 and ML-DSA-87 public keys with a binding proof, and identity fingerprint v2. *Done, see [Account keys](#account-keys).*
 3. Server-side and small formats: master-key sealing, token and recovery hashes, webhook `sha384=`, live share v2.
 4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups.
 5. Signed logs and grants move to ML-DSA-87.
@@ -44,6 +44,44 @@ All labels start with `labterm/v2/`.
 - **Sealed key v2:** `0x02 ‖ ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM(32-byte key) ‖ tag`, 1617 bytes. The wrapping key comes from HKDF-SHA-384 over the shared secret. Its info binds the ciphertext, the recipient's encapsulation key and the caller's context.
 - **Signatures:** FIPS 204 `ML-DSA.Sign` with a context string, hedged (fresh randomness each time), 4627 bytes.
 - **Account seed:** both key pairs are derived from one 32-byte seed with HKDF-SHA-384 (`labterm/v2/account-kem`, `labterm/v2/account-sign`), so every device derives the same keys.
+
+## Account keys
+
+The account secret that the password (and the recovery key) wraps is now
+`X25519 secret (32) ‖ account seed (32)`. Accounts from before step 2 have
+only the first 32 bytes. Wrapping and re-wrapping pass the bytes through
+unchanged, so a password change or a new recovery key keeps the seed.
+Clients older than this version cannot read a 64-byte secret; the server's
+minimum client version keeps them out.
+
+The seed is random and independent of the X25519 key. If it were derived
+from the X25519 key, a quantum attacker who recovers that key from its
+public key would get the suite 2 keys too.
+
+- **New accounts** get a seed at sign-up, in both wrapped copies.
+- **Existing accounts** get one at their next password sign-in on any client
+  (desktop, Android, Labterm Web, web account). The client publishes the new
+  keys and the re-wrapped secret in one request (`PUT /account/suite2-keys`),
+  so the server never holds keys without the seed that makes them. The
+  recovery copy still lacks the seed, so the client suggests making a new
+  recovery key.
+- **Recovery reset** with a recovery copy that has no seed: the client makes
+  a new seed and sends the new keys with the reset (`suite2` in
+  `/auth/password/finish`). Only a recovery reset may replace published
+  suite 2 keys; nothing encrypted to suite 2 keys exists before step 4, so
+  replacing them loses nothing.
+
+**Binding proof.** The message is the canonical encoding of
+`labterm/v2/account-binding`, the account id, the X25519 public key, the
+Ed25519 signing key, the ML-KEM-1024 key and the ML-DSA-87 key. Both the
+Ed25519 key and the ML-DSA-87 key (context = the label) sign it. The server
+checks both before it stores the keys, and every client will check both
+before it trusts them for a teammate.
+
+**Fingerprint v2** is SHA-384 over the canonical encoding of
+`labterm/v2/account-fingerprint` and all four public keys. Apps show the
+first 160 bits as ten groups of four hex digits, under Account (desktop,
+Labterm Web, Android), the web account page and Settings (iOS).
 
 ## Implementation and checks
 

@@ -348,3 +348,75 @@ fn speed() {
         drop(decrypt(&key, &aad(), &env))
     });
 }
+
+// --- account secret and binding -----------------------------------------
+
+#[test]
+fn account_secret_round_trips_with_and_without_seed() {
+    let kek = SymmetricKey::generate();
+    let aad = Aad::account_private_key();
+    let kp = crate::keys::KeyPair::generate();
+
+    // A suite 1 copy made the old way still opens.
+    let old =
+        crate::aead::wrap_key(&kek, &aad, &SymmetricKey::from_bytes(kp.secret_bytes())).unwrap();
+    let mut s = AccountSecret::unwrap(&kek, &aad, &old).unwrap();
+    assert!(s.seed.is_none());
+    assert_eq!(s.to_bytes().len(), 32);
+    assert_eq!(s.key_pair.public_bytes(), kp.public_bytes());
+
+    assert!(s.ensure_seed());
+    assert!(!s.ensure_seed());
+    let wrapped = s.wrap(&kek, &aad).unwrap();
+    let back = AccountSecret::unwrap(&kek, &aad, &wrapped).unwrap();
+    assert_eq!(back.to_bytes().len(), 64);
+    assert_eq!(back.key_pair.public_bytes(), kp.public_bytes());
+    assert_eq!(
+        back.seed.unwrap().as_bytes(),
+        s.seed.as_ref().unwrap().as_bytes()
+    );
+
+    // Old clients unwrap with `unwrap_key`, which refuses 64 bytes instead of
+    // silently cutting the seed off.
+    assert!(crate::aead::unwrap_key(&kek, &aad, &wrapped).is_err());
+    assert!(AccountSecret::from_bytes(&[1; 33]).is_err());
+}
+
+#[test]
+fn binding_proof_verifies_and_binds_everything() {
+    let mut s = AccountSecret {
+        key_pair: crate::keys::KeyPair::generate(),
+        seed: None,
+    };
+    assert!(AccountSuite2::derive(&s).is_err());
+    s.ensure_seed();
+    let a = AccountSuite2::derive(&s).unwrap();
+    let id = a.identity();
+    let proof = a.binding_proof("user-1").unwrap();
+    id.verify_binding("user-1", &proof).unwrap();
+    assert!(id.verify_binding("user-2", &proof).is_err());
+
+    // Each half alone is not enough, and keys can't be swapped in.
+    let mut bad = proof.clone();
+    bad.ed25519[0] ^= 1;
+    assert!(id.verify_binding("user-1", &bad).is_err());
+    let mut bad = proof.clone();
+    bad.ml_dsa[0] ^= 1;
+    assert!(id.verify_binding("user-1", &bad).is_err());
+    let mut other = s.seed.take();
+    s.ensure_seed();
+    let b = AccountSuite2::derive(&s).unwrap().identity();
+    let mut swapped = id.clone();
+    swapped.kem = b.kem.clone();
+    assert!(swapped.verify_binding("user-1", &proof).is_err());
+    assert_ne!(swapped.fingerprint(), id.fingerprint());
+    let mut swapped = id.clone();
+    swapped.sign = b.sign.clone();
+    assert!(swapped.verify_binding("user-1", &proof).is_err());
+
+    // Same secret, same identity.
+    s.seed = other.take();
+    assert_eq!(AccountSuite2::derive(&s).unwrap().identity(), id);
+    assert_eq!(id.short_fingerprint().len(), 10 * 4 + 9);
+    assert_eq!(id.fingerprint_hex().len(), 96);
+}

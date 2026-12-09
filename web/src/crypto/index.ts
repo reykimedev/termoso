@@ -1,7 +1,12 @@
 import init, * as wasm from "./pkg/labterm_wasm";
 import wasmUrl from "./pkg/labterm_wasm_bg.wasm?url";
 
-export type { GeneratedKeyPair, NewAccountKeys, RecoveryRotation } from "./pkg/labterm_wasm";
+export type {
+  AccountSuite2Keys,
+  GeneratedKeyPair,
+  NewAccountKeys,
+  RecoveryRotation,
+} from "./pkg/labterm_wasm";
 
 let ready: Promise<void> | null = null;
 
@@ -66,6 +71,8 @@ export const unlockAccount = wasm.unlock_account;
 export const unlockWithRecovery = wasm.unlock_with_recovery;
 export const rewrapPrivateKey = wasm.rewrap_private_key;
 export const rotateRecovery = wasm.rotate_recovery;
+export const accountSuite2Keys = wasm.account_suite2_keys;
+export const hasSuite2Seed = wasm.has_suite2_seed;
 export const recoveryVerifier = wasm.recovery_verifier;
 export const recoveryWords = wasm.recovery_words;
 export const publicKeyOf = wasm.public_key_of;

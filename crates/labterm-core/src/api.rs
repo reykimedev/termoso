@@ -1183,6 +1183,14 @@ impl ApiClient {
         self.put_empty("account/signing-key", req).await
     }
 
+    /// `PUT /account/suite2-keys`.
+    pub async fn put_suite2_keys(
+        &self,
+        req: &labterm_proto::account::PublishSuite2KeysRequest,
+    ) -> Result<()> {
+        self.put_empty("account/suite2-keys", req).await
+    }
+
     /// `GET /vaults/{id}/collections`.
     pub async fn collections(
         &self,

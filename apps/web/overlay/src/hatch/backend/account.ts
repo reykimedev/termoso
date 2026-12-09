@@ -32,7 +32,60 @@ interface Session {
   expires_at: string;
   device_id: Uuid;
   user: { id: Uuid; email: string; display_name: string | null; is_admin: boolean };
-  keys: { public_key: string; wrapped_private_key: string; key_version: number };
+  keys: {
+    public_key: string;
+    wrapped_private_key: string;
+    key_version: number;
+    suite2_fingerprint?: string | null;
+  };
+}
+
+interface Suite2Keys {
+  privateKey: string;
+  added: boolean;
+  fingerprint: string;
+  shortFingerprint: string;
+  signingKey: unknown;
+  suite2: unknown;
+}
+
+/**
+ * Gives the account its CNSA 2.0 (suite 2) keys and publishes them, as the
+ * desktop does at sign-in (docs/CNSA2.md). Best effort: a failure leaves the
+ * account as it was and the next sign-in tries again.
+ */
+async function ensureSuite2(a: Account, exportKey: string, published: string | null) {
+  try {
+    const k = w.account_suite2_keys(a.privateKey, a.userId, exportKey) as Suite2Keys;
+    if (published && published !== k.fingerprint) return; // only a recovery reset replaces them
+    if (!published) {
+      await authed("PUT", "account/signing-key", k.signingKey);
+      await authed("PUT", "account/suite2-keys", k.suite2);
+    }
+    const now = s().account;
+    if (now?.token !== a.token) return;
+    now.privateKey = k.privateKey;
+    now.suite2Fingerprint = k.shortFingerprint;
+    if (k.added) now.suite2Nudge = true;
+    changed();
+  } catch (e) {
+    console.warn("CNSA 2.0 account keys not published yet", e);
+  }
+}
+
+/** The account's CNSA 2.0 fingerprint for the account page; `null` before it has one. */
+export function suite2Status(): { shortFingerprint: string; recoveryNudge: boolean } | null {
+  const a = s().account;
+  if (!a?.suite2Fingerprint) return null;
+  return { shortFingerprint: a.suite2Fingerprint, recoveryNudge: a.suite2Nudge === true };
+}
+
+export function suite2DismissNudge() {
+  const a = s().account;
+  if (a?.suite2Nudge) {
+    a.suite2Nudge = false;
+    changed();
+  }
 }
 
 type AuthResponse =
@@ -157,6 +210,7 @@ async function finish(resp: AuthResponse): Promise<LoginOutcome> {
       };
       s().account = a;
       changed();
+      await ensureSuite2(a, p.exportKey, resp.keys.suite2_fingerprint ?? null);
       await refreshVaults();
       void syncNow();
       // Make and publish this browser's SSH ID keys when the account has an SSH ID, as the

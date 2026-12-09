@@ -222,7 +222,16 @@ pub struct AccountSecrets {
     pub token: String,
     /// Account private key.
     pub private_key: KeyPair,
+    /// Suite 2 account seed (`docs/CNSA2.md`), once the account has one.
+    pub suite2_seed: Option<labterm_crypto::suite2::AccountSeed>,
 }
+
+/// Secret setting holding the suite 2 account seed (base64). The `secret:`
+/// prefix makes master key rotation re-encrypt it.
+const SUITE2_SEED: &str = "secret:account-suite2-seed";
+/// Set when this device gave the account its suite 2 seed: the recovery
+/// copy predates it until the user makes a new recovery key.
+pub const SUITE2_RECOVERY_NUDGE: &str = "account-suite2-recovery-nudge";
 
 /// Local database handle. Cheap to share behind an `Arc`.
 pub struct Store {
@@ -711,10 +720,30 @@ impl Store {
             .ok_or(CoreError::NotSignedIn)?;
         let token = aead::decrypt_str(&self.master, &token_aad(), &token)?;
         let sk = aead::decrypt_b64(&self.master, &private_key_aad(), &wrapped)?;
+        let suite2_seed = match self.secret_meta(SUITE2_SEED)? {
+            None => None,
+            Some(b) => Some(labterm_crypto::suite2::AccountSeed::from_bytes(
+                labterm_crypto::encoding::unb64_array::<32>(&b)?,
+            )),
+        };
         Ok(AccountSecrets {
             token,
             private_key: KeyPair::from_secret_bytes(&sk)?,
+            suite2_seed,
         })
+    }
+
+    /// Store or forget the suite 2 account seed.
+    pub fn set_account_suite2_seed(
+        &self,
+        seed: Option<&labterm_crypto::suite2::AccountSeed>,
+    ) -> Result<()> {
+        match seed {
+            Some(s) => {
+                self.set_secret_meta(SUITE2_SEED, &labterm_crypto::encoding::b64(s.as_bytes()))
+            }
+            None => self.delete_meta(SUITE2_SEED),
+        }
     }
 
     /// Persist a freshly authenticated session.
@@ -800,6 +829,8 @@ impl Store {
             conn.execute("DELETE FROM vaults WHERE kind <> 'local'", [])?;
         }
         self.delete_meta(ACCOUNT_AVATAR)?;
+        self.delete_meta(SUITE2_SEED)?;
+        self.delete_meta(SUITE2_RECOVERY_NUDGE)?;
         self.load_keys()
     }
 

@@ -115,6 +115,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/profile", patch(account::update_profile))
         .route("/account/presence", put(account::put_presence))
         .route("/account/signing-key", put(account::put_signing_key))
+        .route("/account/suite2-keys", put(account::put_suite2_keys))
         .route("/account/ai", get(ai::status).put(ai::put_settings))
         .route("/ai/command", post(ai::command))
         .route(

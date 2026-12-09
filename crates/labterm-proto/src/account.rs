@@ -70,6 +70,31 @@ schema! {
         pub wrapped_private_key: String,
         /// Monotonic version, bumped on password change / recovery.
         pub key_version: i32,
+        /// Hex SHA-384 fingerprint of the published suite 2 identity
+        /// (`labterm_crypto::suite2::AccountIdentity2`), if there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub suite2_fingerprint: Option<String>,
+    }
+}
+
+schema! {
+    /// `PUT /account/suite2-keys`: publish the account's CNSA 2.0 (suite 2)
+    /// public keys, bound to its suite 1 keys (`docs/CNSA2.md`).
+    pub struct PublishSuite2KeysRequest {
+        /// ML-KEM-1024 encapsulation key (base64, 1568 bytes).
+        pub kem_public: String,
+        /// ML-DSA-87 verifying key (base64, 2592 bytes).
+        pub sign_public: String,
+        /// Ed25519 half of the binding proof (base64, 64 bytes), by the
+        /// account's published signing key.
+        pub proof_ed25519: String,
+        /// ML-DSA-87 half of the binding proof (base64, 4627 bytes).
+        pub proof_ml_dsa: String,
+        /// The account secret re-wrapped with the current account KEK, now
+        /// holding the suite 2 seed. Sent once, when an existing account gets
+        /// its seed; the server stores it only together with the keys.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wrapped_private_key: Option<String>,
     }
 }
 

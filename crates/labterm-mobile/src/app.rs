@@ -76,6 +76,15 @@ pub struct FileCacheSettings {
     pub serve_offline_without_asking: bool,
 }
 
+/// The account's CNSA 2.0 identity on this device (`docs/CNSA2.md`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Suite2Status {
+    /// Fingerprint v2, ten groups of four hex digits.
+    pub short_fingerprint: String,
+    /// The recovery key predates the suite 2 keys: suggest a new one.
+    pub recovery_nudge: bool,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FileCacheUsage {
     pub files: u64,
@@ -2348,6 +2357,23 @@ impl LabtermApp {
 
     pub fn my_signing_fingerprint(&self) -> Result<String> {
         RUNTIME.block_on(self.account.my_signing_fingerprint())
+    }
+
+    /// The account's CNSA 2.0 fingerprint; `None` signed out or before the
+    /// account has suite 2 keys.
+    pub fn suite2_status(&self) -> Result<Option<Suite2Status>> {
+        match labterm_core::account::suite2_status(&self.store) {
+            Err(labterm_core::CoreError::NotSignedIn) => Ok(None),
+            r => Ok(r?.map(|s| Suite2Status {
+                short_fingerprint: s.short_fingerprint,
+                recovery_nudge: s.recovery_nudge,
+            })),
+        }
+    }
+
+    /// Hide the "make a new recovery key" suggestion.
+    pub fn suite2_dismiss_nudge(&self) -> Result<()> {
+        Ok(labterm_core::account::dismiss_suite2_nudge(&self.store)?)
     }
 
     pub fn rotate_team_vault_key(&self, vault_id: String) -> Result<()> {

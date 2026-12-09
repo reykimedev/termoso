@@ -506,6 +506,11 @@ schema! {
         /// Device performing the recovery (ignored for authenticated change).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub device: Option<DeviceInfo>,
+        /// Recovery only: suite 2 keys to publish in place of the current
+        /// ones, when the recovery copy had no seed and the client made a new
+        /// one. `wrapped_private_key` inside is ignored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub suite2: Option<crate::account::PublishSuite2KeysRequest>,
     }
 }
 
@@ -547,6 +552,14 @@ schema! {
         pub recovery_wrapped_private_key: String,
         /// Public key (to verify the unwrapped private key).
         pub public_key: String,
+        /// The account id, for the suite 2 binding proof.
+        #[serde(default)]
+        pub user_id: Uuid,
+        /// Account fingerprint v2 when suite 2 keys are published. A
+        /// recovery copy without the seed must then send new ones
+        /// ([`PasswordSetupFinishRequest::suite2`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub suite2_fingerprint: Option<String>,
     }
 }
 

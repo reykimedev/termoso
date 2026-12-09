@@ -205,6 +205,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
             new_recovery: None,
             revoke_other_sessions: true,
             device: None,
+            suite2: None,
         }),
         StatusCode::BAD_REQUEST,
     )
@@ -220,6 +221,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
             new_recovery: None,
             revoke_other_sessions: true,
             device: Some(device("recovered laptop")),
+            suite2: None,
         }),
         StatusCode::BAD_REQUEST,
     )
@@ -238,6 +240,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
             }),
             revoke_other_sessions: true,
             device: Some(device("recovered laptop")),
+            suite2: None,
         }),
         StatusCode::BAD_REQUEST,
     )
@@ -253,6 +256,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
             new_recovery: None,
             revoke_other_sessions: true,
             device: Some(device("recovered laptop")),
+            suite2: None,
         }),
         StatusCode::UNAUTHORIZED,
     )
@@ -274,6 +278,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
                 new_recovery: Some(rewrap.for_recovery(&new_recovery)),
                 revoke_other_sessions: true,
                 device: Some(device("recovered laptop")),
+                suite2: None,
             }),
         )
         .await,
@@ -391,6 +396,7 @@ async fn authenticated_password_change_and_recovery_rotation() {
                 new_recovery: None,
                 revoke_other_sessions: false,
                 device: None,
+                suite2: None,
             }),
         )
         .await,
@@ -434,6 +440,7 @@ async fn authenticated_password_change_and_recovery_rotation() {
                 new_recovery: None,
                 revoke_other_sessions: true,
                 device: None,
+                suite2: None,
             }),
         )
         .await,
@@ -1007,6 +1014,7 @@ async fn email_change_requires_confirmation_and_password_reset() {
                 new_recovery: None,
                 revoke_other_sessions: false,
                 device: None,
+                suite2: None,
             }),
         )
         .await,

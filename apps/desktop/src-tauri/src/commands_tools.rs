@@ -1426,6 +1426,24 @@ pub async fn account_cancel_recovery_wait<R: Runtime>(app: AppHandle<R>) -> Resu
     account::cancel_recovery_wait(&app).await
 }
 
+/// The account's CNSA 2.0 fingerprint, `None` before its suite 2 keys exist.
+#[tauri::command]
+pub fn account_suite2_status(
+    state: State<'_, AppState>,
+) -> Result<Option<labterm_core::account::Suite2Status>> {
+    match labterm_core::account::suite2_status(&*state.store()?) {
+        Err(labterm_core::CoreError::NotSignedIn) => Ok(None),
+        r => Ok(r?),
+    }
+}
+
+#[tauri::command]
+pub fn account_suite2_dismiss_nudge(state: State<'_, AppState>) -> Result<()> {
+    Ok(labterm_core::account::dismiss_suite2_nudge(
+        &*state.store()?,
+    )?)
+}
+
 #[tauri::command]
 pub async fn account_device_approve<R: Runtime>(
     app: AppHandle<R>,

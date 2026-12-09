@@ -43,6 +43,7 @@ import { PendingForm, SignInForm, invalidateAll, pendingTitle, usePendingLogin }
 import { BackupDialog, pickBackupFile, type BackupMode } from "./BackupDialog";
 import { MoveServerCard, startMove } from "./MoveServer";
 import { SignInKeysCard } from "./SignInKeysCard";
+import { Suite2Card } from "./Suite2Card";
 import { tr, trn, trx } from "@/i18n";
 
 // ───────────────────────────── backup ─────────────────────────────
@@ -239,6 +240,8 @@ function SignedIn({
           </Button>
         </Box>
       </SectionCard>
+
+      <Suite2Card serverUrl={a.serverUrl} />
 
       <SectionCard
         title={tr("Sync")}

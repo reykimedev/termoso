@@ -274,6 +274,8 @@ fun AccountScreen(
                 )
             }
 
+            Suite2Section(shell, card.serverUrl)
+
             SectionLabel(stringResource(R.string.ai_command_suggestions))
             SectionCard {
                 val s = ai

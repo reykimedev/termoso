@@ -24,6 +24,10 @@ export interface Account {
   publicKey: string;
   /** Account private key (base64), opened with the OPAQUE export key at sign-in. */
   privateKey: string;
+  /** CNSA 2.0 account fingerprint, short form, once the suite 2 keys are published. */
+  suite2Fingerprint?: string;
+  /** This browser gave the account its suite 2 seed: the recovery key predates it. */
+  suite2Nudge?: boolean;
 }
 
 export interface VaultRec {
