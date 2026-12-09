@@ -105,9 +105,13 @@ export function DockerPane({ paneId }: { paneId: Uuid }) {
         <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
           {dash?.source}
           {updated && ` · ${tr("updated {time}", { time: updated.toLocaleTimeString() })}`}
-          {!live && dash && ` · ${tr("paused")}`}
+          {!live && dash && ` · ${tr("live updates paused")}`}
         </Typography>
-        <SearchField value={query} onChange={setQuery} placeholder={tr("Filter")} />
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={tr("Filter rows: web, stack:shop, -exited")}
+        />
         <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
           <IconButton size="small" onClick={() => setPaused((p) => !p)}>
             {paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
@@ -127,7 +131,7 @@ export function DockerPane({ paneId }: { paneId: Uuid }) {
           sx={{ mb: 2 }}
           action={
             <Button color="inherit" size="small" onClick={() => void read()}>
-              {tr("Retry")}
+              {tr("Try again")}
             </Button>
           }
         >
@@ -137,7 +141,7 @@ export function DockerPane({ paneId }: { paneId: Uuid }) {
       {dash ? (
         <DashboardView dash={dash} query={query} />
       ) : (
-        !error && <Typography color="text.secondary">{tr("Reading Docker…")}</Typography>
+        !error && <Typography color="text.secondary">{tr("Loading Docker…")}</Typography>
       )}
     </Box>
   );

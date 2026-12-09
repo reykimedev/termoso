@@ -121,6 +121,23 @@ them instead (`[https://]namespace/service:port[/path]`, like
 link for Grafana. A tool outside the cluster, reached only by its own URL,
 is not read yet.
 
+## Tables: filter, pages, copy
+
+Every dashboard table (overview, resources, policies, alerts, logs, Docker)
+works the same on every client:
+
+- **Filter rows** with words that must all match: `web` (any cell),
+  `ns:default` (one column, by its name or the start of it; `ns` is
+  namespace), `-completed` (leave these out), `"two words"`.
+- **Problems only** keeps rows in warning or failing state. The table's own
+  filter column (namespace, stack) takes several values at once.
+- Long tables show **50 rows per page** (desktop and Labterm Web: 25 to 250,
+  remembered per device).
+- Text can be selected: cells and details on desktop and Labterm Web, details
+  and YAML by long-press on Android and iOS. **Copy rows** copies the
+  filtered rows as tab-separated text; **Copy row** copies one row with its
+  details.
+
 ## Docker
 
 A host with an SSH section can get an optional **Docker** section. Its host

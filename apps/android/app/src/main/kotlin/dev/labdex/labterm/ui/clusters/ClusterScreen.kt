@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Pause
@@ -37,6 +39,7 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,9 +75,7 @@ import dev.labdex.labterm.core.DashboardItem
 import dev.labdex.labterm.core.PromptRequest
 import dev.labdex.labterm.data.PendingPrompt
 import dev.labdex.labterm.data.userMessage
-import dev.labdex.labterm.ui.components.PickerRow
-import dev.labdex.labterm.ui.components.RowDivider
-import dev.labdex.labterm.ui.components.SectionCard
+import dev.labdex.labterm.ui.keychain.copyText
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.ui.terminal.PromptDialog
 import dev.labdex.labterm.ui.theme.StatusOk
@@ -309,13 +311,9 @@ fun ClusterScreen(
 @Composable
 internal fun DashboardBody(d: DashboardItem, error: String?, onRetry: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    val table = d.tables.getOrNull(tab)
-    val filterCol = table?.filter?.let { f -> table.columns.indexOfFirst { it.id == f } }?.takeIf { it >= 0 }
-    val rows = table?.rows.orEmpty().filter { r ->
-        filter == null || filterCol == null || r.cells.getOrNull(filterCol)?.text == filter
-    }
+    val table = d.tables.getOrNull(tab.coerceIn(0, (d.tables.size - 1).coerceAtLeast(0)))
+    val tableState = rememberDashTableState(table?.id)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (error != null) {
             item(key = "error") {
@@ -340,63 +338,30 @@ internal fun DashboardBody(d: DashboardItem, error: String?, onRetry: () -> Unit
                 }
             }
         }
-        item(key = "tabs") {
-            PrimaryScrollableTabRow(selectedTabIndex = tab.coerceIn(0, (d.tables.size - 1).coerceAtLeast(0)), edgePadding = 16.dp) {
-                d.tables.forEachIndexed { i, t ->
-                    val bad = t.rows.count { it.state == DashState.WARNING || it.state == DashState.FAILING }
-                    Tab(
-                        selected = i == tab,
-                        onClick = { tab = i; filter = null },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${t.title} ${t.rows.size}")
-                                if (bad > 0) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Badge(containerColor = StatusWarn) { Text("$bad") }
+        if (d.tables.size > 1) {
+            item(key = "tabs") {
+                PrimaryScrollableTabRow(selectedTabIndex = tab.coerceIn(0, (d.tables.size - 1).coerceAtLeast(0)), edgePadding = 16.dp) {
+                    d.tables.forEachIndexed { i, t ->
+                        val bad = t.rows.count { it.isProblem() }
+                        Tab(
+                            selected = i == tab,
+                            onClick = { tab = i },
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${t.title} ${t.rows.size}")
+                                    if (bad > 0 && t.id != "events") {
+                                        Spacer(Modifier.width(6.dp))
+                                        Badge(containerColor = StatusWarn) { Text("$bad") }
+                                    }
                                 }
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        if (table != null && filterCol != null) {
-            item(key = "filter") {
-                val values = table.rows.mapNotNull { it.cells.getOrNull(filterCol)?.text }.distinct().sorted()
-                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    PickerRow(
-                        label = table.columns[filterCol].label,
-                        value = filter ?: stringResource(R.string.cluster_namespace_all),
-                        options = listOf<Pair<String?, String>>(null to stringResource(R.string.cluster_namespace_all)) + values.map { it to it },
-                        selected = filter,
-                        onPick = { filter = it },
-                        empty = null,
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }
         if (table != null) {
-            if (rows.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        stringResource(R.string.cluster_nothing),
-                        modifier = Modifier.padding(24.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            item(key = "rows:${table.id}") {
-                if (rows.isNotEmpty()) {
-                    SectionCard(Modifier.padding(horizontal = 16.dp)) {
-                        rows.forEachIndexed { i, r ->
-                            if (i > 0) RowDivider()
-                            DashRow(table, r, hideCol = if (filter != null) filterCol else null, expanded = r.id in open) {
-                                open = if (r.id in open) open - r.id else open + r.id
-                            }
-                        }
-                    }
-                }
-            }
+            dashTable(table, tableState, open, onToggle = { id -> open = if (id in open) open - id else open + id })
         }
     }
 }
@@ -481,18 +446,28 @@ internal fun DashRow(
             )
         }
         if (expanded) {
-            Column(Modifier.padding(start = 16.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                r.details.forEach { det ->
-                    Row {
-                        Text(
-                            det.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(110.dp),
-                        )
-                        Text(det.value, style = MaterialTheme.typography.bodySmall)
+            val context = LocalContext.current
+            val copyLabel = stringResource(R.string.dash_copy_row)
+            // Long-press selects part of a value; the button copies the whole row.
+            SelectionContainer {
+                Column(Modifier.padding(start = 16.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    r.details.forEach { det ->
+                        Row {
+                            Text(
+                                det.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(110.dp),
+                            )
+                            Text(det.value, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
+            }
+            TextButton(onClick = { copyText(context, copyLabel, rowAsText(table.columns, r)) }, modifier = Modifier.padding(start = 8.dp)) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(copyLabel)
             }
         }
     }

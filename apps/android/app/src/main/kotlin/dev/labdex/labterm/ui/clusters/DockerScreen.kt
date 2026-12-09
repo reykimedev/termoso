@@ -187,7 +187,7 @@ fun DockerScreen(
                     }
                 }
                 else -> Text(
-                    connecting ?: stringResource(R.string.cluster_reading),
+                    connecting ?: stringResource(R.string.docker_reading),
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

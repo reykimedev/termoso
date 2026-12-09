@@ -153,7 +153,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
         <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0 }}>
           {dash?.source}
           {updated && ` · ${tr("updated {time}", { time: updated.toLocaleTimeString() })}`}
-          {!live && dash && ` · ${tr("paused")}`}
+          {!live && dash && ` · ${tr("live updates paused")}`}
         </Typography>
         <ToggleButtonGroup
           size="small"
@@ -185,7 +185,11 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
             {tr("Grafana")}
           </Button>
         )}
-        <SearchField value={query} onChange={setQuery} placeholder={tr("Filter")} />
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={tr("Filter rows: web, ns:default, -completed")}
+        />
         {(mode === "overview" || mode === "alerts") && (
           <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
             <IconButton size="small" onClick={() => setPaused((p) => !p)}>
@@ -244,7 +248,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
               sx={{ mb: 2 }}
               action={
                 <Button color="inherit" size="small" onClick={() => void read()}>
-                  {tr("Retry")}
+                  {tr("Try again")}
                 </Button>
               }
             >
@@ -254,7 +258,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
           {dash ? (
             <DashboardView dash={dash} query={query} />
           ) : (
-            !error && <Typography color="text.secondary">{tr("Reading the cluster…")}</Typography>
+            !error && <Typography color="text.secondary">{tr("Loading the cluster…")}</Typography>
           )}
         </>
       )}

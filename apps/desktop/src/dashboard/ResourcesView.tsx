@@ -194,7 +194,7 @@ export function ResourcesView({
         />
         {!kinds ? (
           <Typography color="text.secondary" variant="body2">
-            {tr("Reading the API…")}
+            {tr("Loading resource kinds…")}
           </Typography>
         ) : (
           <List dense disablePadding sx={{ maxHeight: "70vh", overflow: "auto" }}>
@@ -220,7 +220,7 @@ export function ResourcesView({
             <Typography component="span" variant="body2" color="text.secondary">
               {kind.group ? `${kind.group}/${kind.version}` : kind.version}
               {list && ` · ${list.table.rows.length}`}
-              {loading && ` · ${tr("reading…")}`}
+              {loading && ` · ${tr("loading…")}`}
             </Typography>
           </Typography>
         )}
@@ -233,7 +233,7 @@ export function ResourcesView({
                 size="small"
                 onClick={() => void (kind ? loadList(kind) : loadKinds())}
               >
-                {tr("Retry")}
+                {tr("Try again")}
               </Button>
             }
           >
@@ -276,7 +276,9 @@ function ObjectDrawer({
       anchor="right"
       open={!!open}
       onClose={onClose}
-      slotProps={{ paper: { sx: { width: "min(720px, 90vw)", p: 2 } } }}
+      slotProps={{
+        paper: { className: "labterm-selectable", sx: { width: "min(720px, 90vw)", p: 2 } },
+      }}
     >
       {open && (
         <ObjectBody
@@ -344,7 +346,7 @@ function ObjectBody({
         </IconButton>
       </Stack>
       {cur?.error && <Alert severity="error">{cur.error}</Alert>}
-      {!cur && <Typography color="text.secondary">{tr("Reading…")}</Typography>}
+      {!cur && <Typography color="text.secondary">{tr("Loading…")}</Typography>}
       {yaml && (
         <Box
           component="pre"
