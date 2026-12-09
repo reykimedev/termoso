@@ -342,6 +342,12 @@ pub mod payload {
             /// browser tab and has no terminal.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub web: Option<HostWeb>,
+            /// The host's Docker section: a read-only dashboard of its
+            /// containers and Compose stacks, read through the SSH section's
+            /// connection. Not a way to connect, so it never makes a host
+            /// count as having a section.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub docker: Option<HostDocker>,
             /// Saved on purpose without any connection section yet (an
             /// address and notes; SSH, Telnet and the rest get added later).
             /// Without this flag a host with no section is an older row that
@@ -367,6 +373,32 @@ pub mod payload {
         /// to until a section is added; older rows without sections are SSH.
         pub fn is_bare(&self) -> bool {
             self.no_sections && self.has_no_section()
+        }
+    }
+
+    /// [`HostDocker::source`]: the Engine API over the SSH connection to the socket.
+    pub const DOCKER_SOURCE_API: &str = "api";
+    /// [`HostDocker::source`]: the `docker` command over SSH.
+    pub const DOCKER_SOURCE_CLI: &str = "cli";
+
+    schema! {
+        /// How a host's Docker dashboard reads the engine (its Docker section).
+        #[derive(Default, PartialEq, Eq)]
+        pub struct HostDocker {
+            /// `api` (the Engine API through an SSH stream to the socket;
+            /// the default when empty) or `cli` (`docker` commands).
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub source: String,
+            /// Socket path for the API; `/var/run/docker.sock` when unset
+            /// (rootless: `/run/user/<uid>/docker.sock`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub socket: Option<String>,
+            /// Run the CLI through `sudo -n` (passwordless sudo only).
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub sudo: bool,
+            /// Only show containers of this Compose project.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub project: Option<String>,
         }
     }
 

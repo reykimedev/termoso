@@ -97,6 +97,7 @@ function paneProtocol(pane: Pane, host: HostCard | undefined): SessionInfo["prot
       return "multiplayer";
     case "web":
     case "cluster":
+    case "docker":
       // Not reached: web and dashboard panes have their own views.
       return "ssh";
   }

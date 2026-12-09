@@ -5,6 +5,7 @@ import type { Uuid } from "@/ipc/types";
 import { TerminalPane } from "./TerminalPane";
 import { WebPane } from "./WebPane";
 import { ClusterPane } from "@/dashboard/ClusterPane";
+import { DockerPane } from "@/dashboard/DockerPane";
 import { useTerminal } from "./store";
 
 // Every session's pane is rendered exactly once, into a DOM node of its own that
@@ -40,6 +41,8 @@ const PanePortal = memo(function PanePortal({ paneId }: { paneId: Uuid }) {
       <WebPane paneId={paneId} />
     ) : kind === "cluster" ? (
       <ClusterPane paneId={paneId} />
+    ) : kind === "docker" ? (
+      <DockerPane paneId={paneId} />
     ) : (
       <TerminalPane paneId={paneId} />
     ),

@@ -7,6 +7,11 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let first = std::env::args().nth(1);
+    if first.as_deref() == Some("backup-keygen") {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        return labterm_server::backup::keygen_cli(&args);
+    }
     let cfg = Config::load()?;
     if std::env::args().any(|a| a == "--healthcheck") {
         return healthcheck(&cfg).await;

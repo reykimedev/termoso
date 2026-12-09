@@ -198,7 +198,7 @@ pub async fn fetch(
         }
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let record = Arc::new(Record(Mutex::new(None), provider.clone()));
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -219,6 +219,15 @@ pub async fn fetch(
         .take()
         .ok_or_else(|| ClientError::invalid(format!("{host}:{port} didn't show a certificate")))?;
     info(&der)
+}
+
+// rustls 0.23.48 deprecates the ring provider because ring has no post-quantum key
+// exchange. The workspace keeps ring on purpose (no C toolchain for Android and wasm),
+// so the allow lives in one place per file until we move to a PQ-capable provider.
+#[cfg(feature = "webproxy")]
+#[allow(deprecated)]
+fn ring_provider() -> tokio_rustls::rustls::crypto::CryptoProvider {
+    tokio_rustls::rustls::crypto::ring::default_provider()
 }
 
 #[cfg(test)]

@@ -2,15 +2,17 @@
 # Restore drill: bring up a throwaway stack, restore a backup into it, check
 # that the API comes up on the restored data and that a login works.
 #
-#   deploy/restore-test.sh <backup.dump[.age]> [email password]
+#   deploy/restore-test.sh <backup.dump[.kem|.age]> [email password]
 #
 # Needs: docker compose, the same LABTERM_MASTER_KEY as the backup (in
-# deploy/.env or the environment), LABTERM_BACKUP_AGE_IDENTITY for encrypted
-# dumps. Uses a separate Compose project (labterm-restore-test) so the
-# production stack is untouched; tears it down at the end.
+# deploy/.env or the environment), and for encrypted dumps
+# LABTERM_BACKUP_KEM_IDENTITY (path of the ML-KEM identity file, mounted
+# read-only) or LABTERM_BACKUP_AGE_IDENTITY (a file next to the dump).
+# Uses a separate Compose project (labterm-restore-test) so the production
+# stack is untouched; tears it down at the end.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-dump="${1:?usage: restore-test.sh <backup.dump[.age]> [email password]}"
+dump="${1:?usage: restore-test.sh <backup.dump[.kem|.age]> [email password]}"
 email="${2:-}"; password="${3:-}"
 project="labterm-restore-test"
 compose=(docker compose -f "$here/docker-compose.yml" -p "$project" --env-file "${LABTERM_ENV_FILE:-$here/.env}")
@@ -26,8 +28,13 @@ echo "▸ empty stack"
 "${compose[@]}" up -d postgres redis rustfs --wait
 echo "▸ restore $dump"
 args=(restore --from "$file" --yes)
+run=(--profile backup run --rm)
+if [ -n "${LABTERM_BACKUP_KEM_IDENTITY:-}" ]; then
+  run+=(-v "$(cd "$(dirname "$LABTERM_BACKUP_KEM_IDENTITY")" && pwd)/$(basename "$LABTERM_BACKUP_KEM_IDENTITY"):/run/kem-identity:ro")
+  args+=(--kem-identity /run/kem-identity)
+fi
 [ -n "${LABTERM_BACKUP_AGE_IDENTITY:-}" ] && args+=(--age-identity "/backups/$(basename "$LABTERM_BACKUP_AGE_IDENTITY")")
-"${compose[@]}" --profile backup run --rm backup "${args[@]}"
+"${compose[@]}" "${run[@]}" backup "${args[@]}"
 echo "▸ api on the restored database"
 "${compose[@]}" up -d api --wait
 info="$(curl -fsS "http://127.0.0.1:$port/api/v1/server/info")"

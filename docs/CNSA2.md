@@ -92,9 +92,15 @@ Labterm Web, Android), the web account page and Settings (iOS).
   so a row it misses keeps working. Local blob download tokens use v2 too.
 - **Backups:** manifest version 2 names the SHA-384 of the dump and a
   SHA-384 master key fingerprint. Restores still check version 1 manifests
-  (SHA-256). The optional `age` encryption of a dump is X25519 and
-  ChaCha20-Poly1305, so an age-encrypted backup is not CNSA 2.0; the dump
-  itself holds only vault ciphertext and master-key-sealed secrets.
+  (SHA-256). `backup --kem-recipient` (or `LABTERM_BACKUP_KEM_RECIPIENT`)
+  encrypts the dump with ML-KEM-1024 and AES-256-GCM: a fresh file key
+  sealed with `suite2::seal_key` (context `labterm/v2/backup`), then 1 MiB
+  chunks as v2 envelopes whose AAD names the chunk index, ending in an
+  empty `final` chunk so truncation is caught (`backup_kem.rs`, file magic
+  `LABTERM-KEM-BACKUP1`). `backup-keygen` makes the identity (a 64-byte
+  seed, mode 0600). `restore --kem-identity` decrypts the whole file once
+  before `pg_restore` starts. The older `age` option is X25519 and
+  ChaCha20-Poly1305, so an age-encrypted backup is not CNSA 2.0.
 - **Token hashes** (sessions, SCIM tokens, invitations, host enrolment,
   backup and recovery codes, break-glass secrets, start-over links,
   multiplayer join tokens) and the recovery verifier hash are SHA-384

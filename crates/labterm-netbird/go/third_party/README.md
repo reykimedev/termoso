@@ -10,7 +10,7 @@ from upstream (`cmd/`, `e2e/` and CI files are left out).
 | `pion-stun-v2` | github.com/pion/stun/v2 v2.0.0 (MIT) | same |
 
 Why a copy: upstream fixed this only in stun v3.1.5, which needs
-pion/transport v4. NetBird (v0.83.2 and v0.84.0) still hands pion a
+pion/transport v4. NetBird (up to v0.84.1) still hands pion a
 transport v3 network, so the newer release does not build here.
 
 Remove a directory and its `replace` line once NetBird moves to a pion

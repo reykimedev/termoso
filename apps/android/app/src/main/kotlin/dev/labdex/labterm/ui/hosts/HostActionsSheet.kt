@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -125,6 +126,8 @@ fun HostActionsSheet(
     onForward: () -> Unit,
     /** Open one of the host's web links in a Labterm web tab. */
     onOpenWeb: (WebLinkItem) -> Unit = {},
+    /** The host's read-only Docker dashboard (when it has a Docker section). */
+    onDocker: () -> Unit = {},
     onEdit: () -> Unit,
     onAddKey: () -> Unit,
     onOpksshSetup: () -> Unit = {},
@@ -237,6 +240,10 @@ fun HostActionsSheet(
                 if (ssh) {
                     RowDivider()
                     ActionRow(Icons.Filled.SwapHoriz, stringResource(R.string.port_forwarding_2), onClick = then(onForward))
+                }
+                if (ssh && host.docker) {
+                    RowDivider()
+                    ActionRow(Icons.Filled.ViewInAr, stringResource(R.string.docker_dashboard), onClick = then(onDocker))
                 }
             }
 

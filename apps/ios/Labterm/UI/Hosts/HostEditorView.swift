@@ -199,6 +199,8 @@ struct HostEditorView: View {
                 Text("Telnet")
             }
 
+            if current.ssh { dockerSection(binding) }
+
             tagsSection(binding)
 
             serverKeySection(current)
@@ -269,6 +271,62 @@ struct HostEditorView: View {
             SecureField(clear.wrappedValue ? "Password removed on save" : "Password", text: text)
                 .textContentType(.password)
                 .accessibilityIdentifier(identifier)
+        }
+    }
+
+    /// The read-only Docker dashboard's section; it reads through the SSH section.
+    @ViewBuilder
+    private func dockerSection(_ binding: Binding<HostDraft>) -> some View {
+        let enabled = Binding(
+            get: { binding.wrappedValue.docker != nil },
+            set: { on in
+                binding.wrappedValue.docker = on ? DockerDraft(source: "api", socket: nil, sudo: false, project: nil) : nil
+            }
+        )
+        let docker = binding.wrappedValue.docker
+        Section {
+            Toggle("Docker dashboard", isOn: enabled)
+                .accessibilityIdentifier("hostEditor.docker")
+            if let docker {
+                Picker("Read through", selection: Binding(
+                    get: { docker.source == "cli" ? "cli" : "api" },
+                    set: { binding.wrappedValue.docker?.source = $0 }
+                )) {
+                    Text("Engine API (socket over SSH)").tag("api")
+                    Text("docker CLI on the host").tag("cli")
+                }
+                if docker.source == "cli" {
+                    Toggle("Run with sudo", isOn: Binding(
+                        get: { docker.sudo },
+                        set: { binding.wrappedValue.docker?.sudo = $0 }
+                    ))
+                } else {
+                    TextField("Socket", text: Binding(
+                        get: { docker.socket ?? "" },
+                        set: { v in
+                            let t = v.trimmingCharacters(in: .whitespaces)
+                            binding.wrappedValue.docker?.socket = t.isEmpty ? nil : t
+                        }
+                    ), prompt: Text("/var/run/docker.sock"))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                }
+                TextField("Compose project", text: Binding(
+                    get: { docker.project ?? "" },
+                    set: { v in
+                        let t = v.trimmingCharacters(in: .whitespaces).lowercased()
+                        binding.wrappedValue.docker?.project = t.isEmpty ? nil : t
+                    }
+                ), prompt: Text("All containers"))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            }
+        } header: {
+            Text("Docker")
+        } footer: {
+            if docker != nil {
+                Text("Read-only: containers, Compose stacks and disk use, read through this host's SSH section.")
+            }
         }
     }
 
@@ -489,6 +547,8 @@ struct HostEditorView: View {
         } else {
             out.telnet = nil
         }
+        // The Docker section reads through SSH; it goes with it.
+        if !out.ssh { out.docker = nil }
         do {
             try model.saveHost(out)
             dismiss()

@@ -15,6 +15,7 @@ mod clusters;
 mod commands;
 mod commands_tools;
 mod complete;
+mod docker;
 mod edits;
 mod error;
 mod forwarding;
@@ -126,6 +127,7 @@ pub fn run() {
             app.manage(web::WebTabs::default());
             app.manage(clusters::Dashboards::default());
             app.manage(projects::ProjectHosts::default());
+            app.manage(docker::DockerTabs::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
             app.manage(quick::LaunchLinks::from_args(std::env::args().skip(1)));
             #[cfg(target_os = "macos")]
@@ -582,6 +584,8 @@ pub fn run() {
             clusters::cluster_policies,
             clusters::cluster_logs,
             clusters::cluster_close,
+            docker::docker_read,
+            docker::docker_close,
             clusters::cluster_read_ca,
             projects::projects_list,
             projects::project_save,

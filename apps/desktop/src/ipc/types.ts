@@ -465,6 +465,8 @@ export interface AuditFilter {
 }
 
 export interface HostCard {
+  /** The host has a Docker section (menus offer its dashboard). */
+  docker?: boolean;
   id: Uuid;
   vaultId: Uuid;
   label: string;
@@ -535,6 +537,18 @@ export interface HostBadges {
   hostKeyTrusted: boolean | null;
 }
 
+/** A host's Docker section: a read-only dashboard read over its SSH connection. */
+export interface HostDocker {
+  /** `api` (Engine API over SSH to the socket; default when empty) or `cli`. */
+  source?: string;
+  /** Socket path; unset = `/var/run/docker.sock`. */
+  socket?: string | null;
+  /** Run the CLI with `sudo -n`. */
+  sudo?: boolean;
+  /** Only this Compose project. */
+  project?: string | null;
+}
+
 export interface WebForm {
   /** VPN network, for a host without an SSH section to name one. */
   transportId: Uuid | null;
@@ -593,6 +607,8 @@ export interface HostForm {
   serial: HostSerial | null;
   /** Web section: how the host's web links are reached; alone = web-only host. */
   web?: WebForm | null;
+  /** Docker section: needs the SSH section. */
+  docker?: HostDocker | null;
   envVariables: [string, string][];
   keepAliveInterval: number | null;
   timeout: number | null;
@@ -2440,6 +2456,13 @@ export type OpenTarget =
   | {
       kind: "cluster";
       cluster_id: Uuid;
+      vault_id?: Uuid | null;
+      label?: string | null;
+    }
+  /** A host's Docker dashboard (its Docker section); read-only, no terminal session. */
+  | {
+      kind: "docker";
+      host_id: Uuid;
       vault_id?: Uuid | null;
       label?: string | null;
     };

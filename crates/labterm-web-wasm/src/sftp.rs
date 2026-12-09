@@ -371,6 +371,72 @@ impl Sftp {
         })
     }
 
+    /// The host's Docker engine as a dashboard (its Docker section): the Engine API over SSH
+    /// streams to the socket, or the `docker` CLI when `source` is `cli`. `now` is ms.
+    #[wasm_bindgen(js_name = dockerRead)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn docker_read(
+        &self,
+        source: String,
+        socket: Option<String>,
+        sudo: bool,
+        project: Option<String>,
+        host: String,
+        now: f64,
+    ) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::docker;
+            let now = (now / 1000.0) as i64;
+            let project = project.filter(|p| !p.is_empty());
+            if source == "cli" {
+                let cmd = docker::cli_script(sudo, project.as_deref()).map_err(err)?;
+                let out = crate::agent::exec(&i.handle, &cmd, docker::MAX_OUTPUT, 60)
+                    .await
+                    .map_err(err)?;
+                if out.timed_out {
+                    return Err(err("docker did not answer within 60 seconds"));
+                }
+                let inputs = docker::cli_parse(&out.stdout, project.as_deref()).map_err(err)?;
+                return Ok(docker::render(
+                    &inputs,
+                    &format!("docker CLI on {host}"),
+                    now,
+                ));
+            }
+            let socket = socket
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| docker::DEFAULT_SOCKET.to_owned());
+            if !docker::valid_socket(&socket) {
+                return Err(err(format!("not a socket path: {socket}")));
+            }
+            let mut inputs = docker::Inputs::for_project(project.as_deref());
+            for r in docker::api_requests(project.as_deref()).map_err(err)? {
+                let ch = docker_send(&i.handle, &socket, &r.path).await?;
+                let resp = docker_answer(ch).await?;
+                inputs.add(r.part, resp.status, &resp.body).map_err(err)?;
+            }
+            for batch in inputs.running_ids().chunks(20) {
+                let mut open = Vec::new();
+                for id in batch {
+                    let path = docker::stats_path(id).map_err(err)?;
+                    if let Ok(ch) = docker_send(&i.handle, &socket, &path).await {
+                        open.push((id.clone(), ch));
+                    }
+                }
+                for (id, ch) in open {
+                    if let Ok(r) = docker_answer(ch).await {
+                        inputs.add_stats(&id, r.status, &r.body);
+                    }
+                }
+            }
+            Ok(docker::render(
+                &inputs,
+                &format!("Docker API on {host}"),
+                now,
+            ))
+        })
+    }
+
     /// Network policies and Kyverno (kubectl on the host), as a dashboard.
     #[wasm_bindgen(js_name = kubePolicies)]
     pub fn kube_policies(
@@ -445,6 +511,54 @@ impl Sftp {
 struct KubeList {
     table: labterm_dash::model::Table,
     notes: Vec<String>,
+}
+
+/// Opens an SSH stream to the Docker socket and sends one `GET`.
+async fn docker_send(
+    handle: &client::Handle<Handler>,
+    socket: &str,
+    path: &str,
+) -> Result<russh::Channel<client::Msg>, JsValue> {
+    let ch = handle
+        .channel_open_direct_streamlocal(socket)
+        .await
+        .map_err(|e| {
+            err(format!(
+                "could not open the Docker socket {socket} over SSH ({e}); is the user in the docker group?"
+            ))
+        })?;
+    let req = labterm_dash::http::get("docker", path, None);
+    ch.data(&req[..]).await.map_err(err)?;
+    Ok(ch)
+}
+
+/// Reads one HTTP answer from a [`docker_send`] stream.
+async fn docker_answer(
+    mut ch: russh::Channel<client::Msg>,
+) -> Result<labterm_dash::http::Response, JsValue> {
+    use labterm_dash::http;
+    let mut buf = Vec::new();
+    loop {
+        if let Some((resp, _)) = http::parse(&buf, false).map_err(err)? {
+            let _ = ch.close().await;
+            return Ok(resp);
+        }
+        match ch.wait().await {
+            Some(russh::ChannelMsg::Data { data }) => {
+                if buf.len() + data.len() > http::MAX_RESPONSE {
+                    return Err(err("the Docker answer is too large"));
+                }
+                buf.extend_from_slice(&data);
+            }
+            Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => {
+                return http::parse(&buf, true)
+                    .map_err(err)?
+                    .map(|(r, _)| r)
+                    .ok_or_else(|| err("the Docker engine closed the stream"));
+            }
+            Some(_) => {}
+        }
+    }
 }
 
 /// Runs one read-only kubectl script with the dashboard's limits.

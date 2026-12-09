@@ -40,6 +40,7 @@ import { MyCredentialsSection } from "./MyCredentialsSection";
 import { WebLinksSection } from "./WebLinksSection";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
+import { DockerSectionCard, dockerSectionValid } from "./DockerSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -434,7 +435,13 @@ function HostEditor({
         form.s3.certificateFingerprint.trim() === "" ||
         isFingerprint(form.s3.certificateFingerprint)));
   // A host may have no section yet; SSH, Telnet and the rest get added later.
-  const canSave = addressOk && webdavOk && s3Ok && !save.isPending && !readOnly;
+  const canSave =
+    addressOk &&
+    webdavOk &&
+    s3Ok &&
+    dockerSectionValid(form.docker) &&
+    !save.isPending &&
+    !readOnly;
   const sshPortPlaceholder = String(inh?.port ?? 22);
   const chainName = (id: Uuid | null) =>
     (chains.data ?? []).find((c) => c.id === id)?.data.label ?? null;
@@ -824,7 +831,11 @@ function HostEditor({
                   <IconButton
                     size="small"
                     aria-label={tr("Remove SSH")}
-                    onClick={() => set("ssh", false)}
+                    onClick={() => {
+                      set("ssh", false);
+                      // Docker reads through SSH.
+                      set("docker", null);
+                    }}
                   >
                     <CloseRoundedIcon fontSize="small" />
                   </IconButton>
@@ -1133,6 +1144,20 @@ function HostEditor({
           {form.ssh && hostId && (
             <MyCredentialsSection vaultId={vaultId} scope="host" targetId={hostId} />
           )}
+
+          {form.ssh &&
+            (form.docker ? (
+              <DockerSectionCard
+                value={form.docker}
+                onChange={(d) => set("docker", d)}
+                onRemove={() => set("docker", null)}
+              />
+            ) : (
+              <AddSectionButton
+                label={tr("Add Docker")}
+                onClick={() => set("docker", { source: "api" })}
+              />
+            ))}
 
           {form.web ? (
             <WebSectionCard

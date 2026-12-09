@@ -132,7 +132,7 @@ async fn spawn_full(auth: Auth, tls: Tls, strip_range: bool) -> Server {
         };
         let cert = CertificateDer::from(cert_der.to_vec());
         let key = PrivateKeyDer::try_from(key_der.to_vec()).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(ring_provider());
         let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .unwrap();
@@ -938,4 +938,12 @@ async fn tls_pinning_accepts_only_the_pinned_certificate() {
         }),
         Err(CoreError::Invalid(_))
     ));
+}
+
+// rustls 0.23.48 deprecates the ring provider because ring has no post-quantum key
+// exchange. The workspace keeps ring on purpose (no C toolchain for Android and wasm),
+// so the allow lives in one place per file until we move to a PQ-capable provider.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }

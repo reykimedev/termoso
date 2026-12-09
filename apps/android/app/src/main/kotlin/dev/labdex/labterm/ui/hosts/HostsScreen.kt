@@ -162,6 +162,8 @@ fun HostsScreen(
     onOpenVaultSettings: (String) -> Unit = {},
     /** A cluster's dashboard, from the Clusters tab. */
     onOpenCluster: (String) -> Unit = {},
+    /** A host's Docker dashboard, from the host menu. */
+    onOpenDocker: (String) -> Unit = {},
     onNewCluster: () -> Unit = {},
     onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
@@ -449,6 +451,7 @@ fun HostsScreen(
             onOpenTerminal = onOpenTerminal,
             onForward = { onForward(d.host.id) },
             onOpenWeb = { onOpenWeb(d.host, it) },
+            onDocker = { onOpenDocker(d.host.id) },
             onEdit = { onEditHost(d.host.id) },
             onAddKey = { dialog = HostsDialog.AddKey(d.host) },
             onOpksshSetup = { dialog = HostsDialog.OpksshSetup(d.host) },

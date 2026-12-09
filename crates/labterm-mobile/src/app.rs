@@ -3087,6 +3087,25 @@ impl LabtermApp {
         ))
     }
 
+    /// Open a host's Docker dashboard; [`crate::docker::DockerView::read`] reads it.
+    pub fn docker_open(
+        &self,
+        host_id: String,
+        listener: Arc<dyn ClusterViewListener>,
+    ) -> Result<Arc<crate::docker::DockerView>> {
+        Ok(crate::docker::DockerView::launch(
+            RUNTIME.handle().clone(),
+            crate::docker::DockerLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                host_id: parse_id(&host_id)?,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
     // ── snippets ──
 
     /// Snippets of one vault (all when `None`), in display order.
