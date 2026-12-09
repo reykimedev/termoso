@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod docker;
 pub mod http;
 pub mod kube;
 pub mod kubeconfig;

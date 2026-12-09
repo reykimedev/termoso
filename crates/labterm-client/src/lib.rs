@@ -13,6 +13,7 @@ pub mod access;
 pub mod aikeys;
 pub mod backup;
 pub mod clusters;
+pub mod docker;
 pub mod error;
 pub mod hosts;
 pub mod keychain;

@@ -31,6 +31,7 @@ import {
 } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
+import ViewInArRoundedIcon from "@mui/icons-material/ViewInArRounded";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
@@ -786,6 +787,21 @@ export function HostsPage() {
             },
           ]),
       ...(many ? [] : webMenuItems(h)),
+      ...(!many && h.docker
+        ? [
+            {
+              label: tr("Docker dashboard"),
+              icon: <ViewInArRoundedIcon fontSize="small" />,
+              onClick: () =>
+                openTerminal({
+                  kind: "docker",
+                  host_id: h.id,
+                  vault_id: h.vaultId,
+                  label: h.label || h.address,
+                }),
+            },
+          ]
+        : []),
       ...(hasWebDav(h)
         ? [
             {

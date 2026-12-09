@@ -9,6 +9,7 @@ import * as agent from "./backend/agent";
 import * as acl from "./backend/acl";
 import * as backup from "./backend/backup";
 import * as clusters from "./backend/clusters";
+import * as docker from "./backend/docker";
 import { withBadges } from "./backend/badges";
 import { call, normalizeServer } from "./backend/api";
 import { config } from "./backend/config";
@@ -121,6 +122,7 @@ async function lockNow() {
   idle = null;
   agent.closeAll();
   void clusters.closeAll();
+  void docker.closeAll();
   term.closeAll();
   sftp.closeAll();
   account.stopSync();
@@ -646,6 +648,8 @@ const commands: Record<string, Handler> = {
   cluster_alerts: (a) => clusters.alerts(a.paneId, a.clusterId, a.tool),
   cluster_logs: (a) => clusters.logs(a.paneId, a.clusterId, a.query),
   cluster_close: (a) => clusters.close(a.paneId),
+  docker_read: (a) => docker.read(a.paneId, a.hostId),
+  docker_close: (a) => docker.close(a.paneId),
   cluster_read_ca: () => clusters.readCa(),
   multiplayer_info: () => null,
 

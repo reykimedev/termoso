@@ -8,7 +8,8 @@ and events with a namespace filter, sorting and row details.
 Status: step 1 of the plan in the design doc. The dashboard only reads. It
 works on desktop, Android and iOS (both sources) and in Labterm Web (kubectl
 source), with the resources browser, the Policies view and the monitoring
-tools below. Docker, `kube login` (OIDC), watches and actions follow.
+tools below. The read-only [Docker dashboard](#docker) is step 2. `kube login`
+(OIDC), watches and actions follow.
 
 ## Sources
 
@@ -120,6 +121,36 @@ them instead (`[https://]namespace/service:port[/path]`, like
 link for Grafana. A tool outside the cluster, reached only by its own URL,
 is not read yet.
 
+## Docker
+
+A host with an SSH section can get an optional **Docker** section. Its host
+menu then has **Docker dashboard**, which opens a read-only tab: cards for
+running containers, unhealthy containers, healthy Compose stacks, images
+(with disk use) and the engine version, then a containers table (filter by
+stack) and a Compose stacks table. Nothing starts, stops or changes.
+
+The section picks how Labterm reads Docker, always over the host's own SSH
+connection (same keys, jump hosts and VPN networks):
+
+- **Engine API** (default): Labterm opens an SSH `direct-streamlocal`
+  channel to the socket (`/var/run/docker.sock` unless set) and sends plain
+  `GET` requests: `/info`, `/containers/json?all=1`, `/system/df` and
+  `/containers/{id}/stats?stream=false` for up to 60 running containers.
+  The SSH user needs access to the socket (for example the `docker` group),
+  and the server must allow stream-local forwarding
+  (`AllowStreamLocalForwarding`, on by default).
+- **docker CLI**: runs `docker info`, `ps`, `stats --no-stream` and
+  `system df` with `--format '{{json .}}'`, optionally with `sudo -n` (needs
+  a sudo rule without a password). Use it when stream-local forwarding is off.
+
+**Compose project** limits the dashboard to one project (the
+`com.docker.compose.project` label). Stacks are grouped from the Compose
+labels; their path comes from `com.docker.compose.project.working_dir`.
+
+The desktop tab reads every 15 seconds while visible; Android and iOS do the
+same while the screen is in front. Labterm Web reads both sources too, over
+its own SSH connection per tab.
+
 ## Trust
 
 The API source never trusts on first use. The cluster's CA (PEM) must be
@@ -156,6 +187,13 @@ tab or locking the vault closes the connection.
   `dashboards` the kubectl and API readers (TLS through tokio-rustls with a
   pinned root store).
 - Desktop: `src-tauri/src/clusters.rs`, `src/dashboard/`.
+- Docker: `labterm_dash::docker` (API paths and answers, CLI script and
+  parser, rendering), `Host.docker` (`HostDocker`) in labterm-proto,
+  `labterm_client::docker` (`read` with feature `dashboards`),
+  `SshClient::direct_streamlocal`; desktop `src-tauri/src/docker.rs` and
+  `src/dashboard/DockerPane.tsx`; Labterm Web `Sftp.dockerRead` and overlay
+  `backend/docker.ts`; mobile `labterm-mobile` `docker` (`DockerView`),
+  Android `ui/clusters/DockerScreen.kt`, iOS `DockerDashboardView.swift`.
 - Resources: `labterm_dash::resources` (discovery, `Table` and kubectl text
   parsing, YAML with hidden Secret values), `labterm_client::clusters`
   `kinds_*`, `list_*`, `object_*`; desktop `cluster_kinds`, `cluster_list`,

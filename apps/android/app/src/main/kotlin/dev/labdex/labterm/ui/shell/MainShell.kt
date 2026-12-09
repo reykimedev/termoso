@@ -192,6 +192,7 @@ object Routes {
     const val SFTP = "sftp/{id}"
     const val WEB = "web/{id}"
     const val CLUSTER = "cluster/{id}"
+    const val DOCKER = "docker/{id}"
     const val CLUSTER_NEW = "clusterNew"
     const val CLUSTER_EDIT = "clusterEdit/{id}"
     const val SFTP_PICK = "sftpPick"
@@ -236,6 +237,7 @@ object Routes {
     fun sftp(id: String) = "sftp/$id"
     fun web(id: String) = "web/$id"
     fun cluster(id: String) = "cluster/$id"
+    fun docker(id: String) = "docker/$id"
     fun clusterEdit(id: String) = "clusterEdit/$id"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
@@ -945,10 +947,19 @@ fun MainShell(
                         onForward = { nav.navigate(Routes.pfNew(PfKind.LOCAL, null, it)) },
                         onOpenWeb = ::openWeb,
                         onOpenCluster = { nav.navigate(Routes.cluster(it)) { launchSingleTop = true } },
+                        onOpenDocker = { nav.navigate(Routes.docker(it)) { launchSingleTop = true } },
                         onNewCluster = { nav.navigate(Routes.CLUSTER_NEW) },
                         onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
                     )
                 }
+            }
+            composable(Routes.DOCKER, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.clusters.DockerScreen(
+                    shell = shell,
+                    hostId = entry.arguments?.getString("id") ?: "",
+                    onBack = { nav.popBackStack() },
+                    onEdit = { nav.navigate(Routes.hostEdit(it)) },
+                )
             }
             composable(Routes.CLUSTER, arguments = listOf(idArg)) { entry ->
                 dev.labdex.labterm.ui.clusters.ClusterScreen(

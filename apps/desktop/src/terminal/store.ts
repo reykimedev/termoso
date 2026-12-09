@@ -399,7 +399,8 @@ export function patchClusterPane(
   id: Uuid,
   patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
 ) {
-  if (terminalStore.get().panes[id]?.target.kind === "cluster") patchPane(id, patch);
+  const kind = terminalStore.get().panes[id]?.target.kind;
+  if (kind === "cluster" || kind === "docker") patchPane(id, patch);
 }
 
 export function patchWebPane(
@@ -1745,6 +1746,8 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
       return { title: target.label ?? `${target.scheme} ${target.port}`, subtitle: tr("opening…") };
     case "cluster":
       return { title: target.label ?? tr("Cluster"), subtitle: tr("dashboard") };
+    case "docker":
+      return { title: target.label ?? tr("Docker"), subtitle: tr("Docker") };
   }
 }
 
@@ -1782,7 +1785,7 @@ function startSession(paneId: Uuid, target: OpenTarget) {
   // A web tab opens its web view itself once its pane has a place on screen
   // (see WebPane); there is no terminal session.
   // Dashboards read the cluster themselves (see ClusterPane).
-  if (target.kind === "web" || target.kind === "cluster") return;
+  if (target.kind === "web" || target.kind === "cluster" || target.kind === "docker") return;
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
@@ -1872,7 +1875,10 @@ function newPane(paneId: Uuid, target: OpenTarget): Pane {
     title,
     subtitle,
     protocol: null,
-    hostId: target.kind === "host" || target.kind === "web" ? target.host_id : null,
+    hostId:
+      target.kind === "host" || target.kind === "web" || target.kind === "docker"
+        ? target.host_id
+        : null,
     algorithms: null,
     via: [],
     hostTheme: null,
@@ -2710,6 +2716,7 @@ export async function closePane(paneId: Uuid) {
   removePane(paneId);
   if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "cluster") await ipc.clusterClose(paneId).catch(() => undefined);
+  else if (pane.target.kind === "docker") await ipc.dockerClose(paneId).catch(() => undefined);
   else await ipc.terminalClose(paneId).catch(() => undefined);
 }
 

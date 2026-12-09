@@ -1319,6 +1319,7 @@ mod tests {
                 s3: None,
                 serial: None,
                 web: None,
+                docker: None,
                 env_variables: vec![],
                 keep_alive_interval: None,
                 timeout: None,

@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Rust dashboard callbacks (SSH connecting, prompts) as flows for the UI. */
-private class ClusterBridge : ClusterViewListener {
+internal class ClusterBridge : ClusterViewListener {
     private val _connecting = MutableStateFlow<String?>(null)
     val connecting: StateFlow<String?> = _connecting.asStateFlow()
     private val _prompt = MutableStateFlow<PendingPrompt?>(null)
