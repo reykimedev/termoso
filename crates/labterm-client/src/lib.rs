@@ -16,6 +16,7 @@ pub mod clusters;
 pub mod docker;
 pub mod error;
 pub mod hosts;
+pub mod items;
 pub mod keychain;
 #[cfg(feature = "oidc-cert")]
 pub mod oidc;

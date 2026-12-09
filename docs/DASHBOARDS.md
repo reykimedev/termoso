@@ -172,6 +172,18 @@ and creates one cluster per picked context with its server, CA, default
 namespace and token or client certificate. The kubeconfig itself is not
 stored.
 
+## Groups
+
+A cluster lives in a group like a host. Deleting a group moves its clusters up
+a level, or deletes them with **Delete everything inside**. Duplicating a group
+copies them, and moving or copying a group to another vault takes them along
+(the SSH host they read through is relinked when it moves too, otherwise
+unlinked). A cluster whose group no longer exists shows at the top level.
+
+A cluster can't go into a restricted group yet: its token or key would stay
+under the vault key, readable by every member. Saving one there, moving one
+there, or restricting a group that holds one is refused.
+
 ## Polling
 
 A dashboard tab reads every 5 seconds only while it is visible, and keeps
