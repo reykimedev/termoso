@@ -66,7 +66,7 @@ internal fun AlertsBody(view: ClusterView, tool: ClusterToolItem, refresh: Int, 
             }
         }
     }
-    ToolResult(dash, error, R.string.cluster_reading) { retry++ }
+    ToolResult(dash, error, R.string.dash_loading) { retry++ }
 }
 
 /**
@@ -137,7 +137,7 @@ internal fun LogsBody(view: ClusterView, tool: ClusterToolItem, refresh: Int, on
             }
         }
         Box(Modifier.weight(1f)) {
-            ToolResult(dash, error, R.string.cluster_reading) { runs++ }
+            ToolResult(dash, error, R.string.dash_loading) { runs++ }
         }
     }
 }

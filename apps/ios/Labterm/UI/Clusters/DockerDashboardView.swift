@@ -38,7 +38,7 @@ struct DockerDashboardView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 60)
                 } else {
-                    Text(dash.connecting ?? "Reading Docker…")
+                    Text(dash.connecting ?? "Loading Docker…")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
@@ -59,7 +59,7 @@ struct DockerDashboardView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if dash.reading { ProgressView() }
-                Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
+                Button(paused ? "Resume live updates" : "Pause live updates", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
                     .disabled(dash.reading)
             }
@@ -94,10 +94,10 @@ struct DockerDashboardView: View {
     private var subtitle: String {
         var parts: [String] = []
         if let s = dash.dash?.source { parts.append(s) }
-        if paused { parts.append("Paused") }
+        if paused { parts.append("Live updates paused") }
         if let d = dash.dash {
             let at = Date(timeIntervalSince1970: Double(d.readAt) / 1000)
-            parts.append("Read " + at.formatted(date: .omitted, time: .standard))
+            parts.append("Updated " + at.formatted(date: .omitted, time: .standard))
         }
         return parts.joined(separator: " · ")
     }

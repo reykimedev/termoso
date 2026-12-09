@@ -158,7 +158,7 @@ private struct ToolResultView: View {
                 Text(d.source).font(.caption).foregroundStyle(.secondary)
                 DashboardContent(dash: d)
             } else if error == nil {
-                Text("Reading…")
+                Text("Loading…")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
