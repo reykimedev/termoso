@@ -228,7 +228,8 @@ async function drop(paneId: Uuid) {
   t.conn.free();
 }
 
-export async function read(paneId: Uuid, clusterId: Uuid) {
+/** The cluster and this tab's SSH connection to its kubectl host, opened when needed. */
+async function open(paneId: Uuid, clusterId: Uuid) {
   const c = get<Cluster>(clusterId, KIND);
   if (!c) fail("not_found", "Not found: {kind}", { kind: KIND });
   if (c.data.source !== "kubectl")
@@ -250,18 +251,75 @@ export async function read(paneId: Uuid, clusterId: Uuid) {
     t = { clusterId, conn };
     tabs.set(paneId, t);
   }
+  return { c: c.data, hostId, conn: t.conn };
+}
+
+/** Runs `f` on the tab's connection; a broken connection is opened again on the next read. */
+async function onTab<T>(
+  paneId: Uuid,
+  clusterId: Uuid,
+  f: (c: Cluster, conn: WasmSftp, hostId: Uuid) => Promise<T>,
+): Promise<T> {
+  const { c, hostId, conn } = await open(paneId, clusterId);
   try {
-    return (await t.conn.kubeRead(
-      c.data.context ?? undefined,
-      c.data.namespaces ?? [],
-      `kubectl on ${hostName(hostId) ?? "host"}`,
-      Date.now(),
-    )) as unknown;
+    return await f(c, conn, hostId);
   } catch (e) {
-    // A broken connection is opened again on the next read.
     await drop(paneId);
     throw e;
   }
+}
+
+export function read(paneId: Uuid, clusterId: Uuid) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn, hostId) =>
+      (await conn.kubeRead(
+        c.context ?? undefined,
+        c.namespaces ?? [],
+        `kubectl on ${hostName(hostId) ?? "host"}`,
+        Date.now(),
+      )) as unknown,
+  );
+}
+
+/** Every listable kind, for the resources browser. */
+export function kinds(paneId: Uuid, clusterId: Uuid) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn) => (await conn.kubeKinds(c.context ?? undefined)) as unknown,
+  );
+}
+
+/** One kind's objects as a table. */
+export function listKind(paneId: Uuid, clusterId: Uuid, kind: unknown) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn) =>
+      (await conn.kubeList(c.context ?? undefined, c.namespaces ?? [], kind)) as unknown,
+  );
+}
+
+/** One object as YAML; a Secret's values only when `reveal`. */
+export function object(
+  paneId: Uuid,
+  clusterId: Uuid,
+  o: { kind: unknown; namespace: string | null; name: string; reveal: boolean },
+) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn) =>
+      (await conn.kubeGet(
+        c.context ?? undefined,
+        o.kind,
+        o.namespace ?? undefined,
+        o.name,
+        o.reveal,
+      )) as unknown,
+  );
 }
 
 export async function close(paneId: Uuid) {

@@ -97,7 +97,19 @@ function sortRows(table: DashTable, rows: DashRow[], sort: Sort): DashRow[] {
   return sort.desc ? out.reverse() : out;
 }
 
-function TableView({ table, query }: { table: DashTable; query: string }) {
+/**
+ * One sortable table with an optional column filter. Rows with details expand; with
+ * `onRowClick`, a click opens the row instead (the resources browser shows its YAML).
+ */
+export function TableView({
+  table,
+  query,
+  onRowClick,
+}: {
+  table: DashTable;
+  query: string;
+  onRowClick?: (row: DashRow) => void;
+}) {
   const [sort, setSort] = useState<Sort>(null);
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -179,15 +191,16 @@ function TableView({ table, query }: { table: DashTable; query: string }) {
           </TableHead>
           <TableBody>
             {rows.map((r) => {
-              const expandable = (r.details?.length ?? 0) > 0;
+              const expandable = !onRowClick && (r.details?.length ?? 0) > 0;
+              const click = onRowClick
+                ? () => onRowClick(r)
+                : expandable
+                  ? () => toggle(r.id)
+                  : undefined;
               const isOpen = open.has(r.id);
               return (
                 <Fragment key={r.id}>
-                  <TableRow
-                    hover
-                    onClick={expandable ? () => toggle(r.id) : undefined}
-                    sx={{ cursor: expandable ? "pointer" : undefined }}
-                  >
+                  <TableRow hover onClick={click} sx={{ cursor: click ? "pointer" : undefined }}>
                     <TableCell padding="checkbox">
                       {expandable ? (
                         <IconButton size="small" aria-label={tr("Details")}>

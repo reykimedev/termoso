@@ -338,7 +338,12 @@ pub fn import(
 }
 
 #[cfg(feature = "dashboards")]
-pub use read::{api_target, read_api, read_kubectl};
+pub use labterm_dash::resources::Kind;
+#[cfg(feature = "dashboards")]
+pub use read::{
+    ResourceList, api_target, find_kind, kinds_api, kinds_kubectl, list_api, list_kubectl,
+    object_api, object_kubectl, read_api, read_kubectl,
+};
 
 #[cfg(feature = "dashboards")]
 mod read {
@@ -349,6 +354,7 @@ mod read {
     use labterm_core::ssh::SshClient;
     use labterm_core::transport::{BoxStream, TransportDial};
     use labterm_dash::kube::{Snapshot, render};
+    use labterm_dash::resources::{self, Kind};
     use labterm_dash::{Dashboard, api, http, kubectl};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::client::TlsStream;
@@ -501,45 +507,219 @@ mod read {
         }
     }
 
-    /// Read the cluster from its API server through `dial`. No credential is sent before the
+    /// One API server, one kept-alive TLS connection. No credential is sent before the
     /// server's certificate chained to the pinned CA (the TLS handshake checks it first).
+    struct Api<'a> {
+        dial: &'a dyn TransportDial,
+        c: &'a Cluster,
+        s: api::Server,
+        cfg: Arc<rustls::ClientConfig>,
+        bearer: Option<String>,
+        conn: Option<TlsStream<BoxStream>>,
+        buf: Vec<u8>,
+    }
+
+    impl<'a> Api<'a> {
+        fn new(dial: &'a dyn TransportDial, c: &'a Cluster) -> Result<Self> {
+            Ok(Self {
+                dial,
+                c,
+                s: api::server(&c.server).map_err(dash)?,
+                cfg: Arc::new(tls_config(c)?),
+                bearer: (c.auth == CLUSTER_AUTH_TOKEN)
+                    .then(|| c.token.clone())
+                    .flatten(),
+                conn: None,
+                buf: Vec::new(),
+            })
+        }
+
+        fn prefix(&self) -> &str {
+            &self.s.prefix
+        }
+
+        async fn get(&mut self, path: &str, accept: &str) -> Result<http::Response> {
+            let req = http::get_accept(&self.s.authority, path, self.bearer.as_deref(), accept);
+            if self.conn.is_none() {
+                self.conn = Some(connect(self.dial, &self.cfg, self.c, &self.s).await?);
+                self.buf.clear();
+            }
+            let stream = self.conn.as_mut().expect("connected above");
+            let resp = match exchange(stream, &mut self.buf, &req).await {
+                Ok(r) => r,
+                Err(_) => {
+                    // A kept-alive connection the server dropped: one fresh try.
+                    let mut fresh = connect(self.dial, &self.cfg, self.c, &self.s).await?;
+                    self.buf.clear();
+                    let resp = exchange(&mut fresh, &mut self.buf, &req).await?;
+                    self.conn = Some(fresh);
+                    resp
+                }
+            };
+            if resp.close {
+                self.conn = None;
+            }
+            Ok(resp)
+        }
+
+        /// `get` that fails on anything but 200.
+        async fn get_ok(&mut self, path: &str, accept: &str) -> Result<Vec<u8>> {
+            let r = self.get(path, accept).await?;
+            if r.status == 200 {
+                Ok(r.body)
+            } else {
+                Err(dash(resources::api_error(r.status, &r.body)))
+            }
+        }
+    }
+
+    /// Read the cluster from its API server through `dial`.
     pub async fn read_api(
         dial: &dyn TransportDial,
         c: &Cluster,
         source: &str,
     ) -> Result<Dashboard> {
-        let s = api::server(&c.server).map_err(dash)?;
-        let cfg = Arc::new(tls_config(c)?);
-        let bearer = (c.auth == CLUSTER_AUTH_TOKEN)
-            .then(|| c.token.clone())
-            .flatten();
+        let mut a = Api::new(dial, c)?;
         let mut snap = Snapshot::default();
-        let mut conn: Option<TlsStream<BoxStream>> = None;
-        let mut buf = Vec::new();
-        for r in api::requests(&s.prefix, &c.namespaces).map_err(dash)? {
-            let req = http::get(&s.authority, &r.path, bearer.as_deref());
-            if conn.is_none() {
-                conn = Some(connect(dial, &cfg, c, &s).await?);
-                buf.clear();
-            }
-            let stream = conn.as_mut().expect("connected above");
-            let resp = match exchange(stream, &mut buf, &req).await {
-                Ok(r) => r,
-                Err(_) => {
-                    // A kept-alive connection the server dropped: one fresh try.
-                    let mut fresh = connect(dial, &cfg, c, &s).await?;
-                    buf.clear();
-                    let resp = exchange(&mut fresh, &mut buf, &req).await?;
-                    conn = Some(fresh);
-                    resp
-                }
-            };
-            if resp.close {
-                conn = None;
-            }
+        for r in api::requests(a.prefix(), &c.namespaces).map_err(dash)? {
+            let resp = a.get(&r.path, "application/json").await?;
             api::add(&mut snap, r.section, resp.status, &resp.body).map_err(dash)?;
         }
         Ok(render(&snap, source, now()))
+    }
+
+    /// A list of one kind, and what the user should know about it (cut short, say).
+    #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+    pub struct ResourceList {
+        pub table: labterm_dash::Table,
+        pub notes: Vec<String>,
+    }
+
+    fn kind_of(kinds: &[Kind], id: &str) -> Result<Kind> {
+        kinds
+            .iter()
+            .find(|k| k.id() == id)
+            .cloned()
+            .ok_or_else(|| ClientError::invalid(format!("the cluster has no kind {id}")))
+    }
+
+    /// Every listable kind, from the API's discovery. Groups that fail (an aggregated API
+    /// that is down) are left out.
+    pub async fn kinds_api(dial: &dyn TransportDial, c: &Cluster) -> Result<Vec<Kind>> {
+        let mut a = Api::new(dial, c)?;
+        let prefix = a.prefix().to_owned();
+        let core = a
+            .get_ok(&format!("{prefix}/api/v1"), "application/json")
+            .await?;
+        let mut kinds = resources::api_resource_list(&core).map_err(dash)?;
+        let groups = a
+            .get_ok(&format!("{prefix}/apis"), "application/json")
+            .await?;
+        for gv in resources::api_group_versions(&groups).map_err(dash)? {
+            if let Ok(body) = a
+                .get_ok(&format!("{prefix}/apis/{gv}"), "application/json")
+                .await
+                && let Ok(k) = resources::api_resource_list(&body)
+            {
+                kinds.extend(k);
+            }
+        }
+        Ok(resources::tidy(kinds))
+    }
+
+    /// One kind as a table, in the cluster's namespaces (all when it names none).
+    pub async fn list_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        kind: &Kind,
+    ) -> Result<ResourceList> {
+        let mut a = Api::new(dial, c)?;
+        let prefix = a.prefix().to_owned();
+        let scopes: Vec<Option<&str>> = if kind.namespaced && !c.namespaces.is_empty() {
+            c.namespaces.iter().map(|n| Some(n.as_str())).collect()
+        } else {
+            vec![None]
+        };
+        let mut bodies = Vec::new();
+        for ns in scopes {
+            let path = kind.list_path(&prefix, ns).map_err(dash)?;
+            bodies.push(a.get_ok(&path, resources::TABLE_ACCEPT).await?);
+        }
+        let (table, notes) = resources::api_table(kind, &bodies, kind.namespaced).map_err(dash)?;
+        Ok(ResourceList { table, notes })
+    }
+
+    /// One object as YAML; a Secret's values only when `reveal`.
+    pub async fn object_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        kind: &Kind,
+        ns: Option<&str>,
+        name: &str,
+        reveal: bool,
+    ) -> Result<String> {
+        let mut a = Api::new(dial, c)?;
+        let path = kind.object_path(a.prefix(), ns, name).map_err(dash)?;
+        let body = a.get_ok(&path, "application/json").await?;
+        resources::object_yaml(&body, reveal).map_err(dash)
+    }
+
+    async fn run_kubectl(client: &SshClient, cmd: &str) -> Result<String> {
+        let out = client
+            .exec_limited(cmd, kubectl::MAX_OUTPUT, Duration::from_secs(60))
+            .await?;
+        if out.timed_out {
+            return Err(ClientError::invalid(
+                "kubectl did not answer within 60 seconds",
+            ));
+        }
+        if out.truncated {
+            return Err(ClientError::invalid(
+                "the answer is too large to read at once; limit the cluster to some namespaces",
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Every listable kind, from `kubectl api-resources` on the cluster's host.
+    pub async fn kinds_kubectl(client: &SshClient, c: &Cluster) -> Result<Vec<Kind>> {
+        let cmd = resources::kubectl_kinds_script(c.context.as_deref()).map_err(dash)?;
+        resources::kubectl_kinds(&run_kubectl(client, &cmd).await?).map_err(dash)
+    }
+
+    /// One kind as `kubectl get -o wide` shows it.
+    pub async fn list_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        kind: &Kind,
+    ) -> Result<ResourceList> {
+        let cmd = resources::kubectl_list_script(c.context.as_deref(), kind, &c.namespaces)
+            .map_err(dash)?;
+        let table =
+            resources::kubectl_table(kind, &run_kubectl(client, &cmd).await?).map_err(dash)?;
+        Ok(ResourceList {
+            table,
+            notes: Vec::new(),
+        })
+    }
+
+    /// One object as YAML; a Secret's values only when `reveal`.
+    pub async fn object_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        kind: &Kind,
+        ns: Option<&str>,
+        name: &str,
+        reveal: bool,
+    ) -> Result<String> {
+        let cmd =
+            resources::kubectl_object_script(c.context.as_deref(), kind, ns, name).map_err(dash)?;
+        resources::kubectl_object(&run_kubectl(client, &cmd).await?, reveal).map_err(dash)
+    }
+
+    /// The kind with this id among `kinds` (from [`kinds_api`] / [`kinds_kubectl`]).
+    pub fn find_kind(kinds: &[Kind], id: &str) -> Result<Kind> {
+        kind_of(kinds, id)
     }
 }
 

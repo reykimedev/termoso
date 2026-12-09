@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  IconButton,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
@@ -9,6 +20,7 @@ import { SearchField } from "@/components/ui";
 import { tr } from "@/i18n";
 import { patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
 import { DashboardView, stateColor, stateLabel } from "./DashboardView";
+import { ResourcesView } from "./ResourcesView";
 
 /** Seconds between reads while the tab is on screen. */
 const REFRESH_SECONDS = 5;
@@ -29,6 +41,8 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
   const [pageVisible, setPageVisible] = useState(!document.hidden);
   const [updated, setUpdated] = useState<Date | null>(null);
   const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<"overview" | "resources">("overview");
+  const [reloadKey, setReloadKey] = useState(0);
   const busy = useRef(false);
 
   const read = useCallback(async () => {
@@ -69,7 +83,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
     };
   }, []);
 
-  const live = onScreen && pageVisible && !paused;
+  const live = onScreen && pageVisible && !paused && mode === "overview";
   useEffect(() => {
     if (!live) return;
     const first = window.setTimeout(() => void read(), 0);
@@ -111,37 +125,63 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
           {updated && ` · ${tr("updated {time}", { time: updated.toLocaleTimeString() })}`}
           {!live && dash && ` · ${tr("paused")}`}
         </Typography>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={mode}
+          onChange={(_e, v: "overview" | "resources" | null) => v && setMode(v)}
+        >
+          <ToggleButton value="overview">{tr("Overview")}</ToggleButton>
+          <ToggleButton value="resources">{tr("Resources")}</ToggleButton>
+        </ToggleButtonGroup>
         <SearchField value={query} onChange={setQuery} placeholder={tr("Filter")} />
-        <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
-          <IconButton size="small" onClick={() => setPaused((p) => !p)}>
-            {paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
-          </IconButton>
-        </Tooltip>
+        {mode === "overview" && (
+          <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
+            <IconButton size="small" onClick={() => setPaused((p) => !p)}>
+              {paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
+            </IconButton>
+          </Tooltip>
+        )}
         <Tooltip title={tr("Refresh")}>
           <span>
-            <IconButton size="small" onClick={() => void read()} disabled={loading}>
+            <IconButton
+              size="small"
+              onClick={() => (mode === "overview" ? void read() : setReloadKey((k) => k + 1))}
+              disabled={mode === "overview" && loading}
+            >
               <RefreshRoundedIcon />
             </IconButton>
           </span>
         </Tooltip>
       </Stack>
-      {error && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={() => void read()}>
-              {tr("Retry")}
-            </Button>
-          }
-        >
-          {error}
-        </Alert>
-      )}
-      {dash ? (
-        <DashboardView dash={dash} query={query} />
+      {mode === "resources" ? (
+        <ResourcesView
+          paneId={paneId}
+          clusterId={target.cluster_id}
+          query={query}
+          reloadKey={reloadKey}
+        />
       ) : (
-        !error && <Typography color="text.secondary">{tr("Reading the cluster…")}</Typography>
+        <>
+          {error && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" size="small" onClick={() => void read()}>
+                  {tr("Retry")}
+                </Button>
+              }
+            >
+              {error}
+            </Alert>
+          )}
+          {dash ? (
+            <DashboardView dash={dash} query={query} />
+          ) : (
+            !error && <Typography color="text.secondary">{tr("Reading the cluster…")}</Typography>
+          )}
+        </>
       )}
     </Box>
   );

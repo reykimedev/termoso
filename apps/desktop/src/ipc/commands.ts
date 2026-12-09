@@ -7,6 +7,8 @@ import type {
   ClusterForm,
   Dashboard,
   KubeCandidate,
+  KubeKind,
+  ResourceList,
   WebBounds,
   WebEvent,
   CertInfo,
@@ -1026,6 +1028,18 @@ export const clusterImport = (
 export const clusterRead = (paneId: Uuid, clusterId: Uuid) =>
   invoke<Dashboard>("cluster_read", { paneId, clusterId });
 export const clusterClose = (paneId: Uuid) => invoke<null>("cluster_close", { paneId });
+/** Every kind the cluster lists, CRDs included (resources browser). */
+export const clusterKinds = (paneId: Uuid, clusterId: Uuid) =>
+  invoke<KubeKind[]>("cluster_kinds", { paneId, clusterId });
+/** One kind as a table with `kubectl get`'s columns. */
+export const clusterList = (paneId: Uuid, clusterId: Uuid, kind: KubeKind) =>
+  invoke<ResourceList>("cluster_list", { paneId, clusterId, kind });
+/** One object as YAML; Secret values only with `reveal`. */
+export const clusterObject = (
+  paneId: Uuid,
+  clusterId: Uuid,
+  object: { kind: KubeKind; namespace: string | null; name: string; reveal: boolean },
+) => invoke<string>("cluster_object", { paneId, clusterId, object });
 /** The cluster CA (PEM) read from a control-plane node over SSH. */
 export const clusterReadCa = (hostId: Uuid) => invoke<string>("cluster_read_ca", { hostId });
 export const teamDelete = (teamId: Uuid) => invoke<null>("team_delete", { teamId });

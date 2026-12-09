@@ -57,4 +57,11 @@
     <string name="cluster_state_unknown">Unknown</string>
     <string name="cluster_state_warning">Warning</string>
     <string name="cluster_state_failing">Failing</string>
+    <string name="cluster_overview">Overview</string>
+    <string name="cluster_resources">Resources</string>
+    <string name="cluster_kind">Kind</string>
+    <string name="cluster_find_kind">Find a kind</string>
+    <string name="cluster_yaml">YAML</string>
+    <string name="cluster_show_values">Show values</string>
+    <string name="cluster_hide_values">Hide values</string>
 </resources>

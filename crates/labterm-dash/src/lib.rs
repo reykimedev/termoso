@@ -17,6 +17,7 @@ pub mod kubeconfig;
 pub mod kubectl;
 pub mod model;
 pub mod quantity;
+pub mod resources;
 pub mod time;
 
 pub use model::{Card, Cell, Column, Dashboard, Detail, Row, State, Table};

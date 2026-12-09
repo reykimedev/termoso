@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use labterm_client::clusters::{self, ClusterCard, ClusterForm};
+use labterm_client::clusters::{self, ClusterCard, ClusterForm, Kind, ResourceList};
 use labterm_client::webproxy::{DirectDial, SshDial};
 use labterm_core::model::{CLUSTER_SOURCE_API, Cluster, Host};
 use labterm_core::transport::TransportDial;
@@ -74,14 +74,34 @@ fn host_name(h: &Host) -> String {
     }
 }
 
-/// Read a cluster for the dashboard tab `pane_id`.
-#[tauri::command]
-pub async fn cluster_read(
-    app: AppHandle,
-    dashboards: State<'_, Dashboards>,
+/// What a dashboard tab asks of its cluster.
+enum Op {
+    Dashboard,
+    Kinds,
+    List(Kind),
+    Object {
+        kind: Kind,
+        namespace: Option<String>,
+        name: String,
+        reveal: bool,
+    },
+}
+
+enum Out {
+    Dashboard(Dashboard),
+    Kinds(Vec<Kind>),
+    List(ResourceList),
+    Yaml(String),
+}
+
+/// Run `op` for the dashboard tab `pane_id`, connecting its SSH host the first time.
+async fn run(
+    app: &AppHandle,
+    dashboards: &Dashboards,
     pane_id: Uuid,
     cluster_id: Uuid,
-) -> Result<Dashboard> {
+    op: Op,
+) -> Result<Out> {
     let store = app.state::<AppState>().store()?;
     let cluster = store.require::<Cluster>(cluster_id)?;
     let c = cluster.data.clone();
@@ -103,7 +123,7 @@ pub async fn cluster_read(
     if let Some(v) = &via
         && live.conn.is_none()
     {
-        live.conn = Some(sessions::connect_host(&app, pane_id, v.id, Some(v.vault_id)).await?);
+        live.conn = Some(sessions::connect_host(app, pane_id, v.id, Some(v.vault_id)).await?);
     }
     let read = async {
         if c.source == CLUSTER_SOURCE_API {
@@ -130,15 +150,51 @@ pub async fn cluster_read(
                     None => (Arc::new(DirectDial { pin: None }), "API, direct".to_owned()),
                 },
             };
-            Ok::<_, DesktopError>(clusters::read_api(dial.as_ref(), &c, &label).await?)
+            let d = dial.as_ref();
+            Ok::<_, DesktopError>(match op {
+                Op::Dashboard => Out::Dashboard(clusters::read_api(d, &c, &label).await?),
+                Op::Kinds => Out::Kinds(clusters::kinds_api(d, &c).await?),
+                Op::List(k) => Out::List(clusters::list_api(d, &c, &k).await?),
+                Op::Object {
+                    kind,
+                    namespace,
+                    name,
+                    reveal,
+                } => Out::Yaml(
+                    clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal).await?,
+                ),
+            })
         } else {
             let (Some(conn), Some(v)) = (&live.conn, &via) else {
                 return Err(DesktopError::invalid(
                     "Pick the SSH host that runs kubectl.",
                 ));
             };
-            let label = format!("kubectl on {}", host_name(&v.data));
-            Ok(clusters::read_kubectl(&conn.client, &c, &label).await?)
+            let client = &conn.client;
+            Ok(match op {
+                Op::Dashboard => {
+                    let label = format!("kubectl on {}", host_name(&v.data));
+                    Out::Dashboard(clusters::read_kubectl(client, &c, &label).await?)
+                }
+                Op::Kinds => Out::Kinds(clusters::kinds_kubectl(client, &c).await?),
+                Op::List(k) => Out::List(clusters::list_kubectl(client, &c, &k).await?),
+                Op::Object {
+                    kind,
+                    namespace,
+                    name,
+                    reveal,
+                } => Out::Yaml(
+                    clusters::object_kubectl(
+                        client,
+                        &c,
+                        &kind,
+                        namespace.as_deref(),
+                        &name,
+                        reveal,
+                    )
+                    .await?,
+                ),
+            })
         }
     };
     let result = tokio::time::timeout(Duration::from_secs(90), read)
@@ -154,6 +210,83 @@ pub async fn cluster_read(
         }
     }
     result
+}
+
+/// Which object [`cluster_object`] reads.
+#[derive(serde::Deserialize)]
+pub struct ObjectRef {
+    kind: Kind,
+    namespace: Option<String>,
+    name: String,
+    reveal: bool,
+}
+
+fn unexpected() -> DesktopError {
+    DesktopError::invalid("unexpected answer")
+}
+
+/// Read a cluster for the dashboard tab `pane_id`.
+#[tauri::command]
+pub async fn cluster_read(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+) -> Result<Dashboard> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::Dashboard).await? {
+        Out::Dashboard(d) => Ok(d),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Every kind the cluster lists (CRDs included), for the resources browser.
+#[tauri::command]
+pub async fn cluster_kinds(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+) -> Result<Vec<Kind>> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::Kinds).await? {
+        Out::Kinds(k) => Ok(k),
+        _ => Err(unexpected()),
+    }
+}
+
+/// One kind as a table, with `kubectl get`'s columns.
+#[tauri::command]
+pub async fn cluster_list(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+    kind: Kind,
+) -> Result<ResourceList> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::List(kind)).await? {
+        Out::List(l) => Ok(l),
+        _ => Err(unexpected()),
+    }
+}
+
+/// One object as YAML. Secret values only when `reveal` (the user pressed Show).
+#[tauri::command]
+pub async fn cluster_object(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+    object: ObjectRef,
+) -> Result<String> {
+    let op = Op::Object {
+        kind: object.kind,
+        namespace: object.namespace,
+        name: object.name,
+        reveal: object.reveal,
+    };
+    match run(&app, &dashboards, pane_id, cluster_id, op).await? {
+        Out::Yaml(y) => Ok(y),
+        _ => Err(unexpected()),
+    }
 }
 
 /// The dashboard tab closed.

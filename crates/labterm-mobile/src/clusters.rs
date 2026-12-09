@@ -9,13 +9,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use labterm_client::clusters::{self, ClusterCard, ClusterForm};
+use labterm_client::clusters::{self, ClusterCard, ClusterForm, Kind};
 use labterm_client::webproxy::{DirectDial, SshDial};
 use labterm_core::model::{CLUSTER_SOURCE_API, Cluster, ResolvedHost};
 use labterm_core::ssh::{SshClient, SshTarget};
 use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
-use labterm_dash::model::{Dashboard, State};
+use labterm_dash::model::{Dashboard, State, Table};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -212,6 +212,98 @@ pub struct DashboardItem {
     pub read_at: i64,
 }
 
+impl From<Table> for DashTableItem {
+    fn from(t: Table) -> Self {
+        Self {
+            id: t.id,
+            title: t.title,
+            columns: t
+                .columns
+                .into_iter()
+                .map(|c| DashColumnItem {
+                    id: c.id,
+                    label: c.label,
+                    numeric: c.numeric,
+                })
+                .collect(),
+            rows: t
+                .rows
+                .into_iter()
+                .map(|r| DashRowItem {
+                    id: r.id,
+                    state: r.state.into(),
+                    cells: r
+                        .cells
+                        .into_iter()
+                        .map(|c| DashCellItem {
+                            text: c.text,
+                            state: c.state.map(Into::into),
+                            sort: c.sort,
+                        })
+                        .collect(),
+                    details: r
+                        .details
+                        .into_iter()
+                        .map(|d| DashDetailItem {
+                            label: d.label,
+                            value: d.value,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            filter: t.filter,
+        }
+    }
+}
+
+/// One Kubernetes resource kind (built-in or CRD), for the resources browser.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KubeKindItem {
+    /// API group, empty for the core group.
+    pub group: String,
+    pub version: String,
+    /// `Deployment`.
+    pub kind: String,
+    /// Plural resource name, `deployments`.
+    pub name: String,
+    pub namespaced: bool,
+    pub short_names: Vec<String>,
+}
+
+impl From<Kind> for KubeKindItem {
+    fn from(k: Kind) -> Self {
+        Self {
+            group: k.group,
+            version: k.version,
+            kind: k.kind,
+            name: k.name,
+            namespaced: k.namespaced,
+            short_names: k.short_names,
+        }
+    }
+}
+
+impl From<KubeKindItem> for Kind {
+    fn from(k: KubeKindItem) -> Self {
+        Self {
+            group: k.group,
+            version: k.version,
+            kind: k.kind,
+            name: k.name,
+            namespaced: k.namespaced,
+            short_names: k.short_names,
+        }
+    }
+}
+
+/// One kind's objects. Row ids are `namespace/name`, or `name` for cluster-wide kinds.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ResourceListItem {
+    pub table: DashTableItem,
+    /// "Showing the first 2000 only."
+    pub notes: Vec<String>,
+}
+
 impl From<Dashboard> for DashboardItem {
     fn from(d: Dashboard) -> Self {
         Self {
@@ -228,49 +320,7 @@ impl From<Dashboard> for DashboardItem {
                     state: c.state.into(),
                 })
                 .collect(),
-            tables: d
-                .tables
-                .into_iter()
-                .map(|t| DashTableItem {
-                    id: t.id,
-                    title: t.title,
-                    columns: t
-                        .columns
-                        .into_iter()
-                        .map(|c| DashColumnItem {
-                            id: c.id,
-                            label: c.label,
-                            numeric: c.numeric,
-                        })
-                        .collect(),
-                    rows: t
-                        .rows
-                        .into_iter()
-                        .map(|r| DashRowItem {
-                            id: r.id,
-                            state: r.state.into(),
-                            cells: r
-                                .cells
-                                .into_iter()
-                                .map(|c| DashCellItem {
-                                    text: c.text,
-                                    state: c.state.map(Into::into),
-                                    sort: c.sort,
-                                })
-                                .collect(),
-                            details: r
-                                .details
-                                .into_iter()
-                                .map(|d| DashDetailItem {
-                                    label: d.label,
-                                    value: d.value,
-                                })
-                                .collect(),
-                        })
-                        .collect(),
-                    filter: t.filter,
-                })
-                .collect(),
+            tables: d.tables.into_iter().map(Into::into).collect(),
             notes: d.notes,
             read_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -417,6 +467,26 @@ pub struct ClusterView {
     runtime: tokio::runtime::Handle,
 }
 
+/// What one call on the open cluster reads.
+enum Op {
+    Dashboard,
+    Kinds,
+    List(Kind),
+    Object {
+        kind: Kind,
+        namespace: Option<String>,
+        name: String,
+        reveal: bool,
+    },
+}
+
+enum Out {
+    Dashboard(Dashboard),
+    Kinds(Vec<Kind>),
+    List(clusters::ResourceList),
+    Yaml(String),
+}
+
 pub(crate) struct ClusterLaunch {
     pub store: Arc<Store>,
     pub secrets: Arc<SecretCache>,
@@ -464,7 +534,7 @@ impl ClusterView {
         connect_resolved(&self.conn, &self.settings, target, Some(host)).await
     }
 
-    async fn read_once(&self) -> Result<Dashboard> {
+    async fn read_once(&self, op: Op) -> Result<Out> {
         let cluster = self.store.require::<Cluster>(self.cluster_id)?;
         let c = cluster.data;
         let via = match c.host_id {
@@ -509,13 +579,49 @@ impl ClusterView {
                         None => (Arc::new(DirectDial { pin: None }), "API, direct".into()),
                     },
                 };
-                Ok::<_, MobileError>(clusters::read_api(dial.as_ref(), &c, &label).await?)
+                let d = dial.as_ref();
+                Ok::<_, MobileError>(match op {
+                    Op::Dashboard => Out::Dashboard(clusters::read_api(d, &c, &label).await?),
+                    Op::Kinds => Out::Kinds(clusters::kinds_api(d, &c).await?),
+                    Op::List(k) => Out::List(clusters::list_api(d, &c, &k).await?),
+                    Op::Object {
+                        kind,
+                        namespace,
+                        name,
+                        reveal,
+                    } => Out::Yaml(
+                        clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal)
+                            .await?,
+                    ),
+                })
             } else {
                 let (Some((client, _)), Some(v)) = (&*ssh, &via) else {
                     return Err(MobileError::invalid("Pick the SSH host that runs kubectl."));
                 };
                 let label = format!("kubectl on {}", name(v));
-                Ok(clusters::read_kubectl(client, &c, &label).await?)
+                Ok(match op {
+                    Op::Dashboard => {
+                        Out::Dashboard(clusters::read_kubectl(client, &c, &label).await?)
+                    }
+                    Op::Kinds => Out::Kinds(clusters::kinds_kubectl(client, &c).await?),
+                    Op::List(k) => Out::List(clusters::list_kubectl(client, &c, &k).await?),
+                    Op::Object {
+                        kind,
+                        namespace,
+                        name,
+                        reveal,
+                    } => Out::Yaml(
+                        clusters::object_kubectl(
+                            client,
+                            &c,
+                            &kind,
+                            namespace.as_deref(),
+                            &name,
+                            reveal,
+                        )
+                        .await?,
+                    ),
+                })
             }
         };
         let result = tokio::time::timeout(Duration::from_secs(90), read)
@@ -531,22 +637,74 @@ impl ClusterView {
     }
 }
 
-#[uniffi::export]
 impl ClusterView {
-    /// Read the cluster once (connecting its SSH host the first time, with
-    /// the usual prompts). Blocks up to about 90 seconds: call off the main
-    /// thread, and only while the dashboard is on screen.
-    pub fn read(&self) -> Result<DashboardItem> {
+    fn call(&self, op: Op) -> Result<Out> {
         let _one = self.reading.lock().expect("reading poisoned");
         if self.stopped.is_cancelled() {
             return Err(MobileError::Cancelled);
         }
         self.runtime.block_on(async {
             tokio::select! {
-                r = self.read_once() => r.map(Into::into).map_err(|e| self.conn.map_error(e)),
+                r = self.read_once(op) => r.map_err(|e| self.conn.map_error(e)),
                 _ = self.stopped.cancelled() => Err(MobileError::Cancelled),
             }
         })
+    }
+}
+
+fn unexpected() -> MobileError {
+    MobileError::invalid("unexpected answer from the cluster reader")
+}
+
+#[uniffi::export]
+impl ClusterView {
+    /// Read the cluster once (connecting its SSH host the first time, with
+    /// the usual prompts). Blocks up to about 90 seconds: call off the main
+    /// thread, and only while the dashboard is on screen.
+    pub fn read(&self) -> Result<DashboardItem> {
+        match self.call(Op::Dashboard)? {
+            Out::Dashboard(d) => Ok(d.into()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Every kind the cluster can list, CRDs included. Blocks like [`Self::read`].
+    pub fn kinds(&self) -> Result<Vec<KubeKindItem>> {
+        match self.call(Op::Kinds)? {
+            Out::Kinds(k) => Ok(k.into_iter().map(Into::into).collect()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// One kind's objects with kubectl's columns. Blocks like [`Self::read`].
+    pub fn list_objects(&self, kind: KubeKindItem) -> Result<ResourceListItem> {
+        match self.call(Op::List(kind.into()))? {
+            Out::List(l) => Ok(ResourceListItem {
+                table: l.table.into(),
+                notes: l.notes,
+            }),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// One object as YAML. A Secret's values read "(hidden)" unless `reveal`.
+    /// Blocks like [`Self::read`].
+    pub fn object_yaml(
+        &self,
+        kind: KubeKindItem,
+        namespace: Option<String>,
+        name: String,
+        reveal: bool,
+    ) -> Result<String> {
+        match self.call(Op::Object {
+            kind: kind.into(),
+            namespace,
+            name,
+            reveal,
+        })? {
+            Out::Yaml(y) => Ok(y),
+            _ => Err(unexpected()),
+        }
     }
 
     /// Reply to a prompt raised through the listener.

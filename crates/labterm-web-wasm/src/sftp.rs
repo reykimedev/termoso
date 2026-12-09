@@ -269,12 +269,96 @@ impl Sftp {
         })
     }
 
+    /// Every kind the cluster lists (`kubectl api-resources`), for the resources browser.
+    #[wasm_bindgen(js_name = kubeKinds)]
+    pub fn kube_kinds(&self, context: Option<String>) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::resources;
+            let cmd = resources::kubectl_kinds_script(context.as_deref()).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            resources::kubectl_kinds(&out).map_err(err)
+        })
+    }
+
+    /// One kind (a `labterm_dash::resources::Kind`) as `kubectl get -o wide` shows it, as
+    /// `{ table, notes }`.
+    #[wasm_bindgen(js_name = kubeList)]
+    pub fn kube_list(
+        &self,
+        context: Option<String>,
+        namespaces: Vec<String>,
+        kind: JsValue,
+    ) -> Promise {
+        let kind: Result<labterm_dash::resources::Kind, _> = serde_wasm_bindgen::from_value(kind);
+        run(&self.inner, |i| async move {
+            use labterm_dash::resources;
+            let kind = kind.map_err(err)?;
+            let cmd = resources::kubectl_list_script(context.as_deref(), &kind, &namespaces)
+                .map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            let table = resources::kubectl_table(&kind, &out).map_err(err)?;
+            Ok(KubeList {
+                table,
+                notes: Vec::new(),
+            })
+        })
+    }
+
+    /// One object as YAML; a Secret's values only when `reveal`.
+    #[wasm_bindgen(js_name = kubeGet)]
+    pub fn kube_get(
+        &self,
+        context: Option<String>,
+        kind: JsValue,
+        namespace: Option<String>,
+        name: String,
+        reveal: bool,
+    ) -> Promise {
+        let kind: Result<labterm_dash::resources::Kind, _> = serde_wasm_bindgen::from_value(kind);
+        run(&self.inner, |i| async move {
+            use labterm_dash::resources;
+            let kind = kind.map_err(err)?;
+            let cmd = resources::kubectl_object_script(
+                context.as_deref(),
+                &kind,
+                namespace.as_deref(),
+                &name,
+            )
+            .map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            resources::kubectl_object(&out, reveal).map_err(err)
+        })
+    }
+
     pub fn close(&self) -> Promise {
         run(
             &self.inner,
             |i| async move { i.sftp.close().await.map_err(err) },
         )
     }
+}
+
+/// One page of a kind, like the desktop's `ResourceList`.
+#[derive(Serialize)]
+struct KubeList {
+    table: labterm_dash::model::Table,
+    notes: Vec<String>,
+}
+
+/// Runs one read-only kubectl script with the dashboard's limits.
+async fn kube_exec(handle: &client::Handle<Handler>, cmd: &str) -> Result<String, JsValue> {
+    let out = crate::agent::exec(handle, cmd, labterm_dash::kubectl::MAX_OUTPUT, 60)
+        .await
+        .map_err(err)?;
+    if out.timed_out {
+        return Err(err("kubectl did not answer within 60 seconds"));
+    }
+    if out.truncated {
+        return Err(err(
+            "the answer is too large to read at once; limit the cluster to some namespaces",
+        ));
+    }
+    Ok(out.stdout)
 }
 
 /// Opens an SFTP session: the same options as `connect` (relay URL, host, pins, auth).

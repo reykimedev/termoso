@@ -59,7 +59,7 @@ pub use backup::{
 pub use clusters::{
     ClusterDraft, ClusterItem, ClusterView, ClusterViewListener, DashCardItem, DashCellItem,
     DashColumnItem, DashDetailItem, DashRowItem, DashState, DashTableItem, DashboardItem,
-    KubeContextItem,
+    KubeContextItem, KubeKindItem, ResourceListItem,
 };
 pub use connect::{
     ConnectStage, HostKeyChoice, InteractiveQuestionInfo, PromptAnswer, PromptRequest,

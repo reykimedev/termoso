@@ -3801,3 +3801,19 @@ export interface Dashboard {
   tables: DashTable[];
   notes: string[];
 }
+
+/** One Kubernetes resource kind from API discovery. */
+export interface KubeKind {
+  group: string;
+  version: string;
+  kind: string;
+  name: string;
+  namespaced: boolean;
+  short_names: string[];
+}
+
+/** One page of objects of a kind, as a dashboard table. */
+export interface ResourceList {
+  table: DashTable;
+  notes: string[];
+}
