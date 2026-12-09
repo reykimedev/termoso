@@ -12,7 +12,7 @@ repository.workspace = true
 thiserror = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Networking_WindowsWebServices",
   "Win32_System_LibraryLoader",
