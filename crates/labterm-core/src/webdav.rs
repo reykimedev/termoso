@@ -755,7 +755,7 @@ fn tls_config_with(
     verifier: Arc<dyn ServerCertVerifier>,
     identity: Option<&ClientIdentity>,
 ) -> Result<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("ring supports the default protocol versions")
@@ -891,13 +891,13 @@ pub(crate) fn transport(cfg: &WebDavConfig) -> Result<Transport> {
             Some(tls_config_with(
                 Arc::new(PinVerifier {
                     pin,
-                    provider: Arc::new(rustls::crypto::ring::default_provider()),
+                    provider: Arc::new(ring_provider()),
                 }),
                 cfg.client_identity.as_ref(),
             )?)
         }
         TlsPolicy::PrivateCa(pem) => {
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = Arc::new(ring_provider());
             let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
                 Arc::new(ca_roots(pem)?),
                 provider,
@@ -1034,7 +1034,7 @@ pub async fn probe_certificate(cfg: &WebDavConfig) -> Result<String> {
     }
     let verifier = Arc::new(CaptureVerifier {
         seen: std::sync::Mutex::new(None),
-        provider: Arc::new(rustls::crypto::ring::default_provider()),
+        provider: Arc::new(ring_provider()),
     });
     let client = http_client(
         &cfg,
@@ -2300,6 +2300,14 @@ impl remote::RemoteFile for WebDavFile {
         }
         r
     }
+}
+
+// rustls 0.23.48 deprecates the ring provider because ring has no post-quantum key
+// exchange. The workspace keeps ring on purpose (no C toolchain for Android and wasm),
+// so the allow lives in one place per file until we move to a PQ-capable provider.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 #[cfg(test)]
