@@ -16,8 +16,8 @@ export async function openMyVaultKey(vault: Vault): Promise<string> {
     throw new Error("Your copy of this vault key is still pending; ask a vault manager.");
   const privateKey = await requireUnlocked();
   await loadCrypto();
-  const vaultKey = openVaultKey(privateKey, vault.sealed_key);
-  if (vault.kind === "personal" && !sealedKeyIsSelf(privateKey, vault.sealed_key)) {
+  const vaultKey = openVaultKey(privateKey, vault.id, vault.sealed_key);
+  if (vault.kind === "personal" && !sealedKeyIsSelf(privateKey, vault.id, vault.sealed_key)) {
     // An anonymous envelope needs only our public key, which the server holds,
     // so this tab cannot tell it from a key the server made up. Native clients
     // that already hold the key re-seal it on their next sync.

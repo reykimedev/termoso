@@ -540,9 +540,13 @@ pub fn sign_out_local(api: &ApiClient, store: &Store) -> Result<()> {
 pub async fn refresh_vaults(api: &ApiClient, store: &Store) -> Result<Vec<Uuid>> {
     let remote = api.vaults().await?;
     let secrets = store.account_secrets()?;
-    let applied = apply_vault_list(store, &secrets.private_key, &remote)?;
+    let me = AccountSecret {
+        key_pair: secrets.private_key,
+        seed: secrets.suite2_seed,
+    };
+    let applied = apply_vault_list(store, &me, &remote)?;
     for (id, key_version) in applied.reseal {
-        let sealed_key = sealed::seal_vault_key_self(&secrets.private_key, &store.vault_key(id)?)?;
+        let sealed_key = sealed::seal_vault_key_self(&me.key_pair, &store.vault_key(id)?)?;
         if let Err(e) = api
             .reseal_my_key(
                 id,
@@ -578,19 +582,16 @@ struct AppliedVaults {
 ///   team vault keys are sealed by a team manager, whose identity the
 ///   anonymous sealed box cannot prove (see SECURITY.md);
 /// * a vault we have no key for yet accepts whatever opens (first use).
-fn apply_vault_list(
-    store: &Store,
-    private_key: &KeyPair,
-    remote: &[Vault],
-) -> Result<AppliedVaults> {
+fn apply_vault_list(store: &Store, me: &AccountSecret, remote: &[Vault]) -> Result<AppliedVaults> {
     let local = store.vaults()?;
     let mut unlocked = Vec::new();
     let mut reseal = Vec::new();
     for v in remote {
         let existing = local.iter().find(|l| l.id == v.id);
         let offered = match &v.sealed_key {
-            Some(sealed) => match sealed::open_vault_key_checked(private_key, sealed) {
-                Ok(k) => Some(k),
+            // Suite 1 or suite 2; suite 2 envelopes are bound to the vault id.
+            Some(sealed) => match sealed::open_vault_key_for(me, &v.id.to_string(), sealed) {
+                Ok((k, format)) => Some((k, format.origin())),
                 Err(e) => {
                     tracing::warn!(vault = %v.id, "cannot open sealed vault key: {e}");
                     None
@@ -893,6 +894,66 @@ mod tests {
         }
     }
 
+    fn acct(k: &KeyPair) -> AccountSecret {
+        AccountSecret {
+            key_pair: KeyPair::from_secret_bytes(&k.secret_bytes()).unwrap(),
+            seed: None,
+        }
+    }
+
+    #[test]
+    fn suite2_vault_keys_open_and_bind_to_the_vault() {
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let mut me = acct(&KeyPair::generate());
+        me.ensure_seed();
+        let kem = me.seed.as_ref().unwrap().kem().unwrap().public();
+        let (personal, team, moved) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let pk = SymmetricKey::generate();
+        let tk = SymmetricKey::generate();
+        let remote = vec![
+            vault(
+                personal,
+                VaultKind::Personal,
+                Some(sealed::seal_vault_key_self_v2(&me, &personal.to_string(), &pk).unwrap()),
+                1,
+            ),
+            vault(
+                team,
+                VaultKind::Team,
+                Some(sealed::seal_vault_key_v2(&kem, &team.to_string(), &tk).unwrap()),
+                1,
+            ),
+            // A key sealed for `team`, offered by the server as another vault's.
+            vault(
+                moved,
+                VaultKind::Team,
+                Some(sealed::seal_vault_key_v2(&kem, &team.to_string(), &tk).unwrap()),
+                1,
+            ),
+        ];
+        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        assert_eq!(applied.unlocked, vec![personal, team]);
+        assert!(applied.reseal.is_empty());
+        assert_eq!(store.vault_key(personal).unwrap().as_bytes(), pk.as_bytes());
+        assert_eq!(store.vault_key(team).unwrap().as_bytes(), tk.as_bytes());
+
+        // A suite 2 personal key in the anonymous (KEM) envelope is refused
+        // on first use, like its suite 1 counterpart.
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let remote = vec![vault(
+            personal,
+            VaultKind::Personal,
+            Some(sealed::seal_vault_key_v2(&kem, &personal.to_string(), &pk).unwrap()),
+            1,
+        )];
+        assert!(
+            apply_vault_list(&store, &me, &remote)
+                .unwrap()
+                .unlocked
+                .is_empty()
+        );
+    }
+
     #[test]
     fn vault_list_is_mirrored_into_store() {
         let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
@@ -917,7 +978,7 @@ mod tests {
             ),
             vault(pending, VaultKind::Team, None, 1),
         ];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         // Anonymous personal envelope on first use: refused (the server could
         // have made it); the vault stays locked until it is self-sealed.
         assert_eq!(applied.unlocked, vec![team]);
@@ -936,7 +997,7 @@ mod tests {
             ),
             remote[2].clone(),
         ];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert!(applied.reseal.is_empty());
         assert_eq!(applied.unlocked, vec![personal, team]);
         assert_eq!(
@@ -969,7 +1030,7 @@ mod tests {
             Some(sealed::seal_vault_key_self(&me, &new_personal).unwrap()),
             2,
         )];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert_eq!(applied.unlocked, vec![personal]);
         assert!(applied.reseal.is_empty());
         assert!(store.vault(team).is_err());
@@ -1009,7 +1070,7 @@ mod tests {
             Some(sealed::seal_vault_key_self(&me, &real).unwrap()),
             1,
         )];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert_eq!(applied.unlocked, vec![personal]);
         assert!(applied.reseal.is_empty());
         let host_id = Uuid::new_v4();
@@ -1043,7 +1104,7 @@ mod tests {
             Some(sealed::seal_vault_key(me.public(), &evil).unwrap()),
             1,
         )];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert_eq!(applied.unlocked, vec![personal]);
         holds_real(&store);
         // ...and we would overwrite the server copy with our own key, not adopt theirs.
@@ -1057,7 +1118,7 @@ mod tests {
             Some(sealed::seal_vault_key(me.public(), &evil).unwrap()),
             2,
         )];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert_eq!(applied.unlocked, vec![personal]);
         assert!(applied.reseal.is_empty());
         holds_real(&store);
@@ -1069,12 +1130,12 @@ mod tests {
             Some(sealed::seal_vault_key_self(&me, &real).unwrap()),
             0,
         )];
-        apply_vault_list(&store, &me, &remote).unwrap();
+        apply_vault_list(&store, &acct(&me), &remote).unwrap();
         holds_real(&store);
 
         // Missing envelope keeps the held key.
         let remote = vec![vault(personal, VaultKind::Personal, None, 1)];
-        let applied = apply_vault_list(&store, &me, &remote).unwrap();
+        let applied = apply_vault_list(&store, &acct(&me), &remote).unwrap();
         assert_eq!(applied.unlocked, vec![personal]);
         holds_real(&store);
 
@@ -1086,7 +1147,7 @@ mod tests {
             Some(sealed::seal_vault_key_self(&me, &rotated).unwrap()),
             2,
         )];
-        apply_vault_list(&store, &me, &remote).unwrap();
+        apply_vault_list(&store, &acct(&me), &remote).unwrap();
         let v = store.vault(personal).unwrap();
         assert_eq!(v.key_version, 2);
         assert_eq!(
@@ -1107,14 +1168,33 @@ mod tests {
         let k2 = SymmetricKey::generate();
         let team = Uuid::new_v4();
         let seal = |k: &SymmetricKey| Some(sealed::seal_vault_key(me.public(), k).unwrap());
-        apply_vault_list(&store, &me, &[vault(team, VaultKind::Team, seal(&k1), 1)]).unwrap();
-        apply_vault_list(&store, &me, &[vault(team, VaultKind::Team, seal(&k2), 1)]).unwrap();
+        apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(team, VaultKind::Team, seal(&k1), 1)],
+        )
+        .unwrap();
+        apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(team, VaultKind::Team, seal(&k2), 1)],
+        )
+        .unwrap();
         assert_eq!(store.vault_key(team).unwrap().as_bytes(), k1.as_bytes());
-        let applied =
-            apply_vault_list(&store, &me, &[vault(team, VaultKind::Team, seal(&k2), 2)]).unwrap();
+        let applied = apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(team, VaultKind::Team, seal(&k2), 2)],
+        )
+        .unwrap();
         assert!(applied.reseal.is_empty());
         assert_eq!(store.vault_key(team).unwrap().as_bytes(), k2.as_bytes());
-        apply_vault_list(&store, &me, &[vault(team, VaultKind::Team, seal(&k1), 1)]).unwrap();
+        apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(team, VaultKind::Team, seal(&k1), 1)],
+        )
+        .unwrap();
         assert_eq!(store.vault(team).unwrap().key_version, 2);
         assert_eq!(store.vault_key(team).unwrap().as_bytes(), k2.as_bytes());
     }

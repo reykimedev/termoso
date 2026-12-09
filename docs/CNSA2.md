@@ -26,7 +26,10 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 1. **Building blocks** (`labterm-crypto::suite2`). Nothing on the wire changes. *Done.*
 2. **Account suite 2 keys:** a 32-byte account seed, ML-KEM-1024 and ML-DSA-87 public keys with a binding proof, and identity fingerprint v2. *Done, see [Account keys](#account-keys).*
 3. **Server-side and small formats:** master-key sealing, backup manifests, token and recovery hashes, webhook `sha384=`, live share v2. *Done, see [Server-side and small formats](#server-side-and-small-formats).*
-4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups.
+4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups. In three parts, readers before writers:
+   - 4a: every client and the server read suite 2 vault keys and items. *Done, see [Vault keys](#vault-keys).*
+   - 4b: new vaults start in suite 2; members and bridges get keys sealed to their ML-KEM-1024 key.
+   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client.
 5. Signed logs and grants move to ML-DSA-87.
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
@@ -82,6 +85,29 @@ before it trusts them for a teammate.
 `labterm/v2/account-fingerprint` and all four public keys. Apps show the
 first 160 bits as ten groups of four hex digits, under Account (desktop,
 Labterm Web, Android), the web account page and Settings (iOS).
+
+## Vault keys
+
+Suite 2 adds two sealed vault key formats. Both are bound to the vault id, so
+the server cannot hand a member one vault's key as another vault's:
+
+- **Sealed to a member** (`sealed::seal_vault_key_v2`): ML-KEM-1024 sealed
+  key (1617 bytes) to the member's account KEM key, context
+  `labterm/v2/vault-key\0<vault id>`. Like the suite 1 sealed box it is
+  anonymous: anyone with the member's public key could make one.
+- **Sealed to ourselves** (`sealed::seal_vault_key_self_v2`, personal
+  vault): envelope v2 (81 bytes) under a key derived from the account seed
+  (`labterm/v2/account-self-seal`), AAD `labterm-vault-key-self/<vault id>`.
+  Only a holder of the seed can make one, so the personal vault keeps the
+  rule that its key is never taken from an anonymous envelope.
+
+`sealed::open_vault_key_for` opens all four formats (suite 1 anonymous 80
+bytes, suite 1 self 73, suite 2 self 81, suite 2 sealed 1617); the length
+picks the format. `aead::decrypt` opens v2 item envelopes too, so every
+reader (desktop, Android, iOS through the core; Labterm Web and the web
+account through `labterm-wasm`) reads suite 2 vaults. The server accepts
+1617-byte sealed keys. Bridges still hold only an X25519 key and get suite
+2 keys in 4b.
 
 ## Server-side and small formats
 
