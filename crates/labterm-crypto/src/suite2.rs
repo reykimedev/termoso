@@ -474,5 +474,211 @@ impl std::fmt::Debug for AccountSeed {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Account secret, identity and binding proof
+// ---------------------------------------------------------------------------
+
+/// What an account's wrapped private key holds: the suite 1 X25519 key and,
+/// once the account has suite 2 keys, the [`AccountSeed`] after it.
+///
+/// Wrapped copies (password KEK, recovery KEK, local store) carry these bytes
+/// as they are, so code that only re-wraps them never drops the seed:
+///
+/// ```text
+/// suite 1 account: x25519 secret (32 B)
+/// suite 2 account: x25519 secret (32 B) ‖ account seed (32 B)
+/// ```
+pub struct AccountSecret {
+    /// The X25519 account key pair.
+    pub key_pair: crate::keys::KeyPair,
+    /// The suite 2 seed, if the account has one yet.
+    pub seed: Option<AccountSeed>,
+}
+
+impl AccountSecret {
+    /// Parse 32 bytes (suite 1 only) or 64 bytes (with the suite 2 seed).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        match bytes.len() {
+            32 => Ok(Self {
+                key_pair: crate::keys::KeyPair::from_secret_bytes(bytes)?,
+                seed: None,
+            }),
+            64 => {
+                let mut seed = [0u8; 32];
+                seed.copy_from_slice(&bytes[32..]);
+                let out = Self {
+                    key_pair: crate::keys::KeyPair::from_secret_bytes(&bytes[..32])?,
+                    seed: Some(AccountSeed::from_bytes(seed)),
+                };
+                seed.zeroize();
+                Ok(out)
+            }
+            _ => Err(CryptoError::Key),
+        }
+    }
+
+    /// The bytes to wrap: 32 or 64, see the type docs.
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(64));
+        out.extend_from_slice(&self.key_pair.secret_bytes());
+        if let Some(seed) = &self.seed {
+            out.extend_from_slice(seed.as_bytes());
+        }
+        out
+    }
+
+    /// Add a fresh seed if there is none. Returns whether it added one.
+    pub fn ensure_seed(&mut self) -> bool {
+        if self.seed.is_some() {
+            return false;
+        }
+        self.seed = Some(AccountSeed::generate());
+        true
+    }
+
+    /// Wrap under `kek` with the AAD of that copy
+    /// ([`Aad::account_private_key`] or [`Aad::recovery_private_key`]).
+    pub fn wrap(&self, kek: &SymmetricKey, aad: &Aad) -> Result<String, CryptoError> {
+        crate::aead::encrypt_b64(kek, aad, &self.to_bytes())
+    }
+
+    /// Unwrap a copy made by [`Self::wrap`], or a suite 1 copy made by
+    /// [`crate::aead::wrap_key`].
+    pub fn unwrap(kek: &SymmetricKey, aad: &Aad, wrapped: &str) -> Result<Self, CryptoError> {
+        let bytes = Zeroizing::new(crate::aead::decrypt_b64(kek, aad, wrapped)?);
+        Self::from_bytes(&bytes)
+    }
+}
+
+impl std::fmt::Debug for AccountSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountSecret")
+            .field("suite2", &self.seed.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+const ACCOUNT_BINDING: &str = "labterm/v2/account-binding";
+const ACCOUNT_FINGERPRINT: &str = "labterm/v2/account-fingerprint";
+
+/// An account's full public identity: the suite 1 keys members pin today and
+/// the suite 2 keys bound to them.
+#[derive(Clone, PartialEq)]
+pub struct AccountIdentity2 {
+    /// Suite 1 identity (X25519 + Ed25519).
+    pub suite1: crate::signing::AccountIdentity,
+    /// ML-KEM-1024 encapsulation key.
+    pub kem: KemPublicKey,
+    /// ML-DSA-87 verifying key.
+    pub sign: VerifyingKey,
+}
+
+impl AccountIdentity2 {
+    fn canon(&self, label: &str, user_id: Option<&str>) -> Vec<u8> {
+        let mut c = Canon::new(label);
+        if let Some(u) = user_id {
+            c.str(u);
+        }
+        c.fixed(&self.suite1.box_public)
+            .fixed(&self.suite1.sign_public)
+            .bytes(&self.kem.to_bytes())
+            .bytes(&self.sign.to_bytes());
+        c.finish()
+    }
+
+    /// SHA-384 over all four public keys, under its own label.
+    pub fn fingerprint(&self) -> [u8; 48] {
+        sha384(&self.canon(ACCOUNT_FINGERPRINT, None))
+    }
+
+    /// First 160 bits of the fingerprint as ten groups of four hex digits.
+    pub fn short_fingerprint(&self) -> String {
+        self.fingerprint()[..20]
+            .chunks(2)
+            .map(|c| format!("{:02X}{:02X}", c[0], c[1]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The fingerprint as lowercase hex, for storage and comparison.
+    pub fn fingerprint_hex(&self) -> String {
+        self.fingerprint()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Check both halves of a binding proof from [`AccountSuite2::binding_proof`]:
+    /// the suite 1 key holder and the suite 2 key holder both bound these keys
+    /// to `user_id`.
+    pub fn verify_binding(&self, user_id: &str, proof: &BindingProof) -> Result<(), CryptoError> {
+        let msg = self.canon(ACCOUNT_BINDING, Some(user_id));
+        self.suite1.verify(&msg, &proof.ed25519)?;
+        self.sign
+            .verify(&msg, ACCOUNT_BINDING.as_bytes(), &proof.ml_dsa)
+    }
+}
+
+impl std::fmt::Debug for AccountIdentity2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AccountIdentity2({})", self.short_fingerprint())
+    }
+}
+
+/// Signatures by both the Ed25519 and the ML-DSA-87 account key over the
+/// account id and all four public keys.
+#[derive(Clone)]
+pub struct BindingProof {
+    /// Ed25519 signature (64 B).
+    pub ed25519: [u8; crate::signing::SIGNATURE_LEN],
+    /// ML-DSA-87 signature (4627 B).
+    pub ml_dsa: Vec<u8>,
+}
+
+/// An account's suite 2 keys, with the suite 1 signer they are bound to.
+pub struct AccountSuite2 {
+    signer: crate::signing::AccountSigner,
+    /// ML-KEM-1024 key pair.
+    pub kem: KemKeyPair,
+    /// ML-DSA-87 key pair.
+    pub signing: SigningKeyPair,
+}
+
+impl AccountSuite2 {
+    /// Derive everything from an account secret that has a seed.
+    pub fn derive(secret: &AccountSecret) -> Result<Self, CryptoError> {
+        let seed = secret.seed.as_ref().ok_or(CryptoError::Key)?;
+        Ok(Self {
+            signer: crate::signing::AccountSigner::derive(&secret.key_pair)?,
+            kem: seed.kem()?,
+            signing: seed.signing()?,
+        })
+    }
+
+    /// The public identity.
+    pub fn identity(&self) -> AccountIdentity2 {
+        AccountIdentity2 {
+            suite1: *self.signer.identity(),
+            kem: self.kem.public(),
+            sign: self.signing.public(),
+        }
+    }
+
+    /// Proof for publishing the suite 2 keys of `user_id`.
+    pub fn binding_proof(&self, user_id: &str) -> Result<BindingProof, CryptoError> {
+        let msg = self.identity().canon(ACCOUNT_BINDING, Some(user_id));
+        Ok(BindingProof {
+            ed25519: self.signer.sign(&msg),
+            ml_dsa: self.signing.sign(&msg, ACCOUNT_BINDING.as_bytes())?,
+        })
+    }
+}
+
+impl std::fmt::Debug for AccountSuite2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AccountSuite2({:?})", self.identity())
+    }
+}
+
 #[cfg(test)]
 mod tests;

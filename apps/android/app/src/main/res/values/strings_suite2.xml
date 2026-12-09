@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CNSA 2.0 account keys (ui/account/Suite2Section.kt). Own file to keep strings.xml merges quiet. -->
+<resources>
+    <string name="suite2_title">Post-quantum keys</string>
+    <string name="suite2_fingerprint">Account fingerprint</string>
+    <string name="suite2_fingerprint_hint">Covers your classic and your CNSA 2.0 (ML-KEM-1024, ML-DSA-87) account keys. Teammates can compare it with what their app shows for you.</string>
+    <string name="suite2_recovery_nudge">Your account now has CNSA 2.0 keys. Your recovery key was made before them and cannot restore them: make a new recovery key in your web account.</string>
+    <string name="suite2_open_web_account">Open web account</string>
+</resources>

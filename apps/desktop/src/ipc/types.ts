@@ -2246,6 +2246,14 @@ export interface WebauthnCredentialInfo {
 }
 
 /** Second factors of the signed-in account. */
+/** The account's CNSA 2.0 (suite 2) identity on this device. */
+export interface Suite2Status {
+  /** Fingerprint v2, ten groups of four hex digits. */
+  shortFingerprint: string;
+  /** The recovery key predates the suite 2 keys: suggest a new one. */
+  recoveryNudge: boolean;
+}
+
 export interface MfaStatus {
   totp_enabled: boolean;
   webauthn_credentials: WebauthnCredentialInfo[];

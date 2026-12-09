@@ -203,6 +203,7 @@ import type {
   TransferPlan,
   TransferRequest,
   TransferResult,
+  Suite2Status,
 } from "./types";
 import type {
   AccessRequest,
@@ -880,6 +881,8 @@ export const accountSecurityKeyDelete = (id: Uuid) =>
 export const accountSetSecurityKeysOnly = (enabled: boolean) =>
   invoke<MfaStatus>("account_set_security_keys_only", { enabled });
 export const accountCancelRecoveryWait = () => invoke<null>("account_cancel_recovery_wait");
+export const accountSuite2Status = () => invoke<Suite2Status | null>("account_suite2_status");
+export const accountSuite2DismissNudge = () => invoke<null>("account_suite2_dismiss_nudge");
 export const accountReauthStart = (password: string) =>
   invoke<ReauthOutcome>("account_reauth_start", { password });
 export const accountReauthMfa = (credential: MfaCredential) =>

@@ -22,7 +22,7 @@ import { errorMessage } from "@/api/client";
 import { accountApi } from "@/api/endpoints";
 import type { UserProfile } from "@/api/types";
 import { queryKeys, useAccount, useServerInfo } from "@/api/hooks";
-import { changePassword } from "@/auth/flows";
+import { changePassword, clearSuite2RecoveryNudge, suite2RecoveryNudge } from "@/auth/flows";
 import { authStore, useAuthState } from "@/auth/store";
 import { requireUnlocked, UnlockCancelled, withStepUp } from "@/auth/unlock";
 import { loadCrypto, rotateRecovery } from "@/crypto";
@@ -53,7 +53,31 @@ export function AccountPage() {
       <EmailSection email={account.data.user.email} verified={account.data.user.email_verified} />
       <PasswordSection />
       <RecoveryKeySection />
+      <Suite2Section />
     </>
+  );
+}
+
+/** Fingerprint v2 short form: the first 160 bits as ten groups of four hex digits. */
+function shortSuite2Fingerprint(hex: string): string {
+  return (hex.slice(0, 40).toUpperCase().match(/.{4}/g) ?? []).join(" ");
+}
+
+function Suite2Section() {
+  const { session } = useAuthState();
+  const fp = session?.keys.suite2_fingerprint;
+  if (!fp) return null;
+  return (
+    <Section
+      title={tr("Post-quantum keys")}
+      description={tr(
+        "Your account fingerprint covers your classic and your CNSA 2.0 (ML-KEM-1024, ML-DSA-87) account keys. Teammates can compare it with what their app shows for you.",
+      )}
+    >
+      <Typography sx={{ fontFamily: "monospace", userSelect: "all" }}>
+        {shortSuite2Fingerprint(fp)}
+      </Typography>
+    </Section>
   );
 }
 
@@ -518,6 +542,7 @@ function RecoveryKeySection() {
   const snack = useSnackbar();
   const { session } = useAuthState();
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [nudge, setNudge] = useState(suite2RecoveryNudge);
   const rotate = useMutation({
     mutationFn: async () => {
       const privateKey = await requireUnlocked();
@@ -533,6 +558,8 @@ function RecoveryKeySection() {
     },
     onSuccess: (phrase) => {
       setConfirmOpen(false);
+      clearSuite2RecoveryNudge();
+      setNudge(false);
       void navigate("/signup/recovery-key", {
         state: {
           phrase,
@@ -558,6 +585,13 @@ function RecoveryKeySection() {
         </Button>
       }
     >
+      {nudge && (
+        <Alert severity="info">
+          {tr(
+            "Your account now has CNSA 2.0 keys. Your recovery key was made before them and cannot restore them: generate a new recovery key.",
+          )}
+        </Alert>
+      )}
       <Dialog
         open={confirmOpen}
         onClose={rotate.isPending ? undefined : () => setConfirmOpen(false)}

@@ -10,13 +10,16 @@
 
 use std::sync::Arc;
 
-use labterm_crypto::aead::{self, Aad};
+use labterm_crypto::aead::Aad;
+use labterm_crypto::encoding::b64;
 use labterm_crypto::encoding::unb64;
 use labterm_crypto::kdf::{Label, derive_key};
 use labterm_crypto::keys::{KeyPair, SymmetricKey, public_key_from_b64};
 use labterm_crypto::opaque::{self, ClientLoginState};
 use labterm_crypto::recovery::RecoveryKey;
 use labterm_crypto::sealed;
+use labterm_crypto::signing::AccountSigner;
+use labterm_crypto::suite2::{AccountSecret, AccountSuite2};
 use labterm_proto::auth::{
     AccountKeysUpload, AuthResponse, DeviceInfo, LoginFinishRequest, LoginStartRequest,
     MfaCredential, MfaMethod, Platform, ReauthFinishRequest, ReauthMethod, ReauthStartRequest,
@@ -208,9 +211,10 @@ impl LoginFlow {
     async fn handle(&mut self, resp: AuthResponse) -> Result<LoginStep> {
         match resp {
             AuthResponse::Authenticated(session) => {
-                let private_key = unlock_private_key(&self.export_key, &session)?;
+                let mut secret = unlock_private_key(&self.export_key, &session)?;
+                let kek = derive_key(&self.export_key, Label::AccountKek)?;
                 let signed =
-                    install_session(&self.api, &self.store, &session, &private_key).await?;
+                    install_session(&self.api, &self.store, &session, &mut secret, &kek).await?;
                 Ok(LoginStep::Done(Box::new(signed)))
             }
             AuthResponse::MfaRequired { mfa_token, methods } => {
@@ -444,16 +448,14 @@ pub async fn register(
     let recovery = RecoveryKey::generate();
     let recovery_kek = recovery.kek()?;
     let personal_vault_key = SymmetricKey::generate();
-    let secret = SymmetricKey::from_bytes(pair.secret_bytes());
+    // New accounts get their suite 2 seed from the start, in both copies.
+    let mut secret = AccountSecret::from_bytes(&pair.secret_bytes())?;
+    secret.ensure_seed();
 
     let keys = AccountKeysUpload {
         public_key: pair.public_b64(),
-        wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)?,
-        recovery_wrapped_private_key: aead::wrap_key(
-            &recovery_kek,
-            &Aad::recovery_private_key(),
-            &secret,
-        )?,
+        wrapped_private_key: secret.wrap(&kek, &Aad::account_private_key())?,
+        recovery_wrapped_private_key: secret.wrap(&recovery_kek, &Aad::recovery_private_key())?,
         recovery_verifier: recovery.verifier_b64()?,
         personal_vault_sealed_key: sealed::seal_vault_key_self(&pair, &personal_vault_key)?,
     };
@@ -474,8 +476,8 @@ pub async fn register(
             "server did not return a session after registration".into(),
         ));
     };
-    let private_key = unlock_private_key(&export_key, &session)?;
-    let signed_in = install_session(&api, &store, &session, &private_key).await?;
+    let mut secret = unlock_private_key(&export_key, &session)?;
+    let signed_in = install_session(&api, &store, &session, &mut secret, &kek).await?;
     Ok(Registered {
         signed_in,
         recovery_phrase: Zeroizing::new(recovery.phrase()),
@@ -704,30 +706,129 @@ fn finish_opaque(
     })
 }
 
-fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<KeyPair> {
+fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<AccountSecret> {
     let kek = derive_key(export_key, Label::AccountKek)?;
-    let secret = aead::unwrap_key(
+    let secret = AccountSecret::unwrap(
         &kek,
         &Aad::account_private_key(),
         &session.keys.wrapped_private_key,
     )?;
-    let pair = KeyPair::from_secret_bytes(secret.as_bytes())?;
     let expected = public_key_from_b64(&session.keys.public_key)?;
-    if pair.public().as_bytes() != expected.as_bytes() {
+    if secret.key_pair.public().as_bytes() != expected.as_bytes() {
         return Err(CoreError::Crypto(labterm_crypto::CryptoError::Key));
     }
     // Sanity: the server must hand back valid base64 for the public key it
     // claims we own.
     unb64(&session.keys.public_key)?;
-    Ok(pair)
+    Ok(secret)
+}
+
+/// Give the account its suite 2 (CNSA 2.0) keys if it has none yet, and make
+/// sure the server has them (`docs/CNSA2.md`). An existing account gets a new
+/// seed here, at a sign-in where the account KEK is at hand: the re-wrapped
+/// secret goes up with the keys, in one request the server only takes from
+/// the holder of the account key. Best effort: on any failure the account
+/// keeps working with suite 1 and the next sign-in tries again.
+async fn ensure_suite2(
+    api: &ApiClient,
+    kek: &SymmetricKey,
+    session: &Session,
+    secret: &mut AccountSecret,
+) -> bool {
+    let added = secret.ensure_seed();
+    if let Err(e) = publish_suite2(api, kek, session, secret, added).await {
+        tracing::warn!("could not publish suite 2 account keys: {e}");
+        if added {
+            secret.seed = None;
+        }
+        return false;
+    }
+    added
+}
+
+/// The account's CNSA 2.0 (suite 2) identity as this device knows it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suite2Status {
+    /// Fingerprint v2, short form (ten groups of four hex digits).
+    pub short_fingerprint: String,
+    /// The recovery key predates the suite 2 seed: suggest a new one.
+    pub recovery_nudge: bool,
+}
+
+/// `None` until the account has suite 2 keys on this device.
+pub fn suite2_status(store: &Store) -> Result<Option<Suite2Status>> {
+    let s = store.account_secrets()?;
+    let Some(seed) = s.suite2_seed else {
+        return Ok(None);
+    };
+    let secret = AccountSecret {
+        key_pair: s.private_key,
+        seed: Some(seed),
+    };
+    Ok(Some(Suite2Status {
+        short_fingerprint: AccountSuite2::derive(&secret)?
+            .identity()
+            .short_fingerprint(),
+        recovery_nudge: store.meta(crate::store::SUITE2_RECOVERY_NUDGE)?.is_some(),
+    }))
+}
+
+/// Hide the "make a new recovery key" suggestion (a new one was made, or the
+/// user dismissed it).
+pub fn dismiss_suite2_nudge(store: &Store) -> Result<()> {
+    store.delete_meta(crate::store::SUITE2_RECOVERY_NUDGE)
+}
+
+async fn publish_suite2(
+    api: &ApiClient,
+    kek: &SymmetricKey,
+    session: &Session,
+    secret: &AccountSecret,
+    added: bool,
+) -> Result<()> {
+    let suite2 = AccountSuite2::derive(secret)?;
+    let identity = suite2.identity();
+    match session.keys.suite2_fingerprint.as_deref() {
+        Some(fp) if fp == identity.fingerprint_hex() => return Ok(()),
+        Some(_) => {
+            return Err(CoreError::Invalid(
+                "the server has other suite 2 keys for this account".into(),
+            ));
+        }
+        None => {}
+    }
+    let user_id = session.user.id.to_string();
+    let signer = AccountSigner::derive(&secret.key_pair)?;
+    api.put_signing_key(&labterm_proto::account::PublishSigningKeyRequest {
+        sign_public: b64(&signer.identity().sign_public),
+        proof: b64(&signer.binding_proof(&user_id)),
+    })
+    .await?;
+    let proof = suite2.binding_proof(&user_id)?;
+    let wrapped_private_key = if added {
+        Some(secret.wrap(kek, &Aad::account_private_key())?)
+    } else {
+        None
+    };
+    api.put_suite2_keys(&labterm_proto::account::PublishSuite2KeysRequest {
+        kem_public: b64(&identity.kem.to_bytes()),
+        sign_public: b64(&identity.sign.to_bytes()),
+        proof_ed25519: b64(&proof.ed25519),
+        proof_ml_dsa: b64(&proof.ml_dsa),
+        wrapped_private_key,
+    })
+    .await
 }
 
 async fn install_session(
     api: &ApiClient,
     store: &Store,
     session: &Session,
-    private_key: &KeyPair,
+    secret: &mut AccountSecret,
+    kek: &SymmetricKey,
 ) -> Result<SignedIn> {
+    let private_key = &secret.key_pair;
     let account = StoredAccount {
         server_url: api.server_url().to_string(),
         user_id: session.user.id,
@@ -750,6 +851,10 @@ async fn install_session(
     }
     store.save_account(&account, &session.token, private_key)?;
     api.set_token(Some(session.token.clone()));
+    if ensure_suite2(api, kek, session, secret).await {
+        store.set_meta(crate::store::SUITE2_RECOVERY_NUDGE, "1")?;
+    }
+    store.set_account_suite2_seed(secret.seed.as_ref())?;
     let vaults = match refresh_vaults(api, store).await {
         Ok(v) => v,
         Err(e) => {
@@ -768,6 +873,7 @@ async fn install_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use labterm_crypto::aead;
     use labterm_proto::vault::{VaultKind, VaultRole};
 
     fn vault(id: Uuid, kind: VaultKind, sealed: Option<String>, kv: i32) -> Vault {
@@ -1046,10 +1152,12 @@ mod tests {
                 public_key: pair.public_b64(),
                 wrapped_private_key: wrapped,
                 key_version: 1,
+                suite2_fingerprint: None,
             },
         };
         let got = unlock_private_key(&export, &session).unwrap();
-        assert_eq!(got.public_bytes(), pair.public_bytes());
+        assert_eq!(got.key_pair.public_bytes(), pair.public_bytes());
+        assert!(got.seed.is_none());
         assert!(unlock_private_key(&[8u8; 64], &session).is_err());
         session.keys.public_key = KeyPair::generate().public_b64();
         assert!(unlock_private_key(&export, &session).is_err());

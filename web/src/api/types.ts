@@ -93,6 +93,21 @@ export interface AccountKeys {
   public_key: string;
   wrapped_private_key: string;
   key_version: number;
+  /** Account fingerprint v2 (SHA-384 hex) once CNSA 2.0 keys are published. */
+  suite2_fingerprint?: string | null;
+}
+
+export interface PublishSigningKeyRequest {
+  sign_public: string;
+  proof: string;
+}
+
+export interface PublishSuite2KeysRequest {
+  kem_public: string;
+  sign_public: string;
+  proof_ed25519: string;
+  proof_ml_dsa: string;
+  wrapped_private_key?: string;
 }
 
 export interface AccountResponse {
@@ -214,12 +229,17 @@ export interface PasswordSetupFinishRequest {
   new_recovery?: RecoveryRotate;
   revoke_other_sessions: boolean;
   device?: DeviceInfo;
+  /** Recovery reset only: new CNSA 2.0 keys when the recovery copy had no seed. */
+  suite2?: PublishSuite2KeysRequest;
 }
 
 export interface RecoveryStartResponse {
   recovery_token: string;
   recovery_wrapped_private_key: string;
   public_key: string;
+  user_id: string;
+  /** Set when CNSA 2.0 keys are published; a recovery copy without the seed replaces them. */
+  suite2_fingerprint?: string | null;
 }
 
 export interface Device {

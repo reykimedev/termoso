@@ -1,11 +1,13 @@
-import { authApi } from "@/api/endpoints";
+import { accountApi, authApi } from "@/api/endpoints";
 import type { AuthResponse, MfaCredential, MfaMethod, Session } from "@/api/types";
 import { ApiError } from "@/api/client";
 import { REAUTH_REQUIRED } from "@/api/types";
 import {
+  accountSuite2Keys,
   beginLogin,
   beginRegistration,
   createAccountKeys,
+  hasSuite2Seed,
   loadCrypto,
   recoveryVerifier,
   rewrapPrivateKey,
@@ -28,6 +30,56 @@ interface PendingLogin {
 
 let pending: PendingLogin | null = null;
 
+const SUITE2_NUDGE_KEY = "labterm.suite2RecoveryNudge";
+
+/** True after this browser gave the account its CNSA 2.0 seed: the recovery copy still lacks it. */
+export function suite2RecoveryNudge(): boolean {
+  return localStorage.getItem(SUITE2_NUDGE_KEY) === "1";
+}
+
+export function clearSuite2RecoveryNudge() {
+  localStorage.removeItem(SUITE2_NUDGE_KEY);
+}
+
+/**
+ * Gives the signed-in account its CNSA 2.0 (suite 2) keys and publishes them
+ * (docs/CNSA2.md). An account without a seed gets one, wrapped with
+ * `exportKey`; without the export key the upgrade waits for the next
+ * password sign-in. Best effort: sign-in never fails because of this.
+ */
+export async function ensureSuite2(exportKey: string | null): Promise<void> {
+  const { session, privateKey } = authStore.get();
+  if (!session || !privateKey) return;
+  try {
+    await loadCrypto();
+    if (!hasSuite2Seed(privateKey) && !exportKey) return;
+    const keys = accountSuite2Keys(privateKey, session.user.id, exportKey ?? undefined);
+    const published = session.keys.suite2_fingerprint;
+    if (published === keys.fingerprint) return;
+    // Different keys on the server: only a recovery reset replaces them.
+    if (published) return;
+    await accountApi.putSigningKey(keys.signingKey);
+    await accountApi.putSuite2Keys(keys.suite2);
+    const now = authStore.get();
+    if (now.session?.token !== session.token) return;
+    authStore.signIn(
+      {
+        ...now.session,
+        keys: {
+          ...now.session.keys,
+          wrapped_private_key:
+            keys.suite2.wrapped_private_key ?? now.session.keys.wrapped_private_key,
+          suite2_fingerprint: keys.fingerprint,
+        },
+      },
+      keys.privateKey,
+    );
+    if (keys.added) localStorage.setItem(SUITE2_NUDGE_KEY, "1");
+  } catch (e) {
+    console.warn("CNSA 2.0 account keys not published yet", e);
+  }
+}
+
 export function hasPendingLogin(): boolean {
   return pending !== null;
 }
@@ -45,7 +97,9 @@ function finishAuth(resp: AuthResponse): LoginOutcome {
     case "authenticated": {
       const { status: _status, ...session } = resp;
       let privateKey: string | null = null;
+      let exportKey: string | null = null;
       if (pending) {
+        exportKey = pending.exportKey;
         privateKey = unlockAccount(
           pending.exportKey,
           session.keys.wrapped_private_key,
@@ -54,6 +108,7 @@ function finishAuth(resp: AuthResponse): LoginOutcome {
         pending = null;
       }
       authStore.signIn(session, privateKey);
+      void ensureSuite2(exportKey);
       return { kind: "done", session };
     }
     case "reauthenticated":
@@ -93,6 +148,7 @@ function finishReauth(resp: AuthResponse): ReauthOutcome {
         authStore.unlock(
           unlockAccount(exportKey, session.keys.wrapped_private_key, session.keys.public_key),
         );
+        void ensureSuite2(exportKey);
       }
       authStore.stepUp(resp.reauth_expires_at);
       return { kind: "done", expiresAt: resp.reauth_expires_at };
@@ -233,6 +289,7 @@ export async function register(input: RegisterInput): Promise<RegisterOutput> {
   }
   const { status: _status, ...session } = resp;
   authStore.signIn(session, keys.privateKey);
+  await ensureSuite2(reg.exportKey);
   return { session, recoveryPhrase: keys.recoveryPhrase };
 }
 
@@ -267,6 +324,7 @@ export async function startOverFinish(
   }
   const { status: _status, ...session } = resp;
   authStore.signIn(session, keys.privateKey);
+  await ensureSuite2(reg.exportKey);
   return { session, recoveryPhrase: keys.recoveryPhrase };
 }
 
@@ -285,16 +343,19 @@ export async function recoverAccount(
   await loadCrypto();
   const verifier = recoveryVerifier(phrase);
   const start = await authApi.recoveryStart(email, verifier, turnstileToken);
-  const privateKey = unlockWithRecovery(
-    phrase,
-    start.recovery_wrapped_private_key,
-    start.public_key,
-  );
+  let privateKey = unlockWithRecovery(phrase, start.recovery_wrapped_private_key, start.public_key);
+  // The recovery copy may predate the CNSA 2.0 seed: make one now, and
+  // replace the published keys when there are any (only a reset may).
+  const suite2 = accountSuite2Keys(privateKey, start.user_id, undefined);
+  privateKey = suite2.privateKey;
+  const replaceSuite2 =
+    start.suite2_fingerprint != null && start.suite2_fingerprint !== suite2.fingerprint;
   const step = beginRegistration(newPassword, email);
   const pw = await authApi.passwordStart(step.request, start.recovery_token);
   const reg = step.finish(pw.opaque_response);
   const rotation = rotateRecovery(privateKey);
   const resp = await authApi.passwordFinish({
+    suite2: replaceSuite2 ? suite2.suite2 : undefined,
     recovery_token: start.recovery_token,
     opaque_upload: reg.upload,
     wrapped_private_key: rewrapPrivateKey(privateKey, reg.exportKey),
@@ -310,6 +371,9 @@ export async function recoverAccount(
   }
   const { status: _status, ...session } = resp;
   authStore.signIn(session, privateKey);
+  // The new recovery copy holds the seed, so no nudge; publish if the server had no keys yet.
+  clearSuite2RecoveryNudge();
+  await ensureSuite2(reg.exportKey);
   return { session, recoveryPhrase: rotation.recoveryPhrase };
 }
 

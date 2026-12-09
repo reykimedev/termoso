@@ -158,6 +158,149 @@ pub async fn put_signing_key(
     Ok(NoContent)
 }
 
+// ───────────────────────────── suite 2 keys ─────────────────────────────
+
+/// Suite 2 keys from a publish request, checked against the account's suite 1
+/// keys: what to store.
+pub(crate) struct Suite2Keys {
+    pub kem_public: String,
+    pub sign_public: String,
+    pub proof_ed25519: String,
+    pub proof_ml_dsa: String,
+    pub fingerprint: String,
+}
+
+/// Parse `req` and verify its binding proof for `user_id`, whose suite 1 keys
+/// are `public_key` (X25519) and `sign_public_key` (Ed25519), both base64.
+pub(crate) fn verify_suite2(
+    user_id: Uuid,
+    public_key: &str,
+    sign_public_key: Option<&str>,
+    req: &PublishSuite2KeysRequest,
+) -> ApiResult<Suite2Keys> {
+    use labterm_crypto::signing::{AccountIdentity, SIGNATURE_LEN};
+    use labterm_crypto::suite2::{
+        AccountIdentity2, BindingProof, DSA_SIGNATURE_LEN, KemPublicKey, VerifyingKey,
+    };
+
+    let sign_public_key = sign_public_key.ok_or_else(|| {
+        Error::conflict("Publish your signing key first (PUT /account/signing-key)")
+    })?;
+    let suite1 = AccountIdentity {
+        box_public: unb64_array::<32>(public_key)
+            .map_err(|_| Error::conflict("The account has no usable public key"))?,
+        sign_public: unb64_array::<32>(sign_public_key)
+            .map_err(|_| Error::conflict("The account has no usable signing key"))?,
+    };
+    let kem = unb64(&req.kem_public)
+        .ok()
+        .and_then(|b| KemPublicKey::from_bytes(&b).ok())
+        .ok_or_else(|| Error::bad_request("kem_public is not an ML-KEM-1024 key"))?;
+    let sign = unb64(&req.sign_public)
+        .ok()
+        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+        .ok_or_else(|| Error::bad_request("sign_public is not an ML-DSA-87 key"))?;
+    let ed25519 = unb64_array::<SIGNATURE_LEN>(&req.proof_ed25519)
+        .map_err(|_| Error::bad_request("proof_ed25519 must be 64 bytes"))?;
+    let ml_dsa = unb64(&req.proof_ml_dsa)
+        .ok()
+        .filter(|b| b.len() == DSA_SIGNATURE_LEN)
+        .ok_or_else(|| Error::bad_request("proof_ml_dsa must be 4627 bytes"))?;
+    let identity = AccountIdentity2 { suite1, kem, sign };
+    identity
+        .verify_binding(&user_id.to_string(), &BindingProof { ed25519, ml_dsa })
+        .map_err(|_| Error::bad_request("The proof doesn't verify"))?;
+    // Store the canonical encodings, not the caller's base64 spelling.
+    use labterm_crypto::encoding::b64;
+    Ok(Suite2Keys {
+        kem_public: b64(&identity.kem.to_bytes()),
+        sign_public: b64(&identity.sign.to_bytes()),
+        proof_ed25519: b64(&ed25519),
+        proof_ml_dsa: req.proof_ml_dsa.clone(),
+        fingerprint: identity.fingerprint_hex(),
+    })
+}
+
+/// A wrapped account secret that holds the suite 2 seed: a v1 envelope of
+/// 64 bytes (1 + 24 + 64 + 16).
+fn check_seeded_wrap(wrapped: &str) -> ApiResult<()> {
+    match unb64(wrapped) {
+        Ok(b) if b.len() == 105 && b[0] == labterm_crypto::aead::ENVELOPE_V1 => Ok(()),
+        _ => Err(Error::bad_request(
+            "wrapped_private_key must hold the account key and the suite 2 seed",
+        )),
+    }
+}
+
+/// Publish the account's suite 2 (CNSA 2.0) public keys. The proof is signed
+/// by the published Ed25519 key and by the new ML-DSA-87 key, so only the
+/// holder of the account key can set them, and with them the re-wrapped
+/// account secret that now carries the seed. Once set they can't be replaced,
+/// except by a recovery reset (`password/finish`) or starting over.
+#[utoipa::path(put, path = "/api/v1/account/suite2-keys", tag = "account",
+    request_body = PublishSuite2KeysRequest, responses((status = 204), (status = 409)))]
+pub async fn put_suite2_keys(
+    State(state): State<AppState>,
+    auth: Auth,
+    Body(req): Body<PublishSuite2KeysRequest>,
+) -> ApiResult<NoContent> {
+    if let Some(w) = &req.wrapped_private_key {
+        check_seeded_wrap(w)?;
+    }
+    let (public_key, sign_public_key, current): (String, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT public_key, sign_public_key, suite2_fingerprint FROM users WHERE id = $1",
+        )
+        .bind(auth.user_id())
+        .fetch_one(&state.db)
+        .await?;
+    let keys = verify_suite2(
+        auth.user_id(),
+        &public_key,
+        sign_public_key.as_deref(),
+        &req,
+    )?;
+    match current {
+        Some(c) if c == keys.fingerprint => return Ok(NoContent),
+        Some(_) => {
+            return Err(Error::conflict(
+                "Different suite 2 keys are already published",
+            ));
+        }
+        None => {}
+    }
+    // Same conditions again in the update, against a concurrent key change.
+    let res = sqlx::query(
+        "UPDATE users SET suite2_kem_public = $2, suite2_sign_public = $3,
+                suite2_proof_ed25519 = $4, suite2_proof_ml_dsa = $5, suite2_fingerprint = $6,
+                wrapped_private_key = COALESCE($7, wrapped_private_key), updated_at = now()
+         WHERE id = $1 AND public_key = $8 AND sign_public_key IS NOT DISTINCT FROM $9
+           AND suite2_fingerprint IS NULL",
+    )
+    .bind(auth.user_id())
+    .bind(&keys.kem_public)
+    .bind(&keys.sign_public)
+    .bind(&keys.proof_ed25519)
+    .bind(&keys.proof_ml_dsa)
+    .bind(&keys.fingerprint)
+    .bind(req.wrapped_private_key.as_deref())
+    .bind(&public_key)
+    .bind(sign_public_key.as_deref())
+    .execute(&state.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(Error::conflict("The account keys changed, try again"));
+    }
+    events::publish(
+        &state,
+        Event::AccountUpdated {
+            user_id: auth.user_id(),
+        },
+    )
+    .await?;
+    Ok(NoContent)
+}
+
 // ───────────────────────────── avatar ─────────────────────────────
 
 #[utoipa::path(put, path = "/api/v1/account/avatar", tag = "account",

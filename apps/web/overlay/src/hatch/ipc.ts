@@ -348,6 +348,11 @@ const commands: Record<string, Handler> = {
     await account.authed("DELETE", "account/recovery-wait");
     return null;
   },
+  account_suite2_status: () => account.suite2Status(),
+  account_suite2_dismiss_nudge: () => {
+    account.suite2DismissNudge();
+    return null;
+  },
   // step-up before sensitive account changes (SSH ID, devices), as on the desktop
   account_reauth_start: (a) => account.reauthStart(String(a.password ?? "")),
   account_reauth_mfa: (a) => account.reauthMfa(a.credential),

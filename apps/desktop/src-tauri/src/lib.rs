@@ -438,6 +438,8 @@ pub fn run() {
             commands_tools::account_security_key_delete,
             commands_tools::account_set_security_keys_only,
             commands_tools::account_cancel_recovery_wait,
+            commands_tools::account_suite2_status,
+            commands_tools::account_suite2_dismiss_nudge,
             commands_tools::account_reauth_start,
             commands_tools::account_reauth_mfa,
             commands_tools::account_reauth_email_code,

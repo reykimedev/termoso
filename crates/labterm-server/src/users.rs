@@ -32,13 +32,14 @@ pub struct UserRow {
     pub presence_hidden: bool,
     pub avatar_tag: Option<String>,
     pub managed_by_team_id: Option<Uuid>,
+    pub suite2_fingerprint: Option<String>,
 }
 
 const COLUMNS: &str =
     "id, email, email_verified, display_name, opaque_record, public_key, wrapped_private_key,
     recovery_wrapped_private_key, recovery_verifier_hash, key_version, totp_secret, totp_enabled,
     is_admin, disabled, created_at, reset_scheduled_for, presence_hidden, avatar_tag,
-    managed_by_team_id";
+    managed_by_team_id, suite2_fingerprint";
 
 pub async fn by_id<'e, E>(db: E, id: Uuid) -> ApiResult<UserRow>
 where
@@ -216,6 +217,7 @@ pub fn keys(u: &UserRow) -> AccountKeys {
         public_key: u.public_key.clone(),
         wrapped_private_key: u.wrapped_private_key.clone(),
         key_version: u.key_version,
+        suite2_fingerprint: u.suite2_fingerprint.clone(),
     }
 }
 

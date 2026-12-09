@@ -41,6 +41,7 @@ struct SettingsView: View {
             Form {
                 profileHeader
                 accountSection
+                suite2Section
                 vaultsSection
                 appSection
             }
@@ -128,6 +129,33 @@ struct SettingsView: View {
             Text("Account")
         } footer: {
             Text("Sign-in, end-to-end encrypted sync and teams arrive in the account milestone. Your vault already works offline.")
+        }
+    }
+
+    /// CNSA 2.0 fingerprint, and the suggestion to make a new recovery key
+    /// after this phone gave the account its suite 2 keys.
+    @ViewBuilder
+    private var suite2Section: some View {
+        if let s = model.suite2 {
+            Section {
+                if s.recoveryNudge {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Your account now has CNSA 2.0 keys. Your recovery key was made before them and cannot restore them: make a new recovery key in your web account.")
+                            .font(.footnote)
+                        Button("Done") { model.dismissSuite2Nudge() }
+                    }
+                }
+                LabeledContent("Account fingerprint") {
+                    Text(s.shortFingerprint)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.trailing)
+                }
+            } header: {
+                Text("Post-quantum keys")
+            } footer: {
+                Text("Covers your classic and your CNSA 2.0 (ML-KEM-1024, ML-DSA-87) account keys. Teammates can compare it with what their app shows for you.")
+            }
         }
     }
 

@@ -15,10 +15,23 @@ final class SettingsModel {
         self.repository = repository
     }
 
+    /// The account's CNSA 2.0 identity, once it has suite 2 keys (docs/CNSA2.md).
+    private(set) var suite2: Suite2Status?
+
     func load() {
         do {
             settings = try repository.settings()
             error = nil
+        } catch {
+            self.error = userMessage(for: error)
+        }
+        suite2 = try? repository.app.suite2Status()
+    }
+
+    func dismissSuite2Nudge() {
+        do {
+            try repository.app.suite2DismissNudge()
+            suite2 = try repository.app.suite2Status()
         } catch {
             self.error = userMessage(for: error)
         }

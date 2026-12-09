@@ -1270,6 +1270,8 @@ pub async fn recovery_start(
         recovery_token,
         recovery_wrapped_private_key: user.recovery_wrapped_private_key,
         public_key: user.public_key,
+        user_id: user.id,
+        suite2_fingerprint: user.suite2_fingerprint,
     }))
 }
 
@@ -1506,6 +1508,34 @@ pub async fn password_finish(
         unb64(&r.recovery_wrapped_private_key)
             .map_err(|_| Error::bad_request("recovery_wrapped_private_key is not valid base64"))?;
     }
+    let suite2 = match &req.suite2 {
+        None => None,
+        // Only a recovery reset may replace suite 2 keys: the recovery copy
+        // can predate the seed, and the client then makes a new one.
+        Some(_) if req.recovery_token.is_none() => {
+            return Err(Error::bad_request(
+                "suite2 can only be sent with a recovery reset",
+            ));
+        }
+        Some(s) => {
+            let (sign_public_key,): (Option<String>,) =
+                sqlx::query_as("SELECT sign_public_key FROM users WHERE id = $1")
+                    .bind(user.id)
+                    .fetch_one(&state.db)
+                    .await?;
+            // No signing key means no suite 2 keys to replace either: the
+            // client publishes both the normal way once signed in.
+            match sign_public_key.as_deref() {
+                None => None,
+                Some(k) => Some(crate::routes::account::verify_suite2(
+                    user.id,
+                    &user.public_key,
+                    Some(k),
+                    s,
+                )?),
+            }
+        }
+    };
     let record = opaque::Server::registration_finish(&req.opaque_upload)?;
 
     let device = match (&auth, &req.device) {
@@ -1521,6 +1551,21 @@ pub async fn password_finish(
         .bind(&req.wrapped_private_key)
         .execute(&mut *tx)
         .await?;
+    if let Some(k) = &suite2 {
+        sqlx::query(
+            "UPDATE users SET suite2_kem_public = $2, suite2_sign_public = $3,
+                    suite2_proof_ed25519 = $4, suite2_proof_ml_dsa = $5, suite2_fingerprint = $6
+             WHERE id = $1",
+        )
+        .bind(user.id)
+        .bind(&k.kem_public)
+        .bind(&k.sign_public)
+        .bind(&k.proof_ed25519)
+        .bind(&k.proof_ml_dsa)
+        .bind(&k.fingerprint)
+        .execute(&mut *tx)
+        .await?;
+    }
     if let Some(r) = &req.new_recovery {
         sqlx::query("UPDATE users SET recovery_wrapped_private_key = $2, recovery_verifier_hash = $3 WHERE id = $1")
             .bind(user.id)
@@ -1830,7 +1875,9 @@ const USERS_INSERT_SQL: &str =
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT DO NOTHING";
 const USERS_TAKEOVER_SQL: &str = "UPDATE users SET email = $2, email_verified = $3, display_name = COALESCE($4, display_name),
-        opaque_record = $5, public_key = $6, sign_public_key = NULL, sign_key_proof = NULL, wrapped_private_key = $7, recovery_wrapped_private_key = $8,
+        opaque_record = $5, public_key = $6, sign_public_key = NULL, sign_key_proof = NULL,
+             suite2_kem_public = NULL, suite2_sign_public = NULL, suite2_proof_ed25519 = NULL,
+             suite2_proof_ml_dsa = NULL, suite2_fingerprint = NULL, wrapped_private_key = $7, recovery_wrapped_private_key = $8,
         recovery_verifier_hash = $9, is_admin = $10, managed_by_team_id = COALESCE($11, managed_by_team_id)
      WHERE id = $1 AND opaque_record IS NULL";
 
