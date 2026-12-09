@@ -87,6 +87,41 @@ so.
 
 The view reads once when opened and on Refresh (both sources).
 
+### Explore reach
+
+**Explore reach** on the Policies view answers "what can this reach?" for one
+source, like NetBird's policy view. Pick the source:
+
+- **Labels**: a label selector in kubectl `-l` syntax (`app=web`,
+  `tier!=db`, `env in (prod,stage)`, `!canary`, `role`), optionally limited
+  to one namespace. Suggestions list the labels pods carry.
+- **Namespace**: every pod in it.
+- **Pod**: one pod.
+
+Then pick the direction: **What it can reach** (outgoing) or **Who can reach
+it** (incoming). Traffic from A to B on a port counts as allowed only when
+A's egress allows it and B's ingress allows it. A side with no policy of that
+type selecting the pod is open. The ports shown are what both sides allow.
+Named ports (`http`) stay named, since the target pod's container ports are
+not read.
+
+The result has these parts:
+
+- **Reach**: the destinations (or peers) grouped by namespace and workload
+  (`app.kubernetes.io/name`, `app`, `k8s-app` or `name` label, else the pod
+  name), with pods, ports and the policies that allowed each side. A row is
+  marked when only some source pods get through.
+- **Blocked**: peers that a policy mentions but that do not get through,
+  with the reason: blocked at egress, blocked at ingress, or no port both
+  sides allow.
+- **Outside the cluster**: `ipBlock` rules, and "anywhere" when the source's
+  egress (or ingress) is not limited at all.
+
+The explorer uses the last read of the Policies view, so it answers at once
+and adds no load on the API server. It knows only plain NetworkPolicies:
+Cilium, Calico or AdminNetworkPolicy rules, and the CNI itself, can still
+block or allow more. A source matches at most 200 pods.
+
 ## Monitoring: Alertmanager, VictoriaLogs, Grafana
 
 A cluster tab shows **Alerts** and **Logs** next to Overview and Resources

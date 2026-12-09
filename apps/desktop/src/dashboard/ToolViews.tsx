@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Button,
+  MenuItem,
+  Stack,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@mui/material";
 import * as ipc from "@/ipc/commands";
 import { errorMessage, type Dashboard, type ToolRef, type Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
 import { DashboardView } from "./DashboardView";
+import { PolicyExplorer } from "./PolicyExplorer";
 
 /**
  * Network policies (what each pod may reach and be reached from) and Kyverno policies and
@@ -23,6 +33,9 @@ export function PoliciesView({
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+  const [mode, setMode] = useState<"overview" | "explorer">("overview");
+  // Counts finished reads, so the explorer picks up the new one.
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     let gone = false;
@@ -32,6 +45,7 @@ export function PoliciesView({
         if (gone) return;
         setDash(d);
         setError(null);
+        setReads((n) => n + 1);
       })
       .catch((e: unknown) => {
         if (!gone) setError(errorMessage(e));
@@ -57,10 +71,25 @@ export function PoliciesView({
       )}
       {dash ? (
         <>
-          <Typography variant="body2" color="text.secondary">
-            {dash.source}
-          </Typography>
-          <DashboardView dash={dash} query={query} />
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={mode}
+              onChange={(_e, v: "overview" | "explorer" | null) => v && setMode(v)}
+            >
+              <ToggleButton value="overview">{tr("All policies")}</ToggleButton>
+              <ToggleButton value="explorer">{tr("Explore reach")}</ToggleButton>
+            </ToggleButtonGroup>
+            <Typography variant="body2" color="text.secondary">
+              {dash.source}
+            </Typography>
+          </Stack>
+          {mode === "explorer" ? (
+            <PolicyExplorer paneId={paneId} query={query} readKey={reads} />
+          ) : (
+            <DashboardView dash={dash} query={query} />
+          )}
         </>
       ) : (
         !error && <Typography color="text.secondary">{tr("Reading policies…")}</Typography>

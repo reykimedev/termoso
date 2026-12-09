@@ -496,7 +496,8 @@ pub use labterm_dash::resources::Kind;
 pub use read::{
     FoundTools, ResourceList, alerts_api, alerts_kubectl, api_target, find_kind, kinds_api,
     kinds_kubectl, list_api, list_kubectl, logs_api, logs_kubectl, object_api, object_kubectl,
-    policies_api, policies_kubectl, read_api, read_kubectl, tools_api, tools_kubectl,
+    policies_api, policies_kubectl, policy_inputs_api, policy_inputs_kubectl, read_api,
+    read_kubectl, tools_api, tools_kubectl,
 };
 
 #[cfg(feature = "dashboards")]
@@ -1005,19 +1006,38 @@ mod read {
         tools::logs(body.as_bytes(), source).map_err(dash)
     }
 
-    /// Network policies and Kyverno, read through the API.
-    pub async fn policies_api(
+    /// Network policies, pods, namespaces and Kyverno, read through the API. Render with
+    /// [`policies::render`]; [`labterm_dash::reach::explore`] answers "what can this reach"
+    /// from the same read.
+    pub async fn policy_inputs_api(
         dial: &dyn TransportDial,
         c: &Cluster,
-        source: &str,
-    ) -> Result<Dashboard> {
+    ) -> Result<policies::Inputs> {
         let mut a = Api::new(dial, c)?;
         let mut inputs = policies::Inputs::default();
         for r in policies::requests(a.prefix(), &c.namespaces).map_err(dash)? {
             let resp = a.get(&r.path, "application/json").await?;
             inputs.add(r.part, resp.status, &resp.body).map_err(dash)?;
         }
-        Ok(policies::render(&inputs, source))
+        Ok(inputs)
+    }
+
+    /// Like [`policy_inputs_api`], read with kubectl on the cluster's host.
+    pub async fn policy_inputs_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+    ) -> Result<policies::Inputs> {
+        let cmd = policies::kubectl_script(c.context.as_deref(), &c.namespaces).map_err(dash)?;
+        policies::kubectl_parse(&run_kubectl(client, &cmd).await?).map_err(dash)
+    }
+
+    /// Network policies and Kyverno, read through the API.
+    pub async fn policies_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        source: &str,
+    ) -> Result<Dashboard> {
+        Ok(policies::render(&policy_inputs_api(dial, c).await?, source))
     }
 
     /// Network policies and Kyverno, read with kubectl on the cluster's host.
@@ -1026,9 +1046,10 @@ mod read {
         c: &Cluster,
         source: &str,
     ) -> Result<Dashboard> {
-        let cmd = policies::kubectl_script(c.context.as_deref(), &c.namespaces).map_err(dash)?;
-        let inputs = policies::kubectl_parse(&run_kubectl(client, &cmd).await?).map_err(dash)?;
-        Ok(policies::render(&inputs, source))
+        Ok(policies::render(
+            &policy_inputs_kubectl(client, c).await?,
+            source,
+        ))
     }
 
     /// The kind with this id among `kinds` (from [`kinds_api`] / [`kinds_kubectl`]).

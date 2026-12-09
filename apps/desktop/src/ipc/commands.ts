@@ -6,6 +6,9 @@ import type {
   ClusterCard,
   ClusterForm,
   Dashboard,
+  PolicyDirection,
+  PolicySource,
+  PolicySourceOptions,
   KubeCandidate,
   FoundTools,
   KubeKind,
@@ -1054,6 +1057,15 @@ export const dockerRead = (paneId: Uuid, hostId: Uuid) =>
 export const dockerClose = (paneId: Uuid) => invoke<null>("docker_close", { paneId });
 export const clusterPolicies = (paneId: Uuid, clusterId: Uuid) =>
   invoke<Dashboard>("cluster_policies", { paneId, clusterId });
+/** Namespaces, pods and labels from the Policies view's last read. */
+export const clusterPolicySources = (paneId: Uuid) =>
+  invoke<PolicySourceOptions>("cluster_policy_sources", { paneId });
+/** What a source may reach (or what may reach it), from the Policies view's last read. */
+export const clusterPolicyReach = (
+  paneId: Uuid,
+  source: PolicySource,
+  direction: PolicyDirection,
+) => invoke<Dashboard>("cluster_policy_reach", { paneId, source, direction });
 export const clusterAlerts = (paneId: Uuid, clusterId: Uuid, tool: ToolRef) =>
   invoke<Dashboard>("cluster_alerts", { paneId, clusterId, tool });
 export const clusterLogs = (

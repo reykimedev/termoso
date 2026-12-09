@@ -297,9 +297,13 @@ type WasmSftp = Awaited<ReturnType<typeof w.connectSftp>>;
 /** One SSH connection per open dashboard tab, kept between reads. */
 const tabs = new Map<Uuid, { clusterId: Uuid; conn: WasmSftp }>();
 
+/** The Policies view's last read per tab, for the policy explorer. */
+const policyReads = new Map<Uuid, { raw: string; label: string }>();
+
 async function drop(paneId: Uuid) {
   const t = tabs.get(paneId);
   tabs.delete(paneId);
+  policyReads.delete(paneId);
   if (!t) return;
   await (t.conn.close() as Promise<unknown>).catch(() => undefined);
   t.conn.free();
@@ -425,16 +429,29 @@ export function tools(paneId: Uuid, clusterId: Uuid) {
 
 /** Network policies and Kyverno, read with kubectl on the cluster's host. */
 export function policies(paneId: Uuid, clusterId: Uuid) {
-  return onTab(
-    paneId,
-    clusterId,
-    async (c, conn, hostId) =>
-      (await conn.kubePolicies(
-        c.context ?? undefined,
-        c.namespaces ?? [],
-        `kubectl on ${hostName(hostId) ?? "host"}`,
-      )) as unknown,
-  );
+  return onTab(paneId, clusterId, async (c, conn, hostId) => {
+    const raw = (await conn.kubePolicyRead(c.context ?? undefined, c.namespaces ?? [])) as string;
+    const label = `kubectl on ${hostName(hostId) ?? "host"}`;
+    policyReads.set(paneId, { raw, label });
+    return w.policyRender(raw, label) as unknown;
+  });
+}
+
+function lastPolicies(paneId: Uuid) {
+  const r = policyReads.get(paneId);
+  if (!r) fail("invalid", "open the Policies view first");
+  return r;
+}
+
+/** The policy explorer's source picker, from the Policies view's last read. */
+export function policySources(paneId: Uuid) {
+  return w.policySources(lastPolicies(paneId).raw) as unknown;
+}
+
+/** What a source may reach (or what may reach it), from the Policies view's last read. */
+export function policyReach(paneId: Uuid, source: unknown, direction: unknown) {
+  const r = lastPolicies(paneId);
+  return w.policyReach(r.raw, source, direction, r.label) as unknown;
 }
 
 export function alerts(paneId: Uuid, clusterId: Uuid, tool: ToolRef) {

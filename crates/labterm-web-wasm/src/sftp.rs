@@ -413,6 +413,21 @@ impl Sftp {
         })
     }
 
+    /// What the Policies view reads (kubectl on the host), unparsed: hand it to
+    /// [`policy_render`], [`policy_sources`] and [`policy_reach`], which parse it on demand so
+    /// the explorer needs no second read.
+    #[wasm_bindgen(js_name = kubePolicyRead)]
+    pub fn kube_policy_read(&self, context: Option<String>, namespaces: Vec<String>) -> Promise {
+        run(&self.inner, |i| async move {
+            use labterm_dash::policies;
+            let cmd = policies::kubectl_script(context.as_deref(), &namespaces).map_err(err)?;
+            let out = kube_exec(&i.handle, &cmd).await?;
+            // Parse once here so a bad answer fails the read, not the explorer later.
+            policies::kubectl_parse(&out).map_err(err)?;
+            Ok(out)
+        })
+    }
+
     /// Network policies and Kyverno (kubectl on the host), as a dashboard.
     #[wasm_bindgen(js_name = kubePolicies)]
     pub fn kube_policies(
@@ -601,6 +616,36 @@ pub fn cluster_tool_spec(kind: &str, spec: &str) -> Result<JsValue, JsValue> {
         },
     };
     to_js(&parsed).map_err(err)
+}
+
+/// The Policies view from a [`Sftp::kube_policy_read`] answer.
+#[wasm_bindgen(js_name = policyRender)]
+pub fn policy_render(raw: &str, source: &str) -> Result<JsValue, JsValue> {
+    use labterm_dash::policies;
+    let inputs = policies::kubectl_parse(raw).map_err(err)?;
+    to_js(&policies::render(&inputs, source)).map_err(err)
+}
+
+/// The policy explorer's source picker options from a [`Sftp::kube_policy_read`] answer.
+#[wasm_bindgen(js_name = policySources)]
+pub fn policy_sources(raw: &str) -> Result<JsValue, JsValue> {
+    let inputs = labterm_dash::policies::kubectl_parse(raw).map_err(err)?;
+    to_js(&labterm_dash::reach::source_options(&inputs)).map_err(err)
+}
+
+/// What `source` may reach, or what may reach it (`direction`: `outgoing` / `incoming`).
+#[wasm_bindgen(js_name = policyReach)]
+pub fn policy_reach(
+    raw: &str,
+    source: JsValue,
+    direction: JsValue,
+    label: &str,
+) -> Result<JsValue, JsValue> {
+    use labterm_dash::reach;
+    let source: reach::Source = serde_wasm_bindgen::from_value(source).map_err(err)?;
+    let direction: reach::Direction = serde_wasm_bindgen::from_value(direction).map_err(err)?;
+    let inputs = labterm_dash::policies::kubectl_parse(raw).map_err(err)?;
+    to_js(&reach::explore(&inputs, &source, direction, label).map_err(err)?).map_err(err)
 }
 
 /// The contexts of a kubeconfig (labterm_dash::kubeconfig), for the import dialog. Nothing in
