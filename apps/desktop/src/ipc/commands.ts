@@ -3,6 +3,10 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ClaudeSession,
+  ProjectCard,
+  ProjectForm,
+  ProjectSessions,
   ClusterCard,
   ClusterForm,
   Dashboard,
@@ -1074,6 +1078,22 @@ export const clusterLogs = (
   query: { tool: ToolRef; query: string; range: string },
 ) => invoke<Dashboard>("cluster_logs", { paneId, clusterId, query });
 export const clusterReadCa = (hostId: Uuid) => invoke<string>("cluster_read_ca", { hostId });
+// Claude Code projects (src-tauri/src/projects.rs, docs/CLAUDE_CODE.md).
+export const projectsList = (vaultId?: Uuid | null) =>
+  invoke<ProjectCard[]>("projects_list", { vaultId: vaultId ?? null });
+export const projectSave = (form: ProjectForm) => invoke<ProjectCard>("project_save", { form });
+export const projectDelete = (id: Uuid) => invoke<null>("project_delete", { id });
+/** The Claude Code sessions in a project, read on its host (keeps one connection per host). */
+export const projectSessions = (projectId: Uuid) =>
+  invoke<ProjectSessions>("project_sessions", { projectId });
+/** What to type into a new terminal on the project's host to start Claude Code. */
+export const projectStartCommand = (projectId: Uuid) =>
+  invoke<string>("project_start_command", { projectId });
+/** What to type to open a listed session. */
+export const projectAttachCommand = (session: ClaudeSession) =>
+  invoke<string>("project_attach_command", { session });
+/** The Claude Code panel closed: drop its host connections. */
+export const projectsClose = () => invoke<null>("projects_close");
 export const teamDelete = (teamId: Uuid) => invoke<null>("team_delete", { teamId });
 export const teamLeave = (teamId: Uuid) => invoke<null>("team_leave", { teamId });
 export const teamAcceptInvite = (link: string) => invoke<Team>("team_accept_invite", { link });

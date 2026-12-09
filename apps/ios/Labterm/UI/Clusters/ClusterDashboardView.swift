@@ -95,7 +95,7 @@ struct ClusterDashboardView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 60)
                 } else {
-                    Text(dash.connecting ?? "Reading the cluster…")
+                    Text(dash.connecting ?? "Loading the cluster…")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
@@ -117,7 +117,7 @@ struct ClusterDashboardView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if dash.reading { ProgressView() }
                 if mode == "overview" || mode == "alerts" {
-                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
+                    Button(paused ? "Resume live updates" : "Pause live updates", systemImage: paused ? "play.fill" : "pause.fill") { paused.toggle() }
                 }
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
                     .disabled(dash.reading)
@@ -159,10 +159,10 @@ struct ClusterDashboardView: View {
     private var subtitle: String {
         var parts: [String] = []
         if let s = dash.dash?.source ?? cluster.map(clusterWay) { parts.append(s) }
-        if paused { parts.append("Paused") }
+        if paused { parts.append("Live updates paused") }
         if let d = dash.dash {
             let at = Date(timeIntervalSince1970: Double(d.readAt) / 1000)
-            parts.append("Read " + at.formatted(date: .omitted, time: .standard))
+            parts.append("Updated " + at.formatted(date: .omitted, time: .standard))
         }
         return parts.joined(separator: " · ")
     }
@@ -215,19 +215,17 @@ struct ClusterDashboardView: View {
     }
 }
 
-/// A dashboard's cards, notes and tables (one at a time, with a namespace
-/// filter); rows with details open on tap.
+/// A dashboard's cards, notes and tables (one at a time, filtered and paged
+/// by `DashTableSection`); rows with details open on tap.
 struct DashboardContent: View {
     let dash: DashboardItem
     @State private var table = 0
-    @State private var filter: String?
-    @State private var open: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if !dash.cards.isEmpty { cards(dash) }
             ForEach(dash.notes, id: \.self) { n in
-                Text(n).font(.footnote).foregroundStyle(.secondary)
+                Text(n).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
             }
             tables(dash)
         }
@@ -259,57 +257,27 @@ struct DashboardContent: View {
         if !d.tables.isEmpty {
             let index = min(table, d.tables.count - 1)
             let t = d.tables[index]
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(d.tables.enumerated()), id: \.element.id) { i, tab in
-                        let bad = tab.rows.filter { $0.state == .warning || $0.state == .failing }.count
-                        Button {
-                            table = i
-                            filter = nil
-                        } label: {
-                            Text("\(tab.title) \(tab.rows.count)" + (bad > 0 ? " · \(bad)" : ""))
-                                .font(.subheadline.weight(i == index ? .semibold : .regular))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(i == index ? Color.accentColor.opacity(0.18) : Color.clear, in: Capsule())
+            if d.tables.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(d.tables.enumerated()), id: \.element.id) { i, tab in
+                            let bad = tab.id == "events" ? 0 : tab.rows.filter(\.isProblem).count
+                            Button {
+                                table = i
+                            } label: {
+                                Text("\(tab.title) \(tab.rows.count)" + (bad > 0 ? " · \(bad) problems" : ""))
+                                    .font(.subheadline.weight(i == index ? .semibold : .regular))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(i == index ? Color.accentColor.opacity(0.18) : Color.clear, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-            let filterCol = t.filter.flatMap { f in t.columns.firstIndex { $0.id == f } }
-            if let fc = filterCol {
-                let values = Array(Set(t.rows.compactMap { fc < $0.cells.count ? $0.cells[fc].text : nil })).sorted()
-                Picker(t.columns[fc].label, selection: $filter) {
-                    Text("All namespaces").tag(String?.none)
-                    ForEach(values, id: \.self) { Text($0).tag(Optional($0)) }
-                }
-                .pickerStyle(.menu)
-            }
-            let rows = t.rows.filter { r in
-                guard let f = filter, let fc = filterCol, fc < r.cells.count else { return true }
-                return r.cells[fc].text == f
-            }
-            CardSection(nil) {
-                if rows.isEmpty {
-                    Text("Nothing here").foregroundStyle(.secondary).padding(16)
-                } else {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                        if i > 0 { RowDivider(inset: 16) }
-                        row(t, r, hideCol: filter != nil ? filterCol : nil)
-                    }
-                }
-            }
+            DashTableSection(table: t).id(t.id)
         }
-    }
-
-    private func row(_ t: DashTableItem, _ r: DashRowItem, hideCol: Int?) -> some View {
-        let expanded = open.contains(r.id)
-        return DashRowView(table: t, row: r, hideCol: hideCol, expanded: expanded)
-            .onTapGesture {
-                guard !r.details.isEmpty else { return }
-                if expanded { open.remove(r.id) } else { open.insert(r.id) }
-            }
     }
 }
 
@@ -353,10 +321,11 @@ struct DashRowView: View {
                     .padding(.leading, 16)
             }
             if expanded {
+                // Long-press selects a value; "Copy row" under the row copies it all.
                 ForEach(Array(r.details.enumerated()), id: \.offset) { _, det in
                     HStack(alignment: .top) {
                         Text(det.label).font(.caption).foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
-                        Text(det.value).font(.caption)
+                        Text(det.value).font(.caption).textSelection(.enabled)
                     }
                     .padding(.leading, 16)
                 }

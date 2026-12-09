@@ -21,6 +21,13 @@ textarea,
   -webkit-user-select: text;
 }
 
+/* Read-only views whose text people copy (dashboards, YAML, logs). */
+.labterm-selectable,
+.labterm-selectable * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .labterm-xterm {
   width: 100%;
   height: 100%;

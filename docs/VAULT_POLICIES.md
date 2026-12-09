@@ -113,6 +113,7 @@ Everything tied to a collection host is encrypted with `CK`, not just the entity
 | `known_host` pins for collection hosts | vault key, keyed by hostname | `CK`, stored in the collection |
 | Session recordings (`store/logs.rs`) and `log_bookmark` | vault key | a recording key sealed under `CK` |
 | `workspace`, `workspace_template` that name collection hosts | vault key | `CK` |
+| `cluster` (holds its token or client key) | vault key | not allowed yet: saving, moving or restricting one into a collection is refused |
 | Layer 2 connection audit entries | n/a | encrypted to the collection's managers |
 
 ### Resolution stays inside the collection (R3)

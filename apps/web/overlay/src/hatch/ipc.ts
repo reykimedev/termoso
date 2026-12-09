@@ -9,6 +9,7 @@ import * as agent from "./backend/agent";
 import * as acl from "./backend/acl";
 import * as backup from "./backend/backup";
 import * as clusters from "./backend/clusters";
+import * as projects from "./backend/projects";
 import * as docker from "./backend/docker";
 import { withBadges } from "./backend/badges";
 import { call, normalizeServer } from "./backend/api";
@@ -122,6 +123,7 @@ async function lockNow() {
   idle = null;
   agent.closeAll();
   void clusters.closeAll();
+  void projects.closeAll();
   void docker.closeAll();
   term.closeAll();
   sftp.closeAll();
@@ -653,6 +655,14 @@ const commands: Record<string, Handler> = {
   docker_read: (a) => docker.read(a.paneId, a.hostId),
   docker_close: (a) => docker.close(a.paneId),
   cluster_read_ca: () => clusters.readCa(),
+  // Claude Code projects (docs/CLAUDE_CODE.md): the list script over the browser's SSH.
+  projects_list: (a) => projects.listProjects(a.vaultId ?? null),
+  project_save: (a) => projects.save(a.form),
+  project_delete: (a) => projects.del(a.id),
+  project_sessions: (a) => projects.sessions(a.projectId),
+  project_start_command: (a) => projects.startCommand(a.projectId),
+  project_attach_command: (a) => projects.attachCommand(a.session),
+  projects_close: () => projects.closeAll(),
   multiplayer_info: () => null,
 
   // SFTP

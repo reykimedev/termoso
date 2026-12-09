@@ -52,7 +52,9 @@ fn validate_public_key(key: &str) -> ApiResult<()> {
 
 fn validate_sealed(sealed: &str) -> ApiResult<()> {
     let b = unb64(sealed).map_err(|_| Error::bad_request("sealed_key is not valid base64"))?;
-    if b.len() < 48 || b.len() > 512 {
+    // Suite 1 envelopes are short; a suite 2 ML-KEM-1024 sealed key is
+    // exactly SEALED_KEY_LEN (docs/CNSA2.md).
+    if b.len() != labterm_crypto::suite2::SEALED_KEY_LEN && (b.len() < 48 || b.len() > 512) {
         return Err(Error::bad_request("sealed_key has an unexpected length"));
     }
     Ok(())

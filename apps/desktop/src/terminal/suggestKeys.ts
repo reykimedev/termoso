@@ -2,6 +2,7 @@
 // key map can be tested without xterm.
 
 import type { SuggestStyle } from "@/ipc/types";
+import type { SuggestionKind } from "./autocomplete";
 
 export type SuggestAction =
   | { type: "move"; step: 1 | -1 }
@@ -20,19 +21,37 @@ export interface KeyLike {
 }
 
 /**
+ * Whether Tab belongs to the shell although suggestions are showing. A
+ * history line sits first in the list for almost anything typed, so taking
+ * Tab for it replaced the shell's own completion (`cd /et` + Tab became an
+ * old `cd /etc/nginx/...` instead of bash's `/etc/`). A history line is only
+ * inserted by Tab once the user moved the highlight onto it.
+ */
+export function tabGoesToShell(selectedKind: SuggestionKind | undefined, picked: boolean): boolean {
+  return selectedKind === "history" && !picked;
+}
+
+/**
  * What a key does while suggestions exist for the pane; `null` sends it to
  * the shell. Only the popup styles take ↑ ↓, so shell history keeps working
- * with the bar.
+ * with the bar. `tabToShell` comes from `tabGoesToShell`.
  */
 export function suggestKeyAction(
   style: SuggestStyle,
   open: boolean,
   count: number,
   ev: KeyLike,
+  tabToShell = false,
 ): SuggestAction | null {
   if (count === 0 || ev.ctrlKey || ev.metaKey) return null;
   const plain = !ev.altKey && !ev.shiftKey;
   if ((ev.code === "Enter" || ev.code === "NumpadEnter") && !ev.altKey) return { type: "hide" };
+
+  if (style === "tab" && !open && plain && ev.code === "Tab" && count === 1 && tabToShell) {
+    // Show the lone history line instead of typing it.
+    return { type: "open" };
+  }
+  if (ev.code === "Tab" && tabToShell && open) return null;
 
   if (style === "popup" || (style === "tab" && open)) {
     if (ev.altKey) return null;

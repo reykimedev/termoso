@@ -3520,7 +3520,8 @@ export type TransferBlocker =
   | "source_read_only"
   | "connect_only"
   | "hidden"
-  | "restricted";
+  | "restricted"
+  | "cluster";
 
 export type TransferAction =
   "reuse" | "copy" | "leave_out" | "unlink" | "move_along" | "rewrite" | "remove" | "breaks";
@@ -3537,6 +3538,8 @@ export interface TransferPlan {
   targetVaultId: Uuid;
   hosts: number;
   groups: number;
+  /** Clusters inside the groups that go. */
+  clusters: number;
   blocked: { id: Uuid | null; label: string; reason: TransferBlocker }[];
   dependencies: TransferDependency[];
 }
@@ -3895,4 +3898,65 @@ export interface KubeKind {
 export interface ResourceList {
   table: DashTable;
   notes: string[];
+}
+
+// ───────────────────────────── Claude Code projects ─────────────────────────────
+
+/** A folder on a host where Claude Code runs (src-tauri/src/projects.rs, docs/CLAUDE_CODE.md). */
+export interface ProjectCard {
+  id: Uuid;
+  vault_id: Uuid;
+  /** The stored label, or the folder's last part. */
+  label: string;
+  host_id: Uuid;
+  /** `null` when the host is gone. */
+  host_label: string | null;
+  /** Absolute, or `~/…`. */
+  path: string;
+  icon: string | null;
+  color: string | null;
+  notes: string;
+  sort_order: number;
+}
+
+export interface ProjectForm {
+  id: Uuid | null;
+  label: string;
+  host_id: Uuid | null;
+  path: string;
+  icon: string | null;
+  color: string | null;
+  notes: string;
+}
+
+/** How a Claude Code session is opened: tmux, `claude attach`, or not from Labterm. */
+export type ClaudeSessionKind = "tmux" | "background" | "other";
+
+/** One Claude Code session on a host (`labterm_agent::claude_code::Session`). */
+export interface ClaudeSession {
+  /** tmux session name, background session id, or `pid:<n>`. */
+  id: string;
+  kind: ClaudeSessionKind;
+  /** Labterm started it. */
+  ours: boolean;
+  cwd: string;
+  started_ms: number | null;
+  attached: number;
+  name: string | null;
+  /** Claude Code still runs in it. */
+  claude: boolean;
+  /** `working`, `blocked`, `done`, `failed`, `stopped`. */
+  state: string | null;
+  /** `busy`, `waiting`, `idle`. */
+  status: string | null;
+  waiting_for: string | null;
+}
+
+export interface ProjectSessions {
+  project_id: Uuid;
+  /** `null` = tmux is not installed on the host. */
+  tmux: string | null;
+  /** `null` = Claude Code is not installed on the host. */
+  claude: string | null;
+  sessions: ClaudeSession[];
 }
