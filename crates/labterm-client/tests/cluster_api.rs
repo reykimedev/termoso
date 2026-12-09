@@ -51,17 +51,15 @@ fn pki() -> Pki {
         .unwrap()
         .signed_by(&leaf_key, &issuer)
         .unwrap();
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![leaf.der().clone()],
-        pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into()),
-    )
-    .unwrap();
+    let server = rustls::ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into()),
+        )
+        .unwrap();
     Pki {
         ca_pem: ca_cert.pem(),
         server: Arc::new(server),
@@ -300,4 +298,12 @@ async fn reads_network_policies_without_kyverno() {
     );
     assert!(!d.tables.iter().any(|t| t.id.starts_with("kyverno")));
     assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
+}
+
+// rustls 0.23.48 deprecates the ring provider because ring has no post-quantum key
+// exchange. The workspace keeps ring on purpose (no C toolchain for Android and wasm),
+// so the allow lives in one place per file until we move to a PQ-capable provider.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
