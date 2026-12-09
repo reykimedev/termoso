@@ -923,8 +923,6 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         docker: old.docker,
         // A section set above makes `is_bare` false on its own.
         no_sections: old.no_sections,
-        // Fields from newer clients stay as they were.
-        unknown: old.unknown,
     };
     plan.put("host", host_id, &host)?;
     Ok(plan)
