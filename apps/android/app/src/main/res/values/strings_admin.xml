@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_as_admin">Connect as admin</string>
+    <string name="admin_credential">Admin credential</string>
+    <string name="admin_credential_hint">Used only by “Connect as admin” on hosts that pick it, never by plain Connect.</string>
+    <string name="admin_credential_managers_only">Only vault managers can change this.</string>
+    <string name="overlay_admin_hint">Used only by “Connect as admin”; it wins over the team\'s admin credential.</string>
+</resources>

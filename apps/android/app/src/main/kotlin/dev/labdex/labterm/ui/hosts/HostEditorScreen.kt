@@ -761,6 +761,7 @@ private fun SshSection(
                 keyboard = KeyboardType.Number,
             )
             IdentityRow(state, draft, onPick = { id -> vm.update { it.copy(identityId = id) } })
+            AdminIdentityRow(state, draft, onPick = { id -> vm.update { it.copy(adminIdentityId = id) } })
             if (identity == null) {
                 FormField(
                     draft.username,
@@ -1402,6 +1403,22 @@ private fun IdentityRow(state: HostEditorState, draft: HostDraft, onPick: (Strin
         value = identity?.label ?: state.inherited?.identityLabel?.let { stringResource(R.string.inherited, it) } ?: stringResource(R.string.none),
         options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) + state.identities.map { it.id to "${it.label} · ${it.username}" },
         selected = draft.identityId,
+        onPick = onPick,
+        empty = null,
+    )
+}
+
+/** The team's admin credential: only "Connect as admin" in the host menu uses it. */
+@Composable
+private fun AdminIdentityRow(state: HostEditorState, draft: HostDraft, onPick: (String?) -> Unit) {
+    val admins = state.identities.filter { it.isAdmin }
+    if (admins.isEmpty() && draft.adminIdentityId == null) return
+    val current = admins.firstOrNull { it.id == draft.adminIdentityId }
+    PickerRow(
+        label = stringResource(R.string.admin_credential),
+        value = current?.label ?: stringResource(R.string.none),
+        options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) + admins.map { it.id to "${it.label} · ${it.username}" },
+        selected = draft.adminIdentityId,
         onPick = onPick,
         empty = null,
     )

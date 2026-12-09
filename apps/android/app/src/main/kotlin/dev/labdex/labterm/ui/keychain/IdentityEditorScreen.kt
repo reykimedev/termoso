@@ -41,6 +41,7 @@ import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SecretField
 import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
+import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.hosts.ConfirmDialog
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.ui.vault.vaultLabel
@@ -48,7 +49,9 @@ import dev.labdex.labterm.core.IdentityDraft
 import dev.labdex.labterm.core.IdentityItem
 import dev.labdex.labterm.core.KeyItem
 import dev.labdex.labterm.core.SshIdKeyKind
+import dev.labdex.labterm.core.VaultAccess
 import dev.labdex.labterm.core.VaultInfo
+import dev.labdex.labterm.core.VaultKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,12 +73,18 @@ data class IdentityEditorState(
     val sshKeyId: String? = null,
     val sshId: Boolean = false,
     val sshIdKeyType: SshIdKeyKind? = null,
+    /** Admin credential: only "Connect as admin" uses it. */
+    val isAdmin: Boolean = false,
     val working: Boolean = false,
     val done: Boolean = false,
     val error: String? = null,
 ) {
     /** A team access rule limits this credential (`connect` or `read`): no changes. */
     val limited get() = existing?.access != null
+
+    /** Team vaults: only managers may set or clear the Admin flag. */
+    val canMarkAdmin get() = vaults.firstOrNull { it.id == vaultId }
+        ?.let { it.kind != VaultKind.TEAM || it.access == VaultAccess.MANAGE } ?: false
     val canSave get() = !working && !limited && vaultId != null && (label.isNotBlank() || username.isNotBlank() || sshId)
 }
 
@@ -108,6 +117,7 @@ class IdentityEditorViewModel(
                     sshKeyId = existing?.sshKeyId,
                     sshId = existing?.sshId ?: false,
                     sshIdKeyType = existing?.sshIdKeyType,
+                    isAdmin = existing?.isAdmin ?: false,
                 )
             }
         }.onSuccess { _state.value = it }
@@ -144,6 +154,8 @@ class IdentityEditorViewModel(
                             sshKeyId = s.sshKeyId,
                             sshId = s.sshId,
                             sshIdKeyType = s.sshIdKeyType.takeIf { s.sshId },
+                            // Only sent when changed, so editors can still save the rest.
+                            isAdmin = s.isAdmin.takeIf { it != (s.existing?.isAdmin ?: false) },
                         ),
                     )
                 }
@@ -215,6 +227,16 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
                     FormField(s.label, { v -> vm.update { it.copy(label = v) } }, stringResource(R.string.label), placeholder = s.username.ifBlank { stringResource(R.string.work_account) })
                     FormField(s.username, { v -> vm.update { it.copy(username = v) } }, stringResource(R.string.username))
                 }
+            }
+
+            SectionCard {
+                SwitchRow(
+                    title = stringResource(R.string.admin_credential),
+                    subtitle = stringResource(if (s.canMarkAdmin) R.string.admin_credential_hint else R.string.admin_credential_managers_only),
+                    checked = s.isAdmin,
+                    enabled = s.canMarkAdmin && !s.limited,
+                    onCheckedChange = { v -> vm.update { it.copy(isAdmin = v) } },
+                )
             }
 
             SectionLabel(stringResource(R.string.credentials))

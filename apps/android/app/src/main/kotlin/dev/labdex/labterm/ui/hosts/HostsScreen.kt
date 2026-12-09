@@ -140,6 +140,8 @@ fun HostsScreen(
     onConnectWith: (String, Transport) -> Unit,
     /** Open another session even though the host already has one. */
     onConnectNew: (String) -> Unit = {},
+    /** "Connect as admin": the host's admin credential, in a new session. */
+    onConnectAdmin: (String) -> Unit = {},
     /** Open a session to each of these hosts; a group's "Connect all" names the tab group to put them in. */
     onConnectMany: (List<String>, String?) -> Unit = { _, _ -> },
     onSftp: (String) -> Unit,
@@ -443,6 +445,7 @@ fun HostsScreen(
             canCopyToVault = otherVaults.isNotEmpty(),
             onConnect = { transport -> if (transport == Transport.AUTO) onConnect(d.host.id) else onConnectWith(d.host.id, transport) },
             onNewSession = { onConnectNew(d.host.id) },
+            onConnectAdmin = { onConnectAdmin(d.host.id) },
             onSftp = { onSftp(d.host.id) },
             onWebdav = { onWebdav(d.host.id) },
             onS3 = { onS3(d.host.id) },

@@ -44,6 +44,7 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.EmptyState
+import dev.labdex.labterm.ui.components.AdminChip
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ItemActionsSheet
 import dev.labdex.labterm.ui.components.ItemMoreButton
@@ -186,7 +187,10 @@ fun KeychainScreen(
                                 subtitle = identitySubtitle(id),
                                 leading = { IconTile(Icons.Filled.Person) },
                                 modifier = Modifier.itemClicks(onClick = { onOpenIdentity(id.id) }, onMenu = { identityMenu = id }),
-                            ) { ItemMoreButton({ identityMenu = id }) }
+                            ) {
+                                if (id.isAdmin) AdminChip()
+                                ItemMoreButton({ identityMenu = id })
+                            }
                         }
                     }
                 }

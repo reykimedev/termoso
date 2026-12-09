@@ -813,7 +813,7 @@ private fun ActiveSession(
             Hotkey.NEW_SESSION -> onNewSession()
             Hotkey.CLONE_SESSION -> scope.launch {
                 when {
-                    session.hostId != null && session.vaultId != null -> shell.connectHost(session.hostId, session.vaultId, session.transport)
+                    session.hostId != null && session.vaultId != null -> shell.connectHost(session.hostId, session.vaultId, session.transport, session.admin)
                     session.quick != null -> shell.connectQuick(session.quick)
                     session.local != null -> shell.connectLocal()
                     else -> snackbar.showSnackbar(str(R.string.this_session_cannot_be_cloned))

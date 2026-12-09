@@ -223,6 +223,8 @@ class TerminalSession(
     /** The saved host's icon and colour (`HostItem.icon` / `.color`), so the session looks like its host. */
     val hostIcon: String? = null,
     val hostColor: String? = null,
+    /** Logged in with the host's admin credential ("Connect as admin"): red accent and Admin chip. */
+    val admin: Boolean = false,
 ) : Targetable {
     /** Tab groups this session is in (several allowed); see [SessionManager.tabGroups]. */
     val tabGroupIds = MutableStateFlow<Set<String>>(emptySet())
@@ -349,7 +351,12 @@ class SessionManager(
      * Connect a saved host. [vaultId] is the vault the caller took the host
      * from; Rust refuses a host of any other vault before reading credentials.
      */
-    suspend fun connectHost(hostId: String, vaultId: String, transport: Transport = Transport.AUTO): TerminalSession {
+    suspend fun connectHost(
+        hostId: String,
+        vaultId: String,
+        transport: Transport = Transport.AUTO,
+        admin: Boolean = false,
+    ): TerminalSession {
         val host: HostItem = repo.read { host(hostId) }
         repo.perms.require(
             vaultId,
@@ -360,7 +367,7 @@ class SessionManager(
             },
         )
         val bridge = SessionBridge()
-        val rust = repo.read { connectHost(hostId, vaultId, options(transport), bridge) }
+        val rust = repo.read { connectHost(hostId, vaultId, options(transport, admin), bridge) }
         val telnet = transport == Transport.TELNET || host.protocol == "telnet"
         val user = host.username.takeIf { it.isNotBlank() && !telnet }?.let { "$it@" } ?: ""
         val mosh = !telnet && (transport == Transport.MOSH || (transport == Transport.AUTO && host.useMosh))
@@ -385,6 +392,7 @@ class SessionManager(
                 bridge,
                 hostIcon = host.icon,
                 hostColor = host.color,
+                admin = admin,
             ).also { it.hostInfo = info },
         )
     }
@@ -594,7 +602,8 @@ class SessionManager(
         // Carry the old screen over so the user keeps their context above the new prompt.
         val carried = withContext(Dispatchers.IO) { runCatching { old.rust.dumpText(CARRY_LINES) }.getOrDefault("") }
         val fresh = when {
-            old.hostId != null && old.vaultId != null -> connectHost(old.hostId, old.vaultId, old.transport)
+            old.hostId != null && old.vaultId != null ->
+                connectHost(old.hostId, old.vaultId, old.transport, old.admin)
             old.quick != null -> connectQuick(old.quick)
             old.local != null -> connectLocal(old.local, old.target)
             old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line, old.serial.consoleOf)
@@ -623,12 +632,13 @@ class SessionManager(
             runCatching { session.rust.setPalette(theme?.palette ?: fallback) }
         }
 
-    private fun options(transport: Transport) = TerminalOptions(
+    private fun options(transport: Transport, admin: Boolean = false) = TerminalOptions(
         cols = 80u,
         rows = 24u,
         termType = "",
         palette = null,
         transport = transport,
+        admin = admin,
     )
 
     private fun register(session: TerminalSession): TerminalSession {

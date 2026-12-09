@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Language
@@ -116,6 +117,8 @@ fun HostActionsSheet(
     onConnect: (Transport) -> Unit,
     /** Another session to a host that already has one ("Connect" goes back to it). */
     onNewSession: () -> Unit = {},
+    /** Log in with the host's admin credential (shown when it has one). */
+    onConnectAdmin: () -> Unit = {},
     onSftp: () -> Unit,
     onWebdav: () -> Unit,
     onS3: () -> Unit = {},
@@ -215,6 +218,15 @@ fun HostActionsSheet(
                         RowDivider()
                         ActionRow(Icons.Filled.Add, stringResource(R.string.new_session), onClick = then(onNewSession))
                     }
+                }
+                if (ssh && host.badges.adminLogin) {
+                    RowDivider()
+                    ActionRow(
+                        Icons.Filled.AdminPanelSettings,
+                        stringResource(R.string.connect_as_admin),
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = then(onConnectAdmin),
+                    )
                 }
                 if (ssh) {
                     RowDivider()
