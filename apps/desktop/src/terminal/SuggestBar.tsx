@@ -4,6 +4,7 @@ import type { Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
 import { iconFor } from "./AutocompletePopup";
 import { acceptSuggest, selectSuggest, useTerminal } from "./store";
+import { tabGoesToShell } from "./suggestKeys";
 import type { TerminalTheme } from "./themes";
 
 export const SUGGEST_BAR_HEIGHT = 32;
@@ -154,7 +155,8 @@ export function SuggestBar({ paneId, theme }: { paneId: Uuid; theme: TerminalThe
             whiteSpace: "nowrap",
           }}
         >
-          <Key theme={theme}>Tab</Key>
+          {/* Tab completes in the shell while a history line is highlighted. */}
+          {!tabGoesToShell(sg.items[sg.selected]?.kind, sg.picked) && <Key theme={theme}>Tab</Key>}
           {!narrow && (
             <>
               <Key theme={theme}>Alt</Key>
