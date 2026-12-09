@@ -10,6 +10,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -20,6 +25,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -85,6 +92,14 @@ fun KeychainScreen(
     var identityMenu by remember { mutableStateOf<IdentityItem?>(null) }
     var confirmKeyDelete by remember { mutableStateOf<KeyItem?>(null) }
     var confirmIdentityDelete by remember { mutableStateOf<IdentityItem?>(null) }
+    val vaults by shell.vaults.collectAsStateWithLifecycle()
+    // Several keys and credentials at once, for Move/Copy to vault.
+    var selecting by remember { mutableStateOf(false) }
+    var selKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var transfer by remember { mutableStateOf<Triple<List<KeyItem>, List<IdentityItem>, Boolean>?>(null) }
+    fun clearSelection() { selecting = false; selKeys = emptySet(); selIds = emptySet() }
+    val selCount = selKeys.size + selIds.size
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(vaultId, revision) {
@@ -94,8 +109,28 @@ fun KeychainScreen(
     }
 
     SubScreen(
-        stringResource(R.string.keychain),
-        onBack,
+        if (selecting) stringResource(R.string.selected_2, selCount) else stringResource(R.string.keychain),
+        if (selecting) ::clearSelection else onBack,
+        actions = {
+            if (selecting) {
+                IconButton(onClick = { selKeys = keys.map { it.id }.toSet(); selIds = identities.map { it.id }.toSet() }) {
+                    Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
+                }
+                IconButton(
+                    enabled = selCount > 0,
+                    onClick = { transfer = Triple(keys.filter { it.id in selKeys }, identities.filter { it.id in selIds }, true) },
+                ) { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.keychain_move_to_vault)) }
+                IconButton(
+                    enabled = selCount > 0,
+                    onClick = { transfer = Triple(keys.filter { it.id in selKeys }, identities.filter { it.id in selIds }, false) },
+                ) { Icon(Icons.Filled.LibraryAdd, contentDescription = stringResource(R.string.keychain_copy_to_vault)) }
+                IconButton(onClick = ::clearSelection) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel_selection)) }
+            } else if (keys.isNotEmpty() || identities.isNotEmpty()) {
+                IconButton(onClick = { selecting = true }) {
+                    Icon(Icons.Filled.Checklist, contentDescription = stringResource(R.string.keychain_select_several))
+                }
+            }
+        },
         floating = {
             Box {
                 FloatingActionButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add)) }
@@ -167,10 +202,19 @@ fun KeychainScreen(
                             ListRow(
                                 title = k.label,
                                 subtitle = keySubtitle(k),
-                                leading = { IconTile(Icons.Filled.Key) },
+                                leading = {
+                                    if (selecting) {
+                                        Checkbox(checked = k.id in selKeys, onCheckedChange = { selKeys = selKeys.toggle(k.id) })
+                                    } else {
+                                        IconTile(Icons.Filled.Key)
+                                    }
+                                },
                                 titleColor = if (k.unreadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.itemClicks(onClick = { onOpenKey(k.id) }, onMenu = { keyMenu = k }),
-                            ) { ItemMoreButton({ keyMenu = k }, stringResource(R.string.key_actions)) }
+                                modifier = Modifier.itemClicks(
+                                    onClick = { if (selecting) selKeys = selKeys.toggle(k.id) else onOpenKey(k.id) },
+                                    onMenu = { if (selecting) selKeys = selKeys.toggle(k.id) else keyMenu = k },
+                                ),
+                            ) { if (!selecting) ItemMoreButton({ keyMenu = k }, stringResource(R.string.key_actions)) }
                         }
                     }
                 }
@@ -184,9 +228,18 @@ fun KeychainScreen(
                             ListRow(
                                 title = id.label,
                                 subtitle = identitySubtitle(id),
-                                leading = { IconTile(Icons.Filled.Person) },
-                                modifier = Modifier.itemClicks(onClick = { onOpenIdentity(id.id) }, onMenu = { identityMenu = id }),
-                            ) { ItemMoreButton({ identityMenu = id }) }
+                                leading = {
+                                    if (selecting) {
+                                        Checkbox(checked = id.id in selIds, onCheckedChange = { selIds = selIds.toggle(id.id) })
+                                    } else {
+                                        IconTile(Icons.Filled.Person)
+                                    }
+                                },
+                                modifier = Modifier.itemClicks(
+                                    onClick = { if (selecting) selIds = selIds.toggle(id.id) else onOpenIdentity(id.id) },
+                                    onMenu = { if (selecting) selIds = selIds.toggle(id.id) else identityMenu = id },
+                                ),
+                            ) { if (!selecting) ItemMoreButton({ identityMenu = id }) }
                         }
                     }
                 }
@@ -212,6 +265,21 @@ fun KeychainScreen(
                         },
                     ),
                 ),
+                SheetSection(
+                    null,
+                    listOf(
+                        SheetAction(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.keychain_move_to_vault), enabled = k.access == null) {
+                            transfer = Triple(listOf(k), emptyList(), true)
+                        },
+                        SheetAction(Icons.Filled.LibraryAdd, stringResource(R.string.keychain_copy_to_vault), enabled = k.access != "connect") {
+                            transfer = Triple(listOf(k), emptyList(), false)
+                        },
+                        SheetAction(Icons.Filled.Checklist, stringResource(R.string.keychain_select_several)) {
+                            selecting = true
+                            selKeys = setOf(k.id)
+                        },
+                    ),
+                ),
                 SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmKeyDelete = k })),
             ),
             onClose = { keyMenu = null },
@@ -226,6 +294,21 @@ fun KeychainScreen(
                 SheetSection(
                     stringResource(R.string.identity),
                     listOf(SheetAction(Icons.Filled.Edit, stringResource(R.string.edit)) { onOpenIdentity(id.id) }),
+                ),
+                SheetSection(
+                    null,
+                    listOf(
+                        SheetAction(Icons.AutoMirrored.Filled.DriveFileMove, stringResource(R.string.keychain_move_to_vault), enabled = id.access == null) {
+                            transfer = Triple(emptyList(), listOf(id), true)
+                        },
+                        SheetAction(Icons.Filled.LibraryAdd, stringResource(R.string.keychain_copy_to_vault), enabled = id.access != "connect") {
+                            transfer = Triple(emptyList(), listOf(id), false)
+                        },
+                        SheetAction(Icons.Filled.Checklist, stringResource(R.string.keychain_select_several)) {
+                            selecting = true
+                            selIds = setOf(id.id)
+                        },
+                    ),
                 ),
                 SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmIdentityDelete = id })),
             ),
@@ -255,6 +338,20 @@ fun KeychainScreen(
                 scope.launch { runCatching { shell.repo.write { deleteIdentity(id.id) } }.onFailure { shell.notify(it.userMessage()) } }
             },
             onDismiss = { confirmIdentityDelete = null },
+        )
+    }
+
+    transfer?.let { (k, i, mv) ->
+        KeychainTransferDialog(
+            repo = shell.repo,
+            source = vaults.firstOrNull { it.id == vaultId },
+            vaults = vaults,
+            keys = k,
+            identities = i,
+            move = mv,
+            onNotify = shell::notify,
+            onDone = { transfer = null; clearSelection() },
+            onDismiss = { transfer = null },
         )
     }
 
@@ -307,3 +404,5 @@ fun keyTypeLabel(keyType: String, bits: UInt): String {
     }
     return if (t.startsWith("sk-")) str(R.string.fido2, base) else base
 }
+
+private fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id

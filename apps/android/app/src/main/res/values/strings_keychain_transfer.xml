@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Move / copy several keys and credentials to another vault (ui/keychain/KeychainTransferDialog.kt). -->
+<resources>
+    <string name="keychain_move_to_vault">Move to vault…</string>
+    <string name="keychain_copy_to_vault">Copy to vault…</string>
+    <string name="keychain_transfer_move_title">Move %1$s to vault</string>
+    <string name="keychain_transfer_copy_title">Copy %1$s to vault</string>
+    <string name="keychain_transfer_move_hint">The originals are removed here. Hosts that used a moved credential keep working with their own copy.</string>
+    <string name="keychain_transfer_copy_hint">The originals stay here. Keys a credential uses are copied along once.</string>
+    <string name="keychain_transfer_moved">Moved %1$s to %2$s</string>
+    <string name="keychain_transfer_copied">Copied %1$s to %2$s</string>
+    <string name="keychain_select_several">Select several</string>
+    <plurals name="keychain_n_keys">
+        <item quantity="one">%d key</item>
+        <item quantity="other">%d keys</item>
+    </plurals>
+    <plurals name="keychain_n_credentials">
+        <item quantity="one">%d credential</item>
+        <item quantity="other">%d credentials</item>
+    </plurals>
+</resources>
