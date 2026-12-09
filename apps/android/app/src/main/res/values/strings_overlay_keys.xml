@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "My own credentials" picker on team hosts (ui/hosts/MyCredentialsCard.kt). -->
+<resources>
+    <string name="overlay_status_team">Team credentials in use</string>
+    <string name="overlay_status_mine">Yours in use</string>
+    <string name="overlay_status_paused">Paused</string>
+    <string name="overlay_none_team">None (use the team\'s)</string>
+    <string name="overlay_your_credentials">Your credentials</string>
+    <string name="overlay_your_keys">Your keys</string>
+    <string name="overlay_key_username_hint">Saved with the key as a new credential in your personal vault.</string>
+    <string name="overlay_nothing_own">Your personal vault has no keys or credentials yet. Add one in the Keychain of your personal vault, then pick it here.</string>
+</resources>
