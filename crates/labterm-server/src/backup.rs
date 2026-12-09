@@ -1,12 +1,17 @@
 //! `labterm-server backup | restore | backup-check`: logical PostgreSQL
 //! backups with a manifest that makes restores verifiable.
 //!
-//! * `backup --out <dir> [--age-recipient <age1…>]` runs `pg_dump -Fc`
-//!   (optionally piped through `age -r`), writes `labterm-<utc>.dump[.age]`
+//! * `backup --out <dir> [--kem-recipient <b64> | --age-recipient <age1…>]`
+//!   runs `pg_dump -Fc`, optionally encrypted with ML-KEM-1024 +
+//!   AES-256-GCM ([`crate::backup_kem`], CNSA 2.0) or piped through
+//!   `age -r`, writes `labterm-<utc>.dump[.kem|.age]`
 //!   plus `….manifest.json` (server version, schema version, master key
 //!   fingerprint, row counts, SHA-384 of the file; manifests from before
 //!   version 2 carry SHA-256 and are still checked against it).
-//! * `restore --from <file> [--age-identity <key>] [--force-key] [--yes]`
+//! * `backup-keygen --out <file>` writes a new ML-KEM-1024 identity (mode
+//!   0600) and prints its recipient.
+//! * `restore --from <file> [--kem-identity <file> | --age-identity <key>]
+//!   [--force-key] [--yes]`
 //!   refuses dumps from a newer schema or a different master key, runs
 //!   `pg_restore --clean --if-exists`, applies missing migrations and
 //!   compares row counts with the manifest.
@@ -26,6 +31,7 @@ use sha2::{Digest, Sha256, Sha384};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use zeroize::Zeroizing;
 
 use crate::config::Config;
 
@@ -45,6 +51,10 @@ pub struct Manifest {
     pub created_at: OffsetDateTime,
     pub file: String,
     pub encrypted: bool,
+    /// How an encrypted dump is encrypted: [`ENC_KEM`] or [`ENC_AGE`].
+    /// Absent in manifests from before ML-KEM backups, where it means age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<String>,
     /// SHA-256 of the file, version 1 manifests only.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sha256: String,
@@ -53,6 +63,38 @@ pub struct Manifest {
     pub sha384: String,
     pub bytes: u64,
     pub counts: Counts,
+}
+
+/// [`Manifest::encryption`] of an ML-KEM-1024 dump.
+pub const ENC_KEM: &str = "ml-kem-1024";
+/// [`Manifest::encryption`] of an age dump.
+pub const ENC_AGE: &str = "age";
+
+impl Manifest {
+    /// The encryption of the dump, `None` when it is plain.
+    pub fn encryption(&self) -> Option<&str> {
+        match (&self.encryption, self.encrypted) {
+            (_, false) => None,
+            (Some(e), true) => Some(e.as_str()),
+            (None, true) => Some(ENC_AGE),
+        }
+    }
+}
+
+/// How `backup` encrypts the dump.
+pub enum Encryption<'a> {
+    None,
+    /// ML-KEM-1024 + AES-256-GCM, CNSA 2.0 ([`crate::backup_kem`]).
+    Kem(&'a labterm_crypto::suite2::KemPublicKey),
+    /// `age -r <recipient>` (X25519, not CNSA 2.0).
+    Age(&'a str),
+}
+
+/// What `restore` decrypts with.
+pub enum Identity<'a> {
+    None,
+    Kem(&'a labterm_crypto::suite2::KemKeyPair),
+    Age(&'a Path),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -248,7 +290,7 @@ fn child_stdout_to_stdio(stdout: tokio::process::ChildStdout) -> anyhow::Result<
 pub async fn backup(
     ctx: &Ctx,
     out_dir: &Path,
-    age_recipient: Option<&str>,
+    encryption: Encryption<'_>,
 ) -> anyhow::Result<PathBuf> {
     tokio::fs::create_dir_all(out_dir).await?;
     let db = connect(ctx).await?;
@@ -263,7 +305,11 @@ pub async fn backup(
             created_at,
             time::macros::format_description!("[year][month][day]T[hour][minute][second]Z")
         ),
-        if age_recipient.is_some() { ".age" } else { "" }
+        match encryption {
+            Encryption::None => "",
+            Encryption::Kem(_) => ".kem",
+            Encryption::Age(_) => ".age",
+        }
     );
     let path = out_dir.join(&name);
 
@@ -282,8 +328,18 @@ pub async fn backup(
         .with_context(|| format!("spawning {}", ctx.pg_dump))?;
     let dump_out = dump.stdout.take().expect("piped");
 
-    let (sha384, bytes) = match age_recipient {
-        Some(recipient) => {
+    let (sha384, bytes) = match encryption {
+        Encryption::Kem(to) => {
+            let (writer, reader) = tokio::io::duplex(1 << 16);
+            let (enc, res) = tokio::join!(
+                crate::backup_kem::encrypt(to, dump_out, writer),
+                write_hashed(reader, &path)
+            );
+            wait_ok(dump, "pg_dump").await?;
+            enc?;
+            res?
+        }
+        Encryption::Age(recipient) => {
             let mut age = tokio::process::Command::new(&ctx.age)
                 .args(["-r", recipient])
                 .stdin(child_stdout_to_stdio(dump_out)?)
@@ -297,7 +353,7 @@ pub async fn backup(
             wait_ok(dump, "pg_dump").await?;
             res?
         }
-        None => {
+        Encryption::None => {
             let res = write_hashed(dump_out, &path).await;
             wait_ok(dump, "pg_dump").await?;
             res?
@@ -311,7 +367,12 @@ pub async fn backup(
         master_key_fingerprint: ctx.master_key_fingerprint.clone(),
         created_at,
         file: name,
-        encrypted: age_recipient.is_some(),
+        encrypted: !matches!(encryption, Encryption::None),
+        encryption: match encryption {
+            Encryption::None => None,
+            Encryption::Kem(_) => Some(ENC_KEM.into()),
+            Encryption::Age(_) => Some(ENC_AGE.into()),
+        },
         sha256: String::new(),
         sha384,
         bytes,
@@ -405,7 +466,7 @@ pub fn admissible(
 }
 
 pub struct RestoreOptions<'a> {
-    pub age_identity: Option<&'a Path>,
+    pub identity: Identity<'a>,
     pub force_key: bool,
 }
 
@@ -434,10 +495,19 @@ pub async fn restore(
         opts.force_key,
     )
     .map_err(|r| anyhow::anyhow!("{r}"))?;
-    anyhow::ensure!(
-        !manifest.encrypted || opts.age_identity.is_some(),
-        "the dump is age-encrypted: pass --age-identity <key file>"
-    );
+    match (manifest.encryption(), &opts.identity) {
+        (None, Identity::None)
+        | (Some(ENC_KEM), Identity::Kem(_))
+        | (Some(ENC_AGE), Identity::Age(_)) => {}
+        (Some(ENC_KEM), _) => {
+            anyhow::bail!("the dump is ML-KEM-1024 encrypted: pass --kem-identity <file>")
+        }
+        (Some(ENC_AGE), _) => {
+            anyhow::bail!("the dump is age-encrypted: pass --age-identity <key file>")
+        }
+        (Some(other), _) => anyhow::bail!("unknown dump encryption {other:?}"),
+        (None, _) => anyhow::bail!("the dump is not encrypted: drop the identity"),
+    }
 
     let db = connect(ctx).await?;
     let schema_before = schema_version(&db).await.unwrap_or(0);
@@ -459,8 +529,23 @@ pub async fn restore(
         .arg(&ctx.database_url)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    match opts.age_identity {
-        Some(identity) => {
+    match opts.identity {
+        Identity::Kem(identity) => {
+            // A dry pass first, so a wrong identity or a damaged chunk stops
+            // the restore before pg_restore has dropped any table.
+            let probe = tokio::fs::File::open(file).await?;
+            crate::backup_kem::decrypt(identity, probe, tokio::io::sink()).await?;
+            let mut child = restore
+                .stdin(Stdio::piped())
+                .spawn()
+                .with_context(|| format!("spawning {}", ctx.pg_restore))?;
+            let stdin = child.stdin.take().expect("piped");
+            let dec = crate::backup_kem::decrypt(identity, input, stdin).await;
+            // pg_restore's own error explains a broken pipe better.
+            wait_ok(child, "pg_restore").await?;
+            dec?;
+        }
+        Identity::Age(identity) => {
             let mut age = tokio::process::Command::new(&ctx.age)
                 .arg("-d")
                 .arg("-i")
@@ -478,7 +563,7 @@ pub async fn restore(
             wait_ok(age, "age").await?;
             wait_ok(child, "pg_restore").await?;
         }
-        None => {
+        Identity::None => {
             let child = restore
                 .stdin(Stdio::from(input.into_std().await))
                 .spawn()
@@ -526,16 +611,38 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
+/// `labterm-server backup-keygen --out <file>`: needs no configuration.
+pub fn keygen_cli(args: &[String]) -> anyhow::Result<()> {
+    let out = flag(args, "--out").ok_or_else(|| anyhow::anyhow!("backup-keygen --out <file>"))?;
+    let recipient = keygen_to(Path::new(out))?;
+    eprintln!("identity written to {out}: keep it offline with the master key, restores need it");
+    println!("{recipient}");
+    Ok(())
+}
+
 /// Entry point for `labterm-server backup|restore|backup-check …`.
 pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
     let ctx = Ctx::from_config(cfg)?;
     match args.first().map(String::as_str) {
         Some("backup") => {
             let out = flag(args, "--out").ok_or_else(|| anyhow::anyhow!("backup --out <dir>"))?;
-            let recipient = flag(args, "--age-recipient")
+            let kem = flag(args, "--kem-recipient")
+                .map(str::to_string)
+                .or_else(|| labterm_proto::setting("LABTERM_BACKUP_KEM_RECIPIENT").ok())
+                .map(|r| crate::backup_kem::recipient(&r))
+                .transpose()?;
+            let age = flag(args, "--age-recipient")
                 .map(str::to_string)
                 .or_else(|| labterm_proto::setting("LABTERM_BACKUP_AGE_RECIPIENT").ok());
-            let path = backup(&ctx, Path::new(out), recipient.as_deref()).await?;
+            let encryption = match (&kem, &age) {
+                (Some(_), Some(_)) => {
+                    anyhow::bail!("set either an ML-KEM or an age recipient, not both")
+                }
+                (Some(k), None) => Encryption::Kem(k),
+                (None, Some(a)) => Encryption::Age(a),
+                (None, None) => Encryption::None,
+            };
+            let path = backup(&ctx, Path::new(out), encryption).await?;
             let m = read_manifest(&path).await?;
             println!("{}", path.display());
             eprintln!(
@@ -566,6 +673,14 @@ pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
         Some("restore") => {
             let from =
                 flag(args, "--from").ok_or_else(|| anyhow::anyhow!("restore --from <file>"))?;
+            let kem = flag(args, "--kem-identity")
+                .map(|p| {
+                    let s = Zeroizing::new(
+                        std::fs::read_to_string(p).with_context(|| format!("reading {p}"))?,
+                    );
+                    crate::backup_kem::identity(&s)
+                })
+                .transpose()?;
             if !args.iter().any(|a| a == "--yes") {
                 anyhow::bail!(
                     "restore replaces every table in {}; stop the API first, then re-run with --yes",
@@ -576,7 +691,14 @@ pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
                 &ctx,
                 Path::new(from),
                 RestoreOptions {
-                    age_identity: flag(args, "--age-identity").map(Path::new),
+                    identity: match (&kem, flag(args, "--age-identity")) {
+                        (Some(_), Some(_)) => {
+                            anyhow::bail!("pass either --kem-identity or --age-identity")
+                        }
+                        (Some(k), None) => Identity::Kem(k),
+                        (None, Some(a)) => Identity::Age(Path::new(a)),
+                        (None, None) => Identity::None,
+                    },
                     force_key: args.iter().any(|a| a == "--force-key"),
                 },
             )
@@ -590,6 +712,26 @@ pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("usage: labterm-server backup|restore|backup-check …"),
     }
+}
+
+/// Write a new ML-KEM identity to `path` (refusing to overwrite, mode 0600)
+/// and return its recipient.
+pub fn keygen_to(path: &Path) -> anyhow::Result<String> {
+    use std::io::Write;
+    let (identity, recipient) = crate::backup_kem::keygen();
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(path)
+        .with_context(|| format!("creating {} (it must not exist yet)", path.display()))?;
+    writeln!(f, "{}", identity.as_str())?;
+    f.sync_all()?;
+    Ok(recipient)
 }
 
 fn redact(url: &str) -> String {
@@ -622,6 +764,7 @@ mod tests {
             created_at: OffsetDateTime::now_utc(),
             file: "x.dump".into(),
             encrypted: false,
+            encryption: None,
             sha256: String::new(),
             sha384: "s".into(),
             bytes: 1,
@@ -683,6 +826,40 @@ mod tests {
         assert_eq!(fingerprint("abc"), fingerprint(" abc\n"));
         assert_eq!(fingerprint("abc").len(), 16);
         assert_ne!(fingerprint("abc"), fingerprint("abd"));
+    }
+
+    #[test]
+    fn old_encrypted_manifests_mean_age() {
+        let mut m = manifest();
+        assert_eq!(m.encryption(), None);
+        m.encrypted = true;
+        assert_eq!(m.encryption(), Some(ENC_AGE));
+        m.encryption = Some(ENC_KEM.into());
+        assert_eq!(m.encryption(), Some(ENC_KEM));
+        let json = serde_json::to_string(&manifest()).unwrap();
+        assert!(!json.contains("\"encryption\""));
+    }
+
+    #[test]
+    fn keygen_writes_a_private_identity_once() {
+        let dir = std::env::temp_dir().join(format!("kem-keygen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("id");
+        let _ = std::fs::remove_file(&path);
+        let recipient = keygen_to(&path).unwrap();
+        let id = crate::backup_kem::identity(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            labterm_crypto::encoding::b64(&id.public().to_bytes()),
+            recipient
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(keygen_to(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

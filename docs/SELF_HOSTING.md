@@ -491,13 +491,27 @@ docker run --rm -v labterm_rustfs:/data:ro -v "$PWD":/backup alpine \
   tar czf /backup/labterm-logs-$(date +%F).tgz -C /data .
 ```
 
-Set `LABTERM_BACKUP_AGE_RECIPIENT=age1…` in `.env` (`age-keygen` makes the
-pair) to get `age`-encrypted dumps; keep the identity file with the master
-key, not with the dumps. Dumps contain e-mail addresses, team structure and
-ciphertext that a future key compromise could unlock.
+Encrypt the dumps at rest. The recommended way is ML-KEM-1024 with
+AES-256-GCM (CNSA 2.0, see [CNSA2.md](CNSA2.md)), built into the server:
+
+```bash
+# once: make an identity, print its recipient (refuses to overwrite)
+docker compose -f deploy/docker-compose.yml --profile backup run --rm \
+  --no-deps -u "$(id -u)" -v "$PWD":/out backup backup-keygen --out /out/labterm-backup-identity
+# put the printed line in .env:
+#   LABTERM_BACKUP_KEM_RECIPIENT=<base64>
+# → ./backups/labterm-….dump.kem
+```
+
+Keep the identity file with the master key, offline, not with the dumps:
+restores need it and nothing else can open a `.kem` dump. `age` still
+works (`LABTERM_BACKUP_AGE_RECIPIENT=age1…`, `age-keygen` makes the pair)
+but is X25519, not CNSA 2.0. Set one recipient, not both. Dumps contain
+e-mail addresses, team structure and ciphertext that a future key
+compromise could unlock.
 
 The manifest next to each dump records the server version, schema version,
-master-key fingerprint, row counts and SHA-256. `restore` refuses a dump
+master-key fingerprint, row counts, SHA-384 and the encryption. `restore` refuses a dump
 from a newer schema or a different master key, runs `pg_restore --clean`,
 applies newer migrations and compares row counts:
 
@@ -507,6 +521,12 @@ docker compose -f deploy/docker-compose.yml --profile backup run --rm backup \
   restore --from /backups/labterm-YYYYMMDDTHHMMSSZ.dump --yes   # [--age-identity /backups/key.txt]
 docker compose -f deploy/docker-compose.yml up -d --wait
 ```
+
+For a `.kem` dump, mount the identity and pass it: add
+`-v /path/to/labterm-backup-identity:/run/kem-identity:ro` after `run --rm`
+and `--kem-identity /run/kem-identity` after `--yes`. The restore first
+decrypts the whole file once without writing anything, so a wrong identity
+or a damaged dump stops it before any table is dropped.
 
 Restoring an older dump into a newer version works; the reverse does not
 (`restore` tells you which image to install first). Rehearse with

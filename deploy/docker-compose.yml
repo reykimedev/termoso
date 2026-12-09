@@ -152,7 +152,9 @@ services:
 
   # Optional, one-shot: `docker compose --profile backup run --rm backup`
   # Writes labterm-<utc>.dump + .manifest.json to ./backups (LABTERM_BACKUP_DIR).
-  # Set LABTERM_BACKUP_AGE_RECIPIENT in .env to get age-encrypted dumps.
+  # Set LABTERM_BACKUP_KEM_RECIPIENT in .env (from `backup-keygen`) to get
+  # ML-KEM-1024 encrypted dumps (CNSA 2.0); LABTERM_BACKUP_AGE_RECIPIENT
+  # still works for age.
   # Restore: `docker compose --profile backup run --rm backup restore --from /backups/<file> --yes`
   # with the api stopped. See docs/SELF_HOSTING.md → Backups.
   backup:
