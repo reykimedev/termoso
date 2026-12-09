@@ -12,6 +12,9 @@ repository.workspace = true
 opaque-ke = { workspace = true }
 argon2 = { workspace = true }
 chacha20poly1305 = { workspace = true }
+aes-gcm = { workspace = true }
+ml-kem = { workspace = true }
+ml-dsa = { workspace = true }
 crypto_box = { workspace = true }
 ed25519-dalek = { workspace = true }
 hkdf = { workspace = true }
@@ -33,3 +36,7 @@ wasm = ["getrandom/js"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+# Cross-checks suite 2 against a FIPS 140-3 validated implementation.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+aws-lc-rs = { workspace = true }

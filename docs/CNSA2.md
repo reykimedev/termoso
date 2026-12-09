@@ -1,0 +1,82 @@
+# CNSA 2.0 (crypto suite 2)
+
+Labterm is moving everything it controls to the NSA's CNSA 2.0 algorithm set.
+That set is ML-KEM-1024 for key establishment, ML-DSA-87 for signatures,
+AES-256 for encryption and SHA-384 for hashing. Inside Labterm this set is
+called **suite 2**. Today's algorithms are **suite 1**: X25519,
+XChaCha20-Poly1305, Ed25519, HKDF-SHA256 and BLAKE3.
+
+Labterm aims to use the CNSA 2.0 algorithms. It does not aim for certification:
+there are no FIPS 140-3 validated modules and no NIAP evaluation.
+
+## What Labterm can and cannot claim
+
+| Claim | Status |
+| --- | --- |
+| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | Planned (step 4) |
+| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Planned (steps 5, 7, 8) |
+| SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
+| Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
+| Passkeys, security keys, opkssh, SSO | No: authenticators and identity providers fix the algorithms |
+| VPN networks (NetBird, Tailscale) | No: WireGuard |
+| Certified for US national security systems | No |
+
+## Plan
+
+1. **Building blocks** (`labterm-crypto::suite2`). Nothing on the wire changes. *Done.*
+2. Account suite 2 keys: a 32-byte account seed, ML-KEM-1024 and ML-DSA-87 public keys with a binding proof, and identity fingerprint v2. Protocol version bump.
+3. Server-side and small formats: master-key sealing, token and recovery hashes, webhook `sha384=`, live share v2.
+4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups.
+5. Signed logs and grants move to ML-DSA-87.
+6. Vault locks v2.
+7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
+8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
+9. SSH CNSA mode, once a server implementation exists to test against.
+
+Step 4 replaces the earlier plan for hybrid ML-KEM-768 + X25519 vault keys,
+because ML-KEM-768 is not a CNSA 2.0 parameter set.
+
+## Suite 2 formats
+
+All labels start with `labterm/v2/`.
+
+- **Envelope v2:** `0x02 ‖ salt (32) ‖ AES-256-GCM ciphertext ‖ tag (16)`. The AES key and the 12-byte nonce come from HKDF-SHA-384(key, salt, `labterm/v2/envelope`). The random salt for each envelope removes AES-GCM's limit of 2^32 random nonces per key.
+- **Sealed key v2:** `0x02 ‖ ML-KEM-1024 ciphertext (1568) ‖ AES-256-GCM(32-byte key) ‖ tag`, 1617 bytes. The wrapping key comes from HKDF-SHA-384 over the shared secret. Its info binds the ciphertext, the recipient's encapsulation key and the caller's context.
+- **Signatures:** FIPS 204 `ML-DSA.Sign` with a context string, hedged (fresh randomness each time), 4627 bytes.
+- **Account seed:** both key pairs are derived from one 32-byte seed with HKDF-SHA-384 (`labterm/v2/account-kem`, `labterm/v2/account-sign`), so every device derives the same keys.
+
+## Implementation and checks
+
+The suite 2 code uses RustCrypto's pure-Rust `ml-kem` and `ml-dsa` and the
+`aes-gcm` crate. The same code builds on every client: desktop, server,
+Android and iOS through `labterm-mobile`, and the browser through
+`labterm-wasm`.
+
+Tests check:
+
+- SHA-384 and HKDF-SHA-384 against published vectors.
+- The v2 envelope against a vector made separately with Python `cryptography`.
+- ML-KEM-1024 encapsulation in both directions against `aws-lc-rs`, a FIPS 140-3 validated library.
+- ML-DSA-87 key generation from a seed against `aws-lc-rs`, and signatures verified in both directions.
+- That our FIPS 204 message framing gives the same bytes as the crate's own deterministic signing.
+
+Measured 2026-12-09, per operation. Native: release build, x86-64 sandbox. Browser wasm: `opt-level = "s"`, run under Node 22 WASI.
+
+| Operation | Native | Browser wasm |
+| --- | --- | --- |
+| ML-KEM-1024 key generation | 0.07 ms | 0.41 ms |
+| ML-KEM-1024 encapsulate / decapsulate | 0.02 / 0.04 ms | 0.13 / 0.21 ms |
+| ML-DSA-87 key generation | 0.72 ms | 2.7 ms |
+| ML-DSA-87 sign / verify | 1.6 / 0.21 ms | 4.1 / 0.48 ms |
+| AES-256-GCM v2, 1 KiB, encrypt / decrypt | 0.005 / 0.005 ms | 0.04 / 0.03 ms |
+
+Suite 2 adds about 104 KB to a wasm build, or 34 KB gzipped.
+
+Run the benchmark with
+`cargo test --release -p labterm-crypto suite2::tests::speed -- --ignored --nocapture`.
+
+## References
+
+- [NSA CNSA 2.0 FAQ v2.1 summary](https://postquantum.com/security-pqc/nsa-cnsa-2-0-faq-v2-1-update/)
+- [draft-becker-cnsa2-ssh-profile](https://datatracker.ietf.org/doc/html/draft-becker-cnsa2-ssh-profile-05)
+- [draft-sfluhrer-ssh-mldsa](https://datatracker.ietf.org/doc/html/draft-sfluhrer-ssh-mldsa)
