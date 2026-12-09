@@ -5,6 +5,9 @@
 /// The group whose members may be someone's own or admin login.
 pub const PERSONAL_GROUP: &str = "labterm-users";
 
+/// The group of AI agent users. Its members only ever get the agent shell.
+pub const AGENT_GROUP: &str = "labterm-agent";
+
 /// One `/etc/passwd` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passwd {
@@ -74,6 +77,11 @@ pub fn personal_ok(passwd: &str, group_file: &str, login_defs: &str, name: &str)
         .is_some_and(|p| p.uid >= uid_min(login_defs) && in_group(group_file, PERSONAL_GROUP, &p))
 }
 
+/// Whether `name` is a local user in [`AGENT_GROUP`].
+pub fn agent_group(passwd: &str, group_file: &str, name: &str) -> bool {
+    by_name(passwd, name).is_some_and(|p| in_group(group_file, AGENT_GROUP, &p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +104,8 @@ mod tests {
             "system UID below UID_MIN"
         );
         assert!(!personal_ok(PASSWD, GROUP, "", "root"));
+        let groups = "labterm-agent:x:990:agent\n";
+        assert!(agent_group(PASSWD, groups, "agent"));
+        assert!(!agent_group(PASSWD, groups, "mke"));
     }
 }

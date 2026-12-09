@@ -158,7 +158,16 @@ fn agent_users_get_the_forced_shell_and_others_nothing() {
     )
     .unwrap();
     let seen = BTreeMap::new();
-    let lines = lines_for(&cfg, &v, &seen, unix("agent"), &Deny::default(), NOW, NOW);
+    let lines = lines_for(
+        &cfg,
+        &v,
+        &seen,
+        unix("agent"),
+        false,
+        &Deny::default(),
+        NOW,
+        NOW,
+    );
     assert_eq!(lines.len(), 1);
     assert!(
         lines[0]
@@ -173,6 +182,7 @@ fn agent_users_get_the_forced_shell_and_others_nothing() {
             &v,
             &seen,
             unix("agent-adm"),
+            false,
             &Deny::default(),
             NOW,
             NOW
@@ -180,15 +190,39 @@ fn agent_users_get_the_forced_shell_and_others_nothing() {
         .len(),
         1
     );
-    assert!(lines_for(&cfg, &v, &seen, unix("root"), &Deny::default(), NOW, NOW).is_empty());
-    assert!(lines_for(&cfg, &v, &seen, unix("mke"), &Deny::default(), NOW, NOW).is_empty());
+    assert!(
+        lines_for(
+            &cfg,
+            &v,
+            &seen,
+            unix("root"),
+            false,
+            &Deny::default(),
+            NOW,
+            NOW
+        )
+        .is_empty()
+    );
+    assert!(
+        lines_for(
+            &cfg,
+            &v,
+            &seen,
+            unix("mke"),
+            false,
+            &Deny::default(),
+            NOW,
+            NOW
+        )
+        .is_empty()
+    );
 
     // Deny file wins.
     let deny = Deny {
         users: ["claude".to_string()].into(),
         ..Deny::default()
     };
-    assert!(lines_for(&cfg, &v, &seen, unix("agent"), &deny, NOW, NOW).is_empty());
+    assert!(lines_for(&cfg, &v, &seen, unix("agent"), false, &deny, NOW, NOW).is_empty());
 }
 
 #[test]
@@ -210,6 +244,7 @@ fn agent_users_fail_closed_on_an_old_answer() {
             &v,
             &BTreeMap::new(),
             unix("agent"),
+            false,
             &Deny::default(),
             answered,
             NOW
@@ -293,4 +328,110 @@ fn a_ticket_signed_by_the_sponsor_runs_and_nothing_else_does() {
     assert!(check_ticket(&cfg, &v.state, "agent", cmd, &good, NOW + 5).is_err());
     // Too late.
     assert!(check_ticket(&cfg, &v.state, "agent-adm", cmd, &good, NOW + 3600).is_err());
+}
+
+#[test]
+fn an_agent_group_user_without_a_mode_gets_nothing() {
+    // Dropping agent-adm from agent.users (or the whole [agent] table) must
+    // not hand out a plain key for a user that may have sudo.
+    let w = World::new();
+    let mut cfg = w.config();
+    let v = verify(
+        &cfg,
+        &cfg.initial_pin().unwrap(),
+        &w.answer(NOW - 60),
+        &BTreeMap::new(),
+        NOW,
+    )
+    .unwrap();
+    let seen = BTreeMap::new();
+    let adm = UnixUser {
+        name: "agent-adm",
+        personal_ok: false,
+    };
+    cfg.agent.as_mut().unwrap().users.remove("agent-adm");
+    assert!(lines_for(&cfg, &v, &seen, adm, true, &Deny::default(), NOW, NOW).is_empty());
+    cfg.agent = None;
+    assert!(lines_for(&cfg, &v, &seen, adm, true, &Deny::default(), NOW, NOW).is_empty());
+}
+
+#[test]
+fn agent_accounts_never_get_other_logins() {
+    let mut w = World::new();
+    let e =
+        w.st.append(
+            "mike",
+            &w.mike,
+            LoginBody::PutGrant {
+                grant: grant("g-root", "root", "claude"),
+            },
+        )
+        .unwrap();
+    w.log.push(e);
+    let mut cfg = w.config();
+    let v = verify(
+        &cfg,
+        &cfg.initial_pin().unwrap(),
+        &w.answer(NOW - 60),
+        &BTreeMap::new(),
+        NOW,
+    )
+    .unwrap();
+    let seen = BTreeMap::new();
+    let root = UnixUser {
+        name: "root",
+        personal_ok: false,
+    };
+    // Without agent.accounts the grant goes through, unrestricted.
+    assert_eq!(
+        lines_for(&cfg, &v, &seen, root, false, &Deny::default(), NOW, NOW).len(),
+        1
+    );
+    cfg.agent.as_mut().unwrap().accounts = vec!["claude".into()];
+    assert!(lines_for(&cfg, &v, &seen, root, false, &Deny::default(), NOW, NOW).is_empty());
+    // The agent users still work.
+    assert_eq!(
+        lines_for(
+            &cfg,
+            &v,
+            &seen,
+            unix("agent"),
+            true,
+            &Deny::default(),
+            NOW,
+            NOW
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn agent_users_fail_closed_on_an_old_checkpoint() {
+    // Fetched just now, but the newest checkpoint is two days old: fine for
+    // people (7 days), not for agents (24 hours).
+    let w = World::new();
+    let cfg = w.config();
+    let v = verify(
+        &cfg,
+        &cfg.initial_pin().unwrap(),
+        &w.answer(NOW - 2 * DAY),
+        &BTreeMap::new(),
+        NOW,
+    )
+    .unwrap();
+    let seen = BTreeMap::new();
+    assert!(
+        lines_for(
+            &cfg,
+            &v,
+            &seen,
+            unix("agent"),
+            true,
+            &Deny::default(),
+            NOW,
+            NOW
+        )
+        .is_empty()
+    );
 }

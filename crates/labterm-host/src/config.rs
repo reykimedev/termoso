@@ -48,9 +48,17 @@ pub struct AgentConfig {
     /// from the signed login log, never from here.
     #[serde(default)]
     pub ticket_signers: Vec<String>,
+    /// Account ids of AI agents. Their keys are dropped for every Unix user
+    /// that is not in `users`, whatever a grant says.
+    #[serde(default)]
+    pub accounts: Vec<String>,
     /// Seconds a cached server answer stays good for agent users.
     #[serde(default = "d_agent_age")]
     pub max_answer_age: u64,
+    /// Seconds the newest manager checkpoint may be old for agent users and
+    /// tickets. Bounds how long a server can hold back a revocation.
+    #[serde(default = "d_agent_age")]
+    pub max_checkpoint_age: u64,
     /// Where used ticket nonces are kept (writable by the write users).
     #[serde(default = "d_nonce")]
     pub nonce_dir: PathBuf,
@@ -193,8 +201,14 @@ impl Config {
             if !a.ticket_signers.iter().all(|s| valid_id(s)) {
                 return bad("agent.ticket_signers must be account ids");
             }
+            if !a.accounts.iter().all(|s| valid_id(s)) {
+                return bad("agent.accounts must be account ids");
+            }
             if a.max_answer_age == 0 || a.max_answer_age > DEFAULT_AGENT_ANSWER_AGE {
                 return bad("agent.max_answer_age must be 1 to 86400 seconds");
+            }
+            if a.max_checkpoint_age == 0 || a.max_checkpoint_age > DEFAULT_AGENT_ANSWER_AGE {
+                return bad("agent.max_checkpoint_age must be 1 to 86400 seconds");
             }
         }
         Ok(())
@@ -273,6 +287,10 @@ genesis = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         assert!(Config::parse(&root).is_err());
         let unknown = format!("{BASE}\nextra = 1\n");
         assert!(Config::parse(&unknown).is_err());
+        let agent_cp = format!(
+            "{BASE}\n[agent]\nusers = {{ agent = \"read\" }}\nmax_checkpoint_age = 86401\n"
+        );
+        assert!(Config::parse(&agent_cp).is_err());
         let long_age = format!("{BASE}\nmax_checkpoint_age = 9999999\n");
         assert!(Config::parse(&long_age).is_err());
     }
