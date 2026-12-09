@@ -177,7 +177,7 @@ pub fn decrypt(key: &SymmetricKey, aad: &Aad, envelope: &[u8]) -> Result<Vec<u8>
 pub fn decrypt_any(key: &SymmetricKey, aad: &Aad, envelope: &[u8]) -> Result<Vec<u8>, CryptoError> {
     match envelope.first() {
         Some(&ENVELOPE_V2) => decrypt(key, aad, envelope),
-        Some(&crate::aead::ENVELOPE_V1) => crate::aead::decrypt(key, aad, envelope),
+        Some(&crate::aead::ENVELOPE_V1) => crate::aead::decrypt_v1(key, aad, envelope),
         _ => Err(CryptoError::Envelope),
     }
 }
@@ -473,6 +473,19 @@ impl AccountSeed {
         let mut s = Zeroizing::new([0u8; KEM_SEED_LEN]);
         hkdf(self.0.as_ref(), &[], &label("account-kem"), s.as_mut())?;
         Ok(KemKeyPair::from_seed(&s))
+    }
+
+    /// The key that wraps vault keys an account seals to itself (suite 2
+    /// personal vault). Only a holder of the seed can make or open them.
+    pub fn self_seal_key(&self) -> Result<SymmetricKey, CryptoError> {
+        let mut k = Zeroizing::new([0u8; 32]);
+        hkdf(
+            self.0.as_ref(),
+            &[],
+            &label("account-self-seal"),
+            k.as_mut(),
+        )?;
+        Ok(SymmetricKey::from_bytes(*k))
     }
 
     /// The account's ML-DSA-87 signing key pair.

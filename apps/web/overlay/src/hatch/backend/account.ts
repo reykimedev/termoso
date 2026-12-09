@@ -481,8 +481,8 @@ export async function refreshVaults(): Promise<void> {
     let offeredSelf = false;
     if (v.sealed_key) {
       try {
-        offered = w.open_vault_key(a.privateKey, v.sealed_key);
-        offeredSelf = w.sealed_key_is_self(a.privateKey, v.sealed_key);
+        offered = w.open_vault_key(a.privateKey, v.id, v.sealed_key);
+        offeredSelf = w.sealed_key_is_self(a.privateKey, v.id, v.sealed_key);
       } catch {
         offered = null;
       }

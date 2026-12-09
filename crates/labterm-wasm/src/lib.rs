@@ -534,23 +534,33 @@ pub fn seal_vault_key_self(private_key: &str, vault_key: &str) -> Result<String,
     sealed::seal_vault_key_self(&pair, &key).map_err(js_err)
 }
 
-/// Open a vault key sealed to us (either envelope format). Returns base64 key.
+/// Open a vault key sealed to us in any format (suite 1, or suite 2 bound
+/// to `vault_id`). Returns the base64 key.
 #[wasm_bindgen]
-pub fn open_vault_key(private_key: &str, sealed_key: &str) -> Result<String, WasmError> {
-    let pair = keypair(private_key)?;
-    Ok(sealed::open_vault_key(&pair, sealed_key)
+pub fn open_vault_key(
+    private_key: &str,
+    vault_id: &str,
+    sealed_key: &str,
+) -> Result<String, WasmError> {
+    let me = account_secret(private_key)?;
+    Ok(sealed::open_vault_key_for(&me, vault_id, sealed_key)
         .map_err(js_err)?
+        .0
         .to_b64())
 }
 
-/// `true` when the envelope opens and was produced with our own private key
-/// (personal vault format); `false` for an anonymous sealed box. Errors when
-/// it does not open.
+/// `true` when the envelope opens and was produced with our own account key
+/// (personal vault format, suite 1 or 2); `false` for an anonymous sealed
+/// key. Errors when it does not open.
 #[wasm_bindgen]
-pub fn sealed_key_is_self(private_key: &str, sealed_key: &str) -> Result<bool, WasmError> {
-    let pair = keypair(private_key)?;
-    let (_, origin) = sealed::open_vault_key_checked(&pair, sealed_key).map_err(js_err)?;
-    Ok(origin == sealed::SealedKeyOrigin::SelfAuthenticated)
+pub fn sealed_key_is_self(
+    private_key: &str,
+    vault_id: &str,
+    sealed_key: &str,
+) -> Result<bool, WasmError> {
+    let me = account_secret(private_key)?;
+    let (_, format) = sealed::open_vault_key_for(&me, vault_id, sealed_key).map_err(js_err)?;
+    Ok(format.origin() == sealed::SealedKeyOrigin::SelfAuthenticated)
 }
 
 // ───────────────────────────── entity encryption ─────────────────────────────
@@ -644,7 +654,7 @@ mod tests {
 
         let vk = generate_vault_key();
         let sealed = seal_vault_key(&pair.public_b64(), &vk).unwrap();
-        assert_eq!(open_vault_key(&unwrapped, &sealed).unwrap(), vk);
+        assert_eq!(open_vault_key(&unwrapped, "v", &sealed).unwrap(), vk);
 
         let ct = encrypt_field(&vk, "host", "id", "address", "10.0.0.1").unwrap();
         assert_eq!(
@@ -718,8 +728,8 @@ mod tests {
         // Old suite 1 calls keep working on a seeded secret.
         let vk = generate_vault_key();
         let sealed = seal_vault_key_self(&up.private_key, &vk).unwrap();
-        assert_eq!(open_vault_key(&up.private_key, &sealed).unwrap(), vk);
-        assert!(sealed_key_is_self(&up.private_key, &sealed).unwrap());
+        assert_eq!(open_vault_key(&up.private_key, "v", &sealed).unwrap(), vk);
+        assert!(sealed_key_is_self(&up.private_key, "v", &sealed).unwrap());
         assert_eq!(public_key_of(&up.private_key).unwrap(), pair.public_b64());
         let new_export = b64(&[9u8; 64]);
         let w2 = rewrap_private_key(&up.private_key, &new_export).unwrap();
