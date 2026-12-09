@@ -117,14 +117,16 @@ depends on their presence.
 docker compose -f deploy/docker-compose.yml --profile backup run --rm backup
 # → ./backups/labterm-20261018T020000Z.dump (+ .manifest.json)
 
-# encrypted at rest: generate `age-keygen -o backup-identity.txt`,
-# put the public key in .env as LABTERM_BACKUP_AGE_RECIPIENT=age1…
-# → ./backups/labterm-….dump.age
+# encrypted at rest (ML-KEM-1024 + AES-256-GCM, CNSA 2.0):
+#   labterm-server backup-keygen --out labterm-backup-identity
+# put the printed recipient in .env as LABTERM_BACKUP_KEM_RECIPIENT=…
+# → ./backups/labterm-….dump.kem   (age: LABTERM_BACKUP_AGE_RECIPIENT=age1…)
 ```
 
 The manifest records the server version, the highest applied migration,
-the first 16 hex characters of SHA-256 over the master key, row counts of
-`users`/`teams`/`vaults`/`entities`, the SHA-256 and size of the file.
+the first 16 hex characters of SHA-384 over the master key, row counts of
+`users`/`teams`/`vaults`/`entities`, the SHA-384 and size of the file and
+its encryption.
 
 `backup-check --from <file>` verifies the checksum and that *this* server
 could restore the file (schema not newer, same master key) without touching

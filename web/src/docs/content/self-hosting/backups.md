@@ -26,9 +26,9 @@ docker compose -f deploy/docker-compose.yml --profile backup run --rm backup \
   backup-check --from /backups/labterm-20261018T020000Z.dump
 ```
 
-Set `LABTERM_BACKUP_AGE_RECIPIENT=age1…` in `.env` (`age-keygen` makes the pair) for `age`-encrypted dumps; keep the identity file with the master key, not with the dumps. Bare metal: the same subcommands work with `pg_dump` of the server's major on `PATH` (`LABTERM_PG_DUMP`/`LABTERM_PG_RESTORE`/`LABTERM_AGE` override the binaries).
+Encrypt dumps at rest with ML-KEM-1024 and AES-256-GCM (CNSA 2.0): `docker compose -f deploy/docker-compose.yml --profile backup run --rm --no-deps -u "$(id -u)" -v "$PWD":/out backup backup-keygen --out /out/labterm-backup-identity` writes an identity and prints its recipient; put that in `.env` as `LABTERM_BACKUP_KEM_RECIPIENT=…` to get `….dump.kem` files. Keep the identity file with the master key, offline, not with the dumps. `LABTERM_BACKUP_AGE_RECIPIENT=age1…` (`age-keygen`) still works, but age is X25519, not CNSA 2.0. Bare metal: the same subcommands work with `pg_dump` of the server's major on `PATH` (`LABTERM_PG_DUMP`/`LABTERM_PG_RESTORE`/`LABTERM_AGE` override the binaries).
 
-The manifest records the server version, schema version, a master-key fingerprint, row counts and the SHA-256 of the dump. Dumps hold e-mail addresses, team structure and ciphertext — keep them encrypted at rest.
+The manifest records the server version, schema version, a master-key fingerprint, row counts, the SHA-384 of the dump and how it is encrypted. Dumps hold e-mail addresses, team structure and ciphertext — keep them encrypted at rest.
 
 ## Restore
 
@@ -38,6 +38,8 @@ Stop the API first so it does not race the restore with migrations:
 docker compose -f deploy/docker-compose.yml stop api
 docker compose -f deploy/docker-compose.yml --profile backup run --rm backup \
   restore --from /backups/labterm-YYYYMMDDTHHMMSSZ.dump --yes   # [--age-identity /backups/key.txt]
+# .kem dump: add `-v /path/to/labterm-backup-identity:/run/kem-identity:ro` after `run --rm`
+# and `--kem-identity /run/kem-identity` after `--yes`
 docker compose -f deploy/docker-compose.yml up -d --wait
 ```
 

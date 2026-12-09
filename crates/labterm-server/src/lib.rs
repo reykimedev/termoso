@@ -12,6 +12,7 @@ pub mod audit_chain;
 pub mod authz;
 pub mod avatar;
 pub mod backup;
+pub mod backup_kem;
 pub mod cache;
 pub mod codes;
 pub mod config;
