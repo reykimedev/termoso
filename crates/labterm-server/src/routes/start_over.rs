@@ -67,14 +67,14 @@ fn delay(state: &AppState) -> time::Duration {
 async fn by_reset_hash(state: &AppState, column: &str, token: &str) -> ApiResult<UserRow> {
     let id: Option<(Uuid,)> = match column {
         "finish" => {
-            sqlx::query_as("SELECT id FROM users WHERE reset_finish_hash = $1")
-                .bind(hash_token(token))
+            sqlx::query_as("SELECT id FROM users WHERE reset_finish_hash = ANY($1)")
+                .bind(crate::util::token_hashes(token))
                 .fetch_optional(&state.db)
                 .await?
         }
         _ => {
-            sqlx::query_as("SELECT id FROM users WHERE reset_cancel_hash = $1")
-                .bind(hash_token(token))
+            sqlx::query_as("SELECT id FROM users WHERE reset_cancel_hash = ANY($1)")
+                .bind(crate::util::token_hashes(token))
                 .fetch_optional(&state.db)
                 .await?
         }

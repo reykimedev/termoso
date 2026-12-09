@@ -1112,9 +1112,9 @@ pub async fn invite_preview(
     let row: Option<(String, String, String, String)> = sqlx::query_as(
         "SELECT t.name, COALESCE(u.display_name, u.email), i.email, i.role
          FROM team_invites i JOIN teams t ON t.id = i.team_id JOIN users u ON u.id = i.invited_by
-         WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > now()",
+         WHERE i.token_hash = ANY($1) AND i.accepted_at IS NULL AND i.expires_at > now()",
     )
-    .bind(hash_token(&token))
+    .bind(crate::util::token_hashes(&token))
     .fetch_optional(&state.db)
     .await?;
     let Some((team_name, inviter, email, role)) = row else {
@@ -1198,9 +1198,9 @@ pub async fn accept_invite(
 ) -> ApiResult<Json<Team>> {
     let row: Option<(Uuid, Uuid, String, String, Vec<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, team_id, email, role, vault_ids, role_id FROM team_invites
-         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+         WHERE token_hash = ANY($1) AND accepted_at IS NULL AND expires_at > now()",
     )
-    .bind(hash_token(&token))
+    .bind(crate::util::token_hashes(&token))
     .fetch_optional(&state.db)
     .await?;
     let Some((invite_id, team_id, email, role, vault_ids, role_id)) = row else {

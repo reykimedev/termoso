@@ -62,7 +62,9 @@ const KINDS: { value: WebhookKind; label: string; hint: string }[] = [
   {
     value: "generic",
     label: msg("Generic JSON (HMAC)"),
-    hint: msg("POST batches signed with X-Termoso-Signature"),
+    hint: msg(
+      "POST batches signed with X-Termoso-Signature-Sha384 (and the older SHA-256 X-Termoso-Signature)",
+    ),
   },
   { value: "splunk_hec", label: msg("Splunk HEC"), hint: msg("secret = HEC token") },
   {

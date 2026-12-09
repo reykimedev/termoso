@@ -13,7 +13,7 @@ use crate::audit;
 use crate::error::{ApiResult, Error, NoContent};
 use crate::extract::{Auth, StepUp};
 use crate::state::AppState;
-use crate::util::{constant_time_eq, hash_token, random_token};
+use crate::util::{hash_token, random_token};
 
 const MAX_ATTEMPTS: i32 = 5;
 const LOCK_MINUTES: i32 = 15;
@@ -249,7 +249,7 @@ pub async fn use_secret(
             "This secret has already been used; the owner must issue a new one",
         ));
     }
-    if !constant_time_eq(&hash_token(req.secret.trim()), &secret_hash) {
+    if !crate::util::token_hash_matches(req.secret.trim(), &secret_hash) {
         let attempts = attempts + 1;
         sqlx::query(
             "UPDATE team_break_glass SET attempts = $2,

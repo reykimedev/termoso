@@ -140,10 +140,12 @@ impl FromRequestParts<AppState> for ScimAuth {
             ));
         };
         let row: Option<(Uuid, Uuid)> = sqlx::query_as(
-            "UPDATE scim_tokens SET last_used_at = now()
-             WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+            // Also moves a pre-SHA-384 hash to the current one.
+            "UPDATE scim_tokens SET last_used_at = now(), token_hash = $2
+             WHERE token_hash = ANY($1) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
              RETURNING id, team_id",
         )
+        .bind(crate::util::token_hashes(token))
         .bind(hash_token(token))
         .fetch_optional(&state.db)
         .await?;

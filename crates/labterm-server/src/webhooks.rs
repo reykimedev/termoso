@@ -82,13 +82,48 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
         .into()
 }
 
-/// `X-Termoso-Signature` value: `sha256=HMAC(secret, "<timestamp>.<body>")`.
-pub fn signature(secret: &str, timestamp: &str, body: &[u8]) -> String {
+/// HMAC-SHA-384 (RFC 2104, 128-byte blocks) over `msg`: the CNSA 2.0
+/// signature (docs/CNSA2.md).
+pub fn hmac_sha384(key: &[u8], msg: &[u8]) -> [u8; 48] {
+    use sha2::Sha384;
+    let mut k = [0u8; 128];
+    if key.len() > 128 {
+        k[..48].copy_from_slice(&Sha384::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+    let opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+    let inner = Sha384::new()
+        .chain_update(&ipad)
+        .chain_update(msg)
+        .finalize();
+    Sha384::new()
+        .chain_update(&opad)
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+fn signed_message(timestamp: &str, body: &[u8]) -> Vec<u8> {
     let mut msg = timestamp.as_bytes().to_vec();
     msg.push(b'.');
     msg.extend_from_slice(body);
-    let mac = hmac_sha256(secret.as_bytes(), &msg);
+    msg
+}
+
+/// `X-Termoso-Signature` value: `sha256=HMAC(secret, "<timestamp>.<body>")`.
+pub fn signature(secret: &str, timestamp: &str, body: &[u8]) -> String {
+    let mac = hmac_sha256(secret.as_bytes(), &signed_message(timestamp, body));
     format!("sha256={}", hex(&mac))
+}
+
+/// `X-Termoso-Signature-Sha384` value: `sha384=HMAC-SHA-384(secret,
+/// "<timestamp>.<body>")`. Sent beside the SHA-256 header, which goes away
+/// in a later release.
+pub fn signature_sha384(secret: &str, timestamp: &str, body: &[u8]) -> String {
+    let mac = hmac_sha384(secret.as_bytes(), &signed_message(timestamp, body));
+    format!("sha384={}", hex(&mac))
 }
 
 fn hex(b: &[u8]) -> String {
@@ -617,6 +652,7 @@ fn render(
                 .to_string()
                 .into_bytes();
             let sig = signature(secret, &ts, &body);
+            let sig384 = signature_sha384(secret, &ts, &body);
             (
                 body,
                 vec![
@@ -625,6 +661,7 @@ fn render(
                     ("X-Termoso-Delivery", delivery.to_string()),
                     ("X-Termoso-Timestamp", ts),
                     ("X-Termoso-Signature", sig),
+                    ("X-Termoso-Signature-Sha384", sig384),
                 ],
             )
         }
@@ -1035,6 +1072,25 @@ mod tests {
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
         assert!(signature("Jefe", "1", b"{}").starts_with("sha256="));
+    }
+
+    #[test]
+    fn hmac_sha384_matches_rfc4231() {
+        // Test case 2 (short key) and 6 (key longer than a block).
+        let mac = hmac_sha384(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            hex(&mac),
+            "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+        );
+        let mac = hmac_sha384(
+            &[0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+        );
+        assert_eq!(
+            hex(&mac),
+            "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+        );
+        assert!(signature_sha384("Jefe", "1", b"{}").starts_with("sha384="));
     }
 
     #[test]

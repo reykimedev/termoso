@@ -31,6 +31,7 @@ async fn backup_and_restore_round_trip() {
     let ctx = Ctx {
         database_url: s.database_url.clone(),
         master_key_fingerprint: backup::fingerprint(&s.master_key),
+        master_key_fingerprint_v1: backup::fingerprint_v1(&s.master_key),
         pg_dump,
         pg_restore,
         age: "age".into(),
@@ -41,6 +42,8 @@ async fn backup_and_restore_round_trip() {
     assert!(manifest.counts.users >= 1, "{manifest:?}");
     assert_eq!(manifest.schema_version, backup::embedded_schema_version());
     assert!(manifest.bytes > 0);
+    assert_eq!(manifest.manifest_version, backup::MANIFEST_VERSION);
+    assert_eq!(manifest.sha384.len(), 96);
     backup::check(&ctx, &path, false)
         .await
         .expect("check passes");
@@ -49,6 +52,7 @@ async fn backup_and_restore_round_trip() {
     let other = Ctx {
         database_url: ctx.database_url.clone(),
         master_key_fingerprint: "00".repeat(8),
+        master_key_fingerprint_v1: "11".repeat(8),
         pg_dump: ctx.pg_dump.clone(),
         pg_restore: ctx.pg_restore.clone(),
         age: ctx.age.clone(),

@@ -31,9 +31,38 @@ pub fn backup_code() -> String {
     format!("{}-{}", &raw[..5], &raw[5..])
 }
 
-/// Keyed-less BLAKE3 hash, hex. Used for tokens (high entropy) – not passwords.
+/// SHA-384 hash, hex (96 chars). Used for tokens (high entropy) – not
+/// passwords. SHA-384 is the CNSA 2.0 hash (docs/CNSA2.md).
 pub fn hash_token(token: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha384::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The BLAKE3 hash (hex, 64 chars) stored before step 3 of the CNSA 2.0
+/// plan. Only read: lookups accept it so older rows keep working, and
+/// long-lived rows are re-hashed with [`hash_token`] when used.
+pub fn hash_token_v1(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
+}
+
+/// Both hashes of `token`, current first: bind to `token_hash = ANY($n)`.
+pub fn token_hashes(token: &str) -> Vec<String> {
+    vec![hash_token(token), hash_token_v1(token)]
+}
+
+/// Whether `stored` is either hash of `token`, in constant time per hash.
+pub fn token_hash_matches(token: &str, stored: &str) -> bool {
+    let v2 = constant_time_eq(&hash_token(token), stored);
+    let v1 = constant_time_eq(&hash_token_v1(token), stored);
+    v2 | v1
+}
+
+/// Whether a stored hash is the old BLAKE3 one and should be replaced.
+pub fn is_v1_hash(stored: &str) -> bool {
+    stored.len() == 64
 }
 
 /// Normalise backup / email codes before hashing (case, dashes, spaces).
@@ -77,6 +106,21 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_hashes_are_sha384_and_accept_blake3() {
+        // FIPS 180-4 SHA-384("abc").
+        assert_eq!(
+            hash_token("abc"),
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        );
+        let old = hash_token_v1("abc");
+        assert!(is_v1_hash(&old) && !is_v1_hash(&hash_token("abc")));
+        assert!(token_hash_matches("abc", &old));
+        assert!(token_hash_matches("abc", &hash_token("abc")));
+        assert!(!token_hash_matches("abd", &old));
+        assert_eq!(token_hashes("abc"), [hash_token("abc"), old]);
+    }
 
     #[test]
     fn email_normalisation() {

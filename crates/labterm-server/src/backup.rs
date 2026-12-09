@@ -4,12 +4,13 @@
 //! * `backup --out <dir> [--age-recipient <age1…>]` runs `pg_dump -Fc`
 //!   (optionally piped through `age -r`), writes `labterm-<utc>.dump[.age]`
 //!   plus `….manifest.json` (server version, schema version, master key
-//!   fingerprint, row counts, SHA-256 of the file).
+//!   fingerprint, row counts, SHA-384 of the file; manifests from before
+//!   version 2 carry SHA-256 and are still checked against it).
 //! * `restore --from <file> [--age-identity <key>] [--force-key] [--yes]`
 //!   refuses dumps from a newer schema or a different master key, runs
 //!   `pg_restore --clean --if-exists`, applies missing migrations and
 //!   compares row counts with the manifest.
-//! * `backup-check --from <file>` verifies the SHA-256 and the manifest
+//! * `backup-check --from <file>` verifies the file hash and the manifest
 //!   against the configured server without touching the database.
 //!
 //! `pg_dump`/`pg_restore` must match the server's major version; override
@@ -21,14 +22,15 @@ use std::process::Stdio;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::Config;
 
-pub const MANIFEST_VERSION: u32 = 1;
+/// 2: SHA-384 file hash and master key fingerprint (CNSA 2.0, docs/CNSA2.md).
+pub const MANIFEST_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
@@ -36,14 +38,19 @@ pub struct Manifest {
     pub labterm_version: String,
     /// Highest applied `_sqlx_migrations.version`.
     pub schema_version: i64,
-    /// First 16 hex chars of SHA-256 over the master key; restores refuse a
-    /// dump sealed with another key.
+    /// First 16 hex chars of SHA-384 (SHA-256 before version 2) over the
+    /// master key; restores refuse a dump sealed with another key.
     pub master_key_fingerprint: String,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub created_at: OffsetDateTime,
     pub file: String,
     pub encrypted: bool,
+    /// SHA-256 of the file, version 1 manifests only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sha256: String,
+    /// SHA-384 of the file, from version 2.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha384: String,
     pub bytes: u64,
     pub counts: Counts,
 }
@@ -60,17 +67,27 @@ pub struct Counts {
 pub struct Ctx {
     pub database_url: String,
     pub master_key_fingerprint: String,
+    /// The same key's version 1 (SHA-256) fingerprint, for older dumps.
+    pub master_key_fingerprint_v1: String,
     pub pg_dump: String,
     pub pg_restore: String,
     pub age: String,
 }
 
 impl Ctx {
+    fn fingerprints(&self) -> [&str; 2] {
+        [
+            &self.master_key_fingerprint,
+            &self.master_key_fingerprint_v1,
+        ]
+    }
+
     pub fn from_config(cfg: &Config) -> anyhow::Result<Self> {
         let key = cfg.master_key()?;
         Ok(Self {
             database_url: cfg.database_url.clone(),
             master_key_fingerprint: fingerprint(&key.to_b64()),
+            master_key_fingerprint_v1: fingerprint_v1(&key.to_b64()),
             pg_dump: labterm_proto::setting("LABTERM_PG_DUMP").unwrap_or_else(|_| "pg_dump".into()),
             pg_restore: labterm_proto::setting("LABTERM_PG_RESTORE")
                 .unwrap_or_else(|_| "pg_restore".into()),
@@ -80,6 +97,12 @@ impl Ctx {
 }
 
 pub fn fingerprint(master_key_b64: &str) -> String {
+    let d = Sha384::digest(master_key_b64.trim().as_bytes());
+    hex(&d[..8])
+}
+
+/// The fingerprint version 1 manifests carry.
+pub fn fingerprint_v1(master_key_b64: &str) -> String {
     let d = Sha256::digest(master_key_b64.trim().as_bytes());
     hex(&d[..8])
 }
@@ -144,7 +167,7 @@ async fn write_hashed<R: tokio::io::AsyncRead + Unpin>(
     let mut file = tokio::fs::File::create(path)
         .await
         .with_context(|| format!("creating {}", path.display()))?;
-    let mut hasher = Sha256::new();
+    let mut hasher = Sha384::new();
     let mut buf = vec![0u8; 1 << 16];
     let mut total = 0u64;
     loop {
@@ -160,22 +183,32 @@ async fn write_hashed<R: tokio::io::AsyncRead + Unpin>(
     Ok((hex(&hasher.finalize()), total))
 }
 
-async fn sha256_file(path: &Path) -> anyhow::Result<(String, u64)> {
+/// The hashes a manifest may name, of a file on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHashes {
+    pub sha256: String,
+    pub sha384: String,
+}
+
+async fn hash_file(path: &Path) -> anyhow::Result<FileHashes> {
     let mut f = tokio::fs::File::open(path)
         .await
         .with_context(|| format!("opening {}", path.display()))?;
-    let mut hasher = Sha256::new();
+    let mut h256 = Sha256::new();
+    let mut h384 = Sha384::new();
     let mut buf = vec![0u8; 1 << 16];
-    let mut total = 0u64;
     loop {
         let n = f.read(&mut buf).await?;
         if n == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
-        total += n as u64;
+        h256.update(&buf[..n]);
+        h384.update(&buf[..n]);
     }
-    Ok((hex(&hasher.finalize()), total))
+    Ok(FileHashes {
+        sha256: hex(&h256.finalize()),
+        sha384: hex(&h384.finalize()),
+    })
 }
 
 async fn wait_ok(mut child: tokio::process::Child, what: &str) -> anyhow::Result<()> {
@@ -249,7 +282,7 @@ pub async fn backup(
         .with_context(|| format!("spawning {}", ctx.pg_dump))?;
     let dump_out = dump.stdout.take().expect("piped");
 
-    let (sha256, bytes) = match age_recipient {
+    let (sha384, bytes) = match age_recipient {
         Some(recipient) => {
             let mut age = tokio::process::Command::new(&ctx.age)
                 .args(["-r", recipient])
@@ -279,7 +312,8 @@ pub async fn backup(
         created_at,
         file: name,
         encrypted: age_recipient.is_some(),
-        sha256,
+        sha256: String::new(),
+        sha384,
         bytes,
         counts,
     };
@@ -321,7 +355,7 @@ impl std::fmt::Display for Refusal {
                 "dump was sealed with master key {dump}, this server has {server}: restore it with the original LABTERM_MASTER_KEY (or --force-key to get a database whose secrets cannot be opened)"
             ),
             Refusal::Corrupt { expected, actual } => {
-                write!(f, "SHA-256 mismatch: manifest {expected}, file {actual}")
+                write!(f, "file hash mismatch: manifest {expected}, file {actual}")
             }
         }
     }
@@ -331,14 +365,20 @@ impl std::fmt::Display for Refusal {
 pub fn admissible(
     m: &Manifest,
     server_schema: i64,
-    server_fingerprint: &str,
-    file_sha256: &str,
+    server_fingerprints: &[&str],
+    file: &FileHashes,
     force_key: bool,
 ) -> Result<(), Refusal> {
-    if m.sha256 != file_sha256 {
+    // A version 2 manifest names SHA-384; only version 1 falls back to SHA-256.
+    let (expected, actual) = if m.manifest_version >= 2 || !m.sha384.is_empty() {
+        (&m.sha384, &file.sha384)
+    } else {
+        (&m.sha256, &file.sha256)
+    };
+    if expected.is_empty() || expected != actual {
         return Err(Refusal::Corrupt {
-            expected: m.sha256.clone(),
-            actual: file_sha256.to_string(),
+            expected: expected.clone(),
+            actual: actual.clone(),
         });
     }
     if m.schema_version > server_schema {
@@ -347,10 +387,18 @@ pub fn admissible(
             server: server_schema,
         });
     }
-    if !force_key && m.master_key_fingerprint != server_fingerprint {
+    if !force_key
+        && !server_fingerprints
+            .iter()
+            .any(|f| *f == m.master_key_fingerprint)
+    {
         return Err(Refusal::KeyMismatch {
             dump: m.master_key_fingerprint.clone(),
-            server: server_fingerprint.to_string(),
+            server: server_fingerprints
+                .first()
+                .copied()
+                .unwrap_or("")
+                .to_string(),
         });
     }
     Ok(())
@@ -377,12 +425,12 @@ pub async fn restore(
     opts: RestoreOptions<'_>,
 ) -> anyhow::Result<RestoreReport> {
     let manifest = read_manifest(file).await?;
-    let (sha, _) = sha256_file(file).await?;
+    let hashes = hash_file(file).await?;
     admissible(
         &manifest,
         embedded_schema_version(),
-        &ctx.master_key_fingerprint,
-        &sha,
+        &ctx.fingerprints(),
+        &hashes,
         opts.force_key,
     )
     .map_err(|r| anyhow::anyhow!("{r}"))?;
@@ -459,12 +507,12 @@ pub async fn restore(
 
 pub async fn check(ctx: &Ctx, file: &Path, force_key: bool) -> anyhow::Result<Manifest> {
     let manifest = read_manifest(file).await?;
-    let (sha, _) = sha256_file(file).await?;
+    let hashes = hash_file(file).await?;
     admissible(
         &manifest,
         embedded_schema_version(),
-        &ctx.master_key_fingerprint,
-        &sha,
+        &ctx.fingerprints(),
+        &hashes,
         force_key,
     )
     .map_err(|r| anyhow::anyhow!("{r}"))?;
@@ -491,7 +539,7 @@ pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
             let m = read_manifest(&path).await?;
             println!("{}", path.display());
             eprintln!(
-                "schema {} · key {} · users {} teams {} vaults {} entities {} · {} bytes · sha256 {}",
+                "schema {} · key {} · users {} teams {} vaults {} entities {} · {} bytes · sha384 {}",
                 m.schema_version,
                 m.master_key_fingerprint,
                 m.counts.users,
@@ -499,7 +547,7 @@ pub async fn run_cli(cfg: &Config, args: &[String]) -> anyhow::Result<()> {
                 m.counts.vaults,
                 m.counts.entities,
                 m.bytes,
-                &m.sha256[..16]
+                &m.sha384[..16]
             );
             Ok(())
         }
@@ -558,16 +606,24 @@ fn redact(url: &str) -> String {
 mod tests {
     use super::*;
 
+    fn hashes(s: &str) -> FileHashes {
+        FileHashes {
+            sha256: s.into(),
+            sha384: s.into(),
+        }
+    }
+
     fn manifest() -> Manifest {
         Manifest {
-            manifest_version: 1,
+            manifest_version: 2,
             labterm_version: "0.9.0".into(),
             schema_version: 20,
             master_key_fingerprint: "aa".repeat(8),
             created_at: OffsetDateTime::now_utc(),
             file: "x.dump".into(),
             encrypted: false,
-            sha256: "s".into(),
+            sha256: String::new(),
+            sha384: "s".into(),
             bytes: 1,
             counts: Counts::default(),
         }
@@ -577,24 +633,49 @@ mod tests {
     fn refusals() {
         let m = manifest();
         let fp = "aa".repeat(8);
-        assert_eq!(admissible(&m, 20, &fp, "s", false), Ok(()));
-        assert_eq!(admissible(&m, 25, &fp, "s", false), Ok(()));
+        let fp = [fp.as_str(), "cc"];
+        let s = hashes("s");
+        assert_eq!(admissible(&m, 20, &fp, &s, false), Ok(()));
+        assert_eq!(admissible(&m, 25, &fp, &s, false), Ok(()));
         assert!(matches!(
-            admissible(&m, 19, &fp, "s", false),
+            admissible(&m, 19, &fp, &s, false),
             Err(Refusal::NewerSchema {
                 dump: 20,
                 server: 19
             })
         ));
         assert!(matches!(
-            admissible(&m, 20, "bb", "s", false),
+            admissible(&m, 20, &["bb"], &s, false),
             Err(Refusal::KeyMismatch { .. })
         ));
-        assert_eq!(admissible(&m, 20, "bb", "s", true), Ok(()));
+        assert_eq!(admissible(&m, 20, &["bb"], &s, true), Ok(()));
         assert!(matches!(
-            admissible(&m, 20, &fp, "other", true),
+            admissible(&m, 20, &fp, &hashes("other"), true),
             Err(Refusal::Corrupt { .. })
         ));
+    }
+
+    #[test]
+    fn version_1_manifests_still_check() {
+        let mut m = manifest();
+        m.manifest_version = 1;
+        m.sha256 = "old".into();
+        m.sha384 = String::new();
+        m.master_key_fingerprint = fingerprint_v1("key");
+        let fp = [fingerprint("key"), fingerprint_v1("key")];
+        let fp = [fp[0].as_str(), fp[1].as_str()];
+        let file = FileHashes {
+            sha256: "old".into(),
+            sha384: "new".into(),
+        };
+        assert_eq!(admissible(&m, 20, &fp, &file, false), Ok(()));
+        // A version 2 manifest never falls back to SHA-256.
+        m.manifest_version = 2;
+        assert!(matches!(
+            admissible(&m, 20, &fp, &file, false),
+            Err(Refusal::Corrupt { .. })
+        ));
+        assert_ne!(fingerprint("key"), fingerprint_v1("key"));
     }
 
     #[test]

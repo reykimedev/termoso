@@ -483,13 +483,7 @@ async fn serve(state: AppState, session_id: Uuid, mut socket: WebSocket) -> anyh
     if !is_host {
         let ok = join_token
             .as_deref()
-            .map(|t| {
-                use subtle::ConstantTimeEq;
-                hash_token(t)
-                    .as_bytes()
-                    .ct_eq(row.join_token_hash.as_bytes())
-                    .into()
-            })
+            .map(|t| crate::util::token_hash_matches(t, &row.join_token_hash))
             .unwrap_or(false);
         if !ok {
             return close_with(&mut socket, codes::FORBIDDEN, "Invalid link").await;

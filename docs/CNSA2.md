@@ -25,7 +25,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 
 1. **Building blocks** (`labterm-crypto::suite2`). Nothing on the wire changes. *Done.*
 2. **Account suite 2 keys:** a 32-byte account seed, ML-KEM-1024 and ML-DSA-87 public keys with a binding proof, and identity fingerprint v2. *Done, see [Account keys](#account-keys).*
-3. Server-side and small formats: master-key sealing, token and recovery hashes, webhook `sha384=`, live share v2.
+3. **Server-side and small formats:** master-key sealing, backup manifests, token and recovery hashes, webhook `sha384=`, live share v2. *Done, see [Server-side and small formats](#server-side-and-small-formats).*
 4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups.
 5. Signed logs and grants move to ML-DSA-87.
 6. Vault locks v2.
@@ -82,6 +82,34 @@ before it trusts them for a teammate.
 `labterm/v2/account-fingerprint` and all four public keys. Apps show the
 first 160 bits as ten groups of four hex digits, under Account (desktop,
 Labterm Web, Android), the web account page and Settings (iOS).
+
+## Server-side and small formats
+
+- **Server secrets at rest** (IdP client secrets, TOTP secrets, webhook
+  secrets, team SSH CA keys, the audit signing key, the OPAQUE server
+  setup) are sealed with `LABTERM_MASTER_KEY` in envelope v2. At start the
+  server re-seals every v1 row it finds (`reseal.rs`); reads accept both,
+  so a row it misses keeps working. Local blob download tokens use v2 too.
+- **Backups:** manifest version 2 names the SHA-384 of the dump and a
+  SHA-384 master key fingerprint. Restores still check version 1 manifests
+  (SHA-256). The optional `age` encryption of a dump is X25519 and
+  ChaCha20-Poly1305, so an age-encrypted backup is not CNSA 2.0; the dump
+  itself holds only vault ciphertext and master-key-sealed secrets.
+- **Token hashes** (sessions, SCIM tokens, invitations, host enrolment,
+  backup and recovery codes, break-glass secrets, start-over links,
+  multiplayer join tokens) and the recovery verifier hash are SHA-384
+  instead of BLAKE3. Lookups accept both; sessions, SCIM tokens, enrolled
+  hosts and recovery verifiers move to SHA-384 the next time they are used.
+  Short-lived ones simply expire.
+- **Webhooks** carry `X-Termoso-Signature-Sha384: sha384=<HMAC-SHA-384>`
+  over the same `<timestamp>.<body>` as `X-Termoso-Signature: sha256=…`.
+  Receivers should switch to the SHA-384 header; the SHA-256 one goes away
+  in a later release.
+- **Multiplayer links v2:** the link fragment is `2.` followed by the
+  base64 secret. The join token and the stream key come from HKDF-SHA-384
+  (`labterm/v2/live-join`, `labterm/v2/live-stream` ‖ 0 ‖ session id) and
+  frames are v2 envelopes. New sessions use v2; v1 links from older hosts
+  still work, and a session never mixes the two.
 
 ## Implementation and checks
 
