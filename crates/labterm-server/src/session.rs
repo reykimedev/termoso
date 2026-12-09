@@ -226,15 +226,44 @@ pub async fn validate(state: &AppState, token: &str) -> ApiResult<SessionInfo> {
         Option<OffsetDateTime>,
         Option<Uuid>,
     );
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<(Row, String)> = sqlx::query_as(
         "SELECT s.id, s.user_id, s.device_id, s.expires_at, u.is_admin, u.disabled, u.email_verified,
-                s.last_used_at, s.created_at, s.reauth_at, s.bridge_id
+                s.last_used_at, s.created_at, s.reauth_at, s.bridge_id, s.token_hash
          FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
+         WHERE s.token_hash = ANY($1) AND s.revoked_at IS NULL AND s.expires_at > now()",
     )
-    .bind(&h)
+    .bind(crate::util::token_hashes(token))
     .fetch_optional(&state.db)
-    .await?;
+    .await?
+    .map(
+        |(a, b, c, d, e, f, g, h2, i, j, k, stored): (
+            Uuid,
+            Uuid,
+            Uuid,
+            OffsetDateTime,
+            bool,
+            bool,
+            bool,
+            OffsetDateTime,
+            OffsetDateTime,
+            Option<OffsetDateTime>,
+            Option<Uuid>,
+            String,
+        )| ((a, b, c, d, e, f, g, h2, i, j, k), stored),
+    );
+    // A session from before SHA-384 token hashes: store the new hash, so
+    // revocation (which clears the cache by the stored hash) stays exact.
+    if let Some((r, stored)) = &row
+        && crate::util::is_v1_hash(stored)
+    {
+        sqlx::query("UPDATE sessions SET token_hash = $2 WHERE id = $1 AND token_hash = $3")
+            .bind(r.0)
+            .bind(&h)
+            .bind(stored)
+            .execute(&state.db)
+            .await?;
+    }
+    let row = row.map(|(r, _)| r);
     let Some((
         session_id,
         user_id,

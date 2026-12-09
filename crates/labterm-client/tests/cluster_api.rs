@@ -117,6 +117,20 @@ async fn api_server(cfg: Arc<rustls::ServerConfig>) -> (u16, Arc<Mutex<Vec<Strin
                         ("200 OK", r#"{"kind":"Table","metadata":{},"columnDefinitions":[{"name":"Name","type":"string"},{"name":"Status","type":"string"}],"rows":[{"cells":["web-1","Running"],"object":{"metadata":{"name":"web-1","namespace":"app"}}}]}"#.to_owned())
                     } else if path == "/api/v1/namespaces/app/secrets/db" {
                         ("200 OK", r#"{"kind":"Secret","metadata":{"name":"db","namespace":"app"},"data":{"pw":"c2VjcmV0"}}"#.to_owned())
+                    } else if path == "/api/v1/services" {
+                        ("200 OK", r#"{"kind":"ServiceList","items":[{"metadata":{"name":"kps-alertmanager","namespace":"monitoring"},"spec":{"clusterIP":"10.43.0.9","ports":[{"name":"http-web","port":9093}]}},{"metadata":{"name":"victoria-logs","namespace":"logs"},"spec":{"ports":[{"name":"http","port":9428}]}}]}"#.to_owned())
+                    } else if path == "/api/v1/namespaces/monitoring/services/kps-alertmanager:http-web/proxy/api/v2/alerts" {
+                        ("200 OK", r#"[{"labels":{"alertname":"KubePodCrashLooping","severity":"warning","namespace":"app","pod":"web-1"},"annotations":{"summary":"Pod is crash looping."},"startsAt":"2026-12-08T11:00:00Z","status":{"state":"active"},"fingerprint":"a1"}]"#.to_owned())
+                    } else if path.starts_with("/api/v1/namespaces/logs/services/victoria-logs:http/proxy/select/logsql/query?query=_time%3A15m%20%28error%29") {
+                        ("200 OK", "{\"_time\":\"2026-12-08T13:04:06Z\",\"_msg\":\"db down\",\"kubernetes.pod_name\":\"web-1\",\"level\":\"error\"}\n".to_owned())
+                    } else if path.contains("/services/gone:80/proxy") {
+                        ("503 Service Unavailable", r#"{"kind":"Status","message":"no endpoints available for service \"gone\""}"#.to_owned())
+                    } else if path == "/apis/networking.k8s.io/v1/networkpolicies" {
+                        ("200 OK", r#"{"items":[{"metadata":{"namespace":"app","name":"deny"},"spec":{"podSelector":{},"policyTypes":["Ingress"]}}]}"#.to_owned())
+                    } else if path == "/api/v1/pods" {
+                        ("200 OK", r#"{"items":[{"metadata":{"namespace":"app","name":"web-1","labels":{"app":"web"}},"status":{"phase":"Running"}}]}"#.to_owned())
+                    } else if path.starts_with("/apis/kyverno.io/") || path.starts_with("/apis/wgpolicyk8s.io/") {
+                        ("404 Not Found", "404 page not found".to_owned())
                     } else if path == "/api/v1/nodes" {
                         ("200 OK", NODES.to_owned())
                     } else if path.contains("metrics.k8s.io") {
@@ -228,6 +242,61 @@ async fn browses_kinds_lists_and_objects() {
         .await
         .unwrap();
     assert!(yaml.contains("(hidden)") && !yaml.contains("c2VjcmV0"));
+    assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn reads_alertmanager_and_victorialogs_through_the_proxy() {
+    use labterm_client::clusters::{Tool, alerts_api, logs_api, tools_api};
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let c = cluster(port, &p.ca_pem, "good-token");
+    let found = tools_api(&Local, &c).await.unwrap();
+    assert!(found.notes.is_empty());
+    let kinds: Vec<&str> = found.tools.iter().map(|t| t.kind.as_str()).collect();
+    assert_eq!(kinds, ["alertmanager", "victorialogs"]);
+    let alerts = alerts_api(&Local, &c, &found.tools[0], "API")
+        .await
+        .unwrap();
+    assert_eq!(alerts.cards[0].value, "1");
+    assert_eq!(alerts.tables[0].rows[0].cells[3].text, "web-1");
+    let logs = logs_api(&Local, &c, &found.tools[1], "error", "15m", "API")
+        .await
+        .unwrap();
+    assert_eq!(logs.tables[0].rows[0].cells[4].text, "db down");
+    let gone = Tool {
+        kind: "alertmanager".into(),
+        namespace: "monitoring".into(),
+        service: "gone".into(),
+        port: "80".into(),
+        ..Default::default()
+    };
+    let err = alerts_api(&Local, &c, &gone, "API")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("503") && err.contains("no endpoints"), "{err}");
+    assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn reads_network_policies_without_kyverno() {
+    use labterm_client::clusters::policies_api;
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let c = cluster(port, &p.ca_pem, "good-token");
+    let d = policies_api(&Local, &c, "API").await.unwrap();
+    assert_eq!(d.cards[0].value, "1");
+    let pods = d.tables.iter().find(|t| t.id == "pod-reach").unwrap();
+    assert_eq!(pods.rows[0].cells[2].text, "deny all");
+    assert!(
+        d.notes
+            .iter()
+            .any(|n| n.contains("Kyverno is not installed")),
+        "{:?}",
+        d.notes
+    );
+    assert!(!d.tables.iter().any(|t| t.id.starts_with("kyverno")));
     assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
 }
 

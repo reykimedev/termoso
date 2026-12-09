@@ -213,6 +213,8 @@ describe("links", () => {
       kind: "live",
       link: `labterm://join/${ID}#${secret}`,
     });
+    const v2 = `labterm://join/${ID}#2.${secret}`;
+    expect(parseLink(v2)).toEqual({ kind: "live", link: v2 });
     expect(parseLink(`labterm://join/${ID}`)).toMatchObject({ kind: "unsupported" });
     expect(parseLink(`labterm://join/${ID}#short`)).toMatchObject({ kind: "unsupported" });
     expect(parseLink(`labterm://join/nope#${secret}`)).toMatchObject({ kind: "unsupported" });

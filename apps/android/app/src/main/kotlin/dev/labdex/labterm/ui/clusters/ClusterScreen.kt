@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -33,7 +34,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.ClusterItem
+import dev.labdex.labterm.core.ClusterToolItem
 import dev.labdex.labterm.core.ClusterView
 import dev.labdex.labterm.core.ClusterViewListener
 import dev.labdex.labterm.core.DashCardItem
@@ -129,7 +130,13 @@ internal fun stateColor(s: DashState): Color = when (s) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, onEdit: (String) -> Unit) {
+fun ClusterScreen(
+    shell: ShellViewModel,
+    clusterId: String,
+    onBack: () -> Unit,
+    onEdit: (String) -> Unit,
+    onOpenGrafana: (hostId: String, scheme: String, port: UShort) -> Unit = { _, _, _ -> },
+) {
     val scope = rememberCoroutineScope()
     val bridge = remember(clusterId) { ClusterBridge() }
     var cluster by remember { mutableStateOf<ClusterItem?>(null) }
@@ -139,7 +146,10 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
     var reading by remember { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var resources by rememberSaveable { mutableStateOf(false) }
+    // overview, resources, alerts or logs
+    var mode by rememberSaveable { mutableStateOf("overview") }
+    val resources = mode != "overview"
+    var tools by remember(clusterId) { mutableStateOf<List<ClusterToolItem>>(emptyList()) }
     var browsing by remember { mutableStateOf(false) }
     val connecting by bridge.connecting.collectAsStateWithLifecycle()
     val prompt by bridge.prompt.collectAsStateWithLifecycle()
@@ -167,6 +177,22 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
             }
         }
     }
+    // Which tools the cluster has: once, after the first read connected it.
+    val connected = dash != null
+    LaunchedEffect(view, connected) {
+        val v = view ?: return@LaunchedEffect
+        if (!connected || tools.isNotEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { v.tools() } }.onSuccess { tools = it.tools }
+    }
+    val alertmanager = tools.firstOrNull { it.kind == "alertmanager" }
+    val victorialogs = tools.firstOrNull { it.kind == "victorialogs" }
+    val tabs = listOfNotNull(
+        "overview" to stringResource(R.string.cluster_overview),
+        "resources" to stringResource(R.string.cluster_resources),
+        "policies" to stringResource(R.string.cluster_policies),
+        alertmanager?.let { "alerts" to stringResource(R.string.cluster_alerts) },
+        victorialogs?.let { "logs" to stringResource(R.string.cluster_logs) },
+    )
     // Only the overview polls; the resources browser reads when asked.
     LaunchedEffect(view, paused, refresh, resources) {
         val v = view ?: return@LaunchedEffect
@@ -211,7 +237,7 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                     },
                     actions = {
-                        if (!resources) {
+                        if (mode == "overview" || mode == "alerts") {
                             IconButton(onClick = { paused = !paused; refresh = 0 }) {
                                 Icon(
                                     if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
@@ -222,23 +248,42 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
                         IconButton(onClick = { refresh++ }, enabled = view != null && !reading && !browsing) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
                         }
+                        val g = cluster
+                        if (g?.grafanaHostId != null && g.grafanaPort > 0u) {
+                            IconButton(onClick = { onOpenGrafana(g.grafanaHostId!!, g.grafanaScheme, g.grafanaPort) }) {
+                                Icon(Icons.Filled.Insights, contentDescription = stringResource(R.string.cluster_open_grafana))
+                            }
+                        }
                         IconButton(onClick = { onEdit(clusterId) }) {
                             Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit))
                         }
                     },
                 )
-                PrimaryTabRow(selectedTabIndex = if (resources) 1 else 0) {
-                    Tab(selected = !resources, onClick = { resources = false }, text = { Text(stringResource(R.string.cluster_overview)) })
-                    Tab(selected = resources, onClick = { resources = true }, text = { Text(stringResource(R.string.cluster_resources)) })
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = tabs.indexOfFirst { it.first == mode }.coerceAtLeast(0),
+                    edgePadding = 8.dp,
+                ) {
+                    tabs.forEach { (id, title) ->
+                        Tab(selected = mode == id, onClick = { mode = id }, text = { Text(title) })
+                    }
                 }
                 if (reading || browsing) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.size(4.dp))
             }
         },
     ) { padding ->
         val d = dash
+        // Locals: smart casts don't work on delegated state properties.
+        val v = view
+        val am = alertmanager
+        val vl = victorialogs
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                resources && view != null -> ResourcesBody(view, refresh) { browsing = it }
+                mode == "resources" && v != null -> ResourcesBody(v, refresh) { browsing = it }
+                mode == "policies" && v != null -> PoliciesBody(v, refresh) { browsing = it }
+                mode == "alerts" && v != null && am != null ->
+                    AlertsBody(v, am, refresh, paused) { browsing = it }
+                mode == "logs" && v != null && vl != null ->
+                    LogsBody(v, vl, refresh) { browsing = it }
                 d != null -> DashboardBody(d, error, onRetry = { refresh++ })
                 error != null -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
@@ -262,7 +307,7 @@ fun ClusterScreen(shell: ShellViewModel, clusterId: String, onBack: () -> Unit, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DashboardBody(d: DashboardItem, error: String?, onRetry: () -> Unit) {
+internal fun DashboardBody(d: DashboardItem, error: String?, onRetry: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(setOf<String>()) }

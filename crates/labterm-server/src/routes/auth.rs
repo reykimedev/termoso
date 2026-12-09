@@ -229,9 +229,9 @@ struct InviteRow {
 async fn load_invite(state: &AppState, token: &str) -> ApiResult<Option<InviteRow>> {
     let row: Option<(Uuid, Uuid, String, String, Vec<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, team_id, email, role, vault_ids, role_id FROM team_invites
-         WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+         WHERE token_hash = ANY($1) AND accepted_at IS NULL AND expires_at > now()",
     )
-    .bind(hash_token(token))
+    .bind(crate::util::token_hashes(token))
     .fetch_optional(&state.db)
     .await?;
     Ok(
@@ -791,10 +791,9 @@ pub async fn check_totp(state: &AppState, user: &UserRow, code: &str) -> ApiResu
 }
 
 pub async fn consume_backup_code(state: &AppState, user_id: Uuid, code: &str) -> ApiResult<bool> {
-    let h = hash_token(&normalize_code(code));
-    let res = sqlx::query("UPDATE backup_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL")
+    let res = sqlx::query("UPDATE backup_codes SET used_at = now() WHERE user_id = $1 AND code_hash = ANY($2) AND used_at IS NULL")
         .bind(user_id)
-        .bind(&h)
+        .bind(crate::util::token_hashes(&normalize_code(code)))
         .execute(&state.db)
         .await?;
     Ok(res.rows_affected() == 1)
@@ -1229,10 +1228,7 @@ pub async fn recovery_start(
     let Some(user) = user else {
         return Err(Error::invalid_credentials());
     };
-    if !crate::util::constant_time_eq(
-        &user.recovery_verifier_hash,
-        &hash_token(&req.recovery_verifier),
-    ) {
+    if !crate::util::token_hash_matches(&req.recovery_verifier, &user.recovery_verifier_hash) {
         users::security_event(
             &state,
             user.id,
@@ -1249,6 +1245,13 @@ pub async fn recovery_start(
         return Err(Error::account_disabled());
     }
     recovery_wait_gate(&state, &client, &user).await?;
+    if crate::util::is_v1_hash(&user.recovery_verifier_hash) {
+        sqlx::query("UPDATE users SET recovery_verifier_hash = $2 WHERE id = $1")
+            .bind(user.id)
+            .bind(hash_token(&req.recovery_verifier))
+            .execute(&state.db)
+            .await?;
+    }
     let recovery_token = codes::put_flow(
         &state,
         P_RECOVERY,
@@ -1421,8 +1424,8 @@ pub async fn recovery_cancel(
             .bind(user.id)
             .fetch_one(&state.db)
             .await?;
-    let given = hash_token(&normalize_code(&req.code));
-    if !hash.is_some_and(|h| crate::util::constant_time_eq(&h, &given)) {
+    let given = normalize_code(&req.code);
+    if !hash.is_some_and(|h| crate::util::token_hash_matches(&given, &h)) {
         return Err(Error::invalid_code());
     }
     if clear_recovery_wait(&state, user.id).await? {

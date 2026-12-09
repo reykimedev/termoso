@@ -5,10 +5,12 @@
 
 use labterm_core::model::{
     CLUSTER_AUTH_CLIENT_CERT, CLUSTER_AUTH_TOKEN, CLUSTER_SOURCE_API, CLUSTER_SOURCE_KUBECTL,
-    Cluster, Entity, Host,
+    CLUSTER_TOOL_ALERTMANAGER, CLUSTER_TOOL_GRAFANA, CLUSTER_TOOL_VICTORIALOGS, Cluster,
+    ClusterTool, Entity, Host,
 };
 use labterm_core::store::Store;
 use labterm_dash::kubeconfig::{self, Auth, Candidate};
+pub use labterm_dash::tools::Tool;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -39,6 +41,22 @@ pub struct ClusterCard {
     pub color: Option<String>,
     pub notes: String,
     pub sort_order: i32,
+    /// Alertmanager as `[https://]namespace/service:port[/path]`; empty = found by its usual
+    /// Service names, `off` = not used. See [`tool_spec`].
+    pub alertmanager: String,
+    /// VictoriaLogs, like [`ClusterCard::alertmanager`].
+    pub victorialogs: String,
+    /// The web link that opens Grafana.
+    pub grafana: Option<GrafanaLink>,
+}
+
+/// A host's web link that opens Grafana (the in-app browser reaches it like any web link).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrafanaLink {
+    pub host_id: Option<Uuid>,
+    /// `https` or `http`.
+    pub scheme: String,
+    pub port: u16,
 }
 
 /// What the editor sends. Secrets: `None` keeps the stored value, `Some("")` clears it.
@@ -66,6 +84,12 @@ pub struct ClusterForm {
     pub icon: Option<String>,
     pub color: Option<String>,
     pub notes: String,
+    /// Alertmanager as in [`ClusterCard::alertmanager`]; `None` keeps the stored setting.
+    pub alertmanager: Option<String>,
+    /// VictoriaLogs, like [`ClusterForm::alertmanager`].
+    pub victorialogs: Option<String>,
+    /// `None` keeps the stored link; a link without a host removes it.
+    pub grafana: Option<GrafanaLink>,
 }
 
 fn host_label(store: &Store, id: Option<Uuid>) -> Option<String> {
@@ -101,7 +125,59 @@ fn card(store: &Store, e: &Entity<Cluster>) -> ClusterCard {
         color: d.color.clone(),
         notes: d.notes.clone(),
         sort_order: d.sort_order,
+        alertmanager: spec_of(&d.tools, CLUSTER_TOOL_ALERTMANAGER),
+        victorialogs: spec_of(&d.tools, CLUSTER_TOOL_VICTORIALOGS),
+        grafana: d
+            .tools
+            .iter()
+            .find(|t| t.kind == CLUSTER_TOOL_GRAFANA && !t.off)
+            .and_then(|t| {
+                Some(GrafanaLink {
+                    host_id: Some(t.host_id?),
+                    scheme: if t.link_scheme.is_empty() {
+                        "https".into()
+                    } else {
+                        t.link_scheme.clone()
+                    },
+                    port: t.link_port?,
+                })
+            }),
     }
+}
+
+fn spec_of(tools: &[ClusterTool], kind: &str) -> String {
+    match tools.iter().find(|t| t.kind == kind) {
+        Some(t) if t.off => "off".into(),
+        Some(t) if !t.service.is_empty() => tool_of(t).spec(),
+        _ => String::new(),
+    }
+}
+
+/// Reads a tool setting: empty = look for it by name (`None`), `off`, or
+/// `[http(s)://]namespace/service:port[/path]` (see [`labterm_dash::tools::parse_spec`]).
+pub fn parse_tool_spec(kind: &str, spec: &str) -> Result<Option<ClusterTool>> {
+    use labterm_dash::tools::Spec;
+    Ok(
+        match labterm_dash::tools::parse_spec(kind, spec)
+            .map_err(|e| ClientError::invalid(e.to_string()))?
+        {
+            Spec::Find => None,
+            Spec::Off => Some(ClusterTool {
+                kind: kind.into(),
+                off: true,
+                ..Default::default()
+            }),
+            Spec::Service(t) => Some(ClusterTool {
+                kind: t.kind,
+                namespace: t.namespace,
+                service: t.service,
+                port: t.port,
+                scheme: t.scheme,
+                path: t.path,
+                ..Default::default()
+            }),
+        },
+    )
 }
 
 /// Clusters in the unlocked vaults (or one vault), by label.
@@ -206,13 +282,90 @@ fn apply(d: &mut Cluster, f: &ClusterForm) -> Result<()> {
     d.icon = opt(&f.icon);
     d.color = opt(&f.color);
     d.notes = f.notes.clone();
+    for (kind, spec) in [
+        (CLUSTER_TOOL_ALERTMANAGER, &f.alertmanager),
+        (CLUSTER_TOOL_VICTORIALOGS, &f.victorialogs),
+    ] {
+        if let Some(spec) = spec {
+            let t = parse_tool_spec(kind, spec)?;
+            d.tools.retain(|x| x.kind != kind);
+            d.tools.extend(t);
+        }
+    }
+    if let Some(g) = &f.grafana {
+        d.tools.retain(|x| x.kind != CLUSTER_TOOL_GRAFANA);
+        if let Some(host_id) = g.host_id {
+            d.tools.push(ClusterTool {
+                kind: CLUSTER_TOOL_GRAFANA.into(),
+                host_id: Some(host_id),
+                link_scheme: g.scheme.clone(),
+                link_port: Some(g.port),
+                ..Default::default()
+            });
+        }
+    }
     validate(d)
+}
+
+/// The Service a tool entry names, as [`labterm_dash::tools`] reads it.
+pub fn tool_of(t: &ClusterTool) -> Tool {
+    Tool {
+        kind: t.kind.clone(),
+        namespace: t.namespace.clone(),
+        service: t.service.clone(),
+        port: t.port.clone(),
+        scheme: t.scheme.clone(),
+        path: t.path.clone(),
+    }
+}
+
+/// The tools a cluster names, and the kinds it leaves to be looked for by name.
+pub fn configured_tools(c: &Cluster) -> (Vec<Tool>, Vec<&'static str>) {
+    let mut have = Vec::new();
+    let mut look = Vec::new();
+    for kind in [CLUSTER_TOOL_ALERTMANAGER, CLUSTER_TOOL_VICTORIALOGS] {
+        match c.tools.iter().find(|t| t.kind == kind) {
+            Some(t) if t.off => {}
+            Some(t) if !t.service.is_empty() => have.push(tool_of(t)),
+            _ => look.push(kind),
+        }
+    }
+    (have, look)
+}
+
+fn validate_tools(tools: &[ClusterTool]) -> Result<()> {
+    let mut seen = Vec::new();
+    for t in tools {
+        if seen.contains(&t.kind.as_str()) {
+            return Err(ClientError::invalid(format!("{} is set twice.", t.kind)));
+        }
+        seen.push(t.kind.as_str());
+        match t.kind.as_str() {
+            CLUSTER_TOOL_ALERTMANAGER | CLUSTER_TOOL_VICTORIALOGS => {
+                if !t.off && !t.service.is_empty() {
+                    tool_of(t)
+                        .validate()
+                        .map_err(|e| ClientError::invalid(e.to_string()))?;
+                }
+            }
+            CLUSTER_TOOL_GRAFANA => {
+                if !t.off && (t.host_id.is_none() || t.link_port.is_none()) {
+                    return Err(ClientError::invalid(
+                        "Pick the host and web link that open Grafana.",
+                    ));
+                }
+            }
+            k => return Err(ClientError::invalid(format!("Unknown cluster tool: {k}"))),
+        }
+    }
+    Ok(())
 }
 
 fn validate(d: &Cluster) -> Result<()> {
     if d.label.is_empty() {
         return Err(ClientError::invalid("Give the cluster a name."));
     }
+    validate_tools(&d.tools)?;
     for ns in &d.namespaces {
         if !labterm_dash::kubectl::valid_namespace(ns) {
             return Err(ClientError::invalid(format!("Not a namespace name: {ns}")));
@@ -341,8 +494,9 @@ pub fn import(
 pub use labterm_dash::resources::Kind;
 #[cfg(feature = "dashboards")]
 pub use read::{
-    ResourceList, api_target, find_kind, kinds_api, kinds_kubectl, list_api, list_kubectl,
-    object_api, object_kubectl, read_api, read_kubectl,
+    FoundTools, ResourceList, alerts_api, alerts_kubectl, api_target, find_kind, kinds_api,
+    kinds_kubectl, list_api, list_kubectl, logs_api, logs_kubectl, object_api, object_kubectl,
+    policies_api, policies_kubectl, read_api, read_kubectl, tools_api, tools_kubectl,
 };
 
 #[cfg(feature = "dashboards")]
@@ -355,7 +509,8 @@ mod read {
     use labterm_core::transport::{BoxStream, TransportDial};
     use labterm_dash::kube::{Snapshot, render};
     use labterm_dash::resources::{self, Kind};
-    use labterm_dash::{Dashboard, api, http, kubectl};
+    use labterm_dash::tools::{self, Tool};
+    use labterm_dash::{Dashboard, api, http, kubectl, policies};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::client::TlsStream;
     use tokio_rustls::rustls::{self, RootCertStore, pki_types};
@@ -717,6 +872,165 @@ mod read {
         resources::kubectl_object(&run_kubectl(client, &cmd).await?, reveal).map_err(dash)
     }
 
+    /// Alertmanager and VictoriaLogs as the cluster has them: the ones it names, plus the ones
+    /// found by their usual Service names. `notes` says why looking failed.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    pub struct FoundTools {
+        pub tools: Vec<Tool>,
+        pub notes: Vec<String>,
+    }
+
+    fn merge_found(
+        mut have: Vec<Tool>,
+        look: &[&str],
+        found: std::result::Result<Vec<Tool>, String>,
+    ) -> FoundTools {
+        let mut notes = Vec::new();
+        match found {
+            Ok(f) => have.extend(f.into_iter().filter(|t| look.contains(&t.kind.as_str()))),
+            Err(e) => notes.push(format!(
+                "Could not look for Alertmanager and VictoriaLogs: {e}"
+            )),
+        }
+        have.sort_by(|a, b| a.kind.cmp(&b.kind));
+        FoundTools { tools: have, notes }
+    }
+
+    /// [`FoundTools`] through the API (`/api/v1/services` when something is left to find).
+    pub async fn tools_api(dial: &dyn TransportDial, c: &Cluster) -> Result<FoundTools> {
+        let (have, look) = super::configured_tools(c);
+        if look.is_empty() {
+            return Ok(merge_found(have, &look, Ok(Vec::new())));
+        }
+        let mut a = Api::new(dial, c)?;
+        let path = format!("{}/api/v1/services", a.prefix());
+        let found = match a.get_ok(&path, "application/json").await {
+            Ok(body) => tools::find(&body).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        Ok(merge_found(have, &look, found))
+    }
+
+    /// [`FoundTools`] with kubectl on the cluster's host.
+    pub async fn tools_kubectl(client: &SshClient, c: &Cluster) -> Result<FoundTools> {
+        let (have, look) = super::configured_tools(c);
+        if look.is_empty() {
+            return Ok(merge_found(have, &look, Ok(Vec::new())));
+        }
+        let cmd = tools::kubectl_services_script(c.context.as_deref()).map_err(dash)?;
+        let found = match run_kubectl(client, &cmd).await {
+            Ok(out) => tools::kubectl_raw(&out)
+                .and_then(|b| tools::find(b.as_bytes()))
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        Ok(merge_found(have, &look, found))
+    }
+
+    async fn proxy_get(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        tool: &Tool,
+        sub: &str,
+    ) -> Result<Vec<u8>> {
+        let mut a = Api::new(dial, c)?;
+        let path = tool.proxy_path(a.prefix(), sub).map_err(dash)?;
+        let r = a.get(&path, "application/json").await?;
+        if r.status == 200 {
+            Ok(r.body)
+        } else {
+            Err(dash(tools::proxy_error(r.status, &r.body)))
+        }
+    }
+
+    async fn proxy_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        tool: &Tool,
+        sub: &str,
+    ) -> Result<String> {
+        let path = tool.proxy_path("", sub).map_err(dash)?;
+        let cmd = tools::kubectl_raw_script(c.context.as_deref(), &path).map_err(dash)?;
+        let out = run_kubectl(client, &cmd).await?;
+        Ok(tools::kubectl_raw(&out).map_err(dash)?.to_owned())
+    }
+
+    /// Alertmanager's alerts through the API server's service proxy.
+    pub async fn alerts_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        tool: &Tool,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let body = proxy_get(dial, c, tool, tools::ALERTS_PATH).await?;
+        tools::alerts(&body, source, now()).map_err(dash)
+    }
+
+    /// Alertmanager's alerts with `kubectl get --raw` on the cluster's host.
+    pub async fn alerts_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        tool: &Tool,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let body = proxy_kubectl(client, c, tool, tools::ALERTS_PATH).await?;
+        tools::alerts(body.as_bytes(), source, now()).map_err(dash)
+    }
+
+    /// A LogsQL query on VictoriaLogs through the API server's service proxy.
+    pub async fn logs_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        tool: &Tool,
+        query: &str,
+        range: &str,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let sub = tools::logs_path(query, range).map_err(dash)?;
+        let body = proxy_get(dial, c, tool, &sub).await?;
+        tools::logs(&body, source).map_err(dash)
+    }
+
+    /// A LogsQL query on VictoriaLogs with `kubectl get --raw` on the cluster's host.
+    pub async fn logs_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        tool: &Tool,
+        query: &str,
+        range: &str,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let sub = tools::logs_path(query, range).map_err(dash)?;
+        let body = proxy_kubectl(client, c, tool, &sub).await?;
+        tools::logs(body.as_bytes(), source).map_err(dash)
+    }
+
+    /// Network policies and Kyverno, read through the API.
+    pub async fn policies_api(
+        dial: &dyn TransportDial,
+        c: &Cluster,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let mut a = Api::new(dial, c)?;
+        let mut inputs = policies::Inputs::default();
+        for r in policies::requests(a.prefix(), &c.namespaces).map_err(dash)? {
+            let resp = a.get(&r.path, "application/json").await?;
+            inputs.add(r.part, resp.status, &resp.body).map_err(dash)?;
+        }
+        Ok(policies::render(&inputs, source))
+    }
+
+    /// Network policies and Kyverno, read with kubectl on the cluster's host.
+    pub async fn policies_kubectl(
+        client: &SshClient,
+        c: &Cluster,
+        source: &str,
+    ) -> Result<Dashboard> {
+        let cmd = policies::kubectl_script(c.context.as_deref(), &c.namespaces).map_err(dash)?;
+        let inputs = policies::kubectl_parse(&run_kubectl(client, &cmd).await?).map_err(dash)?;
+        Ok(policies::render(&inputs, source))
+    }
+
     /// The kind with this id among `kinds` (from [`kinds_api`] / [`kinds_kubectl`]).
     pub fn find_kind(kinds: &[Kind], id: &str) -> Result<Kind> {
         kind_of(kinds, id)
@@ -774,6 +1088,72 @@ mod tests {
         assert_eq!(list(&s, None).unwrap().len(), 1);
         delete(&s, c.id).unwrap();
         assert!(list(&s, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_settings_round_trip() {
+        let s = store();
+        let host = s
+            .insert(
+                s.local_vault().unwrap().id,
+                &Host {
+                    label: "k3s-1".into(),
+                    address: "192.0.2.10".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let f = ClusterForm {
+            label: "home".into(),
+            source: "kubectl".into(),
+            host_id: Some(host),
+            alertmanager: Some("https://monitoring/kps-alertmanager:http-web/am/".into()),
+            victorialogs: Some("off".into()),
+            grafana: Some(GrafanaLink {
+                host_id: Some(host),
+                scheme: "https".into(),
+                port: 3000,
+            }),
+            ..Default::default()
+        };
+        let c = save(&s, &f).unwrap();
+        assert_eq!(
+            c.alertmanager,
+            "https://monitoring/kps-alertmanager:http-web/am"
+        );
+        assert_eq!(c.victorialogs, "off");
+        assert_eq!(c.grafana.as_ref().unwrap().port, 3000);
+        let stored = s.require::<Cluster>(c.id).unwrap().data;
+        let (have, look) = configured_tools(&stored);
+        assert_eq!(have.len(), 1);
+        assert!(look.is_empty());
+        // `None` keeps; an empty setting goes back to looking by name; no host drops Grafana.
+        let c = save(
+            &s,
+            &ClusterForm {
+                id: Some(c.id),
+                alertmanager: None,
+                victorialogs: Some(String::new()),
+                grafana: Some(GrafanaLink::default()),
+                ..f.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            c.alertmanager,
+            "https://monitoring/kps-alertmanager:http-web/am"
+        );
+        assert_eq!(c.victorialogs, "");
+        assert!(c.grafana.is_none());
+        for bad in [
+            "monitoring",
+            "monitoring/am",
+            "Mon/am:9093",
+            "m/am:9093/../x",
+            "m/am:a b",
+        ] {
+            assert!(parse_tool_spec("alertmanager", bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -14,13 +14,18 @@ import {
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import * as ipc from "@/ipc/commands";
-import { errorMessage, type Dashboard, type Uuid } from "@/ipc/types";
+import { errorMessage, type Dashboard, type ToolRef, type Uuid } from "@/ipc/types";
 import { SearchField } from "@/components/ui";
 import { tr } from "@/i18n";
-import { patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
+import { openTerminal, patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
 import { DashboardView, stateColor, stateLabel } from "./DashboardView";
 import { ResourcesView } from "./ResourcesView";
+import { AlertsView, LogsView, PoliciesView } from "./ToolViews";
+
+type Mode = "overview" | "resources" | "policies" | "alerts" | "logs";
+const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 /** Seconds between reads while the tab is on screen. */
 const REFRESH_SECONDS = 5;
@@ -41,7 +46,11 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
   const [pageVisible, setPageVisible] = useState(!document.hidden);
   const [updated, setUpdated] = useState<Date | null>(null);
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<"overview" | "resources">("overview");
+  const [mode, setMode] = useState<Mode>("overview");
+  const [tools, setTools] = useState<ToolRef[]>([]);
+  const [grafana, setGrafana] = useState<{ hostId: Uuid; scheme: string; port: number } | null>(
+    null,
+  );
   const [reloadKey, setReloadKey] = useState(0);
   const busy = useRef(false);
 
@@ -83,7 +92,28 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
     };
   }, []);
 
-  const live = onScreen && pageVisible && !paused && mode === "overview";
+  // Which tools the cluster has: once per tab, after the first read connected it.
+  const toolsAsked = useRef(false);
+  useEffect(() => {
+    if (!target || !dash || toolsAsked.current) return;
+    toolsAsked.current = true;
+    ipc
+      .clusterTools(paneId, target.cluster_id)
+      .then((f) => setTools(f.tools))
+      .catch(() => undefined);
+    ipc
+      .clustersList(target.vault_id ?? null)
+      .then((cs) => {
+        const g = cs.find((c) => c.id === target.cluster_id)?.grafana;
+        setGrafana(g?.host_id ? { hostId: g.host_id, scheme: g.scheme, port: g.port } : null);
+      })
+      .catch(() => undefined);
+  }, [paneId, target, dash]);
+  const alertmanager = tools.find((t) => t.kind === "alertmanager");
+  const victorialogs = tools.find((t) => t.kind === "victorialogs");
+
+  const visible = onScreen && pageVisible;
+  const live = visible && !paused && mode === "overview";
   useEffect(() => {
     if (!live) return;
     const first = window.setTimeout(() => void read(), 0);
@@ -129,13 +159,34 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
           size="small"
           exclusive
           value={mode}
-          onChange={(_e, v: "overview" | "resources" | null) => v && setMode(v)}
+          onChange={(_e, v: Mode | null) => v && setMode(v)}
         >
           <ToggleButton value="overview">{tr("Overview")}</ToggleButton>
           <ToggleButton value="resources">{tr("Resources")}</ToggleButton>
+          <ToggleButton value="policies">{tr("Policies")}</ToggleButton>
+          {alertmanager && <ToggleButton value="alerts">{tr("Alerts")}</ToggleButton>}
+          {victorialogs && <ToggleButton value="logs">{tr("Logs")}</ToggleButton>}
         </ToggleButtonGroup>
+        {grafana && !IS_WEB && (
+          <Button
+            size="small"
+            startIcon={<OpenInNewRoundedIcon />}
+            onClick={() =>
+              openTerminal({
+                kind: "web",
+                host_id: grafana.hostId,
+                vault_id: target.vault_id ?? null,
+                scheme: grafana.scheme,
+                port: grafana.port,
+                label: "Grafana",
+              })
+            }
+          >
+            {tr("Grafana")}
+          </Button>
+        )}
         <SearchField value={query} onChange={setQuery} placeholder={tr("Filter")} />
-        {mode === "overview" && (
+        {(mode === "overview" || mode === "alerts") && (
           <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
             <IconButton size="small" onClick={() => setPaused((p) => !p)}>
               {paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
@@ -158,6 +209,30 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
         <ResourcesView
           paneId={paneId}
           clusterId={target.cluster_id}
+          query={query}
+          reloadKey={reloadKey}
+        />
+      ) : mode === "policies" ? (
+        <PoliciesView
+          paneId={paneId}
+          clusterId={target.cluster_id}
+          query={query}
+          reloadKey={reloadKey}
+        />
+      ) : mode === "alerts" && alertmanager ? (
+        <AlertsView
+          paneId={paneId}
+          clusterId={target.cluster_id}
+          tool={alertmanager}
+          query={query}
+          live={visible && !paused}
+          reloadKey={reloadKey}
+        />
+      ) : mode === "logs" && victorialogs ? (
+        <LogsView
+          paneId={paneId}
+          clusterId={target.cluster_id}
+          tool={victorialogs}
           query={query}
           reloadKey={reloadKey}
         />

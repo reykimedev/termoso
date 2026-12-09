@@ -37,6 +37,7 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    tokio::spawn(labterm_server::reseal::run_at_start(state.clone()));
     tokio::spawn(labterm_server::ws::run_fanout(state.clone()));
     tokio::spawn(labterm_server::live::run_fanout(state.clone()));
     tokio::spawn(labterm_server::gateway::run_fanout(state.clone()));

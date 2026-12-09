@@ -123,7 +123,7 @@ impl Storage {
         let Backend::Local { key, .. } = &self.backend else {
             anyhow::bail!("not a local store");
         };
-        let bytes = labterm_crypto::aead::encrypt(
+        let bytes = labterm_crypto::suite2::encrypt(
             key,
             &Aad::server(BLOB_AAD),
             &serde_json::to_vec(grant)?,
@@ -140,7 +140,7 @@ impl Storage {
             anyhow::bail!("not a local store");
         };
         let raw = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, token)?;
-        let plain = labterm_crypto::aead::decrypt(key, &Aad::server(BLOB_AAD), &raw)?;
+        let plain = labterm_crypto::suite2::decrypt_any(key, &Aad::server(BLOB_AAD), &raw)?;
         let grant: BlobGrant = serde_json::from_slice(&plain)?;
         if grant.exp < OffsetDateTime::now_utc().unix_timestamp() {
             anyhow::bail!("token expired");

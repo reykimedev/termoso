@@ -34,8 +34,53 @@ interface Cluster {
   color?: string | null;
   notes?: string;
   sort_order?: number;
+  tools?: ClusterTool[];
   [k: string]: unknown;
 }
+
+/** labterm-proto `ClusterTool`. */
+interface ClusterTool {
+  kind: string;
+  namespace?: string;
+  service?: string;
+  port?: string;
+  scheme?: string;
+  path?: string;
+  host_id?: Uuid | null;
+  link_scheme?: string;
+  link_port?: number | null;
+  off?: boolean;
+}
+
+/** labterm-dash `tools::Tool`: a Service that serves Alertmanager or VictoriaLogs. */
+interface ToolRef {
+  kind: string;
+  namespace: string;
+  service: string;
+  port: string;
+  scheme: string;
+  path: string;
+}
+
+const TOOL_KINDS = ["alertmanager", "victorialogs"] as const;
+
+const toolRef = (t: ClusterTool): ToolRef => ({
+  kind: t.kind,
+  namespace: t.namespace ?? "",
+  service: t.service ?? "",
+  port: t.port ?? "",
+  scheme: t.scheme ?? "",
+  path: t.path ?? "",
+});
+
+/** Same as labterm-dash `Tool::spec`. */
+const specOf = (tools: ClusterTool[] | undefined, kind: string) => {
+  const t = tools?.find((x) => x.kind === kind);
+  if (!t) return "";
+  if (t.off) return "off";
+  if (!t.service) return "";
+  return `${t.scheme === "https" ? "https://" : ""}${t.namespace}/${t.service}:${t.port}${t.path ?? ""}`;
+};
 
 interface ClusterForm {
   id?: Uuid | null;
@@ -58,6 +103,9 @@ interface ClusterForm {
   icon?: string | null;
   color?: string | null;
   notes?: string;
+  alertmanager?: string | null;
+  victorialogs?: string | null;
+  grafana?: { host_id: Uuid | null; scheme: string; port: number } | null;
 }
 
 type KubeAuth =
@@ -106,6 +154,14 @@ function card(e: Ent<Cluster>) {
     color: d.color ?? null,
     notes: d.notes ?? "",
     sort_order: d.sort_order ?? 0,
+    alertmanager: specOf(d.tools, "alertmanager"),
+    victorialogs: specOf(d.tools, "victorialogs"),
+    grafana: (() => {
+      const g = d.tools?.find((t) => t.kind === "grafana" && !t.off);
+      return g?.host_id && g.link_port
+        ? { host_id: g.host_id, scheme: g.link_scheme ?? "https", port: g.link_port }
+        : null;
+    })(),
   };
 }
 
@@ -147,7 +203,7 @@ function validate(d: Cluster) {
     fail("invalid", "Enter the client certificate and its key.");
 }
 
-export function save(form: ClusterForm) {
+export async function save(form: ClusterForm) {
   const prev = form.id ? get<Cluster>(form.id, KIND) : null;
   if (form.id && !prev) fail("not_found", "Not found: {kind}", { kind: KIND });
   const d: Cluster = { ...(prev?.data ?? { label: "", source: "kubectl" }) };
@@ -170,6 +226,27 @@ export function save(form: ClusterForm) {
   d.icon = opt(form.icon);
   d.color = opt(form.color);
   d.notes = form.notes ?? "";
+  let tools = [...(d.tools ?? [])];
+  for (const kind of TOOL_KINDS) {
+    const spec = form[kind];
+    if (spec == null) continue;
+    await loadWasm();
+    const parsed = w.clusterToolSpec(kind, spec) as { off: boolean; tool?: ToolRef } | null;
+    tools = tools.filter((t) => t.kind !== kind);
+    if (parsed?.off) tools.push({ kind, off: true });
+    else if (parsed?.tool) tools.push({ ...parsed.tool });
+  }
+  if (form.grafana) {
+    tools = tools.filter((t) => t.kind !== "grafana");
+    if (form.grafana.host_id)
+      tools.push({
+        kind: "grafana",
+        host_id: form.grafana.host_id,
+        link_scheme: form.grafana.scheme,
+        link_port: form.grafana.port,
+      });
+  }
+  d.tools = tools;
   validate(d);
   const e = put<Cluster>(KIND, prev?.vaultId ?? form.vault_id ?? homeVault(), prev?.id ?? null, d);
   return card(e);
@@ -318,6 +395,77 @@ export function object(
         o.namespace ?? undefined,
         o.name,
         o.reveal,
+      )) as unknown,
+  );
+}
+
+/** Alertmanager and VictoriaLogs: the ones the cluster names, plus the ones found by name. */
+export function tools(paneId: Uuid, clusterId: Uuid) {
+  return onTab(paneId, clusterId, async (c, conn) => {
+    const have: ToolRef[] = [];
+    const look: string[] = [];
+    for (const kind of TOOL_KINDS) {
+      const t = c.tools?.find((x) => x.kind === kind);
+      if (t?.off) continue;
+      if (t?.service) have.push(toolRef(t));
+      else look.push(kind);
+    }
+    const notes: string[] = [];
+    if (look.length) {
+      try {
+        have.push(...((await conn.kubeTools(c.context ?? undefined, look)) as ToolRef[]));
+      } catch (e) {
+        notes.push(`Could not look for Alertmanager and VictoriaLogs: ${String(e)}`);
+      }
+    }
+    have.sort((a, b) => a.kind.localeCompare(b.kind));
+    return { tools: have, notes };
+  });
+}
+
+/** Network policies and Kyverno, read with kubectl on the cluster's host. */
+export function policies(paneId: Uuid, clusterId: Uuid) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn, hostId) =>
+      (await conn.kubePolicies(
+        c.context ?? undefined,
+        c.namespaces ?? [],
+        `kubectl on ${hostName(hostId) ?? "host"}`,
+      )) as unknown,
+  );
+}
+
+export function alerts(paneId: Uuid, clusterId: Uuid, tool: ToolRef) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn, hostId) =>
+      (await conn.kubeAlerts(
+        c.context ?? undefined,
+        tool,
+        `${tool.service} in ${tool.namespace} via kubectl on ${hostName(hostId) ?? "host"}`,
+        Date.now(),
+      )) as unknown,
+  );
+}
+
+export function logs(
+  paneId: Uuid,
+  clusterId: Uuid,
+  q: { tool: ToolRef; query: string; range: string },
+) {
+  return onTab(
+    paneId,
+    clusterId,
+    async (c, conn, hostId) =>
+      (await conn.kubeLogs(
+        c.context ?? undefined,
+        q.tool,
+        q.query,
+        q.range,
+        `${q.tool.service} in ${q.tool.namespace} via kubectl on ${hostName(hostId) ?? "host"}`,
       )) as unknown,
   );
 }

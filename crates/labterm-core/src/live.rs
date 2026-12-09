@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
-use labterm_crypto::keys::SymmetricKey;
 use labterm_crypto::live::{self as crypto, Direction, FrameKind, LiveSecret};
 use labterm_proto::live::{LiveClientMessage, LiveParticipant, LiveServerMessage};
 use serde::{Deserialize, Serialize};
@@ -554,7 +553,7 @@ impl Publisher {
 struct HostLoop {
     api: Arc<ApiClient>,
     session_id: Uuid,
-    key: SymmetricKey,
+    key: crypto::StreamKey,
     term: SharedTerminal,
     size: TermSize,
     title: String,
@@ -751,7 +750,7 @@ async fn host_loop(mut h: HostLoop, mut socket: Socket, mut cmds: mpsc::Receiver
 /// Read-only (until granted control) terminal mirroring a shared session.
 pub struct ViewerTerminal {
     session_id: String,
-    key: SymmetricKey,
+    key: crypto::StreamKey,
     frames: mpsc::Sender<Vec<u8>>,
     can_write: Arc<AtomicBool>,
     cancel: CancellationToken,
@@ -899,7 +898,7 @@ pub async fn join(
 #[allow(clippy::too_many_arguments)]
 async fn viewer_loop(
     sid: String,
-    key: SymmetricKey,
+    key: crypto::StreamKey,
     mut socket: Socket,
     mut frames: mpsc::Receiver<Vec<u8>>,
     term_events: crate::terminal::TermSink,

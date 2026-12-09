@@ -59,6 +59,11 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
     var cert by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var alertmanager by remember { mutableStateOf("") }
+    var victorialogs by remember { mutableStateOf("") }
+    // "hostId scheme port", or empty for none.
+    var grafana by remember { mutableStateOf("") }
+    var linkHosts by remember { mutableStateOf<List<HostItem>>(emptyList()) }
     var working by remember { mutableStateOf(false) }
 
     LaunchedEffect(clusterId, vaultId) {
@@ -70,6 +75,7 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
             }
         }.onSuccess { (c, h) ->
             hosts = h.filter { it.protocol == "ssh" }
+            linkHosts = h.filter { it.webLinks.isNotEmpty() }
             if (c != null) {
                 loaded = c
                 label = c.label
@@ -81,6 +87,9 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
                 tlsName = c.tlsServerName ?: ""
                 auth = c.auth.ifEmpty { "token" }
                 notes = c.notes
+                alertmanager = c.alertmanager
+                victorialogs = c.victorialogs
+                grafana = c.grafanaHostId?.let { "$it ${c.grafanaScheme} ${c.grafanaPort}" } ?: ""
             }
         }.onFailure { shell.notify(it.userMessage()) }
     }
@@ -111,6 +120,11 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
             icon = c?.icon,
             color = c?.color,
             notes = notes,
+            alertmanager = alertmanager.trim(),
+            victorialogs = victorialogs.trim(),
+            grafanaHostId = grafana.split(' ').getOrNull(0)?.ifEmpty { null },
+            grafanaScheme = grafana.split(' ').getOrNull(1) ?: "",
+            grafanaPort = grafana.split(' ').getOrNull(2)?.toUShortOrNull() ?: 0.toUShort(),
         )
         scope.launch {
             runCatching { shell.repo.write { clusterSave(draft) } }
@@ -199,6 +213,31 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
                         KeyTextArea(key, { key = it }, "-----BEGIN PRIVATE KEY-----")
                     }
                 }
+            }
+        }
+        SectionLabel(stringResource(R.string.cluster_monitoring))
+        SectionCard {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FormField(alertmanager, { alertmanager = it }, stringResource(R.string.cluster_alertmanager), placeholder = stringResource(R.string.cluster_tool_found))
+                FormField(victorialogs, { victorialogs = it }, stringResource(R.string.cluster_victorialogs), placeholder = stringResource(R.string.cluster_tool_found))
+                Text(
+                    stringResource(R.string.cluster_tool_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val linkOptions: List<Pair<String?, String>> =
+                    listOf<Pair<String?, String>>("" to stringResource(R.string.cluster_grafana_none)) +
+                        linkHosts.flatMap { h ->
+                            h.webLinks.map { l -> "${h.id} ${l.scheme} ${l.port}" to "${h.label.ifBlank { h.address }} · ${l.label}" }
+                        }
+                PickerRow(
+                    label = stringResource(R.string.cluster_grafana),
+                    value = linkOptions.firstOrNull { it.first == grafana }?.second ?: stringResource(R.string.cluster_grafana_none),
+                    options = linkOptions,
+                    selected = grafana,
+                    onPick = { grafana = it ?: "" },
+                    empty = null,
+                )
             }
         }
         SectionLabel(stringResource(R.string.notes))

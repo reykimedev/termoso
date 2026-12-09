@@ -10,7 +10,8 @@
  */
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SECRET = /^[A-Za-z0-9_-]{40,}$/;
+/** Link secret: `2.<base64>` (v2, CNSA 2.0) or bare base64 (v1). */
+const SECRET = /^(?:2\.)?[A-Za-z0-9_-]{40,}$/;
 
 export const isSessionId = (s: string): boolean => SESSION_ID.test(s);
 

@@ -398,13 +398,13 @@ pub fn object_yaml(body: &[u8], reveal: bool) -> Result<String> {
 
 // ── kubectl ──
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 const NS_MARK: &str = "@@labterm-ns:";
 
-fn kubectl(context: Option<&str>) -> Result<String> {
+pub(crate) fn kubectl(context: Option<&str>) -> Result<String> {
     let mut kc = "kubectl --request-timeout=20s".to_owned();
     if let Some(c) = context.map(str::trim).filter(|c| !c.is_empty()) {
         if !valid_context(c) {
@@ -485,7 +485,7 @@ fn text_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
     Some((names, rows))
 }
 
-fn kubectl_error(out: &str) -> Option<Error> {
+pub(crate) fn kubectl_error(out: &str) -> Option<Error> {
     let first = out.lines().find(|l| !l.trim().is_empty())?;
     (first.starts_with("error:")
         || first.starts_with("Error from server")

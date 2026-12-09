@@ -64,4 +64,20 @@
     <string name="cluster_yaml">YAML</string>
     <string name="cluster_show_values">Show values</string>
     <string name="cluster_hide_values">Hide values</string>
+    <string name="cluster_monitoring">Monitoring</string>
+    <string name="cluster_alertmanager">Alertmanager</string>
+    <string name="cluster_victorialogs">VictoriaLogs</string>
+    <string name="cluster_tool_found">Found by name</string>
+    <string name="cluster_tool_hint">namespace/service:port, like monitoring/alertmanager:9093, or off. Read through the API server\'s service proxy.</string>
+    <string name="cluster_grafana">Grafana</string>
+    <string name="cluster_grafana_none">None</string>
+    <string name="cluster_policies">Policies</string>
+    <string name="cluster_policies_reading">Reading policies…</string>
+    <string name="cluster_alerts">Alerts</string>
+    <string name="cluster_logs">Logs</string>
+    <string name="cluster_logs_query">LogsQL query</string>
+    <string name="cluster_logs_run">Run</string>
+    <string name="cluster_logs_range">Last</string>
+    <string name="cluster_open_grafana">Open Grafana</string>
+    <string name="cluster_grafana_gone">The Grafana web link is gone from that host. Pick it again in the cluster.</string>
 </resources>
