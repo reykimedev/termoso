@@ -171,7 +171,7 @@ export function KubeconfigImportDialog({ open, onClose }: { open: boolean; onClo
           </Button>
         ) : (
           <Button variant="contained" onClick={() => void read(text)} disabled={!text.trim()}>
-            {tr("Read")}
+            {tr("Read contexts")}
           </Button>
         )}
       </DialogActions>
