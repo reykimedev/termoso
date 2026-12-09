@@ -888,8 +888,57 @@ pub mod payload {
             /// Sort order.
             #[serde(default)]
             pub sort_order: i32,
+            /// Tools that run in or next to the cluster: Alertmanager and VictoriaLogs read
+            /// through the API server's service proxy, Grafana opened as a host's web link.
+            /// A kind with no entry here is looked for by its usual service names.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tools: Vec<ClusterTool>,
         }
     }
+
+    schema! {
+        /// One tool of a [`Cluster`].
+        #[derive(Default, PartialEq, Eq)]
+        pub struct ClusterTool {
+            /// [`super::CLUSTER_TOOL_ALERTMANAGER`], [`super::CLUSTER_TOOL_VICTORIALOGS`] or
+            /// [`super::CLUSTER_TOOL_GRAFANA`].
+            pub kind: String,
+            /// The Service's namespace (Alertmanager, VictoriaLogs).
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub namespace: String,
+            /// The Service's name.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub service: String,
+            /// The Service's port, by name or number.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub port: String,
+            /// `https` when the Service speaks TLS; empty = `http`.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub scheme: String,
+            /// Path the tool is served under (`/alertmanager`); empty = `/`.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub path: String,
+            /// Grafana: the host whose web link opens it.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub host_id: Option<Uuid>,
+            /// Grafana: that web link's scheme.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub link_scheme: String,
+            /// Grafana: that web link's port.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub link_port: Option<u16>,
+            /// Turned off: not looked for and not shown.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub off: bool,
+        }
+    }
+
+    /// [`ClusterTool::kind`]: Prometheus Alertmanager (`/api/v2/alerts`).
+    pub const CLUSTER_TOOL_ALERTMANAGER: &str = "alertmanager";
+    /// [`ClusterTool::kind`]: VictoriaLogs (`/select/logsql/query`).
+    pub const CLUSTER_TOOL_VICTORIALOGS: &str = "victorialogs";
+    /// [`ClusterTool::kind`]: Grafana, as a web link.
+    pub const CLUSTER_TOOL_GRAFANA: &str = "grafana";
 
     fn cluster_source_kubectl() -> String {
         CLUSTER_SOURCE_KUBECTL.into()

@@ -57,9 +57,9 @@ pub use backup::{
     backup_min_password,
 };
 pub use clusters::{
-    ClusterDraft, ClusterItem, ClusterView, ClusterViewListener, DashCardItem, DashCellItem,
-    DashColumnItem, DashDetailItem, DashRowItem, DashState, DashTableItem, DashboardItem,
-    KubeContextItem, KubeKindItem, ResourceListItem,
+    ClusterDraft, ClusterItem, ClusterToolItem, ClusterToolsItem, ClusterView, ClusterViewListener,
+    DashCardItem, DashCellItem, DashColumnItem, DashDetailItem, DashRowItem, DashState,
+    DashTableItem, DashboardItem, KubeContextItem, KubeKindItem, ResourceListItem,
 };
 pub use connect::{
     ConnectStage, HostKeyChoice, InteractiveQuestionInfo, PromptAnswer, PromptRequest,

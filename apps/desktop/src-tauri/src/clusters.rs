@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use labterm_client::clusters::{self, ClusterCard, ClusterForm, Kind, ResourceList};
+use labterm_client::clusters::{
+    self, ClusterCard, ClusterForm, FoundTools, Kind, ResourceList, Tool,
+};
 use labterm_client::webproxy::{DirectDial, SshDial};
 use labterm_core::model::{CLUSTER_SOURCE_API, Cluster, Host};
 use labterm_core::transport::TransportDial;
@@ -85,6 +87,13 @@ enum Op {
         name: String,
         reveal: bool,
     },
+    Tools,
+    Alerts(Tool),
+    Logs {
+        tool: Tool,
+        query: String,
+        range: String,
+    },
 }
 
 enum Out {
@@ -92,6 +101,7 @@ enum Out {
     Kinds(Vec<Kind>),
     List(ResourceList),
     Yaml(String),
+    Tools(FoundTools),
 }
 
 /// Run `op` for the dashboard tab `pane_id`, connecting its SSH host the first time.
@@ -163,6 +173,15 @@ async fn run(
                 } => Out::Yaml(
                     clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal).await?,
                 ),
+                Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
+                Op::Alerts(t) => {
+                    let label = format!("{}, {label}", t.label());
+                    Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
+                }
+                Op::Logs { tool, query, range } => {
+                    let label = format!("{}, {label}", tool.label());
+                    Out::Dashboard(clusters::logs_api(d, &c, &tool, &query, &range, &label).await?)
+                }
             })
         } else {
             let (Some(conn), Some(v)) = (&live.conn, &via) else {
@@ -194,6 +213,17 @@ async fn run(
                     )
                     .await?,
                 ),
+                Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
+                Op::Alerts(t) => {
+                    let label = format!("{} via kubectl on {}", t.label(), host_name(&v.data));
+                    Out::Dashboard(clusters::alerts_kubectl(client, &c, &t, &label).await?)
+                }
+                Op::Logs { tool, query, range } => {
+                    let label = format!("{} via kubectl on {}", tool.label(), host_name(&v.data));
+                    Out::Dashboard(
+                        clusters::logs_kubectl(client, &c, &tool, &query, &range, &label).await?,
+                    )
+                }
             })
         }
     };
@@ -285,6 +315,63 @@ pub async fn cluster_object(
     };
     match run(&app, &dashboards, pane_id, cluster_id, op).await? {
         Out::Yaml(y) => Ok(y),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Alertmanager and VictoriaLogs of the tab's cluster: named on it, or found by Service name.
+#[tauri::command]
+pub async fn cluster_tools(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+) -> Result<FoundTools> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::Tools).await? {
+        Out::Tools(t) => Ok(t),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Alertmanager's alerts, as a dashboard.
+#[tauri::command]
+pub async fn cluster_alerts(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+    tool: Tool,
+) -> Result<Dashboard> {
+    match run(&app, &dashboards, pane_id, cluster_id, Op::Alerts(tool)).await? {
+        Out::Dashboard(d) => Ok(d),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Which query [`cluster_logs`] runs.
+#[derive(serde::Deserialize)]
+pub struct LogQuery {
+    tool: Tool,
+    query: String,
+    range: String,
+}
+
+/// A LogsQL query on VictoriaLogs, as a dashboard with one table.
+#[tauri::command]
+pub async fn cluster_logs(
+    app: AppHandle,
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    cluster_id: Uuid,
+    query: LogQuery,
+) -> Result<Dashboard> {
+    let op = Op::Logs {
+        tool: query.tool,
+        query: query.query,
+        range: query.range,
+    };
+    match run(&app, &dashboards, pane_id, cluster_id, op).await? {
+        Out::Dashboard(d) => Ok(d),
         _ => Err(unexpected()),
     }
 }

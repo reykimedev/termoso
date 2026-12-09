@@ -956,6 +956,16 @@ fun MainShell(
                     clusterId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.clusterEdit(it)) },
+                    onOpenGrafana = { hostId, scheme, port ->
+                        shell.launch {
+                            runCatching { shell.repo.read { this.host(hostId) } }
+                                .onSuccess { h ->
+                                    val link = h.webLinks.firstOrNull { it.scheme == scheme && it.port == port }
+                                    if (link != null) openWeb(h, link) else shell.notify(str(R.string.cluster_grafana_gone))
+                                }
+                                .onFailure { shell.notify(it.userMessage()) }
+                        }
+                    },
                 )
             }
             composable(Routes.CLUSTER_NEW) {

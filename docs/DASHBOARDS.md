@@ -7,10 +7,9 @@ and events with a namespace filter, sorting and row details.
 
 Status: step 1 of the plan in the design doc. The dashboard only reads. It
 works on desktop, Android and iOS (both sources) and in Labterm Web (kubectl
-source), with the resources browser below. Next come Alertmanager,
-VictoriaLogs and Grafana through the API service proxy (web link fallback),
-then a network policy viewer; Docker, `kube login` (OIDC), watches and
-actions follow.
+source), with the resources browser and the monitoring tools below. Next
+comes one Policies view (network policies and Kyverno policies and reports);
+Docker, `kube login` (OIDC), watches and actions follow.
 
 ## Sources
 
@@ -57,6 +56,40 @@ object); the overview's 5-second polling pauses while it is shown. Kind,
 namespace and object names are checked before they reach the API path or
 the kubectl command line, and are single-quoted for the shell.
 
+## Monitoring: Alertmanager, VictoriaLogs, Grafana
+
+A cluster tab shows **Alerts** and **Logs** next to Overview and Resources
+when the cluster has them:
+
+- **Alertmanager** (`/api/v2/alerts`): a card with the firing alerts by
+  severity and a table (severity, alert, namespace, target, since, summary;
+  description, runbook and labels in the row). Silenced and inhibited alerts
+  are listed as such; always-on alerts (Watchdog, InfoInhibitor) are left
+  out. Read every 30 seconds while the view is on screen. Nothing is
+  silenced or changed from Labterm.
+- **VictoriaLogs** (`/select/logsql/query`): a LogsQL query over the last
+  5 minutes to 7 days, newest lines first, at most 500. Namespace, pod and
+  container come from the usual Kubernetes log fields; every field is in the
+  row. Runs when asked.
+- **Grafana**: a button that opens a host's web link in the in-app browser
+  (desktop and Android), with that link's reach and certificate pins. No
+  panels are drawn in Labterm.
+
+Alertmanager and VictoriaLogs are reached through the API server's **service
+proxy** (`/api/v1/namespaces/<ns>/services/<name>:<port>/proxy/...`), so they
+use the cluster's own sign-in, CA pin and way in; the sign-in needs the
+`services/proxy` right on those Services. The kubectl source uses `kubectl
+get --raw` on the same paths. Nothing about the tools needs its own
+credential.
+
+They are found by their usual Service names (`*alertmanager*` on 9093 or a
+`web`/`http-web` port; `victoria-logs`, `vlsingle`, `vlselect` on 9428 or
+9471) once per tab. The cluster editor's **Monitoring** section can name
+them instead (`[https://]namespace/service:port[/path]`, like
+`monitoring/alertmanager:9093`) or turn one off (`off`), and picks the web
+link for Grafana. A tool outside the cluster, reached only by its own URL,
+is not read yet.
+
 ## Trust
 
 The API source never trusts on first use. The cluster's CA (PEM) must be
@@ -97,11 +130,17 @@ tab or locking the vault closes the connection.
   parsing, YAML with hidden Secret values), `labterm_client::clusters`
   `kinds_*`, `list_*`, `object_*`; desktop `cluster_kinds`, `cluster_list`,
   `cluster_object` and `src/dashboard/ResourcesView.tsx`.
+- Monitoring: `labterm_dash::tools` (proxy paths, finding the Services,
+  Alertmanager and VictoriaLogs answers, settings), `labterm_client::clusters`
+  `tools_*`, `alerts_*`, `logs_*`; `Cluster.tools` in labterm-proto; desktop
+  `cluster_tools`, `cluster_alerts`, `cluster_logs` and
+  `src/dashboard/ToolViews.tsx`.
 - Labterm Web: `labterm-web-wasm` `Sftp.kubeRead`, `kubeKinds`, `kubeList`,
-  `kubeGet` and `kubeconfigParse`, overlay `backend/clusters.ts`.
+  `kubeGet`, `kubeTools`, `kubeAlerts`, `kubeLogs`, `kubeconfigParse` and
+  `clusterToolSpec`, overlay `backend/clusters.ts`.
 - Android and iOS: `labterm-mobile` `clusters` (`ClusterView` keeps the SSH
   connection between reads; `kinds`, `list_objects`, `object_yaml` for the
-  resources browser), `ui/clusters/` (Android: Clusters tab on the
+  resources browser; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: Clusters tab on the
   Hosts screen) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
   vault's hosts page). "Read CA over SSH" is desktop only for now; paste the
   CA or import it with the kubeconfig.

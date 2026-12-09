@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use labterm_client::clusters::{self, ClusterCard, ClusterForm, Kind};
+use labterm_client::clusters::{self, ClusterCard, ClusterForm, FoundTools, Kind, Tool};
 use labterm_client::webproxy::{DirectDial, SshDial};
 use labterm_core::model::{CLUSTER_SOURCE_API, Cluster, ResolvedHost};
 use labterm_core::ssh::{SshClient, SshTarget};
@@ -52,6 +52,14 @@ pub struct ClusterItem {
     pub icon: Option<String>,
     pub color: Option<String>,
     pub notes: String,
+    /// `[https://]namespace/service:port[/path]`; empty = found by name, `off` = not used.
+    pub alertmanager: String,
+    /// Like [`ClusterItem::alertmanager`].
+    pub victorialogs: String,
+    /// The host whose web link opens Grafana, and that link's scheme and port (0 = none).
+    pub grafana_host_id: Option<String>,
+    pub grafana_scheme: String,
+    pub grafana_port: u16,
 }
 
 impl From<ClusterCard> for ClusterItem {
@@ -76,6 +84,19 @@ impl From<ClusterCard> for ClusterItem {
             icon: c.icon,
             color: c.color,
             notes: c.notes,
+            alertmanager: c.alertmanager,
+            victorialogs: c.victorialogs,
+            grafana_host_id: c
+                .grafana
+                .as_ref()
+                .and_then(|g| g.host_id)
+                .map(|u| u.to_string()),
+            grafana_scheme: c
+                .grafana
+                .as_ref()
+                .map(|g| g.scheme.clone())
+                .unwrap_or_default(),
+            grafana_port: c.grafana.as_ref().map(|g| g.port).unwrap_or(0),
         }
     }
 }
@@ -105,6 +126,14 @@ pub struct ClusterDraft {
     pub icon: Option<String>,
     pub color: Option<String>,
     pub notes: String,
+    /// Like [`ClusterItem::alertmanager`]; `None` keeps the stored setting.
+    pub alertmanager: Option<String>,
+    /// Like [`ClusterItem::victorialogs`]; `None` keeps the stored setting.
+    pub victorialogs: Option<String>,
+    /// Grafana's web link; `None` host removes it.
+    pub grafana_host_id: Option<String>,
+    pub grafana_scheme: String,
+    pub grafana_port: u16,
 }
 
 fn opt_id(s: &Option<String>) -> Result<Option<Uuid>> {
@@ -296,6 +325,52 @@ impl From<KubeKindItem> for Kind {
     }
 }
 
+/// A Service that serves Alertmanager or VictoriaLogs.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ClusterToolItem {
+    /// `alertmanager` or `victorialogs`.
+    pub kind: String,
+    pub namespace: String,
+    pub service: String,
+    pub port: String,
+    pub scheme: String,
+    pub path: String,
+}
+
+impl From<Tool> for ClusterToolItem {
+    fn from(t: Tool) -> Self {
+        Self {
+            kind: t.kind,
+            namespace: t.namespace,
+            service: t.service,
+            port: t.port,
+            scheme: t.scheme,
+            path: t.path,
+        }
+    }
+}
+
+impl From<ClusterToolItem> for Tool {
+    fn from(t: ClusterToolItem) -> Self {
+        Self {
+            kind: t.kind,
+            namespace: t.namespace,
+            service: t.service,
+            port: t.port,
+            scheme: t.scheme,
+            path: t.path,
+        }
+    }
+}
+
+/// The cluster's Alertmanager and VictoriaLogs (named on it, or found by name).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ClusterToolsItem {
+    pub tools: Vec<ClusterToolItem>,
+    /// Why looking for them failed.
+    pub notes: Vec<String>,
+}
+
 /// One kind's objects. Row ids are `namespace/name`, or `name` for cluster-wide kinds.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ResourceListItem {
@@ -370,6 +445,17 @@ pub(crate) fn save(store: &Store, d: ClusterDraft) -> Result<ClusterItem> {
         icon: d.icon,
         color: d.color,
         notes: d.notes,
+        alertmanager: d.alertmanager,
+        victorialogs: d.victorialogs,
+        grafana: Some(clusters::GrafanaLink {
+            host_id: opt_id(&d.grafana_host_id)?.filter(|_| d.grafana_port > 0),
+            scheme: if d.grafana_scheme.is_empty() {
+                "https".into()
+            } else {
+                d.grafana_scheme
+            },
+            port: d.grafana_port,
+        }),
     };
     Ok(clusters::save(store, &form)?.into())
 }
@@ -478,6 +564,13 @@ enum Op {
         name: String,
         reveal: bool,
     },
+    Tools,
+    Alerts(Tool),
+    Logs {
+        tool: Tool,
+        query: String,
+        range: String,
+    },
 }
 
 enum Out {
@@ -485,6 +578,7 @@ enum Out {
     Kinds(Vec<Kind>),
     List(clusters::ResourceList),
     Yaml(String),
+    Tools(FoundTools),
 }
 
 pub(crate) struct ClusterLaunch {
@@ -593,6 +687,17 @@ impl ClusterView {
                         clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal)
                             .await?,
                     ),
+                    Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
+                    Op::Alerts(t) => {
+                        let label = format!("{}, {label}", t.label());
+                        Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
+                    }
+                    Op::Logs { tool, query, range } => {
+                        let label = format!("{}, {label}", tool.label());
+                        Out::Dashboard(
+                            clusters::logs_api(d, &c, &tool, &query, &range, &label).await?,
+                        )
+                    }
                 })
             } else {
                 let (Some((client, _)), Some(v)) = (&*ssh, &via) else {
@@ -621,6 +726,18 @@ impl ClusterView {
                         )
                         .await?,
                     ),
+                    Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
+                    Op::Alerts(t) => {
+                        let label = format!("{} via kubectl on {}", t.label(), name(v));
+                        Out::Dashboard(clusters::alerts_kubectl(client, &c, &t, &label).await?)
+                    }
+                    Op::Logs { tool, query, range } => {
+                        let label = format!("{} via kubectl on {}", tool.label(), name(v));
+                        Out::Dashboard(
+                            clusters::logs_kubectl(client, &c, &tool, &query, &range, &label)
+                                .await?,
+                        )
+                    }
                 })
             }
         };
@@ -703,6 +820,43 @@ impl ClusterView {
             reveal,
         })? {
             Out::Yaml(y) => Ok(y),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Alertmanager and VictoriaLogs of the cluster. Blocks like [`Self::read`].
+    pub fn tools(&self) -> Result<ClusterToolsItem> {
+        match self.call(Op::Tools)? {
+            Out::Tools(t) => Ok(ClusterToolsItem {
+                tools: t.tools.into_iter().map(Into::into).collect(),
+                notes: t.notes,
+            }),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Alertmanager's alerts as a dashboard. Blocks like [`Self::read`].
+    pub fn alerts(&self, tool: ClusterToolItem) -> Result<DashboardItem> {
+        match self.call(Op::Alerts(tool.into()))? {
+            Out::Dashboard(d) => Ok(d.into()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// A LogsQL query on VictoriaLogs over the last `range` (`5m`, `15m`, `1h`, `6h`, `24h`,
+    /// `7d`), newest lines first. Blocks like [`Self::read`].
+    pub fn logs(
+        &self,
+        tool: ClusterToolItem,
+        query: String,
+        range: String,
+    ) -> Result<DashboardItem> {
+        match self.call(Op::Logs {
+            tool: tool.into(),
+            query,
+            range,
+        })? {
+            Out::Dashboard(d) => Ok(d.into()),
             _ => Err(unexpected()),
         }
     }

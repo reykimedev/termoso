@@ -3722,6 +3722,18 @@ export interface ClusterCard {
   color: string | null;
   notes: string;
   sort_order: number;
+  /** `[https://]namespace/service:port[/path]`; `""` = found by name, `off` = not used. */
+  alertmanager: string;
+  /** Like `alertmanager`. */
+  victorialogs: string;
+  /** The host web link that opens Grafana. */
+  grafana: GrafanaLink | null;
+}
+
+export interface GrafanaLink {
+  host_id: Uuid | null;
+  scheme: string;
+  port: number;
 }
 
 /** Secrets: `null`/absent keeps the stored value, `""` clears it. */
@@ -3746,6 +3758,26 @@ export interface ClusterForm {
   icon?: string | null;
   color?: string | null;
   notes?: string;
+  /** Leave out to keep the stored setting (see `ClusterCard`). */
+  alertmanager?: string | null;
+  victorialogs?: string | null;
+  /** Leave out to keep; a link without a host removes it. */
+  grafana?: GrafanaLink | null;
+}
+
+/** A Service that serves Alertmanager or VictoriaLogs. */
+export interface ToolRef {
+  kind: "alertmanager" | "victorialogs";
+  namespace: string;
+  service: string;
+  port: string;
+  scheme: string;
+  path: string;
+}
+
+export interface FoundTools {
+  tools: ToolRef[];
+  notes: string[];
 }
 
 export type KubeAuth =

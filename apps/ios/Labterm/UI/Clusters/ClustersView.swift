@@ -176,6 +176,8 @@ struct ClusterEditorView: View {
     @State private var cert = ""
     @State private var key = ""
     @State private var notes = ""
+    @State private var alertmanager = ""
+    @State private var victorialogs = ""
     @State private var alert: String?
 
     private var api: Bool { source == "api" }
@@ -253,6 +255,18 @@ struct ClusterEditorView: View {
                         Text("Sign-in")
                     }
                 }
+                Section {
+                    TextField("Alertmanager", text: $alertmanager, prompt: Text("Found by name"))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("VictoriaLogs", text: $victorialogs, prompt: Text("Found by name"))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Monitoring")
+                } footer: {
+                    Text("namespace/service:port, like monitoring/alertmanager:9093, or off. Read through the API server's service proxy. Grafana is set in Labterm on desktop or Android.")
+                }
                 Section("Notes") {
                     TextField("Notes", text: $notes, axis: .vertical)
                 }
@@ -291,6 +305,8 @@ struct ClusterEditorView: View {
                 tlsName = c.tlsServerName ?? ""
                 auth = c.auth.isEmpty ? "token" : c.auth
                 notes = c.notes
+                alertmanager = c.alertmanager
+                victorialogs = c.victorialogs
             }
             hosts = try app.hosts(vaultId: vault).filter { $0.protocol == "ssh" }
         } catch {
@@ -323,7 +339,13 @@ struct ClusterEditorView: View {
             groupId: c?.groupId,
             icon: c?.icon,
             color: c?.color,
-            notes: notes
+            notes: notes,
+            alertmanager: alertmanager.trimmingCharacters(in: .whitespaces),
+            victorialogs: victorialogs.trimmingCharacters(in: .whitespaces),
+            // Grafana is not edited here: send back what the cluster has.
+            grafanaHostId: c?.grafanaHostId,
+            grafanaScheme: c?.grafanaScheme ?? "",
+            grafanaPort: c?.grafanaPort ?? 0
         )
         do {
             _ = try model.repository.app.clusterSave(draft: draft)

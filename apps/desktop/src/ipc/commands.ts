@@ -7,7 +7,9 @@ import type {
   ClusterForm,
   Dashboard,
   KubeCandidate,
+  FoundTools,
   KubeKind,
+  ToolRef,
   ResourceList,
   WebBounds,
   WebEvent,
@@ -1044,6 +1046,16 @@ export const clusterObject = (
   object: { kind: KubeKind; namespace: string | null; name: string; reveal: boolean },
 ) => invoke<string>("cluster_object", { paneId, clusterId, object });
 /** The cluster CA (PEM) read from a control-plane node over SSH. */
+/** Alertmanager and VictoriaLogs of the tab's cluster (named on it, or found by name). */
+export const clusterTools = (paneId: Uuid, clusterId: Uuid) =>
+  invoke<FoundTools>("cluster_tools", { paneId, clusterId });
+export const clusterAlerts = (paneId: Uuid, clusterId: Uuid, tool: ToolRef) =>
+  invoke<Dashboard>("cluster_alerts", { paneId, clusterId, tool });
+export const clusterLogs = (
+  paneId: Uuid,
+  clusterId: Uuid,
+  query: { tool: ToolRef; query: string; range: string },
+) => invoke<Dashboard>("cluster_logs", { paneId, clusterId, query });
 export const clusterReadCa = (hostId: Uuid) => invoke<string>("cluster_read_ca", { hostId });
 export const teamDelete = (teamId: Uuid) => invoke<null>("team_delete", { teamId });
 export const teamLeave = (teamId: Uuid) => invoke<null>("team_leave", { teamId });
