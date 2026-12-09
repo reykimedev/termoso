@@ -38,6 +38,14 @@ export function openHost(
   openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId });
 }
 
+/**
+ * Log in with the host's admin credential (yours first, else the team's).
+ * Plain Connect never uses it; the tab gets a red accent and an Admin chip.
+ */
+export function openHostAsAdmin(h: Pick<HostCard, "id" | "vaultId">) {
+  openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId, admin: true });
+}
+
 /** Open one of a host's web links in a browser tab. */
 export function openWebLink(h: Pick<HostCard, "id" | "vaultId">, link: WebLinkView) {
   // The browser can't reach the host the way Labterm does (VPN networks,

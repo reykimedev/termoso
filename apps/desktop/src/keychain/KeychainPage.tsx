@@ -98,6 +98,7 @@ import {
 import { tr, trn, trx } from "@/i18n";
 import { requirePerm } from "@/team/perms";
 import { useScrollMemory } from "@/lib/scrollMemory";
+import { AdminChip } from "@/components/AdminChip";
 
 type Panel =
   | { kind: "none" }
@@ -478,6 +479,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       tile={<IdentityTile size={view === "list" ? sizes.tileSmall : sizes.tile} />}
       title={i.label}
       subtitle={identitySubtitle(i)}
+      trailing={i.isAdmin ? <AdminChip /> : undefined}
       actions={
         <ToolIconButton
           title={tr("Edit")}
@@ -869,6 +871,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           keys={keyList}
           busy={panelOp.isPending}
           readOnly={readOnly || !!editingIdentity?.access}
+          canMarkAdmin={vault.data?.kind !== "team" || vault.data.role === "manager"}
           error={panelError}
           menu={editingIdentity ? identityMenu(editingIdentity, true) : []}
           onClose={closePanel}

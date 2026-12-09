@@ -69,18 +69,23 @@ function OverlayEditor({
   const identities = useIdentities(ownVaultId);
   const sshKeys = useSshKeys(ownVaultId);
   const [identityId, setIdentityId] = useState<Uuid | null>(current?.identityId ?? null);
+  const [adminId, setAdminId] = useState<Uuid | null>(current?.adminIdentityId ?? null);
   const [oidcKeyId, setOidcKeyId] = useState<Uuid | null>(current?.oidcKeyId ?? null);
   const [agentForwarding, setAgentForwarding] = useState(current?.agentForwarding ?? false);
   const [forwardX11, setForwardX11] = useState(current?.forwardX11 ?? false);
   const [busy, setBusy] = useState(false);
 
   const keysOnly = scope !== "host";
-  const choices = (identities.data ?? []).filter(
+  const usable = (identities.data ?? []).filter(
     (i) => !keysOnly || i.sshKeyId !== null || i.hasCertificate || i.sshId,
   );
+  // Plain Connect never logs in as admin, so admin credentials have their own picker.
+  const choices = usable.filter((i) => !i.isAdmin || i.id === identityId);
+  const adminChoices = usable.filter((i) => i.isAdmin);
   const opkssh = (sshKeys.data ?? []).filter((k) => k.opkssh);
   const dirty =
     identityId !== (current?.identityId ?? null) ||
+    adminId !== (current?.adminIdentityId ?? null) ||
     oidcKeyId !== (current?.oidcKeyId ?? null) ||
     agentForwarding !== (current?.agentForwarding ?? false) ||
     forwardX11 !== (current?.forwardX11 ?? false);
@@ -110,6 +115,7 @@ function OverlayEditor({
           scope,
           targetId,
           identityId,
+          adminIdentityId: adminId,
           oidcKeyId,
           agentForwarding,
           forwardX11,
@@ -173,6 +179,29 @@ function OverlayEditor({
           ))}
         </TextField>
       </Field>
+      {(adminChoices.length > 0 || adminId !== null) && (
+        <Field
+          label={tr("Admin credential")}
+          hint={tr("Used only by “Connect as admin”; it wins over the team's admin credential.")}
+        >
+          <TextField
+            select
+            value={adminId ?? ""}
+            onChange={(e) => setAdminId(e.target.value === "" ? null : e.target.value)}
+            slotProps={{ htmlInput: { "aria-label": tr("Admin credential") } }}
+          >
+            <MenuItem value="">
+              <em>{tr("None (use the team's)")}</em>
+            </MenuItem>
+            {adminChoices.map((i) => (
+              <MenuItem key={i.id} value={i.id}>
+                {i.label}
+                {i.username ? ` (${i.username})` : ""}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Field>
+      )}
       {opkssh.length > 0 && (
         <Field label={tr("OpenID key (opkssh)")}>
           <TextField
@@ -212,7 +241,9 @@ function OverlayEditor({
         )}
         <Button
           variant="contained"
-          disabled={busy || !dirty || (identityId === null && oidcKeyId === null)}
+          disabled={
+            busy || !dirty || (identityId === null && oidcKeyId === null && adminId === null)
+          }
           onClick={save}
         >
           {current ? tr("Save") : tr("Use my credentials")}

@@ -25,7 +25,7 @@ use labterm_proto::entities::{
 use uuid::Uuid;
 
 use super::{LocalVaultKind, Store};
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::model::{
     Entity, Group, Host, HostChain, HostOverlay, Identity, Proxy, ResolvedHost, SshCertificate,
     SshKey, Tag, Transport,
@@ -161,6 +161,100 @@ impl Store {
         // After the overlays: the member's own credentials replace hidden ones.
         crate::acl::check_credentials(self, &r)?;
         Ok(r)
+    }
+
+    /// [`Self::resolve_host_to_connect`] with the host's admin credential
+    /// instead of its normal one ("Connect as admin"). Your own admin
+    /// credential (a personal overlay's `admin_identity_id`) wins over the
+    /// team's (`SshConfig::admin_identity_id`); either must be flagged
+    /// [`Identity::is_admin`]. Refused when the host has none.
+    pub fn resolve_host_to_connect_as_admin(
+        &self,
+        host_id: Uuid,
+        vault_id: Option<Uuid>,
+    ) -> Result<ResolvedHost> {
+        let mut r = self.resolve_host_in(host_id, vault_id)?;
+        crate::acl::check_connect(self, &r.host)?;
+        self.apply_overlays(&mut r)?;
+        let Some(admin) = self.admin_identity_for(&r)? else {
+            return Err(CoreError::Invalid(
+                "this host has no admin credential".into(),
+            ));
+        };
+        let own = admin.vault_id;
+        let key = match admin.data.ssh_key_id {
+            Some(id) => self.get_in::<SshKey>(id, own)?,
+            None => None,
+        };
+        let certificate = match admin.data.ssh_certificate_id {
+            Some(id) => self.get_in::<SshCertificate>(id, own)?,
+            None => match &key {
+                Some(k) => self
+                    .list::<SshCertificate>(Some(own))?
+                    .into_iter()
+                    .find(|c| c.data.ssh_key_id == Some(k.id)),
+                None => None,
+            },
+        };
+        r.ssh_id_handle = if admin.data.ssh_id {
+            crate::sshid::handle(self)?
+        } else {
+            None
+        };
+        r.ssh.identity_id = Some(admin.id);
+        // The admin login is its own credential block: no OpenID key from
+        // the normal login rides along.
+        r.ssh.oidc_key_id = None;
+        r.key = key;
+        r.certificate = certificate;
+        r.identity = Some(admin);
+        r.admin = true;
+        crate::acl::check_credentials(self, &r)?;
+        Ok(r)
+    }
+
+    /// The admin credential "Connect as admin" would use for `r`, if any:
+    /// the nearest personal overlay's (host overlays only while their pins
+    /// still match), else the team's. Only identities flagged admin count.
+    pub fn admin_identity_for(&self, r: &ResolvedHost) -> Result<Option<Entity<Identity>>> {
+        let host_vault = r.host.vault_id;
+        let is_admin = |i: &Option<Entity<Identity>>| i.as_ref().is_some_and(|i| i.data.is_admin);
+        if matches!(self.vault(host_vault), Ok(v) if v.kind == LocalVaultKind::Team) {
+            let groups = self.group_chain(&r.host)?;
+            let tags = self.ordered_tags(&r.host)?;
+            let mut candidates: Vec<(usize, Entity<HostOverlay>)> = self
+                .overlays_for_vault(host_vault)?
+                .into_iter()
+                .filter(|o| o.data.admin_identity_id.is_some())
+                .filter_map(|o| rank(&o.data, &r.host, &groups, &tags).map(|k| (k, o)))
+                .collect();
+            candidates.sort_by_key(|(k, o)| (*k, o.id));
+            for (_, o) in candidates {
+                if o.data.scope == OVERLAY_SCOPE_HOST && !self.host_overlay_matches(&o.data, r) {
+                    continue;
+                }
+                let id = o.data.admin_identity_id.unwrap_or_default();
+                let mut i = self.get_in::<Identity>(id, o.vault_id).ok().flatten();
+                if is_admin(&i) {
+                    if o.data.scope != OVERLAY_SCOPE_HOST {
+                        // Keys only, like the normal login: the team decides
+                        // which hosts are in the group, tag or vault.
+                        if let Some(i) = i.as_mut() {
+                            i.data.password = None;
+                            i.data.totp_secret = None;
+                        }
+                    }
+                    return Ok(i);
+                }
+            }
+        }
+        match r.ssh.admin_identity_id {
+            Some(id) => {
+                let i = self.get_in::<Identity>(id, host_vault)?;
+                Ok(if is_admin(&i) { i } else { None })
+            }
+            None => Ok(None),
+        }
     }
 
     /// Put the nearest overlay's credentials into `r`. The credential block
@@ -842,5 +936,80 @@ mod tests {
         // Nothing typed during this connection can land on the team identity.
         assert_eq!(r.rememberable_identity(), None);
         assert!(!r.may_remember_in_host_vault());
+    }
+
+    #[test]
+    fn connect_as_admin_uses_the_admin_credential_yours_first() {
+        let f = fx();
+        // Without an admin credential: refused, and a plain connect is unchanged.
+        assert!(
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .is_err()
+        );
+        let team_admin =
+            f.s.insert(
+                f.team,
+                &Identity {
+                    label: "root".into(),
+                    username: "root".into(),
+                    password: Some("root-secret".into()),
+                    is_admin: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut cfg = f.s.require::<SshConfig>(f.team_cfg).unwrap().data;
+        cfg.admin_identity_id = Some(team_admin);
+        f.s.update(f.team_cfg, &cfg).unwrap();
+
+        let plain = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(plain.identity.unwrap().data.username, "deploy");
+        assert!(!plain.admin);
+        let admin =
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .unwrap();
+        assert!(admin.admin);
+        assert_eq!(admin.identity.as_ref().unwrap().id, team_admin);
+
+        // An identity that is not flagged admin never counts.
+        let mut i = f.s.require::<Identity>(team_admin).unwrap().data;
+        i.is_admin = false;
+        f.s.update(team_admin, &i).unwrap();
+        assert!(
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .is_err()
+        );
+        i.is_admin = true;
+        f.s.update(team_admin, &i).unwrap();
+
+        // Your own admin credential (vault-wide overlay) wins over the team's.
+        let mine =
+            f.s.insert(
+                f.personal,
+                &Identity {
+                    label: "mke-adm".into(),
+                    username: "mke-adm".into(),
+                    is_admin: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        f.s.insert(
+            f.personal,
+            &HostOverlay {
+                target_vault_id: f.team,
+                scope: OVERLAY_SCOPE_VAULT.into(),
+                admin_identity_id: Some(mine),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let admin =
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .unwrap();
+        assert_eq!(admin.identity.as_ref().unwrap().id, mine);
+        // A plain connect still uses the team login: the overlay has no normal credential.
+        let plain = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(plain.identity.unwrap().data.username, "deploy");
     }
 }

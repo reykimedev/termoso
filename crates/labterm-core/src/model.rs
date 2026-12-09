@@ -158,6 +158,9 @@ pub struct ResolvedHost {
     /// using it again.
     #[serde(default)]
     pub paused_overlay_id: Option<Uuid>,
+    /// Connected with the admin credential ("Connect as admin").
+    #[serde(default)]
+    pub admin: bool,
 }
 
 impl ResolvedHost {

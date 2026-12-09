@@ -27,6 +27,8 @@ export interface HostOverlay {
   scope: OverlayScope;
   target_id?: Uuid | null;
   identity_id?: Uuid | null;
+  /** The member's own admin credential: only "Connect as admin" uses it. */
+  admin_identity_id?: Uuid | null;
   oidc_key_id?: Uuid | null;
   pinned_address?: string | null;
   pinned_port?: number | null;
@@ -42,6 +44,8 @@ export interface ResolvedForConnect extends Resolved {
   overlayId: Uuid | null;
   /** A host overlay that would apply but waits for the member to confirm a changed address. */
   pausedOverlayId: Uuid | null;
+  /** Logged in with the admin credential ("Connect as admin"). */
+  admin?: boolean;
 }
 
 /**
@@ -256,6 +260,59 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
   return r;
 }
 
+/**
+ * The admin credential "Connect as admin" uses for `r` (labterm-core `admin_identity_for`): the
+ * nearest own overlay's (host links only while their pins match), else the team's. Only
+ * credentials marked admin count; group, tag and vault-wide links bring keys only.
+ */
+export function adminIdentityFor(r: Resolved): Ent<Identity> | null {
+  const isAdmin = (i: Ent<Identity> | null): i is Ent<Identity> => !!i?.data.is_admin;
+  if (isTeam(r.host.vaultId)) {
+    const groups = groupChain(r.host);
+    const tags = orderedTags(r.host);
+    const candidates = overlaysFor(r.host.vaultId)
+      .filter((o) => !!o.data.admin_identity_id)
+      .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags) }))
+      .filter((c): c is { o: Ent<HostOverlay>; k: number } => c.k !== null)
+      .sort((a, b) => a.k - b.k || cmp(a.o.id, b.o.id));
+    for (const { o } of candidates) {
+      const hostScope = o.data.scope === "host";
+      if (hostScope && !hostMatches(o.data, r)) continue;
+      const i = own<Identity>(o.data.admin_identity_id, "identity", o.vaultId);
+      if (!isAdmin(i)) continue;
+      return hostScope ? i : { ...i, data: { ...i.data, password: null, totp_secret: null } };
+    }
+  }
+  const team = get<Identity>(r.ssh.admin_identity_id, "identity");
+  return team?.vaultId === r.host.vaultId && isAdmin(team) ? team : null;
+}
+
+/** `resolveToConnect`, then the admin credential in place of the normal login. */
+export function resolveToConnectAsAdmin(hostId: Uuid): ResolvedForConnect {
+  const r = resolveToConnect(hostId);
+  const admin = adminIdentityFor(r);
+  if (!admin) fail("invalid", "this host has no admin credential");
+  const inOwn = <T>(id: Uuid | null | undefined, kind: string) => {
+    const e = get<T>(id, kind);
+    return e?.vaultId === admin.vaultId ? e : null;
+  };
+  const key = inOwn<SshKey>(admin.data.ssh_key_id, "ssh_key");
+  r.identity = admin;
+  r.key = key;
+  r.certificate =
+    inOwn<SshCertificate>(admin.data.ssh_certificate_id, "ssh_certificate") ??
+    (key
+      ? (list<SshCertificate>("ssh_certificate", admin.vaultId).find(
+          (c) => c.data.ssh_key_id === key.id,
+        ) ?? null)
+      : null);
+  // The admin login is its own credential block: no OpenID key from the normal login rides along.
+  r.ssh = { ...r.ssh, identity_id: admin.id, oidc_key_id: null };
+  r.admin = true;
+  acl.checkCredentials([r.identity, r.key]);
+  return r;
+}
+
 // ── cards and editor (labterm-client `overlays`) ───────────────────────────
 
 function targetLabel(o: HostOverlay): string | null {
@@ -291,6 +348,9 @@ function card(o: Ent<HostOverlay>) {
     targetLabel: targetLabel(o.data),
     identityId: o.data.identity_id ?? null,
     identityLabel: own<Identity>(o.data.identity_id, "identity", o.vaultId)?.data.label ?? null,
+    adminIdentityId: o.data.admin_identity_id ?? null,
+    adminIdentityLabel:
+      own<Identity>(o.data.admin_identity_id, "identity", o.vaultId)?.data.label ?? null,
     oidcKeyId: o.data.oidc_key_id ?? null,
     oidcKeyLabel: own<SshKey>(o.data.oidc_key_id, "ssh_key", o.vaultId)?.data.label ?? null,
     agentForwarding: !!o.data.agent_forwarding,
@@ -322,6 +382,7 @@ export interface OverlayForm {
   scope: OverlayScope;
   targetId: Uuid | null;
   identityId: Uuid | null;
+  adminIdentityId?: Uuid | null;
   oidcKeyId: Uuid | null;
   agentForwarding: boolean;
   forwardX11: boolean;
@@ -342,17 +403,19 @@ export function overlaySave(f: OverlayForm) {
     fail("invalid", "the credentials must be in the same vault as the link");
   if (f.oidcKeyId && own<SshKey>(f.oidcKeyId, "ssh_key", f.vaultId)?.data.key_type !== "opkssh")
     fail("invalid", "the OpenID key must be an opkssh key in the same vault as the link");
-  if (!identity && !f.oidcKeyId) fail("invalid", "choose credentials or an OpenID key");
+  const adminId = f.adminIdentityId ?? null;
+  const admin = adminId ? own<Identity>(adminId, "identity", f.vaultId) : null;
+  if (adminId && !admin?.data.is_admin)
+    fail("invalid", "the admin credential must be one of yours marked admin, in the link's vault");
+  if (!identity && !f.oidcKeyId && !admin)
+    fail("invalid", "choose credentials, an OpenID key or an admin credential");
   const hostScope = f.scope === "host";
-  if (
-    !hostScope &&
-    identity &&
-    !(identity.data.ssh_key_id || identity.data.ssh_certificate_id || identity.data.ssh_id)
-  )
-    fail(
-      "invalid",
-      "links to a group, tag or whole vault use keys only; link a single host to use a password",
-    );
+  for (const i of [identity, admin])
+    if (!hostScope && i && !(i.data.ssh_key_id || i.data.ssh_certificate_id || i.data.ssh_id))
+      fail(
+        "invalid",
+        "links to a group, tag or whole vault use keys only; link a single host to use a password",
+      );
   let pinned_address: string | null = null;
   let pinned_port: number | null = null;
   let pinned_route: string | null = null;
@@ -368,6 +431,7 @@ export function overlaySave(f: OverlayForm) {
     scope: f.scope,
     target_id: f.targetId,
     identity_id: f.identityId,
+    ...(adminId ? { admin_identity_id: adminId } : {}),
     oidc_key_id: f.oidcKeyId,
     pinned_address,
     pinned_port,
@@ -398,6 +462,7 @@ export function overlayConfirm(id: Uuid) {
     scope: o.data.scope,
     targetId: o.data.target_id ?? null,
     identityId: o.data.identity_id ?? null,
+    adminIdentityId: o.data.admin_identity_id ?? null,
     oidcKeyId: o.data.oidc_key_id ?? null,
     agentForwarding: !!o.data.agent_forwarding,
     forwardX11: !!o.data.forward_x11,

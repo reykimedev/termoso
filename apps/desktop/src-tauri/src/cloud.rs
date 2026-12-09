@@ -293,6 +293,7 @@ pub fn apply_scoped(
             }
             None => {
                 let form = HostForm {
+                    admin_identity_id: None,
                     charset: None,
                     backspace: None,
                     id: None,

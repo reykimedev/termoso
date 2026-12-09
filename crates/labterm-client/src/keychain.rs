@@ -214,6 +214,8 @@ pub struct IdentityCard {
     pub ssh_id_key_type: Option<SshIdKeyType>,
     /// Like [`KeyCard::access`].
     pub access: Option<String>,
+    /// An admin login, used only by "Connect as admin".
+    pub is_admin: bool,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -243,6 +245,10 @@ pub struct IdentityForm {
     pub ssh_id: bool,
     #[serde(default)]
     pub ssh_id_key_type: Option<SshIdKeyType>,
+    /// Mark as admin credential; `None` keeps the stored flag. In a team
+    /// vault only managers change it.
+    #[serde(default)]
+    pub is_admin: Option<bool>,
 }
 
 fn label_of(s: &str, what: &str) -> Result<String> {
@@ -1176,6 +1182,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
                 || i.data.ssh_key_id.is_some_and(|k| certs.contains_key(&k)),
             ssh_id: i.data.ssh_id,
             ssh_id_key_type: i.data.ssh_id_key_type,
+            is_admin: i.data.is_admin,
             access,
             updated_at: i.updated_at,
         })
@@ -1231,6 +1238,20 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
         Some(t) => Some(crate::hosts::normalize_totp_secret(t)?),
         None => existing.as_ref().and_then(|e| e.data.totp_secret.clone()),
     };
+    let was_admin = existing.as_ref().is_some_and(|e| e.data.is_admin);
+    let is_admin = form.is_admin.unwrap_or(was_admin);
+    if is_admin != was_admin {
+        // Payloads are end-to-end encrypted, so the server can't check this;
+        // every client refuses it the same way.
+        let vault = store.vault(form.vault_id)?;
+        if vault.kind == labterm_core::store::LocalVaultKind::Team
+            && vault.role != labterm_proto::vault::VaultRole::Manager
+        {
+            return Err(ClientError::invalid(
+                "only vault managers can mark a credential as admin",
+            ));
+        }
+    }
     let data = Identity {
         external_id: None,
         label,
@@ -1246,6 +1267,7 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
             .as_ref()
             .and_then(|e| e.data.client_certificate.clone()),
         totp_secret,
+        is_admin,
     };
     let id = match existing {
         Some(e) => {
@@ -1690,6 +1712,7 @@ mod tests {
         let ident = save_identity(
             &store,
             &IdentityForm {
+                is_admin: None,
                 id: None,
                 vault_id: vault,
                 label: "ops".into(),
@@ -1709,6 +1732,7 @@ mod tests {
         let pinned = save_identity(
             &store,
             &IdentityForm {
+                is_admin: None,
                 id: None,
                 vault_id: vault,
                 label: "pinned".into(),
@@ -1741,6 +1765,7 @@ mod tests {
             save_identity(
                 &store,
                 &IdentityForm {
+                    is_admin: None,
                     id: Some(pinned.id),
                     vault_id: vault,
                     label: "pinned".into(),
@@ -1834,6 +1859,7 @@ mod tests {
         let ident = save_identity(
             &store,
             &IdentityForm {
+                is_admin: None,
                 id: None,
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1855,6 +1881,7 @@ mod tests {
         let ident2 = save_identity(
             &store,
             &IdentityForm {
+                is_admin: None,
                 id: Some(ident.id),
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1872,6 +1899,7 @@ mod tests {
         let ident3 = save_identity(
             &store,
             &IdentityForm {
+                is_admin: None,
                 id: Some(ident.id),
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1895,6 +1923,7 @@ mod tests {
             save_identity(
                 &store,
                 &IdentityForm {
+                    is_admin: None,
                     id: None,
                     vault_id: vault,
                     label: "x".into(),
@@ -1931,12 +1960,73 @@ mod tests {
         save_identity(
             store,
             &IdentityForm {
+                is_admin: None,
                 id: None,
                 vault_id: vault,
                 label: "deploy".into(),
                 username: "deploy".into(),
                 password: Some("pw".into()),
                 ssh_key_id: key,
+                ssh_certificate_id: None,
+                ssh_id: false,
+                ssh_id_key_type: None,
+                totp_secret: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn set_admin(store: &Store, card: &IdentityCard, on: bool) -> Result<IdentityCard> {
+        save_identity(
+            store,
+            &IdentityForm {
+                is_admin: Some(on),
+                id: Some(card.id),
+                vault_id: card.vault_id,
+                label: card.label.clone(),
+                username: card.username.clone(),
+                password: None,
+                ssh_key_id: card.ssh_key_id,
+                ssh_certificate_id: None,
+                ssh_id: false,
+                ssh_id_key_type: None,
+                totp_secret: None,
+            },
+        )
+    }
+
+    #[test]
+    fn only_managers_mark_team_credentials_as_admin() {
+        let store = store();
+        // Your own vault: always allowed.
+        let local = store.local_vault().unwrap().id;
+        let mine = identity_with(&store, local, None);
+        assert!(set_admin(&store, &mine, true).unwrap().is_admin);
+        // A plain edit (flag not sent) keeps it.
+        assert!(identity_with_id(&store, &mine).is_admin);
+
+        let editor = synced_vault(&store, LocalVaultKind::Team, VaultRole::Editor);
+        let theirs = identity_with(&store, editor, None);
+        assert!(set_admin(&store, &theirs, true).is_err());
+        assert!(!identities(&store, Some(editor)).unwrap()[0].is_admin);
+
+        let managed = synced_vault(&store, LocalVaultKind::Team, VaultRole::Manager);
+        let ours = identity_with(&store, managed, None);
+        assert!(set_admin(&store, &ours, true).unwrap().is_admin);
+        assert!(!set_admin(&store, &ours, false).unwrap().is_admin);
+    }
+
+    fn identity_with_id(store: &Store, card: &IdentityCard) -> IdentityCard {
+        save_identity(
+            store,
+            &IdentityForm {
+                is_admin: None,
+                id: Some(card.id),
+                vault_id: card.vault_id,
+                label: "renamed".into(),
+                username: card.username.clone(),
+                password: None,
+                ssh_key_id: None,
                 ssh_certificate_id: None,
                 ssh_id: false,
                 ssh_id_key_type: None,

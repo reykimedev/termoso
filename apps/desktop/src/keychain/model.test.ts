@@ -67,6 +67,7 @@ const identity = (over: Partial<IdentityCard> = {}): IdentityCard => ({
   hasCertificate: false,
   sshId: false,
   sshIdKeyType: null,
+  isAdmin: false,
   updatedAt: "2026-01-01T00:00:00Z",
   ...over,
 });

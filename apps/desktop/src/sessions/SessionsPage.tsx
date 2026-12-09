@@ -6,6 +6,7 @@ import {
   Chip,
   CircularProgress,
   IconButton,
+  Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -39,6 +40,7 @@ import { useSessionGroups } from "@/terminal/useSessionGroups";
 import { goToPane, openSessions } from "@/terminal/openSessions";
 import { tr } from "@/i18n";
 import { useScrollMemory } from "@/lib/scrollMemory";
+import { AdminChip, isAdminTarget } from "@/components/AdminChip";
 
 const STATUS: Record<PaneStatus, { tone: TileTone; label: () => string }> = {
   connecting: { tone: "warning", label: () => tr("Connecting…") },
@@ -170,19 +172,27 @@ export function SessionsPage() {
                       )
                     }
                     onClick={() => goToPane(pane.id)}
+                    sx={
+                      isAdminTarget(pane.target)
+                        ? { boxShadow: "inset 3px 0 0 0 var(--mui-palette-error-main)" }
+                        : undefined
+                    }
                     trailing={
-                      <Chip
-                        size="small"
-                        icon={
-                          pane.status === "connecting" ? (
-                            <CircularProgress size={10} color="inherit" />
-                          ) : undefined
-                        }
-                        label={status.label()}
-                        color={CHIP[status.tone]}
-                        variant="outlined"
-                        sx={{ height: 20, "& .MuiChip-label": { px: 0.75 } }}
-                      />
+                      <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+                        {isAdminTarget(pane.target) && <AdminChip />}
+                        <Chip
+                          size="small"
+                          icon={
+                            pane.status === "connecting" ? (
+                              <CircularProgress size={10} color="inherit" />
+                            ) : undefined
+                          }
+                          label={status.label()}
+                          color={CHIP[status.tone]}
+                          variant="outlined"
+                          sx={{ height: 20, "& .MuiChip-label": { px: 0.75 } }}
+                        />
+                      </Stack>
                     }
                     actions={
                       <>

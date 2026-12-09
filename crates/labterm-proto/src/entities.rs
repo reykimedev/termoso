@@ -427,6 +427,10 @@ pub mod payload {
             /// Identity used to authenticate.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub identity_id: Option<Uuid>,
+            /// Admin credential ([`Identity::is_admin`]) for "Connect as
+            /// admin"; the nearest layer that names one wins.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub admin_identity_id: Option<Uuid>,
             /// Jump host chain.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub host_chain_id: Option<Uuid>,
@@ -695,6 +699,11 @@ pub mod payload {
             /// Hidden from the identities list (inline identity of a host).
             #[serde(default)]
             pub is_visible: bool,
+            /// An admin login (`mke-adm`, `root`): only used by "Connect as
+            /// admin", never by a plain connect. In a team vault only
+            /// managers set or clear it.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub is_admin: bool,
             /// Authenticate with the account's SSH ID passkeys (this device's
             /// keys plus the FIDO2 keys attached to the SSH ID). The username
             /// falls back to the SSH ID handle when empty.
@@ -1276,6 +1285,10 @@ pub mod payload {
             /// Credentials in the overlay's own vault.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub identity_id: Option<Uuid>,
+            /// Your own admin credential (in the overlay's vault) for
+            /// "Connect as admin"; wins over the team's.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub admin_identity_id: Option<Uuid>,
             /// OpenID (opkssh) key in the overlay's own vault.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub oidc_key_id: Option<Uuid>,

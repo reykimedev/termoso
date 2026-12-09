@@ -64,6 +64,7 @@ import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
 import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
 import HubOutlinedIcon from "@mui/icons-material/HubOutlined";
 import LanOutlinedIcon from "@mui/icons-material/LanOutlined";
+import AdminPanelSettingsOutlinedIcon from "@mui/icons-material/AdminPanelSettingsOutlined";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CONNECT_ALL_CONFIRM_ABOVE, groupSubtree, hostsInGroup } from "@/hosts/groupHosts";
@@ -157,7 +158,7 @@ import {
   type KnownSuggestion,
 } from "./links";
 import { focusFirstHostItem } from "./keyboardNav";
-import { openWebLink } from "./open";
+import { openHostAsAdmin, openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
 
@@ -773,6 +774,15 @@ export function HostsPage() {
               label: tr("New session"),
               icon: <AddBoxOutlinedIcon fontSize="small" />,
               onClick: () => connectHosts([h]),
+            },
+          ]
+        : []),
+      ...(!many && h.badges?.adminLogin === true
+        ? [
+            {
+              label: tr("Connect as admin"),
+              icon: <AdminPanelSettingsOutlinedIcon fontSize="small" color="error" />,
+              onClick: () => openHostAsAdmin(h),
             },
           ]
         : []),

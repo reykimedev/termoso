@@ -152,6 +152,9 @@ pub struct TerminalOptions {
     /// `None` → the scheme chosen in settings.
     pub palette: Option<TerminalPalette>,
     pub transport: Transport,
+    /// Log in with the host's admin credential ("Connect as admin").
+    #[uniffi(default = false)]
+    pub admin: bool,
 }
 
 /// Connect-stage callbacks routed onto the terminal listener.
