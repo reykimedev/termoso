@@ -172,6 +172,21 @@ pub fn decrypt(key: &SymmetricKey, aad: &Aad, envelope: &[u8]) -> Result<Vec<u8>
     gcm_open(&okm, &envelope[1 + SALT_LEN..], aad.as_bytes())
 }
 
+/// Open a v2 envelope, or a v1 envelope ([`crate::aead::encrypt`]) made
+/// before the data moved to suite 2. The version byte picks the format.
+pub fn decrypt_any(key: &SymmetricKey, aad: &Aad, envelope: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    match envelope.first() {
+        Some(&ENVELOPE_V2) => decrypt(key, aad, envelope),
+        Some(&crate::aead::ENVELOPE_V1) => crate::aead::decrypt(key, aad, envelope),
+        _ => Err(CryptoError::Envelope),
+    }
+}
+
+/// Whether `envelope` is in the v1 format and should be re-sealed.
+pub fn is_v1(envelope: &[u8]) -> bool {
+    envelope.first() == Some(&crate::aead::ENVELOPE_V1)
+}
+
 // ---------------------------------------------------------------------------
 // ML-KEM-1024
 // ---------------------------------------------------------------------------

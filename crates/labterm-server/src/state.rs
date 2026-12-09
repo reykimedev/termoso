@@ -5,9 +5,10 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use anyhow::Context;
-use labterm_crypto::aead::{self, Aad};
+use labterm_crypto::aead::Aad;
 use labterm_crypto::keys::SymmetricKey;
 use labterm_crypto::opaque;
+use labterm_crypto::suite2;
 use labterm_proto::admin::ServerSettings;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
@@ -141,15 +142,16 @@ impl Inner {
     }
 
     pub fn encrypt_secret(&self, purpose: &str, plaintext: &[u8]) -> ApiResult<Vec<u8>> {
-        Ok(aead::encrypt(
+        Ok(suite2::encrypt(
             &self.master_key,
             &Aad::server(purpose),
             plaintext,
         )?)
     }
 
+    /// Opens both envelope versions; [`crate::reseal`] moves v1 rows to v2.
     pub fn decrypt_secret(&self, purpose: &str, ciphertext: &[u8]) -> ApiResult<Vec<u8>> {
-        aead::decrypt(&self.master_key, &Aad::server(purpose), ciphertext)
+        suite2::decrypt_any(&self.master_key, &Aad::server(purpose), ciphertext)
             .map_err(|e| anyhow::anyhow!("cannot decrypt server secret `{purpose}`: {e}").into())
     }
 
@@ -238,7 +240,7 @@ async fn load_opaque_server(
     }
     if read(db).await?.is_none() {
         let fresh = opaque::Server::generate();
-        let enc = aead::encrypt(master_key, &Aad::server(NAME), &fresh.to_bytes())?;
+        let enc = suite2::encrypt(master_key, &Aad::server(NAME), &fresh.to_bytes())?;
         sqlx::query("INSERT INTO server_secrets (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
             .bind(NAME)
             .bind(enc)
@@ -248,7 +250,7 @@ async fn load_opaque_server(
     let enc = read(db)
         .await?
         .context("opaque server setup missing after insert")?;
-    let raw = aead::decrypt(master_key, &Aad::server(NAME), &enc)
+    let raw = suite2::decrypt_any(master_key, &Aad::server(NAME), &enc)
         .context("LABTERM_MASTER_KEY does not match the key this database was initialised with")?;
     Ok(opaque::Server::from_bytes(&raw)?)
 }

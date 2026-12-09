@@ -30,6 +30,7 @@ pub mod openapi;
 pub mod policy;
 pub mod presence;
 pub mod ratelimit;
+pub mod reseal;
 pub mod routes;
 pub mod saml;
 pub mod scim;

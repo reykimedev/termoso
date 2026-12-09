@@ -444,10 +444,10 @@ pub async fn redeem(
     let token = random_token();
     let row: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE enrolled_hosts SET token_hash = $2, code_hash = NULL, code_expires_at = NULL
-         WHERE code_hash = $1 AND code_expires_at > now() AND revoked_at IS NULL AND token_hash IS NULL
+         WHERE code_hash = ANY($1) AND code_expires_at > now() AND revoked_at IS NULL AND token_hash IS NULL
          RETURNING id, vault_id",
     )
-    .bind(hash_token(&req.code))
+    .bind(crate::util::token_hashes(&req.code))
     .bind(hash_token(&token))
     .fetch_optional(&state.db)
     .await?;
@@ -527,10 +527,12 @@ pub async fn host_keys(
     }
     ratelimit::check(&state, HOST_KEYS, &host_id.to_string()).await?;
     let row: Option<(Uuid,)> = sqlx::query_as(
-        "UPDATE enrolled_hosts SET last_seen_at = now()
-         WHERE id = $1 AND token_hash = $2 AND revoked_at IS NULL RETURNING vault_id",
+        // Also moves a pre-SHA-384 hash to the current one.
+        "UPDATE enrolled_hosts SET last_seen_at = now(), token_hash = $3
+         WHERE id = $1 AND token_hash = ANY($2) AND revoked_at IS NULL RETURNING vault_id",
     )
     .bind(host_id)
+    .bind(crate::util::token_hashes(token))
     .bind(hash_token(token))
     .fetch_optional(&state.db)
     .await?;

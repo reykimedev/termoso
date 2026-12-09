@@ -190,10 +190,10 @@ export type LinkTarget =
   | { kind: "live"; link: string }
   | { kind: "unsupported"; url: string };
 
-/** Is this a multiplayer invitation link? */
+/** Is this a multiplayer invitation link? The secret is `2.<base64>` (v2, CNSA 2.0) or bare base64 (v1). */
 // termoso:// links from before the rename still open. rename:keep
 const LIVE_LINK =
-  /^(?:(?:labterm|termoso):\/\/join\/|https?:\/\/[^\s?#]+\/join\/)[0-9a-f-]{36}(?:[/?][^#]*)?#[A-Za-z0-9_-]{40,}$/i; // rename:keep
+  /^(?:(?:labterm|termoso):\/\/join\/|https?:\/\/[^\s?#]+\/join\/)[0-9a-f-]{36}(?:[/?][^#]*)?#(?:2\.)?[A-Za-z0-9_-]{40,}$/i; // rename:keep
 export const isLiveLink = (s: string) => LIVE_LINK.test(s.trim());
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

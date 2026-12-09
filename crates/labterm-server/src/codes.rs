@@ -118,7 +118,7 @@ pub async fn verify<T: DeserializeOwned>(
         .get_json(&k)
         .await?
         .ok_or_else(Error::token_expired)?;
-    if !crate::util::constant_time_eq(&stored.code_hash, &hash_token(&normalize_code(code))) {
+    if !crate::util::token_hash_matches(&normalize_code(code), &stored.code_hash) {
         return Err(Error::invalid_code());
     }
     state.cache.del(&k).await?;
