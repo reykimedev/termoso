@@ -107,6 +107,7 @@ fun VaultTransferDialog(
                         else -> {
                             Text(
                                 stringResource(R.string.transfer_summary, p.groups.toInt(), p.hosts.toInt()) +
+                                    (if (p.clusters > 0u) " · " + stringResource(R.string.transfer_summary_clusters, p.clusters.toInt()) else "") +
                                     if (move) " · " + stringResource(R.string.transfer_originals_removed) else "",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -185,6 +186,7 @@ internal fun blockerText(reason: String): String = when (reason) {
     "connect_only" -> str(R.string.transfer_blocked_connect_only)
     "hidden" -> str(R.string.transfer_blocked_hidden)
     "restricted" -> str(R.string.transfer_blocked_restricted)
+    "cluster" -> str(R.string.transfer_blocked_cluster)
     else -> str(R.string.transfer_blocked_nothing)
 }
 

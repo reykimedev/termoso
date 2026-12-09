@@ -34,6 +34,9 @@ use crate::import::{self as host_import, ImportPreviewItem};
 use crate::keyexport::{KeyExport, KeyExportLaunch, KeyExportListener};
 use crate::live::{LiveListener, LiveShare};
 use crate::presence::{self, TeamPresenceCard};
+use crate::projects::{
+    ProjectDraft, ProjectItem, ProjectsLaunch, ProjectsView, ProjectsViewListener,
+};
 use crate::quiet::{QuietLaunch, QuietRun, QuietRunListener};
 use crate::serial::{PipeTerminal, SerialLine, SerialLink, SerialPipe, SerialSession};
 use crate::session::{
@@ -3043,6 +3046,46 @@ impl LabtermApp {
                 secrets: self.secrets.clone(),
                 settings: MobileSettings::load(&self.store)?,
                 cluster_id: parse_id(&id)?,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
+    // ── Claude Code projects ──
+
+    /// Claude Code projects of one vault (all when `None`).
+    pub fn projects(&self, vault_id: Option<String>) -> Result<Vec<ProjectItem>> {
+        crate::projects::list(&self.store, &vault_id)
+    }
+
+    /// Create (`draft.id == None`, in the host's vault) or update a project.
+    pub fn project_save(&self, draft: ProjectDraft) -> Result<ProjectItem> {
+        crate::projects::save(&self.store, draft)
+    }
+
+    pub fn project_delete(&self, id: String) -> Result<()> {
+        crate::projects::delete(&self.store, &id)
+    }
+
+    /// What to type into a new terminal on the project's host to start
+    /// Claude Code there, in a tmux session.
+    pub fn project_start_command(&self, id: String) -> Result<String> {
+        crate::projects::start_command(&self.store, &id)
+    }
+
+    /// Open the Projects screen's reader; call `sessions()` while it is on
+    /// screen, and `stop()` it when it leaves.
+    pub fn projects_open(
+        &self,
+        listener: Arc<dyn ProjectsViewListener>,
+    ) -> Result<Arc<ProjectsView>> {
+        Ok(ProjectsView::launch(
+            RUNTIME.handle().clone(),
+            ProjectsLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
                 listener,
                 account: Some(self.account.clone()),
             },

@@ -55,6 +55,7 @@ payloads! {
     VaultPin => "vault_pin",
     AiKey => "ai_key",
     Cluster => "cluster",
+    Project => "project",
 }
 
 /// Decrypted entity as handed to the UI.

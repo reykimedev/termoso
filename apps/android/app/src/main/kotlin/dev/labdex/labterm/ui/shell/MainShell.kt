@@ -136,8 +136,10 @@ import dev.labdex.labterm.ui.vault.VaultScreen
 import dev.labdex.labterm.core.FileProtocol
 import dev.labdex.labterm.core.KeyMods
 import dev.labdex.labterm.core.PfKind
+import dev.labdex.labterm.core.SessionState
 import dev.labdex.labterm.core.Transport
 import dev.labdex.labterm.core.parseTarget
+import kotlinx.coroutines.flow.first
 
 object Routes {
     const val VAULT = "vault"
@@ -192,6 +194,7 @@ object Routes {
     const val SFTP = "sftp/{id}"
     const val WEB = "web/{id}"
     const val CLUSTER = "cluster/{id}"
+    const val PROJECT = "project/{id}"
     const val DOCKER = "docker/{id}"
     const val CLUSTER_NEW = "clusterNew"
     const val CLUSTER_EDIT = "clusterEdit/{id}"
@@ -237,6 +240,7 @@ object Routes {
     fun sftp(id: String) = "sftp/$id"
     fun web(id: String) = "web/$id"
     fun cluster(id: String) = "cluster/$id"
+    fun project(id: String) = "project/$id"
     fun docker(id: String) = "docker/$id"
     fun clusterEdit(id: String) = "clusterEdit/$id"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
@@ -376,6 +380,28 @@ fun MainShell(
 
     fun openTerminal() {
         nav.navigate(Routes.TERMINAL) { launchSingleTop = true }
+    }
+
+    /**
+     * A Claude Code project's "New session" / "Open": a new terminal on the
+     * host that types [command] once the shell is up. A host key prompt or a
+     * slow VPN is answered in the terminal first, so the wait is generous.
+     */
+    fun runOnHost(hostId: String, vaultId: String, command: String) {
+        shell.launch {
+            val session = shell.connectHost(hostId, vaultId) ?: return@launch
+            shell.sessions.joinHostTabGroups(session)
+            openTerminal()
+            val state = kotlinx.coroutines.withTimeoutOrNull(120_000) {
+                session.state.first { it !is SessionState.Connecting }
+            }
+            if (state !is SessionState.Connected) return@launch
+            // Let the login shell print its prompt before typing.
+            kotlinx.coroutines.delay(1_500)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { session.rust.runCommand(command) }
+            }
+        }
     }
 
     // A tap on one of the shade's notifications: land on that session / list.
@@ -953,6 +979,7 @@ fun MainShell(
                         onOpenDocker = { nav.navigate(Routes.docker(it)) { launchSingleTop = true } },
                         onNewCluster = { nav.navigate(Routes.CLUSTER_NEW) },
                         onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
+                        onOpenProject = { nav.navigate(Routes.project(it)) { launchSingleTop = true } },
                     )
                 }
             }
@@ -980,6 +1007,14 @@ fun MainShell(
                                 .onFailure { shell.notify(it.userMessage()) }
                         }
                     },
+                )
+            }
+            composable(Routes.PROJECT, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.claude.ProjectScreen(
+                    shell = shell,
+                    projectId = entry.arguments?.getString("id") ?: "",
+                    onBack = { nav.popBackStack() },
+                    onRun = ::runOnHost,
                 )
             }
             composable(Routes.CLUSTER_NEW) {

@@ -43,6 +43,7 @@ export const KINDS = [
   "vault_pin",
   "ai_key",
   "cluster",
+  "project",
 ];
 const KNOWN = new Set(KINDS);
 const NIL = "00000000-0000-0000-0000-000000000000";

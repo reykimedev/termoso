@@ -10,11 +10,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use labterm_core::acl::VaultRules;
+use labterm_core::acl::{Access, VaultRules};
 use labterm_core::model::{
-    ColorScheme, Entity, Group, Host, HostChain, HostOverlay, HostSnippet, Identity, KnownHost,
-    PfRule, PortKnocking, Proxy, S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, Tag,
-    TelnetConfig, Transport, WebDavConfig,
+    Cluster, ColorScheme, Entity, Group, Host, HostChain, HostOverlay, HostSnippet, Identity,
+    KnownHost, PfRule, PortKnocking, Proxy, S3Config, SerialConfig, Snippet, SshCertificate,
+    SshConfig, Tag, TelnetConfig, Transport, WebDavConfig,
 };
 use labterm_core::store::{EntityFilter, LocalVaultKind, Store};
 use labterm_proto::entities::{OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST};
@@ -81,6 +81,9 @@ pub enum Blocker {
     /// In a restricted group (its own key): it can't change vaults yet, and
     /// copying it out would leak it.
     Restricted,
+    /// A cluster can't go into a restricted group yet: its token or key
+    /// would stay under the vault key.
+    Cluster,
 }
 
 /// One reason the transfer is refused.
@@ -145,6 +148,9 @@ pub struct TransferPlan {
     pub hosts: u32,
     /// Groups that go (including sub-groups).
     pub groups: u32,
+    /// Clusters inside the groups that go.
+    #[serde(default)]
+    pub clusters: u32,
     /// Non-empty = the transfer is refused.
     pub blocked: Vec<Blocked>,
     /// What else is copied, reused, unlinked or rewritten.
@@ -347,6 +353,7 @@ fn blocker_message(b: &Blocked) -> String {
         Blocker::ConnectOnly => "your access lets you connect, not move or copy it",
         Blocker::Hidden => "the selection holds hosts hidden from you",
         Blocker::Restricted => "items in a restricted group can't change vaults",
+        Blocker::Cluster => "clusters can't go into a restricted group yet",
     };
     format!("{what}{why}")
 }
@@ -363,7 +370,9 @@ struct Transfer<'a> {
     groups: Vec<Entity<Group>>,
     /// Hosts that go: the requested ones first, then those inside groups.
     hosts: Vec<Entity<Host>>,
-    /// New ids of the hosts and groups, chosen up front so jump chains can
+    /// Clusters inside the groups that go.
+    clusters: Vec<Entity<Cluster>>,
+    /// New ids of the hosts, clusters and groups, chosen up front so jump chains can
     /// point at hosts not written yet.
     ids: HashMap<Uuid, Uuid>,
     /// Decided dependencies: source id → id in the target vault (`None` = unlinked).
@@ -393,6 +402,7 @@ impl<'a> Transfer<'a> {
             src: None,
             groups: Vec::new(),
             hosts: Vec::new(),
+            clusters: Vec::new(),
             ids: HashMap::new(),
             done: HashMap::new(),
             tags: None,
@@ -509,11 +519,19 @@ impl<'a> Transfer<'a> {
                 self.hosts.push(h);
             }
         }
+        for c in store.list::<Cluster>(Some(src))? {
+            if c.data.group_id.is_some_and(|g| group_set.contains(&g)) {
+                self.clusters.push(c);
+            }
+        }
         for g in &self.groups {
             self.ids.insert(g.id, Uuid::new_v4());
         }
         for h in &self.hosts {
             self.ids.insert(h.id, Uuid::new_v4());
+        }
+        for c in &self.clusters {
+            self.ids.insert(c.id, Uuid::new_v4());
         }
         Ok(())
     }
@@ -566,6 +584,13 @@ impl<'a> Transfer<'a> {
                 refused.push((g.id, g.data.label.clone()));
             }
         }
+        if self
+            .clusters
+            .iter()
+            .any(|c| rules.group(c.data.group_id) == Some(Access::None))
+        {
+            hidden = true;
+        }
         for (id, label) in refused {
             self.block(Some(id), &label, Blocker::ConnectOnly);
         }
@@ -578,6 +603,7 @@ impl<'a> Transfer<'a> {
             .iter()
             .map(|g| (g.id, &g.data.label))
             .chain(self.hosts.iter().map(|h| (h.id, &h.data.label)))
+            .chain(self.clusters.iter().map(|c| (c.id, &c.data.label)))
             .chain(
                 self.req
                     .group_id
@@ -592,6 +618,19 @@ impl<'a> Transfer<'a> {
         }
         for (id, label) in restricted {
             self.block(Some(id), &label, Blocker::Restricted);
+        }
+        // Into a restricted group, or a group of the target that is one.
+        let into_restricted =
+            self.into.is_some() || crate::clusters::group_restricted(store, self.req.group_id)?;
+        if into_restricted {
+            let clusters: Vec<_> = self
+                .clusters
+                .iter()
+                .map(|c| (c.id, c.data.label.clone()))
+                .collect();
+            for (id, label) in clusters {
+                self.block(Some(id), &label, Blocker::Cluster);
+            }
         }
         Ok(())
     }
@@ -620,6 +659,7 @@ impl<'a> Transfer<'a> {
             target_vault_id: self.req.vault_id,
             hosts: self.hosts.len() as u32,
             groups: self.groups.len() as u32,
+            clusters: self.clusters.len() as u32,
             blocked: self.blocked,
             dependencies: self.deps.into_values().collect(),
         }
@@ -1023,6 +1063,45 @@ impl<'a> Transfer<'a> {
         self.put(self.ids[&h.id], &data)
     }
 
+    fn copy_cluster(&mut self, c: &Entity<Cluster>) -> Result<()> {
+        let mut data = c.data.clone();
+        data.group_id = match c.data.group_id.and_then(|p| self.ids.get(&p)) {
+            Some(p) => Some(*p),
+            None => self.req.group_id,
+        };
+        // The SSH host it reads through: the moved copy, one already in the target, or unlinked.
+        data.host_id = match c.data.host_id {
+            Some(h) => match self.ids.get(&h) {
+                Some(n) => Some(*n),
+                None => self.dep("host", Some(h))?,
+            },
+            None => None,
+        };
+        data.transport_id = self.dep("transport", c.data.transport_id)?;
+        for t in &mut data.tools {
+            t.host_id = match t.host_id {
+                Some(h) => match self.ids.get(&h) {
+                    Some(n) => Some(*n),
+                    None => self.dep("host", Some(h))?,
+                },
+                None => None,
+            };
+        }
+        let mut tags = Vec::new();
+        for t in &c.data.tag_ids {
+            if let Some(n) = self.tag(*t)? {
+                tags.push(n);
+            }
+        }
+        data.tag_ids = tags;
+        if !self.req.with_credentials {
+            data.token = None;
+            data.client_cert_pem = None;
+            data.client_key_pem = None;
+        }
+        self.put(self.ids[&c.id], &data)
+    }
+
     /// Port forwarding rules and snippet targets of moved hosts go along;
     /// jump chains left behind are reported.
     fn host_links(&mut self) -> Result<()> {
@@ -1157,6 +1236,9 @@ impl<'a> Transfer<'a> {
         }
         for h in self.hosts.clone() {
             self.copy_host(&h)?;
+        }
+        for c in self.clusters.clone() {
+            self.copy_cluster(&c)?;
         }
         self.pins()?;
         if self.req.mode == TransferMode::Copy {
@@ -1764,5 +1846,104 @@ mod tests {
         );
         assert!(restrict_apply(&s, g, Uuid::new_v4()).is_err());
         assert!(s.get::<Group>(g).unwrap().is_some());
+    }
+
+    fn cluster(s: &Store, v: Uuid, label: &str, group: Option<Uuid>, via: Option<Uuid>) -> Uuid {
+        s.insert(
+            v,
+            &Cluster {
+                label: label.into(),
+                source: labterm_core::model::CLUSTER_SOURCE_API.into(),
+                server: "https://k8s.example.com:6443".into(),
+                auth: labterm_core::model::CLUSTER_AUTH_TOKEN.into(),
+                token: Some("tok".into()),
+                host_id: via,
+                group_id: group,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn clusters_move_with_their_group() {
+        let (s, personal, team) = setup();
+        let g = group(&s, personal, "Lab", None);
+        let sub = group(&s, personal, "Kube", Some(g));
+        let bastion = host(&s, personal, "bastion", Some(g), "pw");
+        let outside = host(&s, personal, "outside", None, "pw");
+        let c1 = cluster(&s, personal, "k3s", Some(sub), Some(bastion));
+        let c2 = cluster(&s, personal, "eks", Some(g), Some(outside));
+
+        let r = req(vec![g], vec![], team, TransferMode::Move);
+        let p = plan(&s, &r).unwrap();
+        assert!(p.blocked.is_empty(), "{:?}", p.blocked);
+        assert_eq!(p.clusters, 2);
+        let out = apply(&s, &r).unwrap();
+        assert!(s.get::<Cluster>(c1).unwrap().is_none());
+        assert!(s.get::<Cluster>(c2).unwrap().is_none());
+
+        let new_sub = out.groups.iter().find(|x| x.from == sub).unwrap().to;
+        let new_g = out.groups.iter().find(|x| x.from == g).unwrap().to;
+        let new_bastion = out.hosts.iter().find(|x| x.from == bastion).unwrap().to;
+        let moved: Vec<Entity<Cluster>> = s.list(Some(team)).unwrap();
+        assert_eq!(moved.len(), 2);
+        let k3s = moved.iter().find(|c| c.data.label == "k3s").unwrap();
+        assert_eq!(k3s.data.group_id, Some(new_sub));
+        assert_eq!(k3s.data.host_id, Some(new_bastion));
+        assert_eq!(k3s.data.token.as_deref(), Some("tok"));
+        let eks = moved.iter().find(|c| c.data.label == "eks").unwrap();
+        assert_eq!(eks.data.group_id, Some(new_g));
+        // Its SSH host stayed in the personal vault: the link is dropped.
+        assert_eq!(eks.data.host_id, None);
+    }
+
+    #[test]
+    fn clusters_copy_without_credentials() {
+        let (s, personal, team) = setup();
+        let g = group(&s, personal, "Lab", None);
+        let c = cluster(&s, personal, "k3s", Some(g), None);
+        let mut r = req(vec![g], vec![], team, TransferMode::Copy);
+        r.with_credentials = false;
+        apply(&s, &r).unwrap();
+        assert!(s.get::<Cluster>(c).unwrap().is_some());
+        let copied: Vec<Entity<Cluster>> = s.list(Some(team)).unwrap();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].data.token, None);
+    }
+
+    #[test]
+    fn restrict_refuses_a_group_with_clusters() {
+        let (s, team, c) = restricted_setup();
+        let g = group(&s, team, "Prod", None);
+        let k = cluster(&s, team, "k3s", Some(g), None);
+        let p = restrict_plan(&s, g, Some(c)).unwrap();
+        assert!(
+            p.blocked
+                .iter()
+                .any(|b| b.reason == Blocker::Cluster && b.id == Some(k))
+        );
+        assert!(restrict_apply(&s, g, c).is_err());
+        assert!(s.get::<Cluster>(k).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_cluster_cant_be_saved_into_a_restricted_group() {
+        let (s, team, c) = restricted_setup();
+        let g = group(&s, team, "Prod", None);
+        let out = restrict_apply(&s, g, c).unwrap();
+        let restricted = out.groups[0].to;
+        let form = crate::clusters::ClusterForm {
+            vault_id: Some(team),
+            label: "k3s".into(),
+            source: labterm_core::model::CLUSTER_SOURCE_API.into(),
+            server: "https://k8s.example.com:6443".into(),
+            group_id: Some(restricted),
+            ..Default::default()
+        };
+        assert!(crate::clusters::save(&s, &form).is_err());
+        let k = cluster(&s, team, "k3s", None, None);
+        assert!(crate::items::move_to_group(&s, &[k], Some(restricted)).is_err());
+        assert_eq!(s.require::<Cluster>(k).unwrap().data.group_id, None);
     }
 }

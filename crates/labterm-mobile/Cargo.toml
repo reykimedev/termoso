@@ -16,6 +16,7 @@ name = "labterm_mobile"
 labterm-core = { workspace = true, features = ["local-pty", "fido2-ctap"] }
 labterm-client = { workspace = true, features = ["oidc-cert", "vpn", "dashboards"] }
 labterm-dash = { workspace = true }
+labterm-agent = { workspace = true }
 labterm-proto = { workspace = true }
 labterm-crypto = { workspace = true }
 # Embedded NetBird: the Go library is only bundled in the Android app; elsewhere

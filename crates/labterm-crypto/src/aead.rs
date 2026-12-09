@@ -119,8 +119,22 @@ pub fn encrypt(key: &SymmetricKey, aad: &Aad, plaintext: &[u8]) -> Result<Vec<u8
     Ok(out)
 }
 
-/// Decrypt a binary envelope produced by [`encrypt`].
+/// Decrypt a binary envelope produced by [`encrypt`], or a suite 2 (v2)
+/// envelope from [`crate::suite2::encrypt`]: the version byte picks the
+/// format, so every reader opens data from vaults that moved to suite 2.
 pub fn decrypt(key: &SymmetricKey, aad: &Aad, envelope: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    match envelope.first() {
+        Some(&crate::suite2::ENVELOPE_V2) => crate::suite2::decrypt(key, aad, envelope),
+        _ => decrypt_v1(key, aad, envelope),
+    }
+}
+
+/// Decrypt only a v1 envelope.
+pub(crate) fn decrypt_v1(
+    key: &SymmetricKey,
+    aad: &Aad,
+    envelope: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     if envelope.len() < 1 + NONCE_LEN + TAG_LEN {
         return Err(CryptoError::Envelope);
     }
@@ -180,6 +194,17 @@ pub fn unwrap_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decrypt_reads_suite2_envelopes() {
+        let k = SymmetricKey::generate();
+        let aad = Aad::entity("host", "abc");
+        let v2 = crate::suite2::encrypt(&k, &aad, b"payload").unwrap();
+        assert_eq!(decrypt(&k, &aad, &v2).unwrap(), b"payload");
+        assert!(decrypt(&k, &Aad::entity("host", "abd"), &v2).is_err());
+        let b = b64(&v2);
+        assert_eq!(decrypt_b64(&k, &aad, &b).unwrap(), b"payload");
+    }
 
     #[test]
     fn roundtrip() {

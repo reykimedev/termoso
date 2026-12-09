@@ -9,6 +9,7 @@
 //! Design: issue #323. The loop runs inside Labterm, so the model can only do what Labterm lets
 //! through; nothing is installed on the host.
 
+pub mod claude_code;
 pub mod format;
 pub mod gate;
 pub mod session;

@@ -16,12 +16,14 @@ pub mod clusters;
 pub mod docker;
 pub mod error;
 pub mod hosts;
+pub mod items;
 pub mod keychain;
 #[cfg(feature = "oidc-cert")]
 pub mod oidc;
 pub mod overlays;
 pub mod pins;
 pub mod policy_view;
+pub mod projects;
 #[cfg(feature = "rdp")]
 pub mod rdp;
 #[cfg(feature = "vpn")]

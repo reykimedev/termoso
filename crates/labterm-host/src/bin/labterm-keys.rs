@@ -109,12 +109,9 @@ fn run(cfg: &Config, user: &str) -> Result<Vec<String>, Error> {
     let deny: Deny = std::fs::read_to_string(&cfg.deny_file)
         .map(|s| parse_deny(&s))
         .unwrap_or_default();
-    let personal_ok = passwd::personal_ok(
-        &read_or_empty("/etc/passwd"),
-        &read_or_empty("/etc/group"),
-        &read_or_empty("/etc/login.defs"),
-        user,
-    );
+    let (pw, groups) = (read_or_empty("/etc/passwd"), read_or_empty("/etc/group"));
+    let personal_ok = passwd::personal_ok(&pw, &groups, &read_or_empty("/etc/login.defs"), user);
+    let agent_group = passwd::agent_group(&pw, &groups, user);
     let lines = lines_for(
         cfg,
         &v,
@@ -123,6 +120,7 @@ fn run(cfg: &Config, user: &str) -> Result<Vec<String>, Error> {
             name: user,
             personal_ok,
         },
+        agent_group,
         &deny,
         answered_at,
         t,

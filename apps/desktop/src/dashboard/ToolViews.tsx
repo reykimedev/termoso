@@ -48,7 +48,7 @@ export function PoliciesView({
           severity="error"
           action={
             <Button color="inherit" size="small" onClick={() => setTries((t) => t + 1)}>
-              {tr("Retry")}
+              {tr("Try again")}
             </Button>
           }
         >
@@ -63,7 +63,7 @@ export function PoliciesView({
           <DashboardView dash={dash} query={query} />
         </>
       ) : (
-        !error && <Typography color="text.secondary">{tr("Reading policies…")}</Typography>
+        !error && <Typography color="text.secondary">{tr("Loading policies…")}</Typography>
       )}
     </Stack>
   );
@@ -122,7 +122,7 @@ export function AlertsView({
           severity="error"
           action={
             <Button color="inherit" size="small" onClick={() => void read()}>
-              {tr("Retry")}
+              {tr("Try again")}
             </Button>
           }
         >
@@ -137,7 +137,7 @@ export function AlertsView({
           <DashboardView dash={dash} query={query} />
         </>
       ) : (
-        !error && <Typography color="text.secondary">{tr("Reading alerts…")}</Typography>
+        !error && <Typography color="text.secondary">{tr("Loading alerts…")}</Typography>
       )}
     </Stack>
   );
@@ -232,12 +232,12 @@ export function LogsView({
         <>
           <Typography variant="body2" color="text.secondary">
             {dash.source}
-            {running && ` · ${tr("reading…")}`}
+            {running && ` · ${tr("loading…")}`}
           </Typography>
           <DashboardView dash={dash} query={query} />
         </>
       ) : (
-        !error && <Typography color="text.secondary">{tr("Reading logs…")}</Typography>
+        !error && <Typography color="text.secondary">{tr("Loading logs…")}</Typography>
       )}
     </Stack>
   );

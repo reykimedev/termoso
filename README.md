@@ -31,6 +31,7 @@ self-hosted Labterm or Termoso server.
 * **Security keys:** vault unlock and account sign-in with FIDO2 keys or passkeys, and "security keys only" accounts ([docs/SECURITY_KEYS.md](docs/SECURITY_KEYS.md), [docs/ACCOUNT_SECURITY_KEYS.md](docs/ACCOUNT_SECURITY_KEYS.md), [docs/VAULT_LOCKS.md](docs/VAULT_LOCKS.md)).
 * **Hosts:** web links and web-only hosts opened in a Labterm tab ([docs/WEB_LINKS.md](docs/WEB_LINKS.md)), serial consoles on hosts ([docs/SERIAL_CONSOLES.md](docs/SERIAL_CONSOLES.md)), remote desktops (RDP) in a built-in viewer on desktop ([docs/RDP.md](docs/RDP.md)), connect all hosts of a group, tab groups and a command window ([#132](https://github.com/reykimedev/termoso/pull/132)).
 * **Cluster dashboards:** Kubernetes clusters as vault items with a read-only dashboard tab, through kubectl on an SSH host or the API with a pinned CA ([docs/DASHBOARDS.md](docs/DASHBOARDS.md)).
+* **Claude Code on hosts:** projects (a folder on a host) and their Claude Code sessions in tmux, with their state, opened in a terminal tab ([docs/CLAUDE_CODE.md](docs/CLAUDE_CODE.md)).
 * **Backup and moving servers:** encrypted backups on every client and a guided move to another server ([docs/MOVING_SERVERS.md](docs/MOVING_SERVERS.md)).
 * **Releases:** signed desktop releases and a dev channel on Labterm's own updater feed, and Android builds on a Google Play testing track ([docs/RELEASING.md](docs/RELEASING.md)).
 * **Debug log:** log files with timings and a log file picker on every client ([#128](https://github.com/reykimedev/termoso/pull/128)).

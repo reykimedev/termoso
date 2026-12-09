@@ -45,7 +45,6 @@ struct ClusterResourcesView: View {
     @State private var list: ResourceListItem?
     @State private var error: String?
     @State private var reading = false
-    @State private var filter: String?
     @State private var picking = false
     @State private var openObject: OpenObject?
     @State private var retry = 0
@@ -59,7 +58,7 @@ struct ClusterResourcesView: View {
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(kind?.kind ?? "Reading the API…").font(.headline)
+                        Text(kind?.kind ?? "Loading resource kinds…").font(.headline)
                         if let k = kind {
                             Text("\(k.fullName) · \(k.version)").font(.caption).foregroundStyle(.secondary)
                         }
@@ -82,30 +81,9 @@ struct ClusterResourcesView: View {
                 Text(n).font(.footnote).foregroundStyle(.secondary)
             }
             if let t = list?.table, let k = kind {
-                let filterCol = t.filter.flatMap { f in t.columns.firstIndex { $0.id == f } }
-                if let fc = filterCol {
-                    let values = Array(Set(t.rows.compactMap { fc < $0.cells.count ? $0.cells[fc].text : nil })).sorted()
-                    Picker(t.columns[fc].label, selection: $filter) {
-                        Text("All namespaces").tag(String?.none)
-                        ForEach(values, id: \.self) { Text($0).tag(Optional($0)) }
-                    }
-                    .pickerStyle(.menu)
-                }
-                let rows = t.rows.filter { r in
-                    guard let f = filter, let fc = filterCol, fc < r.cells.count else { return true }
-                    return r.cells[fc].text == f
-                }
-                CardSection(nil) {
-                    if rows.isEmpty {
-                        Text("Nothing here").foregroundStyle(.secondary).padding(16)
-                    } else {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                            if i > 0 { RowDivider(inset: 16) }
-                            DashRowView(table: t, row: r, hideCol: filter != nil ? filterCol : nil, expanded: false)
-                                .onTapGesture { openObject = object(k, r.id) }
-                        }
-                    }
-                }
+                // A new kind starts unfiltered and on page 1.
+                DashTableSection(table: t) { r in openObject = object(k, r.id) }
+                    .id(k.key)
             }
         }
         .task(id: retry) { await loadKinds() }
@@ -113,7 +91,6 @@ struct ClusterResourcesView: View {
         .sheet(isPresented: $picking) {
             KindPickerSheet(kinds: kinds ?? []) { k in
                 kindKey = k.key
-                filter = nil
                 list = nil
                 picking = false
             }

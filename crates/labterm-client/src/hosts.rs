@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use labterm_core::model::{
-    ClientCertificate, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy, S3Config,
-    SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig, WebDavConfig,
+    ClientCertificate, Cluster, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy,
+    S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig,
+    WebDavConfig,
 };
 use labterm_core::store::Store;
 use labterm_core::webdav::client_certificate_fingerprint;
@@ -279,7 +280,7 @@ fn is_rdp_primary(h: &Host) -> bool {
 
 /// A web-only host has a Web section and no other: it opens in a browser
 /// tab and has no terminal.
-fn is_web_only(h: &Host) -> bool {
+pub(crate) fn is_web_only(h: &Host) -> bool {
     h.web.is_some()
         && h.rdp.is_none()
         && h.ssh_config_id.is_none()
@@ -723,11 +724,23 @@ pub fn serial_summary(c: &SerialConfig) -> String {
     format!("{} {}{parity}{}", l.baud_rate, l.data_bits, l.stop_bits)
 }
 
-/// Stored `ip_version` (`""`, `4`, `6`) → form value.
+/// Stored `ip_version` (`""`, `4`, `6`) → form value. Older Android and
+/// Labterm Web builds wrote `ipv4`/`ipv6` and `v4`/`v6`; those read as the
+/// same choice, so the next save stores them the canonical way.
 fn ip_version_of(stored: &str) -> String {
-    match stored {
-        "4" | "6" => stored.to_string(),
-        _ => default_ip_version(),
+    match stored_ip_version(stored) {
+        "" => default_ip_version(),
+        v => v.to_string(),
+    }
+}
+
+/// Canonical stored `ip_version` for any spelling a client ever wrote:
+/// `4`, `6`, or `""` for Auto.
+fn stored_ip_version(v: &str) -> &'static str {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "4" | "v4" | "ipv4" => "4",
+        "6" | "v6" | "ipv6" => "6",
+        _ => "",
     }
 }
 
@@ -2222,10 +2235,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
     host.icon = clean_icon(&f.icon)?;
     host.color = clean_color(f.color.clone())?;
     host.backspace = clean_scheme(&f.backspace);
-    host.ip_version = match f.ip_version.as_str() {
-        "4" | "6" => f.ip_version.clone(),
-        _ => String::new(),
-    };
+    host.ip_version = stored_ip_version(&f.ip_version).to_string();
     host.startup_snippet_id = f.startup_snippet_id;
     let host_id = match &existing {
         Some(e) => {
@@ -2803,7 +2813,7 @@ pub fn save_tag_form(store: &Store, f: &TagForm) -> Result<TagInfo> {
     tag_update(store, f.id, label, f.color.clone())
 }
 
-/// Delete a group; its hosts and sub-groups move to the parent.
+/// Delete a group; its hosts, clusters and sub-groups move to the parent.
 pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2812,6 +2822,11 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     for mut h in hosts.into_iter().filter(|h| h.data.group_id == Some(id)) {
         h.data.group_id = g.data.parent_id;
         store.update(h.id, &h.data)?;
+    }
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
+    for mut c in clusters.into_iter().filter(|c| c.data.group_id == Some(id)) {
+        c.data.group_id = g.data.parent_id;
+        store.update(c.id, &c.data)?;
     }
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     for mut c in groups.into_iter().filter(|c| c.data.parent_id == Some(id)) {
@@ -2823,17 +2838,21 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Delete a group with everything inside it (hosts and sub-groups).
+/// Delete a group with everything inside it (hosts, clusters and sub-groups).
 pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
     };
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     let hosts: Vec<Entity<Host>> = store.list(Some(g.vault_id))?;
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
     // Children before parents, so a failure never leaves orphans.
     for gid in group_subtree(&groups, id).into_iter().rev() {
         for h in hosts.iter().filter(|h| h.data.group_id == Some(gid)) {
             delete(store, h.id)?;
+        }
+        for c in clusters.iter().filter(|c| c.data.group_id == Some(gid)) {
+            store.delete(c.id)?;
         }
         delete_group(store, gid)?;
     }
@@ -3340,6 +3359,23 @@ fn copy_group_node(
     let hosts: Vec<Entity<Host>> = store.list(Some(src.vault_id))?;
     for h in hosts.iter().filter(|h| h.data.group_id == Some(id)) {
         copy_host(store, h.id, src.vault_id, Some(new_id), None)?;
+    }
+    let clusters: Vec<Entity<Cluster>> = store.list(Some(src.vault_id))?;
+    let inside: Vec<_> = clusters
+        .into_iter()
+        .filter(|c| c.data.group_id == Some(id))
+        .collect();
+    if !inside.is_empty() {
+        crate::clusters::check_group(store, Some(new_id))?;
+    }
+    for c in inside {
+        store.insert(
+            src.vault_id,
+            &Cluster {
+                group_id: Some(new_id),
+                ..c.data
+            },
+        )?;
     }
     let groups: Vec<Entity<Group>> = store.list(Some(src.vault_id))?;
     for g in groups.iter().filter(|g| g.data.parent_id == Some(id)) {
@@ -4477,6 +4513,58 @@ mod tests {
     }
 
     #[test]
+    fn ip_version_legacy_spellings_keep_the_choice() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        for (written, stored) in [("ipv4", "4"), ("IPv6", "6"), ("v4", "4"), ("v6", "6")] {
+            // As an older Android or Labterm Web build saved it.
+            let id = s
+                .insert(
+                    vault,
+                    &Host {
+                        label: "nas".into(),
+                        address: "192.0.2.10".into(),
+                        ip_version: written.into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let f = form(&s, id).unwrap();
+            assert_eq!(f.ip_version, stored, "{written} shows as {stored}");
+            save(&s, &f).unwrap();
+            assert_eq!(s.require::<Host>(id).unwrap().data.ip_version, stored);
+        }
+        // The form value an Android picker used to send.
+        let mut f = new_form(vault);
+        f.ip_version = "ipv6".into();
+        let card = save(&s, &f).unwrap();
+        assert_eq!(s.require::<Host>(card.id).unwrap().data.ip_version, "6");
+    }
+
+    #[test]
+    fn saving_keeps_fields_from_newer_clients() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut newer: Host = serde_json::from_value(serde_json::json!({
+            "label": "nas",
+            "address": "nas.example.com",
+            "extra_addresses": ["192.0.2.10", "2001:db8::10"],
+        }))
+        .unwrap();
+        newer.ip_version = "6".into();
+        let id = s.insert(vault, &newer).unwrap();
+        let mut f = form(&s, id).unwrap();
+        f.notes = "edited by an older build".into();
+        save(&s, &f).unwrap();
+        let back = serde_json::to_value(s.require::<Host>(id).unwrap().data).unwrap();
+        assert_eq!(
+            back["extra_addresses"],
+            serde_json::json!(["192.0.2.10", "2001:db8::10"])
+        );
+        assert_eq!(back["notes"], "edited by an older build");
+    }
+
+    #[test]
     fn tags_rename_merge_and_delete() {
         let s = store();
         let vault = s.local_vault().unwrap().id;
@@ -5089,5 +5177,64 @@ mod tests {
         assert!(w.url.is_empty());
         assert_eq!(w.port, Some(8080));
         assert!(w.http);
+    }
+
+    fn cluster_in(s: &Store, vault: Uuid, group: Option<Uuid>) -> Uuid {
+        s.insert(
+            vault,
+            &Cluster {
+                label: "k3s".into(),
+                source: labterm_core::model::CLUSTER_SOURCE_API.into(),
+                server: "https://k8s.example.com:6443".into(),
+                group_id: group,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn deleting_a_group_moves_its_clusters_up() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        let c = cluster_in(&s, vault, Some(child.id));
+        delete_group(&s, child.id).unwrap();
+        assert_eq!(
+            s.require::<Cluster>(c).unwrap().data.group_id,
+            Some(root.id)
+        );
+    }
+
+    #[test]
+    fn deleting_a_group_with_contents_deletes_its_clusters() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        let c = cluster_in(&s, vault, Some(child.id));
+        let keep = cluster_in(&s, vault, None);
+        delete_group_recursive(&s, root.id).unwrap();
+        assert!(s.get::<Cluster>(c).unwrap().is_none());
+        assert!(s.get::<Cluster>(keep).unwrap().is_some());
+    }
+
+    #[test]
+    fn duplicating_a_group_copies_its_clusters() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let root = save_group(&s, vault, None, "root", None).unwrap();
+        let child = save_group(&s, vault, None, "child", Some(root.id)).unwrap();
+        cluster_in(&s, vault, Some(child.id));
+        let copy = duplicate_group(&s, root.id).unwrap();
+        let all: Vec<Entity<Cluster>> = s.list(Some(vault)).unwrap();
+        assert_eq!(all.len(), 2);
+        let copied_child = groups(&s, Some(vault))
+            .unwrap()
+            .into_iter()
+            .find(|g| g.parent_id == Some(copy.id))
+            .unwrap();
+        assert!(all.iter().any(|c| c.data.group_id == Some(copied_child.id)));
     }
 }

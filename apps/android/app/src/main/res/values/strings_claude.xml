@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Claude Code projects (ui/claude/, docs/CLAUDE_CODE.md). Own file to keep strings.xml merges quiet. -->
+<resources>
+    <string name="projects">Projects</string>
+    <string name="projects_none">No projects yet</string>
+    <string name="projects_none_hint">A project is a folder on a host where you run Claude Code. Labterm lists its sessions and opens them in a terminal.</string>
+    <string name="projects_no_match">No project matches</string>
+    <string name="project_new">New project</string>
+    <string name="project_edit">Edit project</string>
+    <string name="project_host">Host</string>
+    <string name="project_folder">Folder</string>
+    <string name="project_folder_hint">Absolute, or starting with ~/. Claude Code starts here.</string>
+    <string name="project_name">Name</string>
+    <string name="project_name_hint">The folder\'s name</string>
+    <string name="project_delete_title">Remove %1$s?</string>
+    <string name="project_delete_text">Labterm forgets the project. The folder and Claude Code\'s sessions on the host stay as they are.</string>
+    <string name="project_missing_host">(missing host)</string>
+    <string name="claude_code">Claude Code</string>
+    <string name="claude_intro">Claude Code runs on the host in tmux, so a session keeps going when you close Labterm. Approvals happen in its own terminal.</string>
+    <string name="claude_new_session">New session</string>
+    <string name="claude_no_sessions">No Claude Code session in this folder.</string>
+    <string name="claude_no_tmux">tmux is not installed on this host.</string>
+    <string name="claude_no_claude">Claude Code is not installed on this host (or not on the PATH).</string>
+    <string name="claude_other_terminal">Claude Code in another terminal</string>
+    <string name="claude_cannot_open">This session runs in a terminal Labterm cannot open.</string>
+    <string name="claude_state_ended">Claude Code ended</string>
+    <string name="claude_state_approval">waiting for approval</string>
+    <string name="claude_state_answer">waiting for an answer</string>
+    <string name="claude_state_you">waiting for you</string>
+    <string name="claude_state_working">working</string>
+    <string name="claude_state_done">done</string>
+    <string name="claude_state_failed">failed</string>
+    <string name="claude_state_stopped">stopped</string>
+    <string name="claude_state_idle">idle</string>
+    <string name="claude_state_running">running</string>
+    <string name="claude_background">background session</string>
+    <string name="claude_attached">open in %1$d terminal(s)</string>
+</resources>

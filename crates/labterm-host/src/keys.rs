@@ -13,7 +13,7 @@ use labterm_proto::login::HostKeysResponse;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::config::Config;
+use crate::config::{AgentConfig, Config};
 
 /// The last good answer and the newest head this host has verified.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +77,17 @@ pub struct Verified {
     pub live: BTreeSet<String>,
     /// Updated newest versions (only lists that verify count).
     pub seen_versions: BTreeMap<String, u64>,
+    /// Time of the newest valid manager checkpoint (Unix seconds).
+    pub checkpoint_at: u64,
+}
+
+/// Whether an answer is still good enough for agent users: fetched within
+/// `max_answer_age` and with a manager checkpoint within
+/// `max_checkpoint_age`. The second bound limits how long a server (or a
+/// blocked network) can hold back an agent's revocation.
+pub fn agent_fresh(a: &AgentConfig, v: &Verified, answered_at: u64, now: u64) -> bool {
+    answered_at.saturating_add(a.max_answer_age) >= now
+        && v.checkpoint_at.saturating_add(a.max_checkpoint_age) >= now
 }
 
 /// Check an answer against `pin`: replay the log, require a recent manager
@@ -101,7 +112,7 @@ pub fn verify(
         .iter()
         .filter_map(|v| serde_json::from_value(v.clone()).ok())
         .collect();
-    state
+    let checkpoint_at = state
         .freshness(&checkpoints, now, cfg.max_checkpoint_age)
         .map_err(|e| Error::Answer(e.to_string()))?;
 
@@ -125,16 +136,25 @@ pub fn verify(
         key_lists,
         live: answer.live.iter().cloned().collect(),
         seen_versions,
+        checkpoint_at,
     })
 }
 
 /// The lines for `user`. `answered_at` is when the answer was fetched;
 /// agent users get nothing once it is older than their limit.
+///
+/// `agent_group` says whether the Unix user is in the local
+/// [`AGENT_GROUP`](crate::passwd::AGENT_GROUP). A user in that group but
+/// without a mode in `agent.users` gets no lines at all: dropping a user from
+/// the config (or the whole `[agent]` table) must never turn an agent login,
+/// which may have sudo, into an unrestricted one.
+#[allow(clippy::too_many_arguments)]
 pub fn lines_for(
     cfg: &Config,
     v: &Verified,
     seen_before: &BTreeMap<String, u64>,
     user: UnixUser<'_>,
+    agent_group: bool,
     deny: &Deny,
     answered_at: u64,
     now: u64,
@@ -143,8 +163,11 @@ pub fn lines_for(
         .agent
         .as_ref()
         .filter(|a| a.users.contains_key(user.name));
+    if agent_group && agent.is_none() {
+        return Vec::new();
+    }
     if let Some(a) = agent
-        && answered_at.saturating_add(a.max_answer_age) < now
+        && !agent_fresh(a, v, answered_at, now)
     {
         return Vec::new();
     }
@@ -157,8 +180,15 @@ pub fn lines_for(
     } else {
         user
     };
+    let mut key_lists = v.key_lists.clone();
+    // Agent accounts only ever get agent users, whatever a grant says.
+    if agent.is_none()
+        && let Some(a) = &cfg.agent
+    {
+        key_lists.retain(|id, _| !a.accounts.contains(id));
+    }
     let answer = Answer {
-        key_lists: v.key_lists.clone(),
+        key_lists,
         live: v.live.clone(),
         seen_versions: seen_before.clone(),
     };

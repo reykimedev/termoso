@@ -1429,7 +1429,9 @@ private fun IdentityRow(state: HostEditorState, draft: HostDraft, onPick: (Strin
 
 @Composable
 private fun IpVersionRow(value: String, onPick: (String) -> Unit) {
-    val options = listOf("auto" to stringResource(R.string.auto), "ipv4" to stringResource(R.string.ipv4_only), "ipv6" to stringResource(R.string.ipv6_only))
+    // Same stored values as desktop, iOS and Labterm Web ("4"/"6"); the core
+    // maps "auto" to the empty string.
+    val options = listOf("auto" to stringResource(R.string.auto), "4" to stringResource(R.string.ipv4_only), "6" to stringResource(R.string.ipv6_only))
     PickerRow(
         label = stringResource(R.string.ip_version),
         value = options.firstOrNull { it.first == value }?.second ?: value,

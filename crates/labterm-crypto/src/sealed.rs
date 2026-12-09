@@ -107,6 +107,118 @@ pub fn open_vault_key_checked(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Suite 2 (CNSA 2.0) vault keys
+// ---------------------------------------------------------------------------
+
+/// The envelope a sealed vault key came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedKeyFormat {
+    /// Suite 1 anonymous sealed box (X25519).
+    V1Anonymous,
+    /// Suite 1 box from our key pair to itself.
+    V1SelfAuthenticated,
+    /// Suite 2 ML-KEM-1024 sealed key bound to the vault id. Anonymous like
+    /// [`Self::V1Anonymous`]: anyone with our public key could make one.
+    V2Sealed,
+    /// Suite 2 key wrapped under a key derived from our account seed and
+    /// bound to the vault id: only a holder of the seed could make it.
+    V2SelfAuthenticated,
+}
+
+impl SealedKeyFormat {
+    /// Who could have produced the envelope.
+    pub fn origin(self) -> SealedKeyOrigin {
+        match self {
+            Self::V1Anonymous | Self::V2Sealed => SealedKeyOrigin::Anonymous,
+            Self::V1SelfAuthenticated | Self::V2SelfAuthenticated => {
+                SealedKeyOrigin::SelfAuthenticated
+            }
+        }
+    }
+
+    /// Whether the envelope is suite 2.
+    pub fn is_suite2(self) -> bool {
+        matches!(self, Self::V2Sealed | Self::V2SelfAuthenticated)
+    }
+}
+
+const SELF_V2_LEN: usize = 1 + crate::suite2::SALT_LEN + 32 + crate::suite2::TAG_LEN;
+
+fn vault_key_context(vault_id: &str) -> Vec<u8> {
+    let mut c = b"labterm/v2/vault-key\0".to_vec();
+    c.extend_from_slice(vault_id.as_bytes());
+    c
+}
+
+fn self_v2_aad(vault_id: &str) -> crate::aead::Aad {
+    crate::aead::Aad::label(&["labterm-vault-key-self", vault_id])
+}
+
+/// Seal a vault key to a member's ML-KEM-1024 key, bound to `vault_id` so
+/// the server cannot move it to another vault. Returns base64 (1617 bytes).
+pub fn seal_vault_key_v2(
+    recipient: &crate::suite2::KemPublicKey,
+    vault_id: &str,
+    vault_key: &SymmetricKey,
+) -> Result<String, CryptoError> {
+    Ok(b64(&crate::suite2::seal_key(
+        recipient,
+        vault_key,
+        &vault_key_context(vault_id),
+    )?))
+}
+
+/// Seal a vault key to ourselves, suite 2: AES-256-GCM under a key derived
+/// from the account seed, bound to `vault_id`. Fails without a seed.
+pub fn seal_vault_key_self_v2(
+    me: &crate::suite2::AccountSecret,
+    vault_id: &str,
+    vault_key: &SymmetricKey,
+) -> Result<String, CryptoError> {
+    let seed = me.seed.as_ref().ok_or(CryptoError::Key)?;
+    let env = crate::suite2::encrypt(
+        &seed.self_seal_key()?,
+        &self_v2_aad(vault_id),
+        vault_key.as_bytes(),
+    )?;
+    Ok(b64(&env))
+}
+
+/// Open a vault key sealed to us in any format, suite 1 or 2, and report
+/// which. Suite 2 envelopes must name `vault_id`; suite 2 formats need the
+/// account seed. The four formats have distinct lengths (73, 80, 81, 1617).
+pub fn open_vault_key_for(
+    me: &crate::suite2::AccountSecret,
+    vault_id: &str,
+    sealed: &str,
+) -> Result<(SymmetricKey, SealedKeyFormat), CryptoError> {
+    let bytes = unb64(sealed)?;
+    match bytes.len() {
+        crate::suite2::SEALED_KEY_LEN => {
+            let seed = me.seed.as_ref().ok_or(CryptoError::Key)?;
+            let key = crate::suite2::open_key(&seed.kem()?, &bytes, &vault_key_context(vault_id))?;
+            Ok((key, SealedKeyFormat::V2Sealed))
+        }
+        SELF_V2_LEN => {
+            let seed = me.seed.as_ref().ok_or(CryptoError::Key)?;
+            let mut key =
+                crate::suite2::decrypt(&seed.self_seal_key()?, &self_v2_aad(vault_id), &bytes)?;
+            let out = SymmetricKey::from_slice(&key);
+            zeroize::Zeroize::zeroize(&mut key);
+            Ok((out?, SealedKeyFormat::V2SelfAuthenticated))
+        }
+        _ => {
+            let (key, origin) = open_vault_key_checked(&me.key_pair, sealed)?;
+            let format = match origin {
+                SealedKeyOrigin::Anonymous => SealedKeyFormat::V1Anonymous,
+                SealedKeyOrigin::SelfAuthenticated => SealedKeyFormat::V1SelfAuthenticated,
+            };
+            Ok((key, format))
+        }
+    }
+}
+
 /// Authenticated (non-anonymous) box between two parties — used later for
 /// multiplayer / device-to-device messages. Returns `nonce ‖ ciphertext` base64.
 pub fn box_b64(
@@ -204,6 +316,76 @@ mod tests {
             open_vault_key_checked(&me, &b64(&bytes)),
             Err(CryptoError::Envelope)
         ));
+    }
+
+    fn suite2_secret() -> crate::suite2::AccountSecret {
+        let mut s = crate::suite2::AccountSecret {
+            key_pair: KeyPair::generate(),
+            seed: None,
+        };
+        s.ensure_seed();
+        s
+    }
+
+    #[test]
+    fn v2_sealed_roundtrip_bound_to_vault() {
+        let me = suite2_secret();
+        let kem = me.seed.as_ref().unwrap().kem().unwrap().public();
+        let vk = SymmetricKey::generate();
+        let sealed = seal_vault_key_v2(&kem, "vault-a", &vk).unwrap();
+        assert_eq!(unb64(&sealed).unwrap().len(), crate::suite2::SEALED_KEY_LEN);
+        let (k, f) = open_vault_key_for(&me, "vault-a", &sealed).unwrap();
+        assert_eq!(k.as_bytes(), vk.as_bytes());
+        assert_eq!(f, SealedKeyFormat::V2Sealed);
+        assert_eq!(f.origin(), SealedKeyOrigin::Anonymous);
+        // Moved to another vault, or opened by someone else: refused.
+        assert!(open_vault_key_for(&me, "vault-b", &sealed).is_err());
+        assert!(open_vault_key_for(&suite2_secret(), "vault-a", &sealed).is_err());
+        // Without the seed there is no ML-KEM key to open it with.
+        let suite1 = crate::suite2::AccountSecret {
+            key_pair: KeyPair::from_secret_bytes(&me.key_pair.secret_bytes()).unwrap(),
+            seed: None,
+        };
+        assert!(matches!(
+            open_vault_key_for(&suite1, "vault-a", &sealed),
+            Err(CryptoError::Key)
+        ));
+    }
+
+    #[test]
+    fn v2_self_sealed_roundtrip_and_origin() {
+        let me = suite2_secret();
+        let vk = SymmetricKey::generate();
+        let sealed = seal_vault_key_self_v2(&me, "vault-a", &vk).unwrap();
+        assert_eq!(unb64(&sealed).unwrap().len(), SELF_V2_LEN);
+        let (k, f) = open_vault_key_for(&me, "vault-a", &sealed).unwrap();
+        assert_eq!(k.as_bytes(), vk.as_bytes());
+        assert_eq!(f, SealedKeyFormat::V2SelfAuthenticated);
+        assert_eq!(f.origin(), SealedKeyOrigin::SelfAuthenticated);
+        assert!(f.is_suite2());
+        assert!(open_vault_key_for(&me, "vault-b", &sealed).is_err());
+        assert!(open_vault_key_for(&suite2_secret(), "vault-a", &sealed).is_err());
+        let no_seed = crate::suite2::AccountSecret {
+            key_pair: KeyPair::generate(),
+            seed: None,
+        };
+        assert!(seal_vault_key_self_v2(&no_seed, "vault-a", &vk).is_err());
+    }
+
+    #[test]
+    fn open_for_still_reads_suite1() {
+        let me = suite2_secret();
+        let vk = SymmetricKey::generate();
+        let anon = seal_vault_key(me.key_pair.public(), &vk).unwrap();
+        let selfb = seal_vault_key_self(&me.key_pair, &vk).unwrap();
+        assert_eq!(
+            open_vault_key_for(&me, "v", &anon).unwrap().1,
+            SealedKeyFormat::V1Anonymous
+        );
+        assert_eq!(
+            open_vault_key_for(&me, "v", &selfb).unwrap().1,
+            SealedKeyFormat::V1SelfAuthenticated
+        );
     }
 
     #[test]
