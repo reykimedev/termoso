@@ -127,6 +127,12 @@ async fn api_server(cfg: Arc<rustls::ServerConfig>) -> (u16, Arc<Mutex<Vec<Strin
                         ("200 OK", "{\"_time\":\"2026-12-08T13:04:06Z\",\"_msg\":\"db down\",\"kubernetes.pod_name\":\"web-1\",\"level\":\"error\"}\n".to_owned())
                     } else if path.contains("/services/gone:80/proxy") {
                         ("503 Service Unavailable", r#"{"kind":"Status","message":"no endpoints available for service \"gone\""}"#.to_owned())
+                    } else if path == "/apis/networking.k8s.io/v1/networkpolicies" {
+                        ("200 OK", r#"{"items":[{"metadata":{"namespace":"app","name":"deny"},"spec":{"podSelector":{},"policyTypes":["Ingress"]}}]}"#.to_owned())
+                    } else if path == "/api/v1/pods" {
+                        ("200 OK", r#"{"items":[{"metadata":{"namespace":"app","name":"web-1","labels":{"app":"web"}},"status":{"phase":"Running"}}]}"#.to_owned())
+                    } else if path.starts_with("/apis/kyverno.io/") || path.starts_with("/apis/wgpolicyk8s.io/") {
+                        ("404 Not Found", "404 page not found".to_owned())
                     } else if path == "/api/v1/nodes" {
                         ("200 OK", NODES.to_owned())
                     } else if path.contains("metrics.k8s.io") {
@@ -272,5 +278,26 @@ async fn reads_alertmanager_and_victorialogs_through_the_proxy() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("503") && err.contains("no endpoints"), "{err}");
+    assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn reads_network_policies_without_kyverno() {
+    use labterm_client::clusters::policies_api;
+    let p = pki();
+    let (port, seen) = api_server(p.server.clone()).await;
+    let c = cluster(port, &p.ca_pem, "good-token");
+    let d = policies_api(&Local, &c, "API").await.unwrap();
+    assert_eq!(d.cards[0].value, "1");
+    let pods = d.tables.iter().find(|t| t.id == "pod-reach").unwrap();
+    assert_eq!(pods.rows[0].cells[2].text, "deny all");
+    assert!(
+        d.notes
+            .iter()
+            .any(|n| n.contains("Kyverno is not installed")),
+        "{:?}",
+        d.notes
+    );
+    assert!(!d.tables.iter().any(|t| t.id.starts_with("kyverno")));
     assert!(seen.lock().unwrap().iter().all(|h| h.starts_with("GET ")));
 }

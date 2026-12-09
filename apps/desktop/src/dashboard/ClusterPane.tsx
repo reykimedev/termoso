@@ -22,9 +22,9 @@ import { tr } from "@/i18n";
 import { openTerminal, patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
 import { DashboardView, stateColor, stateLabel } from "./DashboardView";
 import { ResourcesView } from "./ResourcesView";
-import { AlertsView, LogsView } from "./ToolViews";
+import { AlertsView, LogsView, PoliciesView } from "./ToolViews";
 
-type Mode = "overview" | "resources" | "alerts" | "logs";
+type Mode = "overview" | "resources" | "policies" | "alerts" | "logs";
 const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 /** Seconds between reads while the tab is on screen. */
@@ -163,6 +163,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
         >
           <ToggleButton value="overview">{tr("Overview")}</ToggleButton>
           <ToggleButton value="resources">{tr("Resources")}</ToggleButton>
+          <ToggleButton value="policies">{tr("Policies")}</ToggleButton>
           {alertmanager && <ToggleButton value="alerts">{tr("Alerts")}</ToggleButton>}
           {victorialogs && <ToggleButton value="logs">{tr("Logs")}</ToggleButton>}
         </ToggleButtonGroup>
@@ -206,6 +207,13 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
       </Stack>
       {mode === "resources" ? (
         <ResourcesView
+          paneId={paneId}
+          clusterId={target.cluster_id}
+          query={query}
+          reloadKey={reloadKey}
+        />
+      ) : mode === "policies" ? (
+        <PoliciesView
           paneId={paneId}
           clusterId={target.cluster_id}
           query={query}

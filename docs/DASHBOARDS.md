@@ -7,9 +7,8 @@ and events with a namespace filter, sorting and row details.
 
 Status: step 1 of the plan in the design doc. The dashboard only reads. It
 works on desktop, Android and iOS (both sources) and in Labterm Web (kubectl
-source), with the resources browser and the monitoring tools below. Next
-comes one Policies view (network policies and Kyverno policies and reports);
-Docker, `kube login` (OIDC), watches and actions follow.
+source), with the resources browser, the Policies view and the monitoring
+tools below. Docker, `kube login` (OIDC), watches and actions follow.
 
 ## Sources
 
@@ -55,6 +54,37 @@ The browser reads only when asked (picking a kind, refresh, opening an
 object); the overview's 5-second polling pauses while it is shown. Kind,
 namespace and object names are checked before they reach the API path or
 the kubectl command line, and are single-quoted for the shell.
+
+## Policies
+
+The **Policies** view reads the cluster's NetworkPolicies, pods and
+namespaces, and works out what the policies allow. It shows what the
+policies say, not live traffic, and only plain `networking.k8s.io/v1`
+(Cilium and Calico policies are not read yet).
+
+- **Namespaces**: policies, pods, how many pods are limited for ingress and
+  egress, default deny (a policy for all pods with no rules), and which
+  namespaces can reach some pod there (`anywhere` when a pod is open or a
+  rule has no `from`; `CIDR` for an `ipBlock`).
+- **Network policies**: the pods each one selects and its ingress and egress
+  rules; open a row for the rules in words with the pods they match now.
+- **Pods**: for each running pod, ingress and egress (`open`, `deny all`, or
+  the number of rules), the policies that select it, and on opening the
+  sources and destinations with ports.
+
+Namespace selectors need the namespaces' labels; when the sign-in may not
+list namespaces, they only match by `kubernetes.io/metadata.name`.
+
+When the cluster runs **Kyverno**, the view also shows a "Policy violations"
+card and two tables: ClusterPolicies and Policies (`kyverno.io/v1`) with mode
+(Enforce or Audit, per rule where set), background scan, ready, rules and
+pass/fail/warn/error counts from the reports; and the results that did not
+pass from PolicyReports and ClusterPolicyReports (`wgpolicyk8s.io/v1alpha2`),
+failing first, with the rule's message. Labterm only reads what Kyverno
+wrote; it never evaluates or applies a policy. Without Kyverno the view says
+so.
+
+The view reads once when opened and on Refresh (both sources).
 
 ## Monitoring: Alertmanager, VictoriaLogs, Grafana
 
@@ -135,12 +165,15 @@ tab or locking the vault closes the connection.
   `tools_*`, `alerts_*`, `logs_*`; `Cluster.tools` in labterm-proto; desktop
   `cluster_tools`, `cluster_alerts`, `cluster_logs` and
   `src/dashboard/ToolViews.tsx`.
+- Policies: `labterm_dash::policies` (network policy evaluation, Kyverno
+  policies and reports), `labterm_client::clusters` `policies_*`; desktop
+  `cluster_policies` and `PoliciesView` in `src/dashboard/ToolViews.tsx`.
 - Labterm Web: `labterm-web-wasm` `Sftp.kubeRead`, `kubeKinds`, `kubeList`,
-  `kubeGet`, `kubeTools`, `kubeAlerts`, `kubeLogs`, `kubeconfigParse` and
+  `kubeGet`, `kubePolicies`, `kubeTools`, `kubeAlerts`, `kubeLogs`, `kubeconfigParse` and
   `clusterToolSpec`, overlay `backend/clusters.ts`.
 - Android and iOS: `labterm-mobile` `clusters` (`ClusterView` keeps the SSH
   connection between reads; `kinds`, `list_objects`, `object_yaml` for the
-  resources browser; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: Clusters tab on the
+  resources browser; `policies`; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: Clusters tab on the
   Hosts screen) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
   vault's hosts page). "Read CA over SSH" is desktop only for now; paste the
   CA or import it with the kubeconfig.

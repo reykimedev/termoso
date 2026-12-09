@@ -565,6 +565,7 @@ enum Op {
         reveal: bool,
     },
     Tools,
+    Policies,
     Alerts(Tool),
     Logs {
         tool: Tool,
@@ -688,6 +689,7 @@ impl ClusterView {
                             .await?,
                     ),
                     Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
+                    Op::Policies => Out::Dashboard(clusters::policies_api(d, &c, &label).await?),
                     Op::Alerts(t) => {
                         let label = format!("{}, {label}", t.label());
                         Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
@@ -727,6 +729,9 @@ impl ClusterView {
                         .await?,
                     ),
                     Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
+                    Op::Policies => {
+                        Out::Dashboard(clusters::policies_kubectl(client, &c, &label).await?)
+                    }
                     Op::Alerts(t) => {
                         let label = format!("{} via kubectl on {}", t.label(), name(v));
                         Out::Dashboard(clusters::alerts_kubectl(client, &c, &t, &label).await?)
@@ -831,6 +836,15 @@ impl ClusterView {
                 tools: t.tools.into_iter().map(Into::into).collect(),
                 notes: t.notes,
             }),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Network policies (what each pod may reach) and Kyverno policies and reports, as a
+    /// dashboard. Blocks like [`Self::read`].
+    pub fn policies(&self) -> Result<DashboardItem> {
+        match self.call(Op::Policies)? {
+            Out::Dashboard(d) => Ok(d.into()),
             _ => Err(unexpected()),
         }
     }

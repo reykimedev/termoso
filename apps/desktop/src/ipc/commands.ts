@@ -1049,6 +1049,8 @@ export const clusterObject = (
 /** Alertmanager and VictoriaLogs of the tab's cluster (named on it, or found by name). */
 export const clusterTools = (paneId: Uuid, clusterId: Uuid) =>
   invoke<FoundTools>("cluster_tools", { paneId, clusterId });
+export const clusterPolicies = (paneId: Uuid, clusterId: Uuid) =>
+  invoke<Dashboard>("cluster_policies", { paneId, clusterId });
 export const clusterAlerts = (paneId: Uuid, clusterId: Uuid, tool: ToolRef) =>
   invoke<Dashboard>("cluster_alerts", { paneId, clusterId, tool });
 export const clusterLogs = (

@@ -71,6 +71,8 @@
     <string name="cluster_tool_hint">namespace/service:port, like monitoring/alertmanager:9093, or off. Read through the API server\'s service proxy.</string>
     <string name="cluster_grafana">Grafana</string>
     <string name="cluster_grafana_none">None</string>
+    <string name="cluster_policies">Policies</string>
+    <string name="cluster_policies_reading">Reading policies…</string>
     <string name="cluster_alerts">Alerts</string>
     <string name="cluster_logs">Logs</string>
     <string name="cluster_logs_query">LogsQL query</string>

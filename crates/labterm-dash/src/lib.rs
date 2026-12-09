@@ -16,6 +16,7 @@ pub mod kube;
 pub mod kubeconfig;
 pub mod kubectl;
 pub mod model;
+pub mod policies;
 pub mod quantity;
 pub mod resources;
 pub mod time;

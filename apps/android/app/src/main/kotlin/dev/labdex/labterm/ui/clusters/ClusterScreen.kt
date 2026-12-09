@@ -189,6 +189,7 @@ fun ClusterScreen(
     val tabs = listOfNotNull(
         "overview" to stringResource(R.string.cluster_overview),
         "resources" to stringResource(R.string.cluster_resources),
+        "policies" to stringResource(R.string.cluster_policies),
         alertmanager?.let { "alerts" to stringResource(R.string.cluster_alerts) },
         victorialogs?.let { "logs" to stringResource(R.string.cluster_logs) },
     )
@@ -278,6 +279,7 @@ fun ClusterScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 mode == "resources" && v != null -> ResourcesBody(v, refresh) { browsing = it }
+                mode == "policies" && v != null -> PoliciesBody(v, refresh) { browsing = it }
                 mode == "alerts" && v != null && am != null ->
                     AlertsBody(v, am, refresh, paused) { browsing = it }
                 mode == "logs" && v != null && vl != null ->

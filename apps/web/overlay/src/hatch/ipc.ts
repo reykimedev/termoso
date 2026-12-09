@@ -642,6 +642,7 @@ const commands: Record<string, Handler> = {
   cluster_list: (a) => clusters.listKind(a.paneId, a.clusterId, a.kind),
   cluster_object: (a) => clusters.object(a.paneId, a.clusterId, a.object),
   cluster_tools: (a) => clusters.tools(a.paneId, a.clusterId),
+  cluster_policies: (a) => clusters.policies(a.paneId, a.clusterId),
   cluster_alerts: (a) => clusters.alerts(a.paneId, a.clusterId, a.tool),
   cluster_logs: (a) => clusters.logs(a.paneId, a.clusterId, a.query),
   cluster_close: (a) => clusters.close(a.paneId),

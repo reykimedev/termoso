@@ -5,6 +5,70 @@ import { errorMessage, type Dashboard, type ToolRef, type Uuid } from "@/ipc/typ
 import { tr } from "@/i18n";
 import { DashboardView } from "./DashboardView";
 
+/**
+ * Network policies (what each pod may reach and be reached from) and Kyverno policies and
+ * reports. Read once when shown and on Refresh: policies change rarely.
+ */
+export function PoliciesView({
+  paneId,
+  clusterId,
+  query,
+  reloadKey,
+}: {
+  paneId: Uuid;
+  clusterId: Uuid;
+  query: string;
+  reloadKey: number;
+}) {
+  const [dash, setDash] = useState<Dashboard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
+
+  useEffect(() => {
+    let gone = false;
+    ipc
+      .clusterPolicies(paneId, clusterId)
+      .then((d) => {
+        if (gone) return;
+        setDash(d);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (!gone) setError(errorMessage(e));
+      });
+    return () => {
+      gone = true;
+    };
+  }, [paneId, clusterId, reloadKey, tries]);
+
+  return (
+    <Stack spacing={1.5}>
+      {error && (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={() => setTries((t) => t + 1)}>
+              {tr("Retry")}
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
+      )}
+      {dash ? (
+        <>
+          <Typography variant="body2" color="text.secondary">
+            {dash.source}
+          </Typography>
+          <DashboardView dash={dash} query={query} />
+        </>
+      ) : (
+        !error && <Typography color="text.secondary">{tr("Reading policies…")}</Typography>
+      )}
+    </Stack>
+  );
+}
+
 /** Seconds between alert reads while the Alerts view is on screen. */
 const ALERTS_SECONDS = 30;
 

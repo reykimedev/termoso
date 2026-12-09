@@ -577,6 +577,7 @@ pub fn run() {
             clusters::cluster_object,
             clusters::cluster_tools,
             clusters::cluster_alerts,
+            clusters::cluster_policies,
             clusters::cluster_logs,
             clusters::cluster_close,
             clusters::cluster_read_ca,
