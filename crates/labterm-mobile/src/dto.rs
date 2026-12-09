@@ -133,6 +133,9 @@ pub struct HostItem {
     pub web_links: Vec<crate::web::WebLinkItem>,
     /// The SSH host the web links go through (the Web section's), by label.
     pub web_via: Option<String>,
+    /// The host has a Docker section: offer its Docker dashboard.
+    #[uniffi(default = false)]
+    pub docker: bool,
     /// The host's serial console, when it has one.
     #[uniffi(default = None)]
     pub console: Option<SerialDraft>,
@@ -267,6 +270,7 @@ impl From<hosts::HostCard> for HostItem {
             badges: c.badges.into(),
             web_links: c.web_links.into_iter().map(Into::into).collect(),
             web_via: c.web_via,
+            docker: c.docker,
             console: c.console.map(Into::into),
             console_summary: c.console_summary,
             dirty: c.dirty,
@@ -363,6 +367,9 @@ pub struct HostDraft {
     /// Web section; `None` = the web links (if any) go the SSH way. Alone it
     /// makes a web-only host.
     pub web: Option<WebDraft>,
+    /// Docker section (read-only dashboard over SSH); `None` = none.
+    #[uniffi(default = None)]
+    pub docker: Option<DockerDraft>,
     /// Expose the SFTP / WebDAV / S3 share to the system file picker (SAF).
     pub files_provider: bool,
     /// Shell integration override: `None` follows the app setting,
@@ -439,6 +446,45 @@ pub struct WebDraft {
     pub transport_id: Option<String>,
     /// SSH host that connects on to this host's address.
     pub via_host_id: Option<String>,
+}
+
+/// Docker section of the host editor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct DockerDraft {
+    /// `api` (Engine API over the SSH connection to the socket) or `cli`.
+    pub source: String,
+    /// Socket path; `None` = `/var/run/docker.sock`.
+    pub socket: Option<String>,
+    /// Run the CLI with `sudo -n`.
+    pub sudo: bool,
+    /// Only this Compose project.
+    pub project: Option<String>,
+}
+
+impl From<labterm_core::model::HostDocker> for DockerDraft {
+    fn from(d: labterm_core::model::HostDocker) -> Self {
+        DockerDraft {
+            source: if d.source.is_empty() {
+                labterm_core::model::DOCKER_SOURCE_API.into()
+            } else {
+                d.source
+            },
+            socket: d.socket,
+            sudo: d.sudo,
+            project: d.project,
+        }
+    }
+}
+
+impl From<DockerDraft> for labterm_core::model::HostDocker {
+    fn from(d: DockerDraft) -> Self {
+        labterm_core::model::HostDocker {
+            source: d.source,
+            socket: d.socket,
+            sudo: d.sudo,
+            project: d.project,
+        }
+    }
 }
 
 /// S3 section of the host editor. The host's address is the endpoint host;
@@ -570,6 +616,7 @@ impl HostDraft {
             s3: None,
             serial: None,
             web: None,
+            docker: None,
             files_provider: false,
             shell_integration: None,
             totp_secret: None,
@@ -630,6 +677,7 @@ impl From<hosts::HostForm> for HostDraft {
                 transport_id: w.transport_id.map(|u| u.to_string()),
                 via_host_id: w.via_host_id.map(|u| u.to_string()),
             }),
+            docker: f.docker.map(Into::into),
             files_provider: f.files_provider,
             shell_integration: f.shell_integration,
         }
@@ -744,6 +792,7 @@ impl HostDraft {
                 via_host_id: parse_opt_id(&w.via_host_id.filter(|t| !t.is_empty()))?,
             }),
         };
+        base.docker = self.docker.map(Into::into);
         base.s3 = match self.s3 {
             None => None,
             Some(s) => {
@@ -815,6 +864,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         s3: None,
         serial: None,
         web: None,
+        docker: None,
         env_variables: Vec::new(),
         keep_alive_interval: None,
         timeout: None,

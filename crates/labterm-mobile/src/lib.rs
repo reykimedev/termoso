@@ -19,6 +19,7 @@ mod autocomplete;
 mod backup;
 mod clusters;
 mod connect;
+mod docker;
 mod dto;
 mod error;
 mod fido2;

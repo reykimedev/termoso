@@ -83,6 +83,9 @@ pub struct HostCard {
     /// The SSH host the web links go through (the Web section's), by label.
     #[serde(default)]
     pub web_via: Option<String>,
+    /// The host has a Docker section (its menus offer the Docker dashboard).
+    #[serde(default)]
+    pub docker: bool,
     pub dirty: bool,
 }
 
@@ -250,6 +253,10 @@ pub struct HostForm {
     /// the SSH section's way. Alone it makes a web-only host.
     #[serde(default)]
     pub web: Option<WebForm>,
+    /// Docker section: a read-only dashboard of the host's containers,
+    /// read over the SSH section's connection.
+    #[serde(default)]
+    pub docker: Option<labterm_core::model::HostDocker>,
     #[serde(default)]
     pub env_variables: Vec<(String, String)>,
     #[serde(default)]
@@ -1171,6 +1178,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             badges,
             web_links: crate::weblinks::views(&h.data.address, &r.web_links),
             web_via,
+            docker: h.data.docker.is_some(),
             dirty: h.dirty,
         });
     }
@@ -1537,6 +1545,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
             transport_id: w.transport_id,
             via_host_id: w.via_host_id,
         }),
+        docker: host.data.docker.clone(),
         env_variables: ssh
             .as_ref()
             .map(|s| s.env_variables.clone())
@@ -1632,6 +1641,12 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         && f.webdav.is_none()
         && f.s3.is_none()
         && f.web.is_none();
+    let docker = f.docker.as_ref().map(crate::docker::clean).transpose()?;
+    if docker.is_some() && !f.ssh {
+        return Err(ClientError::invalid(
+            "the Docker section reads through SSH; add an SSH section first",
+        ));
+    }
     if let Some(w) = &f.web {
         crate::transports::check(store, f.vault_id, w.transport_id)?;
         check_web_via(store, f.vault_id, f.id, w.via_host_id)?;
@@ -1954,6 +1969,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         transport_id: w.transport_id,
         via_host_id: w.via_host_id,
     });
+    host.docker = docker;
     host.no_sections = no_sections;
     host.tag_ids = f.tag_ids.clone();
     host.notes = f.notes.clone();
@@ -3121,6 +3137,7 @@ mod tests {
             s3: None,
             serial: None,
             web: None,
+            docker: None,
             env_variables: vec![],
             keep_alive_interval: None,
             timeout: None,

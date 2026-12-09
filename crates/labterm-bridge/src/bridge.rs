@@ -920,6 +920,7 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         // Set in Labterm, not by the bridge's source.
         web_links: old.web_links,
         web: old.web,
+        docker: old.docker,
         // A section set above makes `is_bare` false on its own.
         no_sections: old.no_sections,
     };

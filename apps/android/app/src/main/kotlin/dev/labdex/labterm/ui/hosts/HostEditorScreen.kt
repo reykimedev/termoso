@@ -81,6 +81,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.WebLinkOwnerKind
 import dev.labdex.labterm.core.WebDraft
+import dev.labdex.labterm.core.DockerDraft
 import dev.labdex.labterm.core.HostItem
 import dev.labdex.labterm.core.TransportItem
 import dev.labdex.labterm.ui.web.WebLinksCard
@@ -89,6 +90,7 @@ import dev.labdex.labterm.saf.FilesIntegration
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.ChevronRow
 import dev.labdex.labterm.ui.components.FormField
+import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.PickerRow
 import dev.labdex.labterm.ui.components.RowDivider
@@ -388,9 +390,10 @@ private fun HostForm(
         val s3 = draft.s3
         val web = draft.web
         val serial = draft.serial
+        val docker = draft.docker
         val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0) + (if (serial != null) 1 else 0)
         if (draft.ssh) {
-            ProtocolHeader("SSH") { vm.update { it.copy(ssh = false) } }
+            ProtocolHeader("SSH") { vm.update { it.copy(ssh = false, docker = null) } }
             SshSection(state, draft, vm, inherited, identity)
             draft.id?.let { id ->
                 Spacer(Modifier.height(16.dp))
@@ -559,6 +562,11 @@ private fun HostForm(
             )
         }
 
+        if (draft.ssh && docker != null) {
+            ProtocolHeader("Docker") { vm.update { it.copy(docker = null) } }
+            DockerSection(docker) { d -> vm.update { it.copy(docker = d) } }
+        }
+
         if (sections == 0) {
             Text(
                 stringResource(R.string.no_sections_hint),
@@ -567,7 +575,7 @@ private fun HostForm(
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
-        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null || serial == null) {
+        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null || serial == null || docker == null) {
             Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!draft.ssh) {
                     TextButton(onClick = { vm.update { it.copy(ssh = true) } }) {
@@ -603,6 +611,12 @@ private fun HostForm(
                     TextButton(onClick = { vm.update { it.copy(serial = emptySerialDraft()) } }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Text(stringResource(R.string.add_serial_console))
+                    }
+                }
+                if (draft.ssh && docker == null) {
+                    TextButton(onClick = { vm.update { it.copy(docker = DockerDraft(source = "api", socket = null, sudo = false, project = null)) } }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(stringResource(R.string.add_docker))
                     }
                 }
             }
@@ -1491,6 +1505,54 @@ private fun TagPickerDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
     )
+}
+
+/** The Docker section: how the read-only Docker dashboard reads this host (through its SSH section). */
+@Composable
+private fun DockerSection(draft: DockerDraft, onChange: (DockerDraft) -> Unit) {
+    SectionCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                stringResource(R.string.docker_section_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val sources = listOf<Pair<String?, String>>(
+                "api" to stringResource(R.string.docker_source_api),
+                "cli" to stringResource(R.string.docker_source_cli),
+            )
+            val source = if (draft.source == "cli") "cli" else "api"
+            PickerRow(
+                label = stringResource(R.string.docker_source),
+                value = sources.first { it.first == source }.second,
+                options = sources,
+                selected = source,
+                onPick = { v -> onChange(draft.copy(source = v ?: "api")) },
+                empty = null,
+            )
+            if (source == "api") {
+                FormField(
+                    draft.socket ?: "",
+                    { v -> onChange(draft.copy(socket = v.trim().take(256).ifEmpty { null })) },
+                    stringResource(R.string.docker_socket),
+                    placeholder = "/var/run/docker.sock",
+                )
+            } else {
+                SwitchRow(
+                    title = stringResource(R.string.docker_sudo),
+                    subtitle = stringResource(R.string.docker_sudo_hint),
+                    checked = draft.sudo,
+                    onCheckedChange = { v -> onChange(draft.copy(sudo = v)) },
+                )
+            }
+            FormField(
+                draft.project ?: "",
+                { v -> onChange(draft.copy(project = v.trim().lowercase().take(128).ifEmpty { null })) },
+                stringResource(R.string.docker_project),
+                placeholder = stringResource(R.string.docker_project_all),
+            )
+        }
+    }
 }
 
 /** The Web section: how the host's web links are reached; alone it makes a web-only host. */

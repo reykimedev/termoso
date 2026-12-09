@@ -20,6 +20,8 @@ struct HostsView: View {
     @State private var confirmDelete: DeleteTarget?
     /// Reachability of hosts whose VPN network connects directly on the LAN, by host id.
     @State private var reach: [String: HostReachItem] = [:]
+    /// The host whose Docker dashboard is open.
+    @State private var dockerHost: HostItem?
 
     /// Opening more sessions than this at once asks first.
     private static let connectAllConfirmAbove = 10
@@ -131,6 +133,9 @@ struct HostsView: View {
             }
         }
         .task(id: reachIds) { await pollReach(reachIds) }
+        .navigationDestination(isPresented: Binding(get: { dockerHost != nil }, set: { if !$0 { dockerHost = nil } })) {
+            if let h = dockerHost { DockerDashboardView(model: model, host: h) }
+        }
         .fullScreenCover(item: $editor) { target in
             HostEditorView(model: model, target: target)
         }
@@ -280,6 +285,10 @@ struct HostsView: View {
         }
         if host.useMosh {
             Button("Connect with Mosh", systemImage: "antenna.radiowaves.left.and.right") { sessions.open(host: host, transport: .mosh) }
+        }
+        if host.docker {
+            Button("Docker dashboard", systemImage: "shippingbox") { dockerHost = host }
+                .accessibilityIdentifier("hosts.menu.docker")
         }
         Divider()
         Button("Edit", systemImage: "pencil") { editor = .edit(id: host.id) }

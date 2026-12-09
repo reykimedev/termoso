@@ -31,9 +31,17 @@ export interface Host {
   shell_integration?: boolean | null;
   /** The Web section: how web links are reached when not the SSH way. Alone, a web-only host. */
   web?: HostWeb | null;
+  /** The Docker section: a read-only dashboard read over the SSH connection. */
+  docker?: HostDocker | null;
   /** Saved without any section on purpose; without it a sectionless host is an older SSH row. */
   no_sections?: boolean;
   [k: string]: unknown;
+}
+export interface HostDocker {
+  source?: string;
+  socket?: string | null;
+  sudo?: boolean;
+  project?: string | null;
 }
 export interface HostWeb {
   transport_id?: Uuid | null;
@@ -361,6 +369,7 @@ export function hostCard(id: Uuid) {
       const via = get<Host>(h.data.web?.via_host_id, "host");
       return via ? via.data.label || via.data.address : null;
     })(),
+    docker: !!h.data.docker,
     dirty: h.dirty,
   };
 }
@@ -462,6 +471,7 @@ export function hostForm(id: Uuid) {
           viaHostId: h.data.web.via_host_id ?? null,
         }
       : null,
+    docker: h.data.docker ?? null,
     envVariables: ssh?.env_variables ?? [],
     keepAliveInterval: ssh?.keep_alive_interval ?? null,
     timeout: ssh?.timeout ?? null,
@@ -524,6 +534,26 @@ function inlineIdentity(
   return put<Identity>("identity", vaultId, hidden?.id ?? null, data).id;
 }
 
+/** The Docker section as saved, checked like the desktop does (labterm_client::docker). */
+function cleanDocker(d: HostDocker | null): HostDocker | null {
+  if (!d) return null;
+  const source = d.source === "cli" ? "cli" : "";
+  if (d.source && d.source !== "api" && d.source !== "cli")
+    fail("invalid", "Unknown Docker source");
+  const socket = (d.socket ?? "").trim() || null;
+  if (socket && (!/^\/[A-Za-z0-9/._@-]{1,255}$/.test(socket) || socket.split("/").includes("..")))
+    fail("invalid", "Not a socket path");
+  const project = (d.project ?? "").trim() || null;
+  if (project && !/^[a-z0-9_-]{1,128}$/.test(project))
+    fail("invalid", "Not a Compose project name (lowercase letters, digits, - and _)");
+  const out: HostDocker = {};
+  if (source) out.source = source;
+  if (socket && socket !== "/var/run/docker.sock") out.socket = socket;
+  if (d.sudo) out.sudo = true;
+  if (project) out.project = project;
+  return out;
+}
+
 /** The host editor's form as the UI sends it back (a new host has no id yet). */
 export type HostFormIn = Omit<ReturnType<typeof hostForm>, "id" | "password" | "totpSecret"> & {
   id: Uuid | null;
@@ -538,6 +568,9 @@ export function hostSave(f: HostFormIn) {
   const prev = f.id ? require<Host>(f.id, "host") : null;
   if (prev && prev.vaultId !== f.vaultId) fail("invalid", "Use Move to vault to change the vault");
   const label = f.label.trim() || address;
+  const docker = cleanDocker(f.docker ?? null);
+  if (docker && !f.ssh)
+    fail("invalid", "The Docker section reads through SSH; add an SSH section first");
   if (f.web?.viaHostId) {
     const via = get<Host>(f.web.viaHostId, "host");
     if (!via || via.id === f.id || via.vaultId !== f.vaultId || !via.data.ssh_config_id)
@@ -591,6 +624,7 @@ export function hostSave(f: HostFormIn) {
     startup_snippet_id: f.startupSnippetId,
     shell_integration: f.shellIntegration,
     web: f.web ? { transport_id: f.web.transportId, via_host_id: f.web.viaHostId } : null,
+    docker,
   };
   // A host may have no section yet; mark it so it doesn't read as an older SSH row.
   if (sectionless(data)) data.no_sections = true;

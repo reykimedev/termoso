@@ -830,6 +830,20 @@ impl SshClient {
         Ok(ch.into_stream())
     }
 
+    /// Open a stream to a Unix socket on the server (`direct-streamlocal@openssh.com`), such
+    /// as the Docker engine's. Needs `AllowStreamLocalForwarding` (on by default) and the
+    /// right to open the socket.
+    pub async fn direct_streamlocal(
+        &self,
+        socket_path: &str,
+    ) -> Result<russh::ChannelStream<russh::client::Msg>> {
+        let ch = self
+            .handle
+            .channel_open_direct_streamlocal(socket_path)
+            .await?;
+        Ok(ch.into_stream())
+    }
+
     /// Ask the server to listen on `bind:port` and forward connections to us.
     /// Returns the port actually bound (matters for `port = 0`) and the
     /// receiver of incoming channels for it.
