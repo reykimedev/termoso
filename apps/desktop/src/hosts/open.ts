@@ -23,6 +23,10 @@ export function openHost(
     if (first) openWebLink(h, first);
     return;
   }
+  if (h.protocol === "rdp") {
+    openRdp(h);
+    return;
+  }
   if (h.protocol === "none") {
     toast(
       tr("This host has no connection yet. Add SSH, Telnet or another one in its settings."),
@@ -36,6 +40,17 @@ export function openHost(
     return;
   }
   openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId });
+}
+
+/** Open a host's remote desktop (its RDP section) in a tab. */
+export function openRdp(h: Pick<HostCard, "id" | "vaultId" | "label">) {
+  // The browser has no way to the host (VPN networks, SSH) and the relay
+  // never sees plaintext, so remote desktops open in the desktop app.
+  if (IS_WEB) {
+    toast(tr("Open remote desktops in Labterm on your computer."), "info");
+    return;
+  }
+  openTerminal({ kind: "rdp", host_id: h.id, vault_id: h.vaultId, label: h.label || null });
 }
 
 /** Open one of a host's web links in a browser tab. */

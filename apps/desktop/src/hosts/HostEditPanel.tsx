@@ -41,6 +41,7 @@ import { WebLinksSection } from "./WebLinksSection";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
 import { DockerSectionCard, dockerSectionValid } from "./DockerSectionCard";
+import { RdpSectionCard, rdpSectionValid } from "./RdpSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -70,6 +71,7 @@ import {
 import {
   emptyHostForm,
   emptyHostSerial,
+  emptyRdp,
   emptyS3Form,
   emptyWebDavForm,
   errorMessage,
@@ -226,13 +228,15 @@ const primaryOf = (f: HostForm): ConnectTarget | null =>
       : "ssh"
     : f.telnet
       ? "telnet"
-      : f.webdav
-        ? "webdav"
-        : f.s3
-          ? "s3"
-          : f.serial
-            ? "serial"
-            : null;
+      : f.rdp
+        ? "rdp"
+        : f.webdav
+          ? "webdav"
+          : f.s3
+            ? "s3"
+            : f.serial
+              ? "serial"
+              : null;
 
 /** Terminal sections need an address; a WebDAV-only host carries its own URL. */
 
@@ -415,7 +419,13 @@ function HostEditor({
   const readOnly = useActiveVault().readOnly;
   // A console-only device (a board on the bench) may have no network address.
   const consoleOnly =
-    form.serial !== null && !form.ssh && !form.telnet && !form.webdav && !form.s3 && !form.web;
+    form.serial !== null &&
+    !form.ssh &&
+    !form.telnet &&
+    !form.rdp &&
+    !form.webdav &&
+    !form.s3 &&
+    !form.web;
   const addressOk = form.address.trim().length > 0 || (consoleOnly && form.label.trim().length > 0);
   const webdavOk =
     form.webdav === null ||
@@ -440,6 +450,7 @@ function HostEditor({
     webdavOk &&
     s3Ok &&
     dockerSectionValid(form.docker) &&
+    (!form.rdp || rdpSectionValid(form.rdp, form.ssh)) &&
     !save.isPending &&
     !readOnly;
   const sshPortPlaceholder = String(inh?.port ?? 22);
@@ -454,15 +465,17 @@ function HostEditor({
     ? "ssh"
     : form.telnet
       ? "telnet"
-      : form.webdav
-        ? "webdav"
-        : form.s3
-          ? "s3"
-          : form.web
-            ? "web"
-            : form.serial
-              ? "serial"
-              : "none";
+      : form.rdp
+        ? "rdp"
+        : form.webdav
+          ? "webdav"
+          : form.s3
+            ? "s3"
+            : form.web
+              ? "web"
+              : form.serial
+                ? "serial"
+                : "none";
   const selectedTags = (tags.data ?? []).filter((t) => form.tagIds.includes(t.id));
   const selectedTagIds = new Set(form.tagIds);
 
@@ -1164,7 +1177,7 @@ function HostEditor({
               vaultId={vaultId}
               hostId={hostId}
               value={form.web}
-              webOnly={!form.ssh && !form.telnet && !form.webdav && !form.s3}
+              webOnly={!form.ssh && !form.telnet && !form.rdp && !form.webdav && !form.s3}
               inheritedTransportId={inh?.transportId}
               onChange={(w) => set("web", w)}
               onRemove={() => set("web", null)}
@@ -1241,6 +1254,20 @@ function HostEditor({
               label={tr("Add Telnet")}
               onClick={() => set("telnet", emptyTelnet())}
             />
+          )}
+
+          {form.rdp ? (
+            <RdpSectionCard
+              vaultId={vaultId}
+              hostId={hostId}
+              value={form.rdp}
+              hasSsh={form.ssh}
+              inheritedTransportId={inh?.transportId}
+              onChange={(r) => set("rdp", r)}
+              onRemove={() => set("rdp", null)}
+            />
+          ) : (
+            <AddSectionButton label={tr("Add RDP")} onClick={() => set("rdp", emptyRdp())} />
           )}
 
           {form.webdav ? (

@@ -535,6 +535,7 @@ pub const PERMISSIONS: &[&str] = &[
     "connect.sftp",
     "connect.port_forward",
     "connect.telnet",
+    "connect.rdp",
     "connect.serial",
     "connect.mosh",
     "connect.local_terminal",
@@ -597,6 +598,7 @@ pub const CLIENT_ENFORCED_PERMISSIONS: &[&str] = &[
     "keys.export",
     "snippets.run",
     "connect.serial",
+    "connect.rdp",
     "connect.local_terminal",
 ];
 

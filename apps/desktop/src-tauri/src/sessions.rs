@@ -1230,7 +1230,10 @@ async fn open_mosh<R: Runtime>(
 
 fn has_ssh(resolved: &ResolvedHost) -> bool {
     resolved.host.data.ssh_config_id.is_some()
-        || (resolved.telnet.is_none() && resolved.webdav.is_none() && !resolved.host.data.is_bare())
+        || (resolved.telnet.is_none()
+            && resolved.webdav.is_none()
+            && resolved.host.data.rdp.is_none()
+            && !resolved.host.data.is_bare())
 }
 
 /// Which section of a saved host to open: the requested one if the host has
@@ -2137,6 +2140,7 @@ fn remember_on_identity(
         }
         let vault_id = resolved.host.vault_id;
         let mut identity = Identity {
+            domain: None,
             external_id: None,
             label: format!("{username}@{}", resolved.host.data.address),
             username: username.to_string(),

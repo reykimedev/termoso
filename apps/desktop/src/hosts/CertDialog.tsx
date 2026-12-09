@@ -42,6 +42,7 @@ export function CertDialog({
   cert,
   source,
   busy,
+  note,
   onTrust,
   onClose,
 }: {
@@ -49,6 +50,8 @@ export function CertDialog({
   /** Where it came from: read over SSH, or pasted. */
   source: string;
   busy?: boolean;
+  /** What trusting it does; defaults to the web link wording. */
+  note?: string;
   onTrust: () => void;
   onClose: () => void;
 }) {
@@ -75,9 +78,10 @@ export function CertDialog({
           <Row label={tr("SHA-256 fingerprint")} value={cert.fingerprint} mono />
           {expired && <Alert severity="warning">{tr("This certificate has expired.")}</Alert>}
           <Typography variant="caption" color="text.secondary">
-            {tr(
-              "Labterm then trusts this server key on this link's port, also after a renewal with the same key. Other sites and ports are not affected.",
-            )}
+            {note ??
+              tr(
+                "Labterm then trusts this server key on this link's port, also after a renewal with the same key. Other sites and ports are not affected.",
+              )}
           </Typography>
         </Stack>
       </DialogContent>

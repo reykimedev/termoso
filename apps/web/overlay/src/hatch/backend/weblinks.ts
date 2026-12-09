@@ -30,7 +30,7 @@ const MAX_PATH = 1024;
 const MAX_PINS = 8;
 
 /** `webcert::normalize`: `sha256/` and 32 bytes of base64, no repeats. */
-function normalizePins(pins: string[]): string[] {
+export function normalizePins(pins: string[]): string[] {
   const out: string[] = [];
   for (const raw of pins) {
     const p = raw.trim();

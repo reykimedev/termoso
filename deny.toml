@@ -27,7 +27,7 @@ ignore = [
   # key, on the user's own device (timing not observable remotely at the
   # required precision; Ed25519 is the default key type). Re-evaluate when a
   # fixed rsa release exists.
-  { id = "RUSTSEC-2023-0071", reason = "no upstream fix; server does public-key ops only (SAML private ops run in AWS-LC); residual: local SSH RSA userauth signing in russh" },
+  { id = "RUSTSEC-2023-0071", reason = "no upstream fix; server does public-key ops only (SAML private ops run in AWS-LC); residual: local SSH RSA userauth signing in russh, and sspi/picky (RDP sign-in) pull rsa in but Labterm signs in with NTLM only, so no RSA private key is used there" },
   # Unmaintained transitive crates without a known vulnerability: pulled in by
   # Tauri/tera/gtk tooling, not by Labterm code.
   { id = "RUSTSEC-2024-0370", reason = "proc-macro-error via tauri build tooling; compile-time only" },

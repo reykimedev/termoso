@@ -82,6 +82,7 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.core.WebLinkOwnerKind
 import dev.labdex.labterm.core.WebDraft
 import dev.labdex.labterm.core.DockerDraft
+import dev.labdex.labterm.core.RdpDraft
 import dev.labdex.labterm.core.HostItem
 import dev.labdex.labterm.core.TransportItem
 import dev.labdex.labterm.ui.web.WebLinksCard
@@ -391,7 +392,8 @@ private fun HostForm(
         val web = draft.web
         val serial = draft.serial
         val docker = draft.docker
-        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0) + (if (serial != null) 1 else 0)
+        val rdp = draft.rdp
+        val sections = (if (draft.ssh) 1 else 0) + (if (telnet != null) 1 else 0) + (if (rdp != null) 1 else 0) + (if (webdav != null) 1 else 0) + (if (s3 != null) 1 else 0) + (if (web != null) 1 else 0) + (if (serial != null) 1 else 0)
         if (draft.ssh) {
             ProtocolHeader("SSH") { vm.update { it.copy(ssh = false, docker = null) } }
             SshSection(state, draft, vm, inherited, identity)
@@ -426,6 +428,18 @@ private fun HostForm(
                     )
                 }
             }
+        }
+
+        if (rdp != null) {
+            ProtocolHeader("RDP") { vm.update { it.copy(rdp = null) } }
+            RdpSection(
+                draft = rdp,
+                hasSsh = draft.ssh,
+                hosts = state.hosts.filter { it.id != draft.id && it.protocol.equals("ssh", true) },
+                networks = rememberVpnNetworks(repo, draft.vaultId),
+                inheritedTransportId = state.inherited?.transportId,
+                onChange = { r -> vm.update { it.copy(rdp = r) } },
+            )
         }
 
         if (webdav != null) {
@@ -575,7 +589,7 @@ private fun HostForm(
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
-        if (!draft.ssh || telnet == null || webdav == null || s3 == null || web == null || serial == null || docker == null) {
+        if (!draft.ssh || telnet == null || rdp == null || webdav == null || s3 == null || web == null || serial == null || docker == null) {
             Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!draft.ssh) {
                     TextButton(onClick = { vm.update { it.copy(ssh = true) } }) {
@@ -587,6 +601,12 @@ private fun HostForm(
                     TextButton(onClick = { vm.update { it.copy(telnet = TelnetDraft(port = null, username = "", password = null, identityId = null, hasPassword = false)) } }) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Text(stringResource(R.string.add_telnet))
+                    }
+                }
+                if (rdp == null) {
+                    TextButton(onClick = { vm.update { it.copy(rdp = emptyRdpDraft()) } }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(stringResource(R.string.add_rdp))
                     }
                 }
                 if (webdav == null) {
@@ -1550,6 +1570,136 @@ private fun DockerSection(draft: DockerDraft, onChange: (DockerDraft) -> Unit) {
                 { v -> onChange(draft.copy(project = v.trim().lowercase().take(128).ifEmpty { null })) },
                 stringResource(R.string.docker_project),
                 placeholder = stringResource(R.string.docker_project_all),
+            )
+        }
+    }
+}
+
+private fun emptyRdpDraft() = RdpDraft(
+    port = null,
+    username = "",
+    password = null,
+    domain = null,
+    identityId = null,
+    hasPassword = false,
+    transportId = null,
+    viaHostId = null,
+    viaSsh = false,
+    security = "",
+    width = null,
+    height = null,
+    certPins = emptyList(),
+)
+
+private fun desktopSize(v: String): UShort? =
+    v.filter(Char::isDigit).take(4).toIntOrNull()?.coerceAtMost(8192)?.toUShort()
+
+/**
+ * The RDP section: port, login, security, size and the way in. The viewer is
+ * on the desktop app for now; certificates are confirmed there on first use.
+ */
+@Composable
+private fun RdpSection(
+    draft: RdpDraft,
+    hasSsh: Boolean,
+    hosts: List<HostItem>,
+    networks: List<TransportItem>,
+    inheritedTransportId: String?,
+    onChange: (RdpDraft) -> Unit,
+) {
+    SectionCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                stringResource(R.string.rdp_section_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FormField(
+                draft.port?.toString() ?: "",
+                { v -> onChange(draft.copy(port = v.filter(Char::isDigit).take(5).toIntOrNull()?.takeIf { p -> p in 1..65535 }?.toUShort())) },
+                stringResource(R.string.port),
+                placeholder = "3389",
+                keyboard = KeyboardType.Number,
+            )
+            FormField(draft.username, { v -> onChange(draft.copy(username = v)) }, stringResource(R.string.username))
+            PasswordField(
+                password = draft.password,
+                hasPassword = draft.hasPassword,
+                inheritedHint = false,
+                onChange = { v -> onChange(draft.copy(password = v)) },
+            )
+            FormField(
+                draft.domain ?: "",
+                { v -> onChange(draft.copy(domain = v)) },
+                stringResource(R.string.rdp_domain),
+                placeholder = stringResource(R.string.none),
+            )
+            Text(
+                stringResource(R.string.rdp_domain_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val securities = listOf<Pair<String?, String>>(
+                "" to stringResource(R.string.rdp_security_auto),
+                "nla" to stringResource(R.string.rdp_security_nla),
+                "tls" to stringResource(R.string.rdp_security_tls),
+            )
+            PickerRow(
+                label = stringResource(R.string.rdp_security),
+                value = securities.labelOf(draft.security),
+                options = securities,
+                selected = draft.security,
+                onPick = { v -> onChange(draft.copy(security = v ?: "")) },
+                empty = null,
+            )
+            FormField(
+                draft.width?.toString() ?: "",
+                { v -> onChange(draft.copy(width = desktopSize(v))) },
+                stringResource(R.string.rdp_width),
+                keyboard = KeyboardType.Number,
+            )
+            FormField(
+                draft.height?.toString() ?: "",
+                { v -> onChange(draft.copy(height = desktopSize(v))) },
+                stringResource(R.string.rdp_height),
+                keyboard = KeyboardType.Number,
+            )
+            Text(
+                stringResource(R.string.rdp_size_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (hasSsh) {
+                SwitchRow(
+                    title = stringResource(R.string.rdp_via_own_ssh),
+                    checked = draft.viaSsh,
+                    onCheckedChange = { on -> onChange(draft.copy(viaSsh = on, viaHostId = if (on) null else draft.viaHostId)) },
+                )
+            }
+            if (!draft.viaSsh) {
+                val options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) +
+                    hosts.map { it.id to it.label.ifBlank { it.address } }
+                PickerRow(
+                    label = stringResource(R.string.web_through_ssh_host),
+                    value = options.labelOf(draft.viaHostId),
+                    options = options,
+                    selected = draft.viaHostId,
+                    onPick = { id -> onChange(draft.copy(viaHostId = id)) },
+                    empty = null,
+                )
+            }
+            if (!hasSsh && !draft.viaSsh && draft.viaHostId == null) {
+                VpnNetworkPicker(
+                    networks = networks,
+                    selected = draft.transportId,
+                    inheritedId = inheritedTransportId,
+                    onPick = { id -> onChange(draft.copy(transportId = id)) },
+                )
+            }
+            Text(
+                stringResource(R.string.rdp_pins, draft.certPins.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

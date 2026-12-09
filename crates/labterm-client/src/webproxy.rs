@@ -659,10 +659,43 @@ mod route {
                 "this host is reached through a gateway, proxy or jump host: set its web links to go through SSH",
             ));
         }
+        route_dialer(store, &r).await
+    }
+
+    /// How a host's RDP section reaches it when it doesn't go through SSH:
+    /// its own VPN network, else the one the host inherits, LAN direct when
+    /// "direct at home" proves the address, else straight.
+    pub async fn rdp_dialer(store: &Arc<Store>, host_id: Uuid) -> Result<Arc<dyn TransportDial>> {
+        let mut r = store.resolve_host(host_id)?;
+        let rdp = r
+            .host
+            .data
+            .rdp
+            .clone()
+            .ok_or_else(|| ClientError::invalid("this host has no RDP section"))?;
+        if rdp.via_ssh || rdp.via_host_id.is_some() {
+            return Err(ClientError::invalid("this host's RDP goes through SSH"));
+        }
+        if let Some(tid) = rdp.transport_id {
+            r.transport = Some(store.require::<labterm_core::model::Transport>(tid)?);
+        } else if r.host.data.ssh_config_id.is_some()
+            && (r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty())
+        {
+            return Err(ClientError::invalid(
+                "this host is reached through a gateway, proxy or jump host: set its RDP section to go through SSH",
+            ));
+        }
+        route_dialer(store, &r).await
+    }
+
+    async fn route_dialer(
+        store: &Arc<Store>,
+        r: &labterm_core::model::ResolvedHost,
+    ) -> Result<Arc<dyn TransportDial>> {
         let Some(transport) = r.transport.as_ref() else {
             return Ok(Arc::new(DirectDial { pin: None }));
         };
-        let dial = crate::vpn::dialer(store, Some(&r))
+        let dial = crate::vpn::dialer(store, Some(r))
             .ok_or_else(|| ClientError::invalid("this host's VPN network isn't available here"))?;
         if transport.data.direct_first {
             let t = LanTarget {
@@ -683,7 +716,7 @@ mod route {
 }
 
 #[cfg(feature = "vpn")]
-pub use route::host_dialer;
+pub use route::{host_dialer, rdp_dialer};
 
 /// The SSH host a host's web links go through (its Web section's "through
 /// SSH host"), with its label for the address bar. The caller connects it

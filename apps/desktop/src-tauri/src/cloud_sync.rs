@@ -1283,6 +1283,7 @@ mod tests {
         let manual = crate::hosts::save(
             &s,
             &crate::hosts::HostForm {
+                rdp: None,
                 charset: None,
                 backspace: None,
                 id: None,

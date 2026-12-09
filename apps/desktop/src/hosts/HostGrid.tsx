@@ -67,6 +67,7 @@ const CLOUD_SHORT: Record<string, string> = {
 export function hostSubtitle(h: HostCard) {
   const parts: string[] = [...hostProtocols(h)];
   if (h.protocol === "web") parts.push("web");
+  if (h.rdpPort != null) parts.push("rdp");
   if (hasWebDav(h)) parts.push("webdav");
   if (h.console) parts.push(h.consoleSummary ? `serial ${h.consoleSummary}` : "serial");
   if (h.username) parts.push(h.username);
@@ -306,9 +307,11 @@ export function ConnectHostButton({
     ? tr("Add a connection")
     : host.protocol === "web"
       ? tr("Open web UI")
-      : files
-        ? tr("Open Files")
-        : tr("Connect");
+      : host.protocol === "rdp"
+        ? tr("Open remote desktop")
+        : files
+          ? tr("Open Files")
+          : tr("Connect");
   return (
     <Tooltip title={label}>
       <IconButton

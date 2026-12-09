@@ -4,6 +4,7 @@ import { Box } from "@mui/material";
 import type { Uuid } from "@/ipc/types";
 import { TerminalPane } from "./TerminalPane";
 import { WebPane } from "./WebPane";
+import { RdpPane } from "./RdpPane";
 import { ClusterPane } from "@/dashboard/ClusterPane";
 import { DockerPane } from "@/dashboard/DockerPane";
 import { useTerminal } from "./store";
@@ -39,6 +40,8 @@ const PanePortal = memo(function PanePortal({ paneId }: { paneId: Uuid }) {
   return createPortal(
     kind === "web" ? (
       <WebPane paneId={paneId} />
+    ) : kind === "rdp" ? (
+      <RdpPane paneId={paneId} />
     ) : kind === "cluster" ? (
       <ClusterPane paneId={paneId} />
     ) : kind === "docker" ? (

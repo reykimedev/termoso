@@ -212,6 +212,9 @@ pub struct IdentityCard {
     /// Logs in with the account's SSH ID passkeys.
     pub ssh_id: bool,
     pub ssh_id_key_type: Option<SshIdKeyType>,
+    /// Windows domain (RDP), if set.
+    #[serde(default)]
+    pub domain: Option<String>,
     /// Like [`KeyCard::access`].
     pub access: Option<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
@@ -243,6 +246,10 @@ pub struct IdentityForm {
     pub ssh_id: bool,
     #[serde(default)]
     pub ssh_id_key_type: Option<SshIdKeyType>,
+    /// Windows domain for RDP; `None` keeps the stored one, `Some("")`
+    /// clears it.
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 fn label_of(s: &str, what: &str) -> Result<String> {
@@ -1176,6 +1183,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
                 || i.data.ssh_key_id.is_some_and(|k| certs.contains_key(&k)),
             ssh_id: i.data.ssh_id,
             ssh_id_key_type: i.data.ssh_id_key_type,
+            domain: i.data.domain,
             access,
             updated_at: i.updated_at,
         })
@@ -1246,6 +1254,11 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
             .as_ref()
             .and_then(|e| e.data.client_certificate.clone()),
         totp_secret,
+        domain: match &form.domain {
+            Some(d) if d.trim().is_empty() => None,
+            Some(d) => Some(d.trim().to_owned()),
+            None => existing.as_ref().and_then(|e| e.data.domain.clone()),
+        },
     };
     let id = match existing {
         Some(e) => {
@@ -1690,6 +1703,7 @@ mod tests {
         let ident = save_identity(
             &store,
             &IdentityForm {
+                domain: None,
                 id: None,
                 vault_id: vault,
                 label: "ops".into(),
@@ -1709,6 +1723,7 @@ mod tests {
         let pinned = save_identity(
             &store,
             &IdentityForm {
+                domain: None,
                 id: None,
                 vault_id: vault,
                 label: "pinned".into(),
@@ -1741,6 +1756,7 @@ mod tests {
             save_identity(
                 &store,
                 &IdentityForm {
+                    domain: None,
                     id: Some(pinned.id),
                     vault_id: vault,
                     label: "pinned".into(),
@@ -1834,6 +1850,7 @@ mod tests {
         let ident = save_identity(
             &store,
             &IdentityForm {
+                domain: None,
                 id: None,
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1855,6 +1872,7 @@ mod tests {
         let ident2 = save_identity(
             &store,
             &IdentityForm {
+                domain: None,
                 id: Some(ident.id),
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1872,6 +1890,7 @@ mod tests {
         let ident3 = save_identity(
             &store,
             &IdentityForm {
+                domain: None,
                 id: Some(ident.id),
                 vault_id: vault,
                 label: "deploy".into(),
@@ -1895,6 +1914,7 @@ mod tests {
             save_identity(
                 &store,
                 &IdentityForm {
+                    domain: None,
                     id: None,
                     vault_id: vault,
                     label: "x".into(),
@@ -1931,6 +1951,7 @@ mod tests {
         save_identity(
             store,
             &IdentityForm {
+                domain: None,
                 id: None,
                 vault_id: vault,
                 label: "deploy".into(),

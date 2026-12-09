@@ -19,6 +19,9 @@ import type {
   WebLinkOwner,
   WebLinkView,
   WebOpened,
+  RdpEvent,
+  RdpOp,
+  RdpOpened,
   AccessReview,
   AccessReviewDetail,
   AccessReviewItem,
@@ -1052,6 +1055,40 @@ export const clusterTools = (paneId: Uuid, clusterId: Uuid) =>
 export const dockerRead = (paneId: Uuid, hostId: Uuid) =>
   invoke<Dashboard>("docker_read", { paneId, hostId });
 export const dockerClose = (paneId: Uuid) => invoke<null>("docker_close", { paneId });
+
+/** Open a host's remote desktop; screen updates arrive on `onFrame` (binary). */
+export const rdpOpen = (
+  paneId: Uuid,
+  hostId: Uuid,
+  vaultId: Uuid | null,
+  size: { width: number; height: number; scale: number },
+  login: { username?: string | null; password?: string | null },
+  onFrame: (data: ArrayBuffer) => void,
+) => {
+  const frames = new Channel<ArrayBuffer>();
+  frames.onmessage = onFrame;
+  return invoke<RdpOpened>("rdp_open", {
+    paneId,
+    hostId,
+    vaultId,
+    width: size.width,
+    height: size.height,
+    scale: size.scale,
+    username: login.username ?? null,
+    password: login.password ?? null,
+    frames,
+  });
+};
+export const rdpInput = (paneId: Uuid, ops: RdpOp[]) => invoke<null>("rdp_input", { paneId, ops });
+export const rdpResize = (paneId: Uuid, width: number, height: number, scale: number) =>
+  invoke<null>("rdp_resize", { paneId, width, height, scale });
+export const rdpClipboard = (paneId: Uuid, text: string) =>
+  invoke<null>("rdp_clipboard", { paneId, text });
+export const rdpTrust = (paneId: Uuid, accept: boolean) =>
+  invoke<null>("rdp_trust", { paneId, accept });
+export const rdpClose = (paneId: Uuid) => invoke<null>("rdp_close", { paneId });
+export const onRdpEvent = (cb: (e: RdpEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpEvent>("rdp://event", (ev) => cb(ev.payload));
 export const clusterPolicies = (paneId: Uuid, clusterId: Uuid) =>
   invoke<Dashboard>("cluster_policies", { paneId, clusterId });
 export const clusterAlerts = (paneId: Uuid, clusterId: Uuid, tool: ToolRef) =>

@@ -921,6 +921,7 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         web_links: old.web_links,
         web: old.web,
         docker: old.docker,
+        rdp: old.rdp,
         // A section set above makes `is_bare` false on its own.
         no_sections: old.no_sections,
     };
@@ -1297,6 +1298,7 @@ fn plan_shared_identity(v: &VaultState, external_id: &str, req: &IdentityRequest
         "identity",
         id,
         &Identity {
+            domain: None,
             label,
             username,
             password: req.password.clone().filter(|p| !p.is_empty()),
