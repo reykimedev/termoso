@@ -42,6 +42,13 @@ textarea,
   -webkit-user-select: text;
 }
 
+/* Card titles and subtitles (hosts, keys…) can be copied although the card is a button. */
+.labterm-card-text,
+.labterm-card-text * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* Read-only views whose text people copy (dashboards, YAML, logs). */
 .labterm-selectable,
 .labterm-selectable * {
