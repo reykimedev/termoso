@@ -8,6 +8,7 @@ use anyhow::Context;
 use labterm_crypto::aead::Aad;
 use labterm_crypto::keys::SymmetricKey;
 use labterm_crypto::opaque;
+use labterm_crypto::opaque2;
 use labterm_crypto::suite2;
 use labterm_proto::admin::ServerSettings;
 use sqlx::PgPool;
@@ -35,6 +36,11 @@ pub struct Inner {
     pub mailer: Option<Mailer>,
     pub webauthn: Option<Webauthn>,
     pub opaque: opaque::Server,
+    /// OPAQUE suite 2 (P-384), used for accounts that have a suite 2 record.
+    pub opaque2: opaque2::Server,
+    /// Key for choosing the suite of a fake sign-in answer to an unknown
+    /// email (see `Inner::fake_opaque_suite`). Derived from the suite 2 setup.
+    fake_suite_key: zeroize::Zeroizing<[u8; 48]>,
     pub master_key: SymmetricKey,
     pub sso: SsoRegistry,
     /// Command-suggestion model client, when configured.
@@ -107,7 +113,26 @@ impl Inner {
             None => None,
         };
 
-        let opaque = load_opaque_server(&db, &master_key).await?;
+        let opaque = opaque::Server::from_bytes(
+            &load_server_secret(&db, &master_key, "opaque_server_setup", || {
+                opaque::Server::generate().to_bytes()
+            })
+            .await?,
+        )?;
+        let opaque2_bytes = zeroize::Zeroizing::new(
+            load_server_secret(&db, &master_key, "opaque2_server_setup", || {
+                opaque2::Server::generate().to_bytes()
+            })
+            .await?,
+        );
+        let opaque2 = opaque2::Server::from_bytes(&opaque2_bytes)?;
+        let mut fake_suite_key = zeroize::Zeroizing::new([0u8; 48]);
+        suite2::hkdf(
+            &opaque2_bytes,
+            &[],
+            FAKE_SUITE_LABEL,
+            fake_suite_key.as_mut_slice(),
+        )?;
         let sso = SsoRegistry::from_config(&cfg).await?;
         let sshid_host = cfg.sshid_host();
         let landing_host = cfg.landing_host();
@@ -126,6 +151,8 @@ impl Inner {
             mailer,
             webauthn,
             opaque,
+            opaque2,
+            fake_suite_key,
             master_key,
             sso,
             events: broadcast::channel(4096).0,
@@ -222,32 +249,55 @@ impl Inner {
     }
 }
 
-async fn load_opaque_server(
+const FAKE_SUITE_LABEL: &[u8] = b"labterm/v2/opaque-fake-suite";
+
+impl Inner {
+    /// The OPAQUE suite a sign-in for an email with no account is answered
+    /// in, when the client offered both. A keyed hash of the email, so the
+    /// answer is the same on every attempt and an attacker can't tell "no
+    /// account" from "account still on suite 1" by asking twice.
+    pub fn fake_opaque_suite(&self, email: &str) -> u8 {
+        let mut out = [0u8; 1];
+        let ok = suite2::hkdf(
+            self.fake_suite_key.as_slice(),
+            &[],
+            &[FAKE_SUITE_LABEL, b"/", email.as_bytes()].concat(),
+            &mut out,
+        );
+        // HKDF-Expand of one byte can't fail; suite 1 is the safe fallback.
+        if ok.is_ok() && out[0] & 1 == 1 { 2 } else { 1 }
+    }
+}
+
+/// Load a long-lived server secret (OPAQUE server setup), creating it on the
+/// first start. Stored encrypted under the master key.
+async fn load_server_secret(
     db: &PgPool,
     master_key: &SymmetricKey,
-) -> anyhow::Result<opaque::Server> {
-    const NAME: &str = "opaque_server_setup";
-    async fn read(db: &PgPool) -> anyhow::Result<Option<Vec<u8>>> {
+    name: &'static str,
+    generate: impl FnOnce() -> Vec<u8>,
+) -> anyhow::Result<Vec<u8>> {
+    async fn read(db: &PgPool, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
         let row: Option<(Vec<u8>,)> =
             sqlx::query_as("SELECT value FROM server_secrets WHERE name = $1")
-                .bind(NAME)
+                .bind(name)
                 .fetch_optional(db)
                 .await?;
         Ok(row.map(|r| r.0))
     }
-    if read(db).await?.is_none() {
-        let fresh = opaque::Server::generate();
-        let enc = suite2::encrypt(master_key, &Aad::server(NAME), &fresh.to_bytes())?;
+    if read(db, name).await?.is_none() {
+        let fresh = zeroize::Zeroizing::new(generate());
+        let enc = suite2::encrypt(master_key, &Aad::server(name), &fresh)?;
         sqlx::query("INSERT INTO server_secrets (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
-            .bind(NAME)
+            .bind(name)
             .bind(enc)
             .execute(db)
             .await?;
     }
-    let enc = read(db)
+    let enc = read(db, name)
         .await?
-        .context("opaque server setup missing after insert")?;
-    let raw = suite2::decrypt_any(master_key, &Aad::server(NAME), &enc)
+        .with_context(|| format!("{name} missing after insert"))?;
+    let raw = suite2::decrypt_any(master_key, &Aad::server(name), &enc)
         .context("LABTERM_MASTER_KEY does not match the key this database was initialised with")?;
-    Ok(opaque::Server::from_bytes(&raw)?)
+    Ok(raw)
 }

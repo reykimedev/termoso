@@ -86,3 +86,16 @@ fn identities_are_bound() {
     // The same password, but the client believes it is someone else.
     assert!(client_login_finish(st, b"pw", "mallory", &resp).is_err());
 }
+
+#[test]
+fn account_kek_is_hkdf_sha384_of_the_export_key() {
+    let server = Server::generate();
+    let (_, export_key) = register(&server, "erin", b"pw");
+    let kek = account_kek(&export_key).unwrap();
+    let mut want = [0u8; 32];
+    crate::suite2::hkdf(&export_key, &[], b"labterm/v2/account-kek", &mut want).unwrap();
+    assert_eq!(kek.as_bytes(), &want);
+    // Not the suite 1 KEK of the same bytes.
+    let v1 = crate::kdf::derive_key(&export_key, crate::kdf::Label::AccountKek).unwrap();
+    assert_ne!(kek.as_bytes(), v1.as_bytes());
+}

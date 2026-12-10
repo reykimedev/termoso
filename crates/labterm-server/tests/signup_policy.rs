@@ -82,6 +82,7 @@ async fn assert_spent(s: &TestServer, email: &str, sso_session: String) {
         "/auth/login/start",
         None,
         Some(&LoginStartRequest {
+            opaque_request_v2: None,
             email: email.into(),
             opaque_request: request,
             device: device("policy device"),
