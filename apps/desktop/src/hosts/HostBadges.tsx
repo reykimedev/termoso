@@ -8,13 +8,14 @@ import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import PasswordRoundedIcon from "@mui/icons-material/PasswordRounded";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
 import PersonOffOutlinedIcon from "@mui/icons-material/PersonOffOutlined";
+import LinkOffRoundedIcon from "@mui/icons-material/LinkOffRounded";
 import GppMaybeOutlinedIcon from "@mui/icons-material/GppMaybeOutlined";
 import HubOutlinedIcon from "@mui/icons-material/HubOutlined";
 import RouterOutlinedIcon from "@mui/icons-material/RouterOutlined";
 import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
 import BoltRoundedIcon from "@mui/icons-material/BoltRounded";
 import VpnLockRoundedIcon from "@mui/icons-material/VpnLockRounded";
-import type { HostCard, HostReach, HostVpn, VpnState } from "@/ipc/types";
+import type { HostCard, HostCredential, HostReach, HostVpn, VpnState } from "@/ipc/types";
 import { vpnStateLook } from "@/vpn/VpnStateChip";
 import { openVpnNetwork } from "@/vpn/openVpnNetwork";
 import { ReachBadge } from "@/vpn/ReachBadge";
@@ -37,12 +38,43 @@ const AUTH: Record<string, { icon: ComponentType<SvgIconProps>; label: () => str
   password: { icon: PasswordRoundedIcon, label: () => tr("Password") },
 };
 
+/** Where a host's login comes from, as one line: "YubiKey (Personal) via Ops login". */
+export function credentialSource(c: HostCredential): string {
+  const vault =
+    c.vaultKind === "personal"
+      ? tr("Personal")
+      : c.vaultKind === "local"
+        ? tr("This device")
+        : c.vaultName;
+  const from = c.label
+    ? tr("{label} ({vault})", { label: c.label, vault })
+    : tr("Set on the host ({vault})", { vault });
+  return c.memberLabel ? tr("{from} via {login}", { from, login: c.memberLabel }) : from;
+}
+
 /** The same facts, icons and order as the Android host rows. */
 export function hostFacts(h: HostCard): HostFact[] {
   const b = h.badges;
   const out: HostFact[] = [];
   const auth = b?.auth ? AUTH[b.auth] : undefined;
-  if (auth) out.push({ key: "auth", icon: auth.icon, label: auth.label() });
+  if (auth) {
+    const source = b?.credential && !b.credentialUnlinked ? credentialSource(b.credential) : null;
+    out.push({
+      key: "auth",
+      icon: auth.icon,
+      label: source ? `${auth.label()} · ${source}` : auth.label(),
+    });
+  }
+  if (b?.credentialUnlinked) {
+    out.push({
+      key: "link",
+      icon: LinkOffRoundedIcon,
+      label: tr("Link your credential for {login}", {
+        login: b.credential?.memberLabel ?? tr("this login"),
+      }),
+      warn: true,
+    });
+  }
   if (b?.overlayPaused) {
     out.push({
       key: "overlay",

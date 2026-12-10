@@ -123,6 +123,60 @@ pub struct HostBadges {
     /// any unlocked vault. `Some(false)` means the first connect has to
     /// confirm the key. A changed key only shows up when connecting.
     pub host_key_trusted: Option<bool>,
+    /// Where the login a connect would use comes from (SSH hosts).
+    #[serde(default)]
+    pub credential: Option<HostCredential>,
+    /// The host logs in with a team member credential you have not linked
+    /// one of your own credentials to yet: connecting asks you to.
+    #[serde(default)]
+    pub credential_unlinked: bool,
+}
+
+/// The source of a host's login, for the line "YubiKey (Personal) via Ops
+/// login": which credential, in which vault, filling in which team login.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostCredential {
+    /// The credential's label; `None` for a login typed on the host itself.
+    pub label: Option<String>,
+    pub vault_id: Uuid,
+    pub vault_name: String,
+    /// `personal` | `local` | `team`
+    pub vault_kind: String,
+    /// The team's member credential this credential fills in, or waits for
+    /// when [`HostBadges::credential_unlinked`].
+    pub member_label: Option<String>,
+}
+
+/// Where `connect` (after overlays) gets its login from; `team` is the
+/// same host before overlays.
+fn credential_source(
+    store: &Store,
+    team: &labterm_core::model::ResolvedHost,
+    connect: &labterm_core::model::ResolvedHost,
+) -> Result<(Option<HostCredential>, bool)> {
+    let member =
+        store.member_credential(team.identity.as_ref().map(|i| i.id), team.host.vault_id)?;
+    let unlinked = member.is_some() && connect.overlay_id.is_none();
+    let Some(ident) = connect.identity.as_ref() else {
+        return Ok((None, unlinked));
+    };
+    let vault_id = connect.credential_vault();
+    let Ok(vault) = store.vault(vault_id) else {
+        return Ok((None, unlinked));
+    };
+    // An OpenID-only link keeps the team's login under the nil id.
+    let label = (ident.data.is_visible && !ident.id.is_nil()).then(|| ident.data.label.clone());
+    Ok((
+        Some(HostCredential {
+            label,
+            vault_id,
+            vault_name: vault.name,
+            vault_kind: vault.kind.as_str().to_owned(),
+            member_label: member.map(|m| m.data.label),
+        }),
+        unlinked,
+    ))
 }
 
 fn auth_kind(r: &labterm_core::model::ResolvedHost) -> Option<String> {
@@ -1355,7 +1409,14 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         };
         let mut connect = r.clone();
         store.apply_overlays(&mut connect)?;
+        let (credential, credential_unlinked) = if protocol == "ssh" {
+            credential_source(store, &r, &connect)?
+        } else {
+            (None, false)
+        };
         let badges = HostBadges {
+            credential,
+            credential_unlinked,
             auth: if protocol == "ssh" {
                 auth_kind(&connect)
             } else {
@@ -3955,6 +4016,120 @@ mod tests {
         )
         .unwrap();
         assert_eq!(badges(&s).host_key_trusted, Some(true));
+    }
+
+    #[test]
+    fn host_cards_show_where_the_login_comes_from() {
+        use labterm_core::model::{HostOverlay, SshConfig, SshKey};
+        use labterm_core::store::LocalVaultKind;
+        use labterm_proto::entities::OVERLAY_SCOPE_CREDENTIAL;
+        let s = store();
+        let mk = |kind, name: &str| {
+            let id = Uuid::new_v4();
+            s.upsert_vault(
+                id,
+                kind,
+                name,
+                (kind == LocalVaultKind::Team).then(Uuid::new_v4),
+                labterm_proto::vault::VaultRole::Editor,
+                Some(&SymmetricKey::generate()),
+                1,
+            )
+            .unwrap();
+            id
+        };
+        let team = mk(LocalVaultKind::Team, "Lab");
+        let personal = mk(LocalVaultKind::Personal, "Personal");
+        let member = s
+            .insert(
+                team,
+                &Identity {
+                    label: "Ops login".into(),
+                    per_member: true,
+                    is_visible: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cfg = s
+            .insert(
+                team,
+                &SshConfig {
+                    identity_id: Some(member),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let host = s
+            .insert(
+                team,
+                &Host {
+                    label: "db".into(),
+                    address: "db.example.com".into(),
+                    ssh_config_id: Some(cfg),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let badges = || {
+            cards(&s, Some(team))
+                .unwrap()
+                .into_iter()
+                .find(|c| c.id == host)
+                .unwrap()
+                .badges
+        };
+        let b = badges();
+        assert!(b.credential_unlinked);
+        let c = b.credential.unwrap();
+        assert_eq!(c.vault_kind, "team");
+        assert_eq!(c.member_label.as_deref(), Some("Ops login"));
+
+        let key = s
+            .insert(
+                personal,
+                &SshKey {
+                    label: "k".into(),
+                    private_key: "PRIVATE".into(),
+                    key_type: "ed25519".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mine = s
+            .insert(
+                personal,
+                &Identity {
+                    label: "YubiKey".into(),
+                    ssh_key_id: Some(key),
+                    is_visible: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        s.insert(
+            personal,
+            &HostOverlay {
+                target_vault_id: team,
+                scope: OVERLAY_SCOPE_CREDENTIAL.into(),
+                target_id: Some(member),
+                identity_id: Some(mine),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let b = badges();
+        assert!(!b.credential_unlinked && b.overlay);
+        let c = b.credential.unwrap();
+        assert_eq!(c.label.as_deref(), Some("YubiKey"));
+        assert_eq!((c.vault_id, c.vault_kind.as_str()), (personal, "personal"));
+        assert_eq!(c.member_label.as_deref(), Some("Ops login"));
+
+        // The Keychain shows the link from both ends.
+        let theirs = crate::keychain::identities(&s, Some(team)).unwrap();
+        assert_eq!(theirs[0].linked_label.as_deref(), Some("YubiKey"));
+        let ours = crate::keychain::identities(&s, Some(personal)).unwrap();
+        assert_eq!(ours[0].linked_to, vec!["Lab · Ops login".to_string()]);
     }
 
     #[test]

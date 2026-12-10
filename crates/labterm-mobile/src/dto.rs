@@ -215,11 +215,42 @@ pub struct HostBadgesItem {
     pub host_key_trusted: Option<bool>,
     /// An admin credential is set: offer "Connect as admin".
     pub admin_login: bool,
+    /// Where the login comes from (SSH hosts).
+    pub credential: Option<HostCredentialItem>,
+    /// A team member credential you have not linked yet.
+    pub credential_unlinked: bool,
+}
+
+/// See `labterm_client::hosts::HostCredential`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostCredentialItem {
+    /// `None` for a login typed on the host itself.
+    pub label: Option<String>,
+    pub vault_id: String,
+    pub vault_name: String,
+    /// `personal` | `local` | `team`
+    pub vault_kind: String,
+    /// The team's member credential this fills in (or waits for).
+    pub member_label: Option<String>,
+}
+
+impl From<hosts::HostCredential> for HostCredentialItem {
+    fn from(c: hosts::HostCredential) -> Self {
+        Self {
+            label: c.label,
+            vault_id: c.vault_id.to_string(),
+            vault_name: c.vault_name,
+            vault_kind: c.vault_kind,
+            member_label: c.member_label,
+        }
+    }
 }
 
 impl From<hosts::HostBadges> for HostBadgesItem {
     fn from(b: hosts::HostBadges) -> Self {
         Self {
+            credential: b.credential.map(Into::into),
+            credential_unlinked: b.credential_unlinked,
             auth: b.auth,
             overlay: b.overlay,
             overlay_paused: b.overlay_paused,
@@ -1439,6 +1470,13 @@ pub struct IdentityItem {
     pub ssh_id_key_type: Option<SshIdKeyKind>,
     /// Admin credential: used only by "Connect as admin".
     pub is_admin: bool,
+    /// Member credential (team vault): a login without a secret that each
+    /// member links one of their own credentials to.
+    pub per_member: bool,
+    /// Member credential: your linked credential's label, if any.
+    pub linked_label: Option<String>,
+    /// Your credential: the team logins it is linked to ("Vault · Login").
+    pub linked_to: Vec<String>,
     /// Like [`KeyItem::access`].
     pub access: Option<String>,
     pub updated_at: i64,
@@ -1458,6 +1496,9 @@ impl From<keychain::IdentityCard> for IdentityItem {
             ssh_id: i.ssh_id,
             ssh_id_key_type: i.ssh_id_key_type.map(Into::into),
             is_admin: i.is_admin,
+            per_member: i.per_member,
+            linked_label: i.linked_label,
+            linked_to: i.linked_to,
             access: i.access,
             updated_at: millis(i.updated_at),
             has_totp: i.has_totp,

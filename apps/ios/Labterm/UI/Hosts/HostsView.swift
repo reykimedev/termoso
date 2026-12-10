@@ -461,16 +461,36 @@ struct HostBadgesRow: View {
         var warn = false
     }
 
+    /// Where the login comes from, as one line: "YubiKey (Personal) via Ops login".
+    static func credentialSource(_ c: HostCredentialItem) -> String {
+        let vault: String
+        switch c.vaultKind {
+        case "personal": vault = "Personal"
+        case "local": vault = "This device"
+        default: vault = c.vaultName
+        }
+        let from = c.label.map { "\($0) (\(vault))" } ?? "Set on the host (\(vault))"
+        return c.memberLabel.map { "\(from) via \($0)" } ?? from
+    }
+
     private var facts: [Fact] {
         let b = host.badges
         var out: [Fact] = []
+        let source = b.credentialUnlinked ? nil : b.credential.map(Self.credentialSource)
+        func auth(_ symbol: String, _ label: String) {
+            out.append(Fact(id: "auth", symbol: symbol, label: source.map { "\(label) · \($0)" } ?? label))
+        }
         switch b.auth {
-        case "opkssh": out.append(Fact(id: "auth", symbol: "person.text.rectangle", label: "OpenID (opkssh)"))
-        case "ssh_id": out.append(Fact(id: "auth", symbol: "touchid", label: "SSH ID"))
-        case "certificate": out.append(Fact(id: "auth", symbol: "checkmark.shield", label: "Certificate"))
-        case "key": out.append(Fact(id: "auth", symbol: "key", label: "SSH key"))
-        case "password": out.append(Fact(id: "auth", symbol: "ellipsis.rectangle", label: "Password"))
+        case "opkssh": auth("person.text.rectangle", "OpenID (opkssh)")
+        case "ssh_id": auth("touchid", "SSH ID")
+        case "certificate": auth("checkmark.shield", "Certificate")
+        case "key": auth("key", "SSH key")
+        case "password": auth("ellipsis.rectangle", "Password")
         default: break
+        }
+        if b.credentialUnlinked {
+            let login = b.credential?.memberLabel ?? "this login"
+            out.append(Fact(id: "link", symbol: "link.badge.plus", label: "Link your credential for \(login)", warn: true))
         }
         if b.overlayPaused {
             out.append(Fact(id: "overlay", symbol: "person.slash", label: "My credentials paused", warn: true))
