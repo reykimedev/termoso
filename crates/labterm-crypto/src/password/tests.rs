@@ -169,3 +169,11 @@ fn pbkdf2_matches_aws_lc() {
     );
     assert_eq!(*ours, theirs);
 }
+
+#[test]
+fn salts_from_slices_checks_lengths() {
+    let s = PasswordSalts::generate();
+    assert_eq!(PasswordSalts::from_slices(&s.pbkdf2, &s.argon2).unwrap(), s);
+    assert!(PasswordSalts::from_slices(&s.pbkdf2[1..], &s.argon2).is_err());
+    assert!(PasswordSalts::from_slices(&s.pbkdf2, &[0; 8]).is_err());
+}

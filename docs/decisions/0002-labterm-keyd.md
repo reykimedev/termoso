@@ -33,6 +33,10 @@ secrets would go to OpenBao, and Labdex holds references only.
   team audit log.
 - Until keyd exists, automation keys stay 0600 files (no interim TPM step).
 
+**Amended (Mike, 2026-12-10):** keyd reads from its own small suite 2 team vault instead of a
+collection, until collection grants move to CNSA keys (CNSA 2.0 step 5). See
+[KEYD.md, Enrolment](../KEYD.md#1-enrolment).
+
 ## Alternatives
 
 - **Keep 0600 files:** simple, but no audit, no revocation and keys that leak for ever.
