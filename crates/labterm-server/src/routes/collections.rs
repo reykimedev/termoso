@@ -2,7 +2,8 @@
 //!
 //! The server stores the signed membership log and the key envelopes but
 //! can't write either: entries are signed by managers' clients, envelopes are
-//! `crypto_box`es from a manager. It still replays the log on every append
+//! `crypto_box`es from a manager (suite 1) or ML-KEM-1024 envelopes signed
+//! with ML-DSA-87 once the log switched to suite 2 (`docs/CNSA2.md`). It still replays the log on every append
 //! (`labterm_crypto::memberlog::verify_log`), so it keeps a consistent view of
 //! who is a member for the pull filter and the push rules, and refuses a log
 //! that a client would reject anyway.
@@ -14,8 +15,8 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use labterm_crypto::encoding::{b64, unb64};
-use labterm_crypto::grant::KeyScope;
-use labterm_crypto::memberlog::{LogBody, LogEntry, LogState, Mode, verify_log};
+use labterm_crypto::grant::{ENVELOPE_V2_LEN, KeyScope, is_scoped_key_v2};
+use labterm_crypto::memberlog::{LogBody, LogEntry, LogState, Mode, Suite2Keys, verify_log};
 use labterm_crypto::signing::AccountIdentity;
 use labterm_proto::collection::*;
 use labterm_proto::entities::{SyncEntity, is_personal_only_kind, is_valid_kind};
@@ -34,8 +35,10 @@ use crate::routes::sync::{Row, SELECT, check_protocol, err, fetch_entity_in, nex
 use crate::routes::vaults::{self, Access};
 use crate::state::AppState;
 
-/// Most bytes of one key envelope.
+/// Most bytes of one suite 1 key envelope (base64).
 const MAX_ENVELOPE_BYTES: usize = 1024;
+/// Bytes of one suite 2 key envelope (base64 of [`ENVELOPE_V2_LEN`]).
+const ENVELOPE_V2_B64_LEN: usize = ENVELOPE_V2_LEN.div_ceil(3) * 4;
 
 struct Collection {
     id: Uuid,
@@ -153,6 +156,29 @@ pub(crate) async fn check_identity(
     }
 }
 
+/// Suite 2 keys in the log must be the account's registered ones (which the
+/// account bound to its suite 1 keys with a proof when it published them).
+async fn check_suite2_keys(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: &str,
+    keys: &Suite2Keys,
+) -> ApiResult<()> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT suite2_kem_public, suite2_sign_public FROM users WHERE id = $1")
+            .bind(user_uuid(user_id)?)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match row {
+        Some((Some(kem), Some(sign))) if kem == b64(&keys.kem) && sign == b64(&keys.sign) => Ok(()),
+        Some((None, _) | (_, None)) => Err(Error::bad_request(
+            "An account in the log hasn't published its post-quantum keys yet",
+        )),
+        _ => Err(Error::bad_request(
+            "A post-quantum key in the log isn't the account's registered key",
+        )),
+    }
+}
+
 /// Checks on new entries beyond what the replay enforces: the caller wrote
 /// them, and named members are vault members with their registered key.
 async fn check_new_entries(
@@ -172,6 +198,14 @@ async fn check_new_entries(
                 user_id, identity, ..
             }
             | LogBody::ReKey { user_id, identity } => Some((user_id, identity)),
+            LogBody::SwitchToSuite2 { keys } => {
+                check_suite2_keys(tx, &e.author, keys).await?;
+                None
+            }
+            LogBody::SetSuite2Keys { user_id, keys } => {
+                check_suite2_keys(tx, user_id, keys).await?;
+                None
+            }
             _ => None,
         };
         if let Some((user_id, identity)) = named {
@@ -256,8 +290,26 @@ async fn store_grants(
         return Err(Error::forbidden("Only managers hand out keys"));
     }
     for g in grants {
-        if g.envelope.len() > MAX_ENVELOPE_BYTES || unb64(&g.envelope).is_err() {
+        // A log on ML-DSA-87 hands out keys only in suite 2 envelopes
+        // (ML-KEM-1024 + ML-DSA-87), and an older log only in suite 1 ones.
+        let ok = if state.is_suite2() {
+            g.envelope.len() == ENVELOPE_V2_B64_LEN && is_scoped_key_v2(&g.envelope)
+        } else {
+            g.envelope.len() <= MAX_ENVELOPE_BYTES
+                && !is_scoped_key_v2(&g.envelope)
+                && unb64(&g.envelope).is_ok()
+        };
+        if !ok {
             return Err(Error::bad_request("Malformed key envelope"));
+        }
+        if state.is_suite2()
+            && state
+                .member(&g.user_id.to_string())
+                .is_some_and(|m| m.suite2.is_none())
+        {
+            return Err(Error::bad_request(
+                "That member has no post-quantum keys in the group's log yet",
+            ));
         }
         if i64::from(g.version) != state.version() as i64 {
             return Err(Error::bad_request("Keys must be for the current version"));
@@ -346,6 +398,8 @@ fn log_kinds(entries: &[LogEntry]) -> Vec<&'static str> {
             LogBody::RemoveRule { .. } => "remove_rule",
             LogBody::Rotate { .. } => "rotate",
             LogBody::TakeOver => "take_over",
+            LogBody::SwitchToSuite2 { .. } => "switch_suite2",
+            LogBody::SetSuite2Keys { .. } => "set_suite2_keys",
         })
         .collect()
 }

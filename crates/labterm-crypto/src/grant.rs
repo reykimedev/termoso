@@ -124,6 +124,100 @@ pub fn open_scoped_key(
     SymmetricKey::from_slice(&plaintext[expected.len()..])
 }
 
+// ---------------------------------------------------------------------------
+// Suite 2 (CNSA 2.0, docs/CNSA2.md)
+// ---------------------------------------------------------------------------
+
+const ENVELOPE_TAG_V2: u8 = 0x03;
+const LABEL_V2: &str = "labterm/v2/scoped-key";
+const SIG_LABEL_V2: &str = "labterm/v2/scoped-key-sig";
+
+/// Length of a suite 2 scoped-key envelope: tag, sealed key, signature.
+pub const ENVELOPE_V2_LEN: usize =
+    1 + crate::suite2::SEALED_KEY_LEN + crate::suite2::DSA_SIGNATURE_LEN;
+
+fn context_v2(scope: &KeyScope, version: u64) -> Vec<u8> {
+    let mut c = Canon::new(LABEL_V2);
+    scope.encode(&mut c);
+    c.u64(version);
+    c.finish()
+}
+
+fn signed_v2(
+    scope: &KeyScope,
+    version: u64,
+    recipient: &crate::suite2::KemPublicKey,
+    sealed: &[u8],
+) -> Vec<u8> {
+    let mut c = Canon::new(SIG_LABEL_V2);
+    scope.encode(&mut c);
+    c.u64(version)
+        .bytes(&crate::suite2::sha384(&recipient.to_bytes()))
+        .bytes(sealed);
+    c.finish()
+}
+
+/// Suite 2 [`seal_scoped_key`]: version `version` of the key for `scope`,
+/// sealed with ML-KEM-1024 to `recipient` (bound to the scope and version)
+/// and signed by `sender` (a manager) with ML-DSA-87 over the scope, the
+/// version, the recipient key and the sealed key. Returns base64:
+///
+/// ```text
+/// 0x03 ‖ sealed key (1617 B) ‖ ML-DSA-87 signature (4627 B)
+/// ```
+///
+/// Unlike the suite 1 `crypto_box`, the recipient can't make an envelope
+/// that looks like it came from a manager: only the manager's signing key
+/// signs.
+pub fn seal_scoped_key_v2(
+    sender: &crate::suite2::SigningKeyPair,
+    recipient: &crate::suite2::KemPublicKey,
+    scope: &KeyScope,
+    version: u64,
+    key: &SymmetricKey,
+) -> Result<String, CryptoError> {
+    let sealed = crate::suite2::seal_key(recipient, key, &context_v2(scope, version))?;
+    let sig = sender.sign(
+        &signed_v2(scope, version, recipient, &sealed),
+        SIG_LABEL_V2.as_bytes(),
+    )?;
+    let mut out = Vec::with_capacity(ENVELOPE_V2_LEN);
+    out.push(ENVELOPE_TAG_V2);
+    out.extend_from_slice(&sealed);
+    out.extend_from_slice(&sig);
+    Ok(b64(&out))
+}
+
+/// Open an envelope made by [`seal_scoped_key_v2`]. `sender` must be the
+/// ML-DSA-87 key of a manager the caller accepts; `scope` and `version` are
+/// what the caller asked for. Fails with [`CryptoError::Signature`] if
+/// `sender` didn't sign it for us, and with [`CryptoError::Decrypt`] if it
+/// was sealed for another scope, version or recipient.
+pub fn open_scoped_key_v2(
+    me: &crate::suite2::KemKeyPair,
+    sender: &crate::suite2::VerifyingKey,
+    scope: &KeyScope,
+    version: u64,
+    envelope: &str,
+) -> Result<SymmetricKey, CryptoError> {
+    let bytes = unb64(envelope)?;
+    if bytes.len() != ENVELOPE_V2_LEN || bytes[0] != ENVELOPE_TAG_V2 {
+        return Err(CryptoError::Envelope);
+    }
+    let (sealed, sig) = bytes[1..].split_at(crate::suite2::SEALED_KEY_LEN);
+    sender.verify(
+        &signed_v2(scope, version, &me.public(), sealed),
+        SIG_LABEL_V2.as_bytes(),
+        sig,
+    )?;
+    crate::suite2::open_key(me, sealed, &context_v2(scope, version))
+}
+
+/// Whether `envelope` is a suite 2 scoped-key envelope (by tag and length).
+pub fn is_scoped_key_v2(envelope: &str) -> bool {
+    unb64(envelope).is_ok_and(|b| b.len() == ENVELOPE_V2_LEN && b[0] == ENVELOPE_TAG_V2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +303,110 @@ mod tests {
             open_scoped_key(&me, &pk(&me), &scope, 1, &b64(&bytes)),
             Err(CryptoError::Envelope)
         ));
+    }
+
+    mod v2 {
+        use super::super::*;
+        use crate::suite2::{KemKeyPair, SigningKeyPair};
+
+        #[test]
+        fn opens_only_for_the_bound_scope_version_sender_and_recipient() {
+            let manager = SigningKeyPair::generate();
+            let member = KemKeyPair::generate();
+            let ck = SymmetricKey::generate();
+            let scope = KeyScope::collection("v1", "c1");
+            let env = seal_scoped_key_v2(&manager, &member.public(), &scope, 3, &ck).unwrap();
+            assert!(is_scoped_key_v2(&env));
+            assert_eq!(unb64(&env).unwrap().len(), ENVELOPE_V2_LEN);
+
+            let opened = open_scoped_key_v2(&member, &manager.public(), &scope, 3, &env).unwrap();
+            assert_eq!(opened.as_bytes(), ck.as_bytes());
+
+            for (s, v) in [
+                (KeyScope::collection("v1", "c2"), 3),
+                (KeyScope::vault("v1"), 3),
+                (scope.clone(), 4),
+            ] {
+                assert!(matches!(
+                    open_scoped_key_v2(&member, &manager.public(), &s, v, &env),
+                    Err(CryptoError::Signature)
+                ));
+            }
+            // Signed by someone else, or not for us.
+            let other = SigningKeyPair::generate();
+            assert!(matches!(
+                open_scoped_key_v2(&member, &other.public(), &scope, 3, &env),
+                Err(CryptoError::Signature)
+            ));
+            assert!(
+                open_scoped_key_v2(&KemKeyPair::generate(), &manager.public(), &scope, 3, &env)
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn the_recipient_cannot_forge_a_manager_envelope() {
+            // Anyone can seal to the member's public key; only the manager signs.
+            let manager = SigningKeyPair::generate();
+            let member = KemKeyPair::generate();
+            let scope = KeyScope::vault("v1");
+            let forger = SigningKeyPair::generate();
+            let planted = seal_scoped_key_v2(
+                &forger,
+                &member.public(),
+                &scope,
+                1,
+                &SymmetricKey::generate(),
+            )
+            .unwrap();
+            assert!(open_scoped_key_v2(&member, &manager.public(), &scope, 1, &planted).is_err());
+
+            // Re-signing someone else's sealed key over another recipient fails too.
+            let env = seal_scoped_key_v2(
+                &manager,
+                &member.public(),
+                &scope,
+                1,
+                &SymmetricKey::generate(),
+            )
+            .unwrap();
+            let mut bytes = unb64(&env).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 1;
+            assert!(
+                open_scoped_key_v2(&member, &manager.public(), &scope, 1, &b64(&bytes)).is_err()
+            );
+        }
+
+        #[test]
+        fn suite1_and_malformed_envelopes_are_rejected() {
+            let manager = SigningKeyPair::generate();
+            let member = KemKeyPair::generate();
+            let scope = KeyScope::vault("v1");
+            let x = KeyPair::generate();
+            let v1 = seal_scoped_key(
+                &x,
+                &PublicKey::from(x.public_bytes()),
+                &scope,
+                1,
+                &SymmetricKey::generate(),
+            )
+            .unwrap();
+            assert!(!is_scoped_key_v2(&v1));
+            assert!(matches!(
+                open_scoped_key_v2(&member, &manager.public(), &scope, 1, &v1),
+                Err(CryptoError::Envelope)
+            ));
+            assert!(matches!(
+                open_scoped_key_v2(
+                    &member,
+                    &manager.public(),
+                    &scope,
+                    1,
+                    &b64(&[ENVELOPE_TAG_V2; 9])
+                ),
+                Err(CryptoError::Envelope)
+            ));
+        }
     }
 }

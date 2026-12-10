@@ -493,3 +493,147 @@ async fn team_vault_upgrade_waits_for_old_clients() {
         .unwrap();
     assert_eq!(a.api.vault(vault.id).await.unwrap().suite, 2);
 }
+
+#[tokio::test]
+async fn restricted_group_log_switches_once_every_member_has_suite2_keys() {
+    use labterm_core::sync::{SyncEngine, SyncOptions};
+    use labterm_crypto::grant::is_scoped_key_v2;
+    use labterm_crypto::memberlog::Mode;
+    use labterm_crypto::signing::AccountSigner;
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("s2-log-a");
+    let bob_email = unique_email("s2-log-b");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (_, bob_pair, bob) = register_old_client(s, &bob_email).await;
+    s.verify_email_if_mail(&alice_email, &a.store.account_secrets().unwrap().token)
+        .await;
+    s.verify_email_if_mail(&bob_email, bob.token().as_deref().unwrap())
+        .await;
+    let alice = a.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest {
+            name: "Groups".into(),
+        })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    bob.accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+    let bob_id = bob.account().await.unwrap().user.id;
+    // Bob's old app published its Ed25519 signing key, but has no suite 2 keys.
+    let bob_signer = AccountSigner::derive(&bob_pair).unwrap();
+    bob.put_signing_key(&labterm_proto::account::PublishSigningKeyRequest {
+        sign_public: labterm_crypto::encoding::b64(&bob_signer.identity().sign_public),
+        proof: labterm_crypto::encoding::b64(&bob_signer.binding_proof(&bob_id.to_string())),
+    })
+    .await
+    .unwrap();
+
+    let key = SymmetricKey::generate();
+    let vault = a
+        .api
+        .create_team_vault(
+            team.id,
+            &CreateVaultRequest {
+                id: None,
+                name: "Mixed".into(),
+                members: vec![
+                    VaultMemberUpsert {
+                        user_id: alice.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: sealed::seal_vault_key(
+                            a.store.account_secrets().unwrap().private_key.public(),
+                            &key,
+                        )
+                        .unwrap(),
+                    },
+                    VaultMemberUpsert {
+                        user_id: bob_id,
+                        role: VaultRole::Editor,
+                        sealed_key: sealed::seal_vault_key(bob_pair.public(), &key).unwrap(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    account::refresh_vaults(&a.api, &a.store).await.unwrap();
+    let ea = SyncEngine::new(a.api.clone(), a.store.clone(), SyncOptions::default());
+    let coll = ea.create_collection(vault, "Prod").await.unwrap();
+    let bob_fp = bob_signer.identity().short_fingerprint();
+    ea.add_collection_member(vault, coll, bob_id, Mode::Read, &bob_fp)
+        .await
+        .unwrap();
+
+    // Bob has no suite 2 keys: the log waits, without an error.
+    let r = ea.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    let state = a.store.collection_log(coll).unwrap().unwrap();
+    assert!(!state.is_suite2());
+
+    // Bob signs in with an updated app, which publishes his suite 2 keys.
+    let b = login(s, &bob_email, PASSWORD).await;
+    account::refresh_vaults(&b.api, &b.store).await.unwrap();
+
+    // Alice's next sync switches the log, confirms Bob's keys and hands out
+    // the key again in suite 2 envelopes; the switch owes a rotation.
+    let r = ea.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    let state = a.store.collection_log(coll).unwrap().unwrap();
+    assert!(state.is_suite2() && state.rotation_owed());
+    assert!(state.members().values().all(|m| m.suite2.is_some()));
+    let envelope = |d: &common::Device| {
+        let api = d.api.clone();
+        async move {
+            api.collection_keys(coll)
+                .await
+                .unwrap()
+                .keys
+                .into_iter()
+                .map(|k| k.envelope)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(envelope(&a).await.iter().all(|e| is_scoped_key_v2(e)));
+
+    // Bob's updated app opens it.
+    let eb = SyncEngine::new(b.api.clone(), b.store.clone(), SyncOptions::default());
+    let r = eb.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    assert!(b.store.collections(vault).unwrap()[0].unlocked);
+
+    // Alice rotates: key 2 goes out in suite 2 envelopes only, and Bob's
+    // app takes it.
+    ea.rotate_collection(vault, coll).await.unwrap();
+    assert!(
+        !a.store
+            .collection_log(coll)
+            .unwrap()
+            .unwrap()
+            .rotation_owed()
+    );
+    let r = eb.sync_once().await.unwrap();
+    assert!(r.errors.is_empty(), "{r:?}");
+    let info = &b.store.collections(vault).unwrap()[0];
+    assert!(info.unlocked && info.version == 2);
+    let bob_keys = envelope(&b).await;
+    assert!(!bob_keys.is_empty() && bob_keys.iter().all(|e| is_scoped_key_v2(e)));
+}
