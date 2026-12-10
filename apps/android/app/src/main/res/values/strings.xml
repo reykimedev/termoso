@@ -2149,6 +2149,14 @@
     <string name="link_credential_explain">This host logs in with the team\'s “%1$s”. Each member links a credential of their own to it; nobody else sees which one.</string>
     <string name="member_credential">Member credential</string>
     <string name="member_credential_hint">Holds no password or key: each member links a credential of their own to it. Members who haven\'t are asked to when they connect.</string>
+    <string name="link_to_team_credential">Link to team credential</string>
+    <string name="link_to_team_explain">Pick which of your keys fills each team login. The team never sees which one you linked.</string>
+    <string name="link_to_team_skipped">%1$d selected items log in without a key and can\'t be linked.</string>
+    <string name="link_to_team_none">None of your team vaults has a member credential yet. A vault manager makes one in the team vault\'s Keychain with “Member credential”.</string>
+    <string name="link_to_team_done">Linked %1$d team logins</string>
+    <string name="link_keep">Keep as is</string>
+    <string name="link_leave_unlinked">Leave unlinked</string>
+    <string name="link_pick_key">key</string>
     <string name="member_username_hint">Empty: each member\'s own name. {handle}: their SSH ID handle.</string>
     <string name="netbird_sign_in_starting">Contacting the NetBird server…</string>
     <string name="netbird_connected_to">Connected to %1$s</string>
