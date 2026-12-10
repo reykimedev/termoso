@@ -14,6 +14,7 @@ import { usePaneMoveActions } from "./paneMoveMenu";
 import { useHosts } from "@/ipc/hooks";
 import type { Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
+import { AdminChip, isAdminTarget } from "@/components/AdminChip";
 
 interface Props {
   tabId: string;
@@ -120,6 +121,9 @@ function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
         bgcolor: active ? "surface.highest" : "transparent",
         "&:hover": { bgcolor: active ? "surface.highest" : "action.hover" },
         "&:hover .row-close": { opacity: 1 },
+        boxShadow: isAdminTarget(pane.target)
+          ? "inset 3px 0 0 0 var(--mui-palette-error-main)"
+          : undefined,
       }}
     >
       {host ? (
@@ -141,6 +145,7 @@ function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
           {subtitle}
         </Typography>
       </Box>
+      {isAdminTarget(pane.target) && <AdminChip />}
       <StatusDot status={pane.status} />
       <Tooltip title={tr("Close session")}>
         <IconButton

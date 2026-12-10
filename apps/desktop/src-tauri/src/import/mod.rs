@@ -723,6 +723,7 @@ pub fn apply(
         let telnet = h.protocol == "telnet";
         let password = h.password.clone().filter(|p| !p.is_empty());
         let form = HostForm {
+            admin_identity_id: None,
             rdp: None,
             charset: None,
             backspace: None,
@@ -1142,6 +1143,7 @@ fn ensure_proxy(
         Some(store.insert(
             vault_id,
             &Identity {
+                is_admin: false,
                 domain: None,
                 external_id: None,
                 label: format!("{}:{} proxy", p.host, p.port),
@@ -1214,6 +1216,7 @@ fn build_chain(
             Some(id) => id,
             None => {
                 let form = HostForm {
+                    admin_identity_id: None,
                     rdp: None,
                     charset: None,
                     backspace: None,

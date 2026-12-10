@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.TabGroup
 import dev.labdex.labterm.data.TerminalSession
+import dev.labdex.labterm.ui.components.AdminChip
 import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.core.SessionState
 
@@ -84,7 +85,8 @@ fun TabSwitcherButton(
 ) {
     val state by session.state.collectAsStateWithLifecycle()
     val detected by session.detectedOs.collectAsStateWithLifecycle()
-    val accent = MaterialTheme.colorScheme.primary
+    // Admin sessions read red at a glance.
+    val accent = if (session.admin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     val fg = when (state) {
         is SessionState.Failed -> MaterialTheme.colorScheme.error
         else -> accent
@@ -114,6 +116,7 @@ fun TabSwitcherButton(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (session.admin) AdminChip()
         // Tab counter as in a mobile browser: a small rounded square with the number.
         Box(
             Modifier
@@ -220,8 +223,11 @@ private fun TabCard(
     val state by session.state.collectAsStateWithLifecycle()
     val groupIds by session.tabGroupIds.collectAsStateWithLifecycle()
     val detected by session.detectedOs.collectAsStateWithLifecycle()
-    val accent = MaterialTheme.colorScheme.primary
-    val outline = if (active) accent else MaterialTheme.colorScheme.outlineVariant
+    val accent = if (session.admin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val outline = when {
+        active || session.admin -> accent
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
     val fg = when {
         state is SessionState.Failed -> MaterialTheme.colorScheme.error
         active -> accent
@@ -313,6 +319,7 @@ private fun TabCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (session.admin) AdminChip()
             groupIds.mapNotNull { tabGroups[it] }.take(3).forEach { TabGroupDot(it, size = 8) }
             IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_session), tint = fg, modifier = Modifier.size(18.dp))

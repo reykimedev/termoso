@@ -219,6 +219,7 @@ mod tests {
                         host_id: Uuid::nil(),
                         vault_id: None,
                         protocol: None,
+                        admin: false,
                     }),
                 }],
             }),

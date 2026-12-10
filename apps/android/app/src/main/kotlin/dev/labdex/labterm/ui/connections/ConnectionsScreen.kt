@@ -87,6 +87,7 @@ import dev.labdex.labterm.data.Workspace
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.components.ChevronRow
+import dev.labdex.labterm.ui.components.AdminChip
 import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.ui.components.IconTile
 import dev.labdex.labterm.ui.components.ListRow
@@ -599,6 +600,7 @@ private fun ActiveSessionRow(
             if (session.isView) IconTile(Icons.Filled.Groups) else HostAvatar(detected ?: session.savedOsName, icon = session.hostIcon, color = session.hostColor)
         },
         trailing = {
+            if (session.admin) AdminChip()
             Box {
                 ItemMoreButton({ menu = true }, stringResource(R.string.session_actions))
                 if (menu) ItemActionsSheet(

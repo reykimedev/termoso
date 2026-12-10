@@ -35,6 +35,7 @@ import { WebDavAuthFields } from "./WebDavAuthFields";
 import { ServerKeyField } from "./ServerKeyField";
 import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
+import { AdminCredentialField } from "./AdminCredentialField";
 import { WebLinksSection } from "./WebLinksSection";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
@@ -871,6 +872,11 @@ function HostEditor({
                 value={form.oidcKeyId}
                 inherited={inh?.oidcKeyId ?? null}
                 onChange={(v) => set("oidcKeyId", v)}
+              />
+              <AdminCredentialField
+                vaultId={vaultId}
+                value={form.adminIdentityId ?? null}
+                onChange={(v) => set("adminIdentityId", v)}
               />
               {/* Not behind "Show more": which way the host is reached is
                   as basic as its address, and a set network must be visible. */}

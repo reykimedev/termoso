@@ -403,6 +403,7 @@ fn app() -> (Arc<LabtermApp>, tempfile::TempDir) {
 
 fn opts() -> TerminalOptions {
     TerminalOptions {
+        admin: false,
         cols: 40,
         rows: 6,
         term_type: String::new(),
@@ -472,6 +473,7 @@ fn connecting_checks_the_host_vault() {
             host.id.clone(),
             other.clone(),
             TerminalOptions {
+                admin: false,
                 transport: Transport::Telnet,
                 ..opts()
             },
@@ -655,6 +657,7 @@ fn keychain_and_identities() {
 
     let ident = app
         .save_identity(IdentityDraft {
+            is_admin: None,
             id: None,
             vault_id: vault.clone(),
             label: "deploy".into(),
@@ -699,6 +702,7 @@ fn sshid_identity_and_signed_out_view() {
     // An identity may log in with SSH ID alone (no username / password / key).
     let ident = app
         .save_identity(IdentityDraft {
+            is_admin: None,
             id: None,
             vault_id: vault.clone(),
             label: "me".into(),
@@ -950,6 +954,7 @@ async fn telnet_quick_and_saved_host() {
             ssh_only.id,
             local_vault(&app),
             TerminalOptions {
+                admin: false,
                 transport: Transport::Telnet,
                 ..opts()
             },
@@ -1441,6 +1446,7 @@ async fn saved_host_over_mosh() {
             host.id.clone(),
             local_vault(&app),
             TerminalOptions {
+                admin: false,
                 transport: Transport::Ssh,
                 ..opts()
             },

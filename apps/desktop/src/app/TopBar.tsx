@@ -96,6 +96,7 @@ import { IS_MAC, MAC_TRAFFIC_LIGHTS_WIDTH } from "@/lib/platform";
 import { withHint } from "./shortcuts";
 import { useEffect, useState } from "react";
 import { tr, trn } from "@/i18n";
+import { AdminChip, isAdminTarget } from "@/components/AdminChip";
 
 /**
  * Persistent top strip, doubling as the window title bar (the native frame is
@@ -380,6 +381,7 @@ export function TerminalTopTab({
   onGhost: (at: { beforeId: string | null } | null) => void;
 }) {
   const pane = useTerminal((s) => s.panes[tab.activePaneId]);
+  const admin = useTerminal((s) => tab.paneIds.some((id) => isAdminTarget(s.panes[id]?.target)));
   const title = useTerminal((s) => tabTitle(tab, s));
   const tabs = useTerminal((s) => s.tabs);
   const hosts = useHosts(null);
@@ -398,6 +400,7 @@ export function TerminalTopTab({
   );
   const myGroups = groups.filter((g) => tab.groupIds.includes(g.id));
   const accent = myGroups[0]?.color;
+  const tipParts = [...(admin ? [tr("Admin session")] : []), ...myGroups.map((g) => g.name)];
   const paneHost = pane.hostId ? hosts.data?.find((h) => h.id === pane.hostId) : null;
   // A connected tab shows its host's tile (icon and colour), like the host list.
   const hostTile =
@@ -683,9 +686,8 @@ export function TerminalTopTab({
         }
         label={title}
         accent={accent}
-        tooltip={
-          myGroups.length > 0 ? `${title} · ${myGroups.map((g) => g.name).join(", ")}` : undefined
-        }
+        danger={admin}
+        tooltip={tipParts.length > 0 ? [title, ...tipParts].join(" · ") : undefined}
         editor={
           renaming ? (
             <InlineName
@@ -703,6 +705,7 @@ export function TerminalTopTab({
         trailing={
           !workspace && tab.paneIds.length === 1 ? (
             <>
+              {admin && <AdminChip />}
               <PqBadge algorithms={pane.algorithms} size={13} />
               {active && pane.status === "connected" && <MultiplayerTabButton paneId={pane.id} />}
             </>
@@ -749,6 +752,8 @@ interface TopTabProps {
   fluid?: boolean;
   /** Colour of the tab's first tab group, shown as a strip along its bottom edge. */
   accent?: string;
+  /** Admin session: red outline and tint. */
+  danger?: boolean;
   /** Tooltip text when it should say more than the label. */
   tooltip?: string;
 }
@@ -831,6 +836,7 @@ function TopTab({
   faded,
   fluid,
   accent,
+  danger,
   tooltip,
 }: TopTabProps) {
   return (
@@ -876,12 +882,24 @@ function TopTab({
                 ? "2px 0 0 0 var(--mui-palette-primary-main)"
                 : dropSide === "into"
                   ? "inset 0 0 0 1.5px var(--mui-palette-primary-main)"
-                  : "none",
+                  : danger
+                    ? "inset 0 0 0 1.5px var(--mui-palette-error-main)"
+                    : "none",
           bgcolor:
-            dropSide === "into" ? "action.selected" : active ? "surface.highest" : "transparent",
+            dropSide === "into"
+              ? "action.selected"
+              : danger
+                ? (t) => alpha(t.palette.error.main, active ? 0.22 : 0.1)
+                : active
+                  ? "surface.highest"
+                  : "transparent",
           color: active ? "text.primary" : "text.secondary",
           "&:hover": {
-            bgcolor: active ? "surface.highest" : "action.hover",
+            bgcolor: danger
+              ? (t) => alpha(t.palette.error.main, 0.22)
+              : active
+                ? "surface.highest"
+                : "action.hover",
             color: "text.primary",
           },
           "&:hover .tab-close": { opacity: 1 },
