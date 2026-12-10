@@ -158,7 +158,7 @@ pub(crate) async fn check_identity(
 
 /// Suite 2 keys in the log must be the account's registered ones (which the
 /// account bound to its suite 1 keys with a proof when it published them).
-async fn check_suite2_keys(
+pub(crate) async fn check_suite2_keys(
     tx: &mut Transaction<'_, Postgres>,
     user_id: &str,
     keys: &Suite2Keys,

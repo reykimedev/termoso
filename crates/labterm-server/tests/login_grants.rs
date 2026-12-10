@@ -14,7 +14,7 @@ use labterm_crypto::loginlog::{
 };
 use labterm_crypto::sealed;
 use labterm_crypto::signing::AccountSigner;
-use labterm_proto::account::PublishSigningKeyRequest;
+use labterm_proto::account::{PublishSigningKeyRequest, PublishSuite2KeysRequest};
 use labterm_proto::login::*;
 use labterm_proto::sshid::*;
 use labterm_proto::vault::{CreateVaultRequest, Vault, VaultMemberUpsert, VaultRole};
@@ -601,4 +601,218 @@ async fn key_lists_hold_only_published_keys_and_only_move_forward() {
         StatusCode::CONFLICT,
     )
     .await;
+}
+
+/// The account's suite 2 keys from a fresh seed, published with their proof.
+async fn publish_suite2(s: &TestServer, u: &User) -> labterm_crypto::suite2::AccountSuite2 {
+    use labterm_crypto::suite2::{AccountSecret, AccountSuite2};
+    let mut secret = AccountSecret::from_bytes(&u.keypair.secret_bytes()).unwrap();
+    secret.ensure_seed();
+    let a = AccountSuite2::derive(&secret).unwrap();
+    let id = a.identity();
+    let proof = a.binding_proof(&u.id().to_string()).unwrap();
+    s.expect_status(
+        Method::PUT,
+        "/account/suite2-keys",
+        Some(u.token()),
+        Some(&PublishSuite2KeysRequest {
+            wrapped_private_key2: None,
+            kem_public: b64(&id.kem.to_bytes()),
+            sign_public: b64(&id.sign.to_bytes()),
+            proof_ed25519: b64(&proof.ed25519),
+            proof_ml_dsa: b64(&proof.ml_dsa),
+            wrapped_private_key: None,
+        }),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    a
+}
+
+#[tokio::test]
+async fn a_switched_log_takes_only_ml_dsa_signatures() {
+    use labterm_crypto::memberlog::{LogSigner, Suite2Keys};
+    let s = server!();
+    let x = setup(s).await;
+    let vault = x.vault.id.to_string();
+    let (owner_id, bob_id) = (x.owner.id().to_string(), x.bob.id().to_string());
+    let (os, bs) = (signer(&x.owner), signer(&x.bob));
+    let owner2 = publish_suite2(s, &x.owner).await;
+    let bob2 = publish_suite2(s, &x.bob).await;
+    let osig = LogSigner {
+        suite1: &os,
+        suite2: Some(&owner2.signing),
+    };
+    let bsig = LogSigner {
+        suite1: &bs,
+        suite2: Some(&bob2.signing),
+    };
+
+    // With suite 2 keys published, a key list needs the ML-DSA-87 signature too.
+    s.expect_status(
+        Method::PUT,
+        "/account/sshid/key-list",
+        Some(x.bob.token()),
+        Some(&PutKeyListRequest {
+            key_list: key_list(&x.bob, &[&x.bob_key], 1),
+        }),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let key = SshKey::parse(&x.bob_key).unwrap();
+    let both = KeyList::sign_with(&bob_id, &[key], 2, now(), 7 * 86_400, bsig).unwrap();
+    s.expect_status(
+        Method::PUT,
+        "/account/sshid/key-list",
+        Some(x.bob.token()),
+        Some(&PutKeyListRequest {
+            key_list: serde_json::to_value(&both).unwrap(),
+        }),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+
+    // The owner starts the log, signs bob in and switches it.
+    let (e0, mut st) = LoginState::create(&vault, &owner_id, &os).unwrap();
+    let mut entries = vec![e0];
+    for body in [
+        LoginBody::AddMember {
+            user_id: bob_id.clone(),
+            identity: *bs.identity(),
+        },
+        LoginBody::AddToGroup {
+            group_id: "ops".into(),
+            user_id: bob_id.clone(),
+        },
+    ] {
+        entries.push(st.append(&owner_id, &os, body).unwrap());
+    }
+    append(s, &x, &x.owner, &entries, StatusCode::OK).await;
+
+    // Keys that aren't bob's registered ones are refused.
+    let mut wrong = st.clone();
+    let sw = wrong
+        .switch_to_suite2(&owner_id, osig, &owner2.identity())
+        .unwrap();
+    let bad = wrong
+        .append_with(
+            &owner_id,
+            osig,
+            LoginBody::SetSuite2Keys {
+                user_id: bob_id.clone(),
+                keys: Suite2Keys::of(&owner2.identity()),
+            },
+        )
+        .unwrap();
+    append(s, &x, &x.owner, &[sw, bad], StatusCode::BAD_REQUEST).await;
+
+    let sw = st
+        .switch_to_suite2(&owner_id, osig, &owner2.identity())
+        .unwrap();
+    let set = st
+        .append_with(
+            &owner_id,
+            osig,
+            LoginBody::SetSuite2Keys {
+                user_id: bob_id.clone(),
+                keys: Suite2Keys::of(&bob2.identity()),
+            },
+        )
+        .unwrap();
+    append(s, &x, &x.owner, &[sw, set], StatusCode::OK).await;
+
+    // An Ed25519-only entry after the switch is refused by the server.
+    let mut ed = st.clone();
+    ed.switch_to_suite2(&owner_id, osig, &owner2.identity())
+        .unwrap_err();
+    let forged = {
+        let mut copy = st.clone();
+        copy.append_with(
+            &owner_id,
+            osig,
+            LoginBody::RemoveFromGroup {
+                group_id: "ops".into(),
+                user_id: bob_id.clone(),
+            },
+        )
+        .unwrap()
+    };
+    let mut forged_ed = forged.clone();
+    forged_ed.pq_signature = None;
+    forged_ed.signature = os.sign(&forged_ed.signed_bytes());
+    append(s, &x, &x.owner, &[forged_ed], StatusCode::BAD_REQUEST).await;
+
+    // Enroll a host, label it, grant, and sign an ML-DSA-87 checkpoint.
+    let enrolled: EnrollHostResponse = s
+        .json(
+            Method::POST,
+            &format!("/vaults/{}/hosts/enroll", x.vault.id),
+            Some(x.owner.token()),
+            NOBODY,
+        )
+        .await;
+    let host_id = enrolled.host_id;
+    let more = [
+        LoginBody::SetHostLabels {
+            host_id: host_id.to_string(),
+            groups: vec![],
+            tags: vec!["prod".into()],
+        },
+        LoginBody::PutGrant {
+            grant: grant("g1", "prod", "deploy"),
+        },
+    ]
+    .into_iter()
+    .map(|b| st.append_with(&owner_id, osig, b).unwrap())
+    .collect::<Vec<_>>();
+    append(s, &x, &x.owner, &more, StatusCode::OK).await;
+    // An Ed25519 checkpoint of a switched log is refused.
+    s.expect_status(
+        Method::POST,
+        &format!("/vaults/{}/login-log/checkpoints", x.vault.id),
+        Some(x.owner.token()),
+        Some(&PutCheckpointRequest {
+            checkpoint: serde_json::to_value(Checkpoint::sign(&st, &owner_id, &os, now())).unwrap(),
+        }),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let cp = Checkpoint::sign_with(&st, &owner_id, osig, now()).unwrap();
+    s.expect_status(
+        Method::POST,
+        &format!("/vaults/{}/login-log/checkpoints", x.vault.id),
+        Some(x.owner.token()),
+        Some(&PutCheckpointRequest {
+            checkpoint: serde_json::to_value(cp).unwrap(),
+        }),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+
+    // The host, pinned before the switch, verifies the answer and lets bob in.
+    let pin = Pin {
+        vault_id: vault.clone(),
+        genesis: entries[0].hash(),
+        head: labterm_crypto::memberlog::LogHead {
+            seq: 0,
+            hash: entries[0].hash(),
+        },
+    };
+    let redeemed: RedeemEnrollmentResponse = s
+        .json(
+            Method::POST,
+            "/hosts/enroll/redeem",
+            None,
+            Some(&RedeemEnrollmentRequest {
+                code: enrolled.code,
+            }),
+        )
+        .await;
+    let r: HostKeysResponse = host_answer(s, host_id, &redeemed.token, "deploy")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let lines = host_check(&pin, &r, host_id, "deploy");
+    assert_eq!(lines, vec![format!("{} labterm:{bob_id}", x.bob_key)]);
 }

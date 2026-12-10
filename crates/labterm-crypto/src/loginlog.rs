@@ -21,6 +21,18 @@
 //!
 //! [`authorized_keys`] is the whole check a host runs; it writes every
 //! `authorized_keys` line itself from parsed keys and typed options.
+//!
+//! # Suite 2 (CNSA 2.0)
+//!
+//! Like the collection membership log ([`crate::memberlog`]), a login grant
+//! log moves to ML-DSA-87 with one [`LoginBody::SwitchToSuite2`] entry signed
+//! with both of a manager's keys; after it only ML-DSA-87 signatures count,
+//! each covering the SHA-384 hash of the entry before, and members' suite 2
+//! keys are named with [`LoginBody::SetSuite2Keys`]. Checkpoints of a
+//! switched log are signed with ML-DSA-87 and name the SHA-384 head. Key
+//! lists carry an ML-DSA-87 signature next to the Ed25519 one once the
+//! account has suite 2 keys (a list serves every vault, switched or not); a
+//! switched log accepts only the ML-DSA-87 one, by the key it names.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,13 +44,18 @@ use sha2::{Digest, Sha256};
 use crate::CryptoError;
 use crate::canon::Canon;
 use crate::encoding::serde_b64_array;
-use crate::memberlog::LogHead;
+use crate::memberlog::{LogHead, LogSigner, Suite2Keys, serde_b64_opt};
 use crate::signing::{AccountIdentity, AccountSigner, SIGNATURE_LEN};
+use crate::suite2;
 
 const SIGN_LABEL: &str = "termoso/v1/login-grant-log";
 const HASH_LABEL: &str = "termoso/v1/login-grant-log/hash";
 const KEY_LIST_LABEL: &str = "termoso/v1/sshid-key-list";
 const CHECKPOINT_LABEL: &str = "termoso/v1/login-checkpoint";
+const SIGN_LABEL_V2: &str = "labterm/v2/login-grant-log";
+const HASH_LABEL_V2: &str = "labterm/v2/login-grant-log/hash";
+const KEY_LIST_LABEL_V2: &str = "labterm/v2/sshid-key-list";
+const CHECKPOINT_LABEL_V2: &str = "labterm/v2/login-checkpoint";
 
 /// Longest a signed key list may be valid for.
 pub const MAX_KEY_LIST_LIFETIME: u64 = 31 * 24 * 3600;
@@ -546,6 +563,22 @@ pub enum LoginBody {
         /// Request id.
         temp_id: String,
     },
+    /// Move the log to ML-DSA-87: the author's suite 2 keys, signed with both
+    /// their Ed25519 key and the ML-DSA-87 key named here. Only ML-DSA-87
+    /// signatures count after it.
+    SwitchToSuite2 {
+        /// The author's suite 2 keys.
+        keys: Suite2Keys,
+    },
+    /// After the switch: a manager confirmed a member's suite 2 keys
+    /// (checked against their binding proof). Their key lists must then be
+    /// signed by that ML-DSA-87 key.
+    SetSuite2Keys {
+        /// Account id.
+        user_id: String,
+        /// Their suite 2 keys.
+        keys: Suite2Keys,
+    },
 }
 
 impl LoginBody {
@@ -652,6 +685,14 @@ impl LoginBody {
             LoginBody::Approve { temp_id } => {
                 c.u8(19).str(temp_id);
             }
+            LoginBody::SwitchToSuite2 { keys } => {
+                c.u8(20);
+                keys.encode(c);
+            }
+            LoginBody::SetSuite2Keys { user_id, keys } => {
+                c.u8(21).str(user_id);
+                keys.encode(c);
+            }
         }
     }
 
@@ -682,9 +723,18 @@ pub struct LoginEntry {
     pub author: String,
     /// The change.
     pub body: LoginBody,
-    /// Ed25519 signature over [`LoginEntry::signed_bytes`].
+    /// Ed25519 signature over [`LoginEntry::signed_bytes`]. All zeros, and
+    /// not checked, after the log's switch to suite 2.
     #[serde(with = "serde_b64_array")]
     pub signature: [u8; SIGNATURE_LEN],
+    /// ML-DSA-87 signature over [`LoginEntry::signed_bytes_v2`]: on the
+    /// switch entry and every entry after it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_b64_opt"
+    )]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 impl LoginEntry {
@@ -699,21 +749,52 @@ impl LoginEntry {
         c.finish()
     }
 
+    /// What the ML-DSA-87 signature covers: as [`LoginEntry::signed_bytes`]
+    /// under the suite 2 label, plus the SHA-384 hash of the entry before.
+    pub fn signed_bytes_v2(&self, prev384: &[u8; 48]) -> Vec<u8> {
+        let mut c = Canon::new(SIGN_LABEL_V2);
+        c.str(&self.vault_id)
+            .u64(self.seq)
+            .fixed(&self.prev)
+            .fixed(prev384)
+            .str(&self.author);
+        self.body.encode(&mut c);
+        c.finish()
+    }
+
     /// Hash that the next entry chains to; entry 0's hash is the log's pin.
     pub fn hash(&self) -> [u8; 32] {
         let mut c = Canon::new(HASH_LABEL);
         c.bytes(&self.signed_bytes()).fixed(&self.signature);
+        if let Some(pq) = &self.pq_signature {
+            c.bytes(pq);
+        }
         Sha256::digest(c.finish()).into()
     }
 
+    /// SHA-384 hash that the next entry's ML-DSA-87 signature covers.
+    pub fn hash384(&self, prev384: &[u8; 48]) -> [u8; 48] {
+        let mut c = Canon::new(HASH_LABEL_V2);
+        c.bytes(&self.signed_bytes_v2(prev384))
+            .fixed(&self.signature);
+        if let Some(pq) = &self.pq_signature {
+            c.bytes(pq);
+        }
+        suite2::sha384(&c.finish())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn signed(
         vault_id: &str,
         seq: u64,
         prev: [u8; 32],
+        prev384: &[u8; 48],
         author: &str,
         body: LoginBody,
-        signer: &AccountSigner,
-    ) -> Self {
+        signer: LogSigner<'_>,
+        suite2_log: bool,
+    ) -> Result<Self, CryptoError> {
+        let switch = matches!(body, LoginBody::SwitchToSuite2 { .. });
         let mut e = Self {
             vault_id: vault_id.to_owned(),
             seq,
@@ -721,9 +802,18 @@ impl LoginEntry {
             author: author.to_owned(),
             body,
             signature: [0; SIGNATURE_LEN],
+            pq_signature: None,
         };
-        e.signature = signer.sign(&e.signed_bytes());
-        e
+        if !suite2_log {
+            e.signature = signer.suite1.sign(&e.signed_bytes());
+        }
+        if suite2_log || switch {
+            let pq = signer.suite2.ok_or(err(
+                "this log is signed with ML-DSA-87, and the account has no suite 2 keys",
+            ))?;
+            e.pq_signature = Some(pq.sign(&e.signed_bytes_v2(prev384), SIGN_LABEL_V2.as_bytes())?);
+        }
+        Ok(e)
     }
 }
 
@@ -754,6 +844,9 @@ pub struct LoginMember {
     pub admin_login: Option<String>,
     /// Approved security keys, by fingerprint.
     pub security_keys: BTreeSet<String>,
+    /// Suite 2 keys a manager confirmed (switched logs only); key lists
+    /// must then be signed by its ML-DSA-87 key.
+    pub suite2: Option<Suite2Keys>,
 }
 
 /// An enrolled host's signed groups and tags.
@@ -793,6 +886,8 @@ pub struct LoginState {
     grants: BTreeMap<String, Grant>,
     temps: BTreeMap<String, Temp>,
     hashes: Vec<[u8; 32]>,
+    hashes384: Vec<[u8; 48]>,
+    suite2: bool,
 }
 
 impl LoginState {
@@ -807,12 +902,14 @@ impl LoginState {
             vault_id,
             0,
             [0; 32],
+            &[0; 48],
             creator,
             LoginBody::Create {
                 identity: *signer.identity(),
             },
-            signer,
-        );
+            LogSigner::suite1(signer),
+            false,
+        )?;
         let state = Self::genesis(vault_id, &entry)?;
         Ok((entry, state))
     }
@@ -827,6 +924,9 @@ impl LoginState {
         if entry.seq != 0 || entry.prev != [0; 32] || !valid_id(&entry.author) {
             return Err(err("the first entry must start the chain"));
         }
+        if entry.pq_signature.is_some() {
+            return Err(err("the first entry is signed with Ed25519"));
+        }
         identity.verify(&entry.signed_bytes(), &entry.signature)?;
         let mut members = BTreeMap::new();
         members.insert(
@@ -837,6 +937,7 @@ impl LoginState {
                 own_login: None,
                 admin_login: None,
                 security_keys: BTreeSet::new(),
+                suite2: None,
             },
         );
         Ok(Self {
@@ -848,6 +949,8 @@ impl LoginState {
             grants: BTreeMap::new(),
             temps: BTreeMap::new(),
             hashes: vec![entry.hash()],
+            hashes384: vec![entry.hash384(&[0; 48])],
+            suite2: false,
         })
     }
 
@@ -867,11 +970,23 @@ impl LoginState {
         Ok(state)
     }
 
-    /// Sign `body` as `author` and apply it. Returns the entry to send.
+    /// Sign `body` as `author` with their Ed25519 key and apply it. Returns
+    /// the entry to send. Fails on a switched log: use
+    /// [`LoginState::append_with`].
     pub fn append(
         &mut self,
         author: &str,
         signer: &AccountSigner,
+        body: LoginBody,
+    ) -> Result<LoginEntry, CryptoError> {
+        self.append_with(author, LogSigner::suite1(signer), body)
+    }
+
+    /// Sign `body` as `author` with the keys the log needs and apply it.
+    pub fn append_with(
+        &mut self,
+        author: &str,
+        signer: LogSigner<'_>,
         body: LoginBody,
     ) -> Result<LoginEntry, CryptoError> {
         let head = self.head();
@@ -879,12 +994,31 @@ impl LoginState {
             &self.vault_id,
             head.seq + 1,
             head.hash,
+            &self.head384(),
             author,
             body,
             signer,
-        );
+            self.suite2,
+        )?;
         self.apply(&entry)?;
         Ok(entry)
+    }
+
+    /// Move the log to ML-DSA-87 (see the module docs). `signer` needs both
+    /// keys, and its suite 2 keys must be the ones in `identity`.
+    pub fn switch_to_suite2(
+        &mut self,
+        author: &str,
+        signer: LogSigner<'_>,
+        identity: &suite2::AccountIdentity2,
+    ) -> Result<LoginEntry, CryptoError> {
+        self.append_with(
+            author,
+            signer,
+            LoginBody::SwitchToSuite2 {
+                keys: Suite2Keys::of(identity),
+            },
+        )
     }
 
     /// Check `entry` and apply it; the state is unchanged when it's rejected.
@@ -903,20 +1037,83 @@ impl LoginState {
         if !author.manager && !(entry.body.approval() && self.owners.contains_key(&entry.author)) {
             return Err(err("entry isn't signed by a manager"));
         }
-        author
-            .identity
-            .verify(&entry.signed_bytes(), &entry.signature)?;
+        if matches!(entry.body, LoginBody::SwitchToSuite2 { .. }) && !author.manager {
+            return Err(err("only a manager switches the log"));
+        }
+        self.check_signature(author, entry)?;
 
         let mut next = self.clone();
-        next.change(&entry.author, &entry.body)?;
+        if let LoginBody::SwitchToSuite2 { keys } = &entry.body {
+            keys.check()?;
+            next.member_mut(&entry.author)?.suite2 = Some(keys.clone());
+            next.suite2 = true;
+        } else {
+            next.change(&entry.author, &entry.body)?;
+        }
         next.hashes.push(entry.hash());
+        next.hashes384.push(entry.hash384(&self.head384()));
         *self = next;
         Ok(())
+    }
+
+    /// Ed25519 before the switch, both on the switch entry, ML-DSA-87 only
+    /// after it.
+    fn check_signature(&self, author: &LoginMember, entry: &LoginEntry) -> Result<(), CryptoError> {
+        let keys = match (&entry.body, self.suite2) {
+            (LoginBody::SwitchToSuite2 { .. }, true) => {
+                return Err(err("the log already uses suite 2"));
+            }
+            (LoginBody::SwitchToSuite2 { keys }, false) => {
+                author
+                    .identity
+                    .verify(&entry.signed_bytes(), &entry.signature)?;
+                keys
+            }
+            (_, false) => {
+                if entry.pq_signature.is_some() {
+                    return Err(err("an ML-DSA-87 signature before the log's switch"));
+                }
+                return author
+                    .identity
+                    .verify(&entry.signed_bytes(), &entry.signature);
+            }
+            (_, true) => author
+                .suite2
+                .as_ref()
+                .ok_or(err("the author has no suite 2 keys in this log"))?,
+        };
+        let sig = entry
+            .pq_signature
+            .as_deref()
+            .ok_or(err("entry has no ML-DSA-87 signature"))?;
+        keys.verifying_key()?.verify(
+            &entry.signed_bytes_v2(&self.head384()),
+            SIGN_LABEL_V2.as_bytes(),
+            sig,
+        )
     }
 
     fn change(&mut self, author: &str, body: &LoginBody) -> Result<(), CryptoError> {
         match body {
             LoginBody::Create { .. } => return Err(err("the log is created only once")),
+            LoginBody::SwitchToSuite2 { .. } => {
+                return Err(err("a switch needs its own signer check"));
+            }
+            LoginBody::SetSuite2Keys { user_id, keys } => {
+                if !self.suite2 {
+                    return Err(err("the log doesn't use suite 2 yet"));
+                }
+                keys.check()?;
+                let m = self.member_mut(user_id)?;
+                if m.suite2.as_ref() == Some(keys) {
+                    return Err(err("the key didn't change"));
+                }
+                // New keys: approvals were for keys the old ones listed.
+                if m.suite2.is_some() {
+                    m.security_keys.clear();
+                }
+                m.suite2 = Some(keys.clone());
+            }
             LoginBody::AddMember { user_id, identity } => {
                 check_ids([user_id])?;
                 if self.members.contains_key(user_id) {
@@ -930,6 +1127,7 @@ impl LoginState {
                         own_login: None,
                         admin_login: None,
                         security_keys: BTreeSet::new(),
+                        suite2: None,
                     },
                 );
             }
@@ -939,8 +1137,10 @@ impl LoginState {
                     return Err(err("the key didn't change"));
                 }
                 m.identity = *identity;
-                // Approvals were for keys the old identity listed.
+                // Approvals were for keys the old identity listed, and its
+                // suite 2 keys went with it; a manager confirms the new ones.
                 m.security_keys.clear();
+                m.suite2 = None;
             }
             LoginBody::RemoveMember { user_id } => {
                 let m = self.member_mut(user_id)?.clone();
@@ -1231,6 +1431,23 @@ impl LoginState {
         &self.vault_id
     }
 
+    /// SHA-384 hash of the last entry applied.
+    pub fn head384(&self) -> [u8; 48] {
+        self.hashes384[self.hashes384.len() - 1]
+    }
+
+    /// Whether the log switched to ML-DSA-87 signatures.
+    pub fn is_suite2(&self) -> bool {
+        self.suite2
+    }
+
+    fn hash384_at(&self, seq: u64) -> Option<[u8; 48]> {
+        usize::try_from(seq)
+            .ok()
+            .and_then(|i| self.hashes384.get(i))
+            .copied()
+    }
+
     /// The last entry applied.
     pub fn head(&self) -> LogHead {
         let seq = self.hashes.len() as u64 - 1;
@@ -1337,16 +1554,15 @@ impl LoginState {
             let Some(m) = self.members.get(&cp.author).filter(|m| m.manager) else {
                 continue;
             };
-            if m.identity
-                .verify(&cp.signed_bytes(), &cp.signature)
-                .is_err()
-            {
+            if cp.verify(self, m).is_err() {
                 continue;
             }
             if cp.head.seq > head.seq {
                 return Err(err("a checkpoint names entries the answer left out"));
             }
-            if self.hash_at(cp.head.seq) != Some(cp.head.hash) {
+            if self.hash_at(cp.head.seq) != Some(cp.head.hash)
+                || (self.suite2 && self.hash384_at(cp.head.seq).map(|h| h.to_vec()) != cp.head384)
+            {
                 return Err(err("a checkpoint names a different log"));
             }
             newest = newest.max(Some(cp.time));
@@ -1395,23 +1611,102 @@ pub struct Checkpoint {
     pub time: u64,
     /// The manager.
     pub author: String,
-    /// Ed25519 signature over [`Checkpoint::signed_bytes`].
+    /// Ed25519 signature over [`Checkpoint::signed_bytes`]; all zeros for a
+    /// switched log.
     #[serde(with = "serde_b64_array")]
     pub signature: [u8; SIGNATURE_LEN],
+    /// SHA-384 hash of the head (48 bytes), for a switched log.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_b64_opt"
+    )]
+    pub head384: Option<Vec<u8>>,
+    /// ML-DSA-87 signature over [`Checkpoint::signed_bytes_v2`], for a
+    /// switched log.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_b64_opt"
+    )]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 impl Checkpoint {
-    /// Sign the current head of `state` at `time`.
+    /// Sign the current head of `state` at `time` with Ed25519 (a log that
+    /// hasn't switched).
     pub fn sign(state: &LoginState, author: &str, signer: &AccountSigner, time: u64) -> Self {
-        let mut cp = Self {
+        let mut cp = Self::unsigned(state, author, time);
+        cp.signature = signer.sign(&cp.signed_bytes());
+        cp
+    }
+
+    /// Sign the current head of `state` at `time` with the key the log
+    /// needs: ML-DSA-87 once it switched, else Ed25519.
+    pub fn sign_with(
+        state: &LoginState,
+        author: &str,
+        signer: LogSigner<'_>,
+        time: u64,
+    ) -> Result<Self, CryptoError> {
+        if !state.suite2 {
+            return Ok(Self::sign(state, author, signer.suite1, time));
+        }
+        let pq = signer.suite2.ok_or(err(
+            "this log is signed with ML-DSA-87, and the account has no suite 2 keys",
+        ))?;
+        let mut cp = Self::unsigned(state, author, time);
+        cp.head384 = Some(state.head384().to_vec());
+        cp.pq_signature = Some(pq.sign(&cp.signed_bytes_v2(), CHECKPOINT_LABEL_V2.as_bytes())?);
+        Ok(cp)
+    }
+
+    fn unsigned(state: &LoginState, author: &str, time: u64) -> Self {
+        Self {
             vault_id: state.vault_id.clone(),
             head: state.head(),
             time,
             author: author.to_owned(),
             signature: [0; SIGNATURE_LEN],
-        };
-        cp.signature = signer.sign(&cp.signed_bytes());
-        cp
+            head384: None,
+            pq_signature: None,
+        }
+    }
+
+    /// What the ML-DSA-87 signature covers: the fields and the SHA-384 head
+    /// hash, under the suite 2 label.
+    pub fn signed_bytes_v2(&self) -> Vec<u8> {
+        let mut c = Canon::new(CHECKPOINT_LABEL_V2);
+        c.str(&self.vault_id)
+            .u64(self.head.seq)
+            .fixed(&self.head.hash)
+            .bytes(self.head384.as_deref().unwrap_or_default())
+            .u64(self.time)
+            .str(&self.author);
+        c.finish()
+    }
+
+    /// Check the signature of `manager` (as `state` has them): ML-DSA-87
+    /// with the key the log names for a switched log, else Ed25519.
+    fn verify(&self, state: &LoginState, manager: &LoginMember) -> Result<(), CryptoError> {
+        if !state.suite2 {
+            return manager
+                .identity
+                .verify(&self.signed_bytes(), &self.signature);
+        }
+        let keys = manager
+            .suite2
+            .as_ref()
+            .ok_or(err("the manager has no suite 2 keys in this log"))?;
+        if self.head384.as_ref().map(Vec::len) != Some(48) {
+            return Err(err("checkpoint has no SHA-384 head"));
+        }
+        let sig = self
+            .pq_signature
+            .as_deref()
+            .ok_or(err("checkpoint has no ML-DSA-87 signature"))?;
+        keys.verifying_key()?
+            .verify(&self.signed_bytes_v2(), CHECKPOINT_LABEL_V2.as_bytes(), sig)
     }
 
     /// Every field but the signature, encoded canonically.
@@ -1441,13 +1736,22 @@ pub struct KeyList {
     pub issued_at: u64,
     /// Unix seconds; at most [`MAX_KEY_LIST_LIFETIME`] after `issued_at`.
     pub expires_at: u64,
-    /// Ed25519 signature over [`KeyList::signed_bytes`].
+    /// Ed25519 signature over [`KeyList::signed_bytes`], for logs that
+    /// haven't switched to suite 2.
     #[serde(with = "serde_b64_array")]
     pub signature: [u8; SIGNATURE_LEN],
+    /// ML-DSA-87 signature over [`KeyList::signed_bytes_v2`], once the
+    /// account has suite 2 keys: what a switched log checks.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_b64_opt"
+    )]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 impl KeyList {
-    /// Sign a list of keys for `user_id`.
+    /// Sign a list of keys for `user_id` with Ed25519 only.
     pub fn sign(
         user_id: &str,
         keys: &[SshKey],
@@ -1455,6 +1759,26 @@ impl KeyList {
         issued_at: u64,
         lifetime: u64,
         signer: &AccountSigner,
+    ) -> Result<Self, CryptoError> {
+        Self::sign_with(
+            user_id,
+            keys,
+            version,
+            issued_at,
+            lifetime,
+            LogSigner::suite1(signer),
+        )
+    }
+
+    /// Sign a list of keys for `user_id` with Ed25519 and, when `signer` has
+    /// suite 2 keys, ML-DSA-87 too, so the list serves logs on either suite.
+    pub fn sign_with(
+        user_id: &str,
+        keys: &[SshKey],
+        version: u64,
+        issued_at: u64,
+        lifetime: u64,
+        signer: LogSigner<'_>,
     ) -> Result<Self, CryptoError> {
         if lifetime == 0 || lifetime > MAX_KEY_LIST_LIFETIME || keys.len() > MAX_ITEMS {
             return Err(err("invalid key list"));
@@ -1466,9 +1790,94 @@ impl KeyList {
             issued_at,
             expires_at: issued_at + lifetime,
             signature: [0; SIGNATURE_LEN],
+            pq_signature: None,
         };
-        l.signature = signer.sign(&l.signed_bytes(signer.identity()));
+        l.signature = signer
+            .suite1
+            .sign(&l.signed_bytes(signer.suite1.identity()));
+        if let Some(pq) = signer.suite2 {
+            let msg = l.signed_bytes_v2(&pq.public().to_bytes());
+            l.pq_signature = Some(pq.sign(&msg, KEY_LIST_LABEL_V2.as_bytes())?);
+        }
         Ok(l)
+    }
+
+    /// Every field but the signatures, plus the signer's ML-DSA-87 key,
+    /// under the suite 2 label.
+    pub fn signed_bytes_v2(&self, sign_public: &[u8]) -> Vec<u8> {
+        let mut c = Canon::new(KEY_LIST_LABEL_V2);
+        c.str(&self.user_id).bytes(sign_public);
+        c.u64(self.keys.len() as u64);
+        for k in &self.keys {
+            c.str(k);
+        }
+        c.u64(self.version).u64(self.issued_at).u64(self.expires_at);
+        c.finish()
+    }
+
+    /// The keys, if the list is signed for `user_id` by `member` as a log on
+    /// that suite needs (ML-DSA-87 by their logged suite 2 key on a switched
+    /// log, else Ed25519 by their identity) and valid at `now`.
+    pub fn verify_member(
+        &self,
+        user_id: &str,
+        member: &LoginMember,
+        suite2_log: bool,
+        now: u64,
+    ) -> Result<Vec<SshKey>, CryptoError> {
+        if !suite2_log {
+            return self.verify(user_id, &member.identity, now);
+        }
+        let keys = member
+            .suite2
+            .as_ref()
+            .ok_or(err("the member has no suite 2 keys in this log"))?;
+        self.verify_suite2(user_id, keys, now)
+    }
+
+    /// The keys, if the list carries an ML-DSA-87 signature by `keys` for
+    /// `user_id` and is valid at `now`.
+    pub fn verify_suite2(
+        &self,
+        user_id: &str,
+        keys: &Suite2Keys,
+        now: u64,
+    ) -> Result<Vec<SshKey>, CryptoError> {
+        self.check_shape(user_id)?;
+        let sig = self
+            .pq_signature
+            .as_deref()
+            .ok_or(err("key list has no ML-DSA-87 signature"))?;
+        keys.verifying_key()?.verify(
+            &self.signed_bytes_v2(&keys.sign),
+            KEY_LIST_LABEL_V2.as_bytes(),
+            sig,
+        )?;
+        self.keys_at(now)
+    }
+
+    fn check_shape(&self, user_id: &str) -> Result<(), CryptoError> {
+        if self.user_id != user_id {
+            return Err(err("key list belongs to someone else"));
+        }
+        if self.keys.len() > MAX_ITEMS
+            || self.expires_at <= self.issued_at
+            || self.expires_at - self.issued_at > MAX_KEY_LIST_LIFETIME
+        {
+            return Err(err("invalid key list"));
+        }
+        Ok(())
+    }
+
+    fn keys_at(&self, now: u64) -> Result<Vec<SshKey>, CryptoError> {
+        if self.issued_at > now.saturating_add(CLOCK_SKEW) || self.expires_at <= now {
+            return Err(err("key list isn't valid now"));
+        }
+        Ok(self
+            .keys
+            .iter()
+            .filter_map(|k| SshKey::parse(k).ok())
+            .collect())
     }
 
     /// Every field but the signature, plus the signer's identity, encoded
@@ -1493,24 +1902,9 @@ impl KeyList {
         identity: &AccountIdentity,
         now: u64,
     ) -> Result<Vec<SshKey>, CryptoError> {
-        if self.user_id != user_id {
-            return Err(err("key list belongs to someone else"));
-        }
-        if self.keys.len() > MAX_ITEMS
-            || self.expires_at <= self.issued_at
-            || self.expires_at - self.issued_at > MAX_KEY_LIST_LIFETIME
-        {
-            return Err(err("invalid key list"));
-        }
+        self.check_shape(user_id)?;
         identity.verify(&self.signed_bytes(identity), &self.signature)?;
-        if self.issued_at > now.saturating_add(CLOCK_SKEW) || self.expires_at <= now {
-            return Err(err("key list isn't valid now"));
-        }
-        Ok(self
-            .keys
-            .iter()
-            .filter_map(|k| SshKey::parse(k).ok())
-            .collect())
+        self.keys_at(now)
     }
 }
 
@@ -1631,7 +2025,7 @@ pub fn authorized_keys(
         {
             continue;
         }
-        let Ok(keys) = list.verify(user_id, &m.identity, now) else {
+        let Ok(keys) = list.verify_member(user_id, m, state.suite2, now) else {
             continue;
         };
         for key in keys {
@@ -1955,13 +2349,16 @@ mod tests {
             "vault-1",
             st.head().seq + 1,
             st.head().hash,
+            &st.head384(),
             "alice",
             LoginBody::AddMember {
                 user_id: "mallory".into(),
                 identity: *mallory.identity(),
             },
-            &mallory,
-        );
+            LogSigner::suite1(&mallory),
+            false,
+        )
+        .unwrap();
         assert!(st.apply(&forged).is_err());
         // A plain member can't either.
         assert!(
@@ -2411,5 +2808,316 @@ mod tests {
         assert_eq!(expiry_time(0), "19700101000000Z");
         assert_eq!(expiry_time(1_709_164_800), "20240229000000Z");
         assert_eq!(expiry_time(1_800_000_000), "20270115080000Z");
+    }
+
+    mod suite2_switch {
+        use super::*;
+        use crate::suite2::{AccountSecret, AccountSeed, AccountSuite2};
+
+        struct Account {
+            suite1: AccountSigner,
+            suite2: AccountSuite2,
+        }
+
+        impl Account {
+            fn new() -> Self {
+                let secret = AccountSecret {
+                    key_pair: KeyPair::generate(),
+                    seed: Some(AccountSeed::generate()),
+                };
+                Self {
+                    suite1: AccountSigner::derive(&secret.key_pair).unwrap(),
+                    suite2: AccountSuite2::derive(&secret).unwrap(),
+                }
+            }
+
+            fn signer(&self) -> LogSigner<'_> {
+                LogSigner {
+                    suite1: &self.suite1,
+                    suite2: Some(&self.suite2.signing),
+                }
+            }
+
+            fn keys(&self) -> Suite2Keys {
+                Suite2Keys::of(&self.suite2.identity())
+            }
+        }
+
+        /// alice manages, bob is a member with a grant for `deploy` on web-1;
+        /// the log switched and bob's keys are confirmed.
+        fn switched() -> (Vec<LoginEntry>, LoginState, Account, Account) {
+            let (alice, bob) = (Account::new(), Account::new());
+            let (e0, mut st) = LoginState::create("vault-1", "alice", &alice.suite1).unwrap();
+            let mut log = vec![e0];
+            for body in [
+                LoginBody::AddMember {
+                    user_id: "bob".into(),
+                    identity: *bob.suite1.identity(),
+                },
+                LoginBody::SetHostLabels {
+                    host_id: "web-1".into(),
+                    groups: vec![],
+                    tags: vec!["prod".into()],
+                },
+                LoginBody::PutGrant {
+                    grant: grant(
+                        "g1",
+                        vec![tag("prod")],
+                        named("deploy"),
+                        vec![Who::Member {
+                            user_id: "bob".into(),
+                        }],
+                    ),
+                },
+            ] {
+                log.push(st.append("alice", &alice.suite1, body).unwrap());
+            }
+            log.push(
+                st.switch_to_suite2("alice", alice.signer(), &alice.suite2.identity())
+                    .unwrap(),
+            );
+            log.push(
+                st.append_with(
+                    "alice",
+                    alice.signer(),
+                    LoginBody::SetSuite2Keys {
+                        user_id: "bob".into(),
+                        keys: bob.keys(),
+                    },
+                )
+                .unwrap(),
+            );
+            (log, st, alice, bob)
+        }
+
+        fn answer(list: KeyList, k: &SshKey) -> Answer {
+            Answer {
+                key_lists: BTreeMap::from([("bob".to_string(), list)]),
+                live: BTreeSet::from([k.line()]),
+                seen_versions: BTreeMap::new(),
+            }
+        }
+
+        #[test]
+        fn replay_and_json_keep_the_switch() {
+            let (log, st, alice, _) = switched();
+            assert!(st.is_suite2());
+            assert!(log[3].pq_signature.is_none());
+            assert!(log[4].pq_signature.is_some() && log[4].signature != [0; SIGNATURE_LEN]);
+            assert_eq!(log[5].signature, [0; SIGNATURE_LEN]);
+            let json = serde_json::to_string(&log).unwrap();
+            let back: Vec<LoginEntry> = serde_json::from_str(&json).unwrap();
+            assert_eq!(LoginState::replay(&st.pin(), &back).unwrap(), st);
+            // A pin from before the switch still accepts the longer log.
+            let early = LoginState::replay(&st.pin(), &log).unwrap();
+            assert_eq!(early.member("alice").unwrap().suite2, Some(alice.keys()));
+        }
+
+        #[test]
+        fn ed25519_no_longer_counts_after_the_switch() {
+            let (_, mut st, alice, _) = switched();
+            let before = st.clone();
+            assert!(
+                st.append(
+                    "alice",
+                    &alice.suite1,
+                    LoginBody::RemoveHost {
+                        host_id: "web-1".into()
+                    }
+                )
+                .is_err()
+            );
+            let forged = LoginEntry::signed(
+                "vault-1",
+                st.head().seq + 1,
+                st.head().hash,
+                &st.head384(),
+                "alice",
+                LoginBody::RemoveHost {
+                    host_id: "web-1".into(),
+                },
+                LogSigner::suite1(&alice.suite1),
+                false,
+            )
+            .unwrap();
+            assert!(st.apply(&forged).is_err());
+            let other = Account::new();
+            assert!(
+                st.append_with(
+                    "alice",
+                    other.signer(),
+                    LoginBody::RemoveHost {
+                        host_id: "web-1".into()
+                    }
+                )
+                .is_err()
+            );
+            assert!(
+                st.switch_to_suite2("alice", alice.signer(), &alice.suite2.identity())
+                    .is_err()
+            );
+            assert_eq!(st, before);
+        }
+
+        #[test]
+        fn hosts_take_only_ml_dsa_key_lists_on_a_switched_log() {
+            let (_, st, _, bob) = switched();
+            let k = key("ssh-ed25519", 7);
+            let unix = UnixUser {
+                name: "deploy",
+                personal_ok: false,
+            };
+            let both =
+                KeyList::sign_with("bob", std::slice::from_ref(&k), 1, NOW, DAY, bob.signer())
+                    .unwrap();
+            let lines = authorized_keys(
+                &st,
+                "web-1",
+                unix,
+                &answer(both.clone(), &k),
+                &Deny::default(),
+                NOW,
+            );
+            assert_eq!(lines.len(), 1);
+            // The same list still serves a log that hasn't switched.
+            both.verify("bob", bob.suite1.identity(), NOW).unwrap();
+            // Ed25519 alone isn't enough any more.
+            let old =
+                KeyList::sign("bob", std::slice::from_ref(&k), 2, NOW, DAY, &bob.suite1).unwrap();
+            assert!(
+                authorized_keys(&st, "web-1", unix, &answer(old, &k), &Deny::default(), NOW)
+                    .is_empty()
+            );
+            // Nor an ML-DSA-87 signature by a key the log doesn't name.
+            let other = Account::new();
+            let forged = KeyList::sign_with(
+                "bob",
+                std::slice::from_ref(&k),
+                3,
+                NOW,
+                DAY,
+                LogSigner {
+                    suite1: &bob.suite1,
+                    suite2: Some(&other.suite2.signing),
+                },
+            )
+            .unwrap();
+            assert!(
+                authorized_keys(
+                    &st,
+                    "web-1",
+                    unix,
+                    &answer(forged, &k),
+                    &Deny::default(),
+                    NOW
+                )
+                .is_empty()
+            );
+        }
+
+        #[test]
+        fn a_member_without_confirmed_keys_gets_no_lines() {
+            let (alice, bob) = (Account::new(), Account::new());
+            let (_, mut st) = LoginState::create("vault-1", "alice", &alice.suite1).unwrap();
+            for body in [
+                LoginBody::AddMember {
+                    user_id: "bob".into(),
+                    identity: *bob.suite1.identity(),
+                },
+                LoginBody::SetHostLabels {
+                    host_id: "web-1".into(),
+                    groups: vec![],
+                    tags: vec!["prod".into()],
+                },
+                LoginBody::PutGrant {
+                    grant: grant(
+                        "g1",
+                        vec![tag("prod")],
+                        named("deploy"),
+                        vec![Who::Member {
+                            user_id: "bob".into(),
+                        }],
+                    ),
+                },
+            ] {
+                st.append("alice", &alice.suite1, body).unwrap();
+            }
+            // No suite 2 keys before the switch.
+            assert!(
+                st.append(
+                    "alice",
+                    &alice.suite1,
+                    LoginBody::SetSuite2Keys {
+                        user_id: "bob".into(),
+                        keys: bob.keys(),
+                    }
+                )
+                .is_err()
+            );
+            st.switch_to_suite2("alice", alice.signer(), &alice.suite2.identity())
+                .unwrap();
+            let k = key("ssh-ed25519", 8);
+            let list =
+                KeyList::sign_with("bob", std::slice::from_ref(&k), 1, NOW, DAY, bob.signer())
+                    .unwrap();
+            let unix = UnixUser {
+                name: "deploy",
+                personal_ok: false,
+            };
+            assert!(
+                authorized_keys(&st, "web-1", unix, &answer(list, &k), &Deny::default(), NOW)
+                    .is_empty()
+            );
+            // A re-key clears confirmed suite 2 keys.
+            st.append_with(
+                "alice",
+                alice.signer(),
+                LoginBody::SetSuite2Keys {
+                    user_id: "bob".into(),
+                    keys: bob.keys(),
+                },
+            )
+            .unwrap();
+            st.append_with(
+                "alice",
+                alice.signer(),
+                LoginBody::ReKey {
+                    user_id: "bob".into(),
+                    identity: *signer().identity(),
+                },
+            )
+            .unwrap();
+            assert!(st.member("bob").unwrap().suite2.is_none());
+        }
+
+        #[test]
+        fn checkpoints_of_a_switched_log_are_ml_dsa_and_name_the_sha384_head() {
+            let (_, st, alice, _) = switched();
+            let cp = Checkpoint::sign_with(&st, "alice", alice.signer(), NOW).unwrap();
+            assert_eq!(cp.signature, [0; SIGNATURE_LEN]);
+            assert_eq!(
+                st.freshness(std::slice::from_ref(&cp), NOW, DAY).unwrap(),
+                NOW
+            );
+            // An Ed25519 checkpoint doesn't count.
+            let old = Checkpoint::sign(&st, "alice", &alice.suite1, NOW);
+            assert!(st.freshness(&[old], NOW, DAY).is_err());
+            // A signed SHA-384 head that differs from ours is a fork.
+            let mut fork = Checkpoint::sign_with(&st, "alice", alice.signer(), NOW).unwrap();
+            fork.head384 = Some(vec![9; 48]);
+            fork.pq_signature = Some(
+                alice
+                    .suite2
+                    .signing
+                    .sign(&fork.signed_bytes_v2(), CHECKPOINT_LABEL_V2.as_bytes())
+                    .unwrap(),
+            );
+            assert!(st.freshness(&[cp, fork], NOW, DAY).is_err());
+            // Through JSON.
+            let cp = Checkpoint::sign_with(&st, "alice", alice.signer(), NOW).unwrap();
+            let back: Checkpoint =
+                serde_json::from_str(&serde_json::to_string(&cp).unwrap()).unwrap();
+            assert_eq!(back, cp);
+        }
     }
 }

@@ -84,13 +84,13 @@ impl Suite2Keys {
         VerifyingKey::from_bytes(&self.sign)
     }
 
-    fn check(&self) -> Result<(), CryptoError> {
+    pub(crate) fn check(&self) -> Result<(), CryptoError> {
         self.kem_public()?;
         self.verifying_key()?;
         Ok(())
     }
 
-    fn encode(&self, c: &mut Canon) {
+    pub(crate) fn encode(&self, c: &mut Canon) {
         c.bytes(&self.kem).bytes(&self.sign);
     }
 }
@@ -356,7 +356,7 @@ pub struct LogEntry {
     pub pq_signature: Option<Vec<u8>>,
 }
 
-mod serde_b64_opt {
+pub(crate) mod serde_b64_opt {
     use serde::{Deserialize, Deserializer, Serializer};
 
     use crate::encoding::{b64, unb64};

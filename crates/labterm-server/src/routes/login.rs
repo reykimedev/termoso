@@ -13,11 +13,11 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
-use labterm_crypto::encoding::unb64_array;
+use labterm_crypto::encoding::{unb64, unb64_array};
 use labterm_crypto::loginlog::{
     CLOCK_SKEW, Checkpoint, KeyList, LoginBody, LoginEntry, LoginState, Pin, valid_login_name,
 };
-use labterm_crypto::memberlog::LogHead;
+use labterm_crypto::memberlog::{LogHead, Suite2Keys};
 use labterm_crypto::signing::AccountIdentity;
 use labterm_proto::login::*;
 use serde::Deserialize;
@@ -31,7 +31,7 @@ use crate::error::{ApiResult, Error, NoContent};
 use crate::extract::{Auth, Client, Json as Body};
 use crate::ratelimit;
 use crate::routes::bridges;
-use crate::routes::collections::check_identity;
+use crate::routes::collections::{check_identity, check_suite2_keys};
 use crate::routes::sshid::live_keys;
 use crate::routes::vaults::{self, Access};
 use crate::state::AppState;
@@ -156,6 +156,25 @@ async fn registered_identity<'e, E: PgExecutor<'e>>(
     })
 }
 
+/// The account's registered suite 2 keys, if it has published them.
+async fn registered_suite2<'e, E: PgExecutor<'e>>(
+    db: E,
+    user_id: Uuid,
+) -> ApiResult<Option<Suite2Keys>> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT suite2_kem_public, suite2_sign_public FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(match row {
+        Some((Some(kem), Some(sign))) => Some(Suite2Keys {
+            kem: unb64(&kem).map_err(bad)?,
+            sign: unb64(&sign).map_err(bad)?,
+        }),
+        _ => None,
+    })
+}
+
 /// Checks on new entries beyond what the replay enforces: the caller wrote
 /// them, and people the log signs in are vault members with their
 /// registered keys.
@@ -174,6 +193,14 @@ async fn check_new_entries(
             LoginBody::Create { identity } => Some((&e.author, identity)),
             LoginBody::AddMember { user_id, identity } | LoginBody::ReKey { user_id, identity } => {
                 Some((user_id, identity))
+            }
+            LoginBody::SwitchToSuite2 { keys } => {
+                check_suite2_keys(tx, &e.author, keys).await?;
+                None
+            }
+            LoginBody::SetSuite2Keys { user_id, keys } => {
+                check_suite2_keys(tx, user_id, keys).await?;
+                None
             }
             _ => None,
         };
@@ -211,6 +238,8 @@ fn kind(b: &LoginBody) -> &'static str {
         LoginBody::RemoveGrant { .. } => "remove_grant",
         LoginBody::TempGrant { .. } => "temp_grant",
         LoginBody::Approve { .. } => "approve",
+        LoginBody::SwitchToSuite2 { .. } => "switch_suite2",
+        LoginBody::SetSuite2Keys { .. } => "set_suite2_keys",
     }
 }
 
@@ -345,9 +374,24 @@ pub async fn put_key_list(
 ) -> ApiResult<NoContent> {
     let list: KeyList = parse(&req.key_list, "key list")?;
     let identity = registered_identity(&state.db, auth.user_id()).await?;
-    let keys = list
-        .verify(&auth.user_id().to_string(), &identity, now_secs())
-        .map_err(bad)?;
+    let me = auth.user_id().to_string();
+    let keys = list.verify(&me, &identity, now_secs()).map_err(bad)?;
+    // Once the account has suite 2 keys its lists must carry an ML-DSA-87
+    // signature by them too: logs that switched to suite 2 take only that.
+    match (
+        registered_suite2(&state.db, auth.user_id()).await?,
+        &list.pq_signature,
+    ) {
+        (Some(s2), _) => {
+            list.verify_suite2(&me, &s2, now_secs()).map_err(bad)?;
+        }
+        (None, Some(_)) => {
+            return Err(Error::bad_request(
+                "Publish your post-quantum keys before signing key lists with them",
+            ));
+        }
+        (None, None) => {}
+    }
     if keys.len() != list.keys.len() {
         return Err(Error::bad_request("Key list holds a malformed key"));
     }
