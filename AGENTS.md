@@ -91,4 +91,5 @@ These are how the repo works today. Each is a TODO until it is changed here or i
 - Dependency updates come from Dependabot (`.github/dependabot.yml`), not Renovate ([0005](https://github.com/bitsandbricks-ch/handbook/blob/main/decisions/0005-renovate.md)).
 - No changelog fragments (`changelog.d`) yet, though the repo tags releases.
 - PRs land as merge commits, not squash merges (CONTRIBUTING.md asks for squash, the history shows merges).
+- Releases are a hand-pushed `v*` tag after `scripts/bump-version.sh`, not `mason bump` and `mason release tag`.
 - The stack is Termoso's (Rust, Tauri, React with MUI, Kotlin, SwiftUI), not the handbook's web stack.
