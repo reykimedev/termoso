@@ -248,7 +248,7 @@ systemd-creds encrypts with AES-256-GCM. Its key derivation uses SHA-256, so it 
 payload cipher only. Per-user credentials (`--user`) need systemd 256; Ubuntu 24.04 ships 255, so
 keyd runs as a system service with its own user `labterm-keyd`.
 
-Recommendation for a VM like our automation host: **A with a Proxmox vTPM**, and **C** as the fallback when the TPM
+Recommendation for a VM like our automation host: **A with a Proxmox vTPM** (sealed `host+tpm2`, the VM default) and encrypted backups, and **C** as the fallback when the TPM
 answer fails (for example after the VM moves). B can be added later.
 
 ### K4a: sealing with systemd-creds (built)
@@ -258,8 +258,8 @@ enrolment:
 
 | `--seal` | systemd-creds key | When |
 | --- | --- | --- |
-| `tpm2` (default) | The TPM; PCR 7 (Secure Boot state), systemd's default | Hosts with a TPM or vTPM |
-| `host+tpm2` | The TPM and `/var/lib/systemd/credential.secret` | Same, and a disk copy plus the TPM is still not enough |
+| `tpm2` (default on hardware) | The TPM; PCR 7 (Secure Boot state), systemd's default | Hosts with a TPM |
+| `host+tpm2` (default in a VM) | The TPM and `/var/lib/systemd/credential.secret` | VMs with a vTPM, and hosts where the TPM state could be copied apart from the disk |
 | `host` | `/var/lib/systemd/credential.secret` only | Option D: no TPM yet. Warns: a copy of the disk opens it |
 | `none` | Nothing: `enrolment.json`, 0600, owned by keyd | As in K1. Warns |
 
@@ -286,6 +286,28 @@ matters, enrol a new device and revoke the old one.
 
 If the TPM answer changes (new vTPM, Secure Boot switched, VM restored on another host), systemd
 can't open the credential and the unit fails to start. The recovery code (K4b) fixes that.
+
+### VMs and hypervisor backups
+
+keyd picks the default seal with `systemd-detect-virt --vm`: in a VM it is `host+tpm2`, on
+hardware `tpm2`. In a VM the vTPM is not a chip but state the hypervisor keeps (Proxmox: a
+`tpmstate` volume next to the disks, run by swtpm). `host+tpm2` means a copy of that state alone,
+or of the disk alone, opens nothing.
+
+That does not cover a **hypervisor backup**. A Proxmox backup (vzdump or Proxmox Backup Server)
+of the VM holds its disks *and* its `tpmstate` volume. Restored on another Proxmox host, the copy
+boots the same firmware with the same Secure Boot state, so PCR 7 matches and both halves of
+`host+tpm2` are there: the copy opens the enrolment like the original. No PCR choice inside the
+VM can tell the two apart. So:
+
+- **Count a hypervisor backup of the VM as the device itself.** Whoever can read or restore it
+  holds keyd's token and key.
+- Encrypt those backups (Proxmox Backup Server client-side encryption), so the backup store alone
+  holds nothing usable, and limit who may restore them.
+- Root on the Proxmox host can read the vTPM state at any time; it is part of what you trust.
+- If a backup may have leaked, revoke the device in the cabinet and enrol a new one.
+
+After sealing in a VM, `labterm keyd enrol` and `labterm keyd seal` print a note saying this.
 
 ### K4b: recovery code (built)
 
@@ -352,7 +374,8 @@ alive and what it did.
 
 | Attacker | Gets today (0600 file) | Gets with keyd |
 | --- | --- | --- |
-| Copy of the VM disk or a backup | The key | Nothing (option A/B/C) |
+| Copy of the VM disk | The key | Nothing (option A/B/C) |
+| Hypervisor backup of the whole VM (disk and vTPM state), restored | The key | The enrolment, like the device itself; encrypt and restrict these backups ("VMs and hypervisor backups") |
 | Non-root user on the host | Nothing unless in the group | Signatures for allowed hosts while in `labterm-keyd`, all logged |
 | Root on the host | The key, for ever | Signatures and values while keyd runs; stops at revocation |
 | Labterm server or its database | Nothing | Ciphertext only; cannot add a key or swap the vault key (the vault key commitment is pinned at enrolment) |
