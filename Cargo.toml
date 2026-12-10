@@ -90,7 +90,7 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "ze
 p384 = { version = "0.13", default-features = false, features = ["arithmetic", "hash2curve", "voprf"] }
 crypto_box = { version = "0.9", features = ["seal"] }
 hkdf = "0.12"
-pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 aws-lc-rs = "1"
 aws-lc-sys = "0.47"
