@@ -1499,6 +1499,8 @@ pub struct IdentityItem {
     pub linked_label: Option<String>,
     /// Your credential: the team logins it is linked to ("Vault · Login").
     pub linked_to: Vec<String>,
+    /// Account that changed it last (server-reported), for "Last changed by".
+    pub updated_by: Option<String>,
     /// Like [`KeyItem::access`].
     pub access: Option<String>,
     pub updated_at: i64,
@@ -1521,6 +1523,7 @@ impl From<keychain::IdentityCard> for IdentityItem {
             per_member: i.per_member,
             linked_label: i.linked_label,
             linked_to: i.linked_to,
+            updated_by: i.updated_by.map(|u| u.to_string()),
             access: i.access,
             updated_at: millis(i.updated_at),
             has_totp: i.has_totp,

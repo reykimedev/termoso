@@ -1507,6 +1507,8 @@ export interface IdentityCard {
   linkedLabel?: string | null;
   /** Your credential: the team logins it is linked to ("Vault · Login"). */
   linkedTo?: string[];
+  /** Account that changed it last (server-reported); null after a local edit until the next sync. */
+  updatedBy?: Uuid | null;
   /** Windows domain for RDP, if set. */
   domain?: string | null;
   /** Limit from the team's access rules; `null` = vault access. */

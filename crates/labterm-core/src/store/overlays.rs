@@ -945,6 +945,7 @@ mod tests {
             data: "AAAA".into(),
             updated_at: time::OffsetDateTime::now_utc(),
             updated_by_device: None,
+            updated_by_user: None,
         })
         .unwrap();
         assert!(f.s.overlays_for_vault(f.team).unwrap().is_empty());

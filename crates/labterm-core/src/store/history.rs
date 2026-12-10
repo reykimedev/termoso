@@ -524,6 +524,7 @@ mod tests {
             data: "opaque".into(),
             updated_at: OffsetDateTime::now_utc(),
             updated_by_device: None,
+            updated_by_user: None,
         })
         .unwrap();
         assert!(s.list::<Host>(None).unwrap().is_empty(), "vault is locked");

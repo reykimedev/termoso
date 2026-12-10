@@ -80,6 +80,8 @@ data class IdentityEditorState(
     val isAdmin: Boolean = false,
     /** Member credential (team vaults): no secret, each member links their own. */
     val perMember: Boolean = false,
+    /** Team vaults: who changed it last, as the server reports it. */
+    val lastChangedBy: String? = null,
     val working: Boolean = false,
     val done: Boolean = false,
     /** Toast once the editor closes. */
@@ -130,8 +132,26 @@ class IdentityEditorViewModel(
                     perMember = existing?.perMember ?: false,
                 )
             }
-        }.onSuccess { _state.value = it }
+        }.onSuccess { s ->
+            _state.value = s
+            loadLastChangedBy(s)
+        }
             .onFailure { e -> _state.update { it.copy(loading = false, error = e.userMessage()) } }
+    }
+
+    /** Names come from the server's member list; nothing is shown while it can't be read. */
+    private suspend fun loadLastChangedBy(s: IdentityEditorState) {
+        val by = s.existing?.updatedBy ?: return
+        if (!s.teamVault) return
+        val vault = s.vaultId ?: return
+        val members = runCatching { repo.read { teamVaultMembers(vault) } }.getOrNull() ?: return
+        val m = members.firstOrNull { it.userId == by }
+        val who = when {
+            m?.me == true -> str(R.string.last_changed_by_you)
+            m != null -> m.displayName ?: m.email
+            else -> str(R.string.last_changed_by_former)
+        }
+        _state.update { it.copy(lastChangedBy = who) }
     }
 
     fun update(transform: (IdentityEditorState) -> IdentityEditorState) = _state.update(transform)
@@ -225,6 +245,13 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            s.lastChangedBy?.let { who ->
+                Text(
+                    stringResource(R.string.last_changed_by, who),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             s.existing?.access?.let { access ->
                 SectionCard {
                     ListRow(

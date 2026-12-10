@@ -90,6 +90,7 @@ import {
 } from "./model";
 import { tr, trn, trx } from "@/i18n";
 import { MyCredentialsSection } from "@/hosts/MyCredentialsSection";
+import { useAccount, useVaultMembers } from "@/ipc/hooks";
 
 /* ---------------------------------------------------------------- tiles */
 
@@ -2062,6 +2063,9 @@ export function IdentityPanel({
           </Alert>
         )}
       </SectionCard>
+      {teamVault && initial && (
+        <LastChangedBy vaultId={vaultId} userId={initial.updatedBy ?? null} />
+      )}
       {teamVault && initial?.perMember && (
         <MyCredentialsSection
           vaultId={vaultId}
@@ -2071,6 +2075,22 @@ export function IdentityPanel({
         />
       )}
     </SidePanel>
+  );
+}
+
+/** "Last changed by …" for an item of a team vault, from the server-reported editor. */
+function LastChangedBy({ vaultId, userId }: { vaultId: Uuid; userId: Uuid | null }) {
+  const members = useVaultMembers(userId ? vaultId : null);
+  const account = useAccount();
+  const me = account.data?.account?.userId === userId;
+  // Names come from the server's member list: say nothing while it is unknown (offline).
+  if (!userId || (!me && !members.data)) return null;
+  const m = members.data?.find((x) => x.user_id === userId);
+  const who = me ? tr("you") : (m?.display_name ?? m?.email ?? tr("a former member"));
+  return (
+    <Typography variant="caption" color="text.secondary" sx={{ px: 0.5 }}>
+      {tr("Last changed by {who}", { who })}
+    </Typography>
   );
 }
 

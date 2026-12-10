@@ -1,5 +1,7 @@
 //! Entity CRUD and the raw rows the sync engine works with.
 
+use std::collections::HashMap;
+
 use labterm_crypto::aead::{self, Aad};
 use labterm_proto::entities::SyncEntity;
 use labterm_proto::entities::is_known_kind;
@@ -296,7 +298,7 @@ impl Store {
                kind = excluded.kind, vault_id = excluded.vault_id, deleted = 0,
                key_version = excluded.key_version, data = excluded.data,
                updated_at = excluded.updated_at, dirty = excluded.dirty,
-               collection_id = excluded.collection_id",
+               collection_id = excluded.collection_id, updated_by = NULL",
             params![
                 id.to_string(),
                 kind,
@@ -446,6 +448,28 @@ impl Store {
         Ok(new_id)
     }
 
+    /// Who last changed each entity of `kind` (in `vault_id`, or every
+    /// vault), as the server reported it on pull. Rows edited on this device
+    /// since then, and rows from older servers, are left out.
+    pub fn updated_by(&self, kind: &str, vault_id: Option<Uuid>) -> Result<HashMap<Uuid, Uuid>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, updated_by FROM entities
+             WHERE kind = ?1 AND updated_by IS NOT NULL AND (?2 IS NULL OR vault_id = ?2)",
+        )?;
+        let rows = stmt.query_map(params![kind, vault_id.map(|v| v.to_string())], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = HashMap::new();
+        for r in rows {
+            let (id, by) = r?;
+            if let (Ok(id), Ok(by)) = (Uuid::parse_str(&id), Uuid::parse_str(&by)) {
+                out.insert(id, by);
+            }
+        }
+        Ok(out)
+    }
+
     // ───────────────────────────── raw rows (sync) ─────────────────────────────
 
     /// Raw row by id.
@@ -556,13 +580,13 @@ impl Store {
             return Ok(());
         }
         conn.execute(
-            "INSERT INTO entities (id, kind, vault_id, version, seq, deleted, key_version, data, updated_at, dirty, collection_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, 0, ?9)
+            "INSERT INTO entities (id, kind, vault_id, version, seq, deleted, key_version, data, updated_at, dirty, collection_id, updated_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, 0, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                kind = excluded.kind, vault_id = excluded.vault_id, version = excluded.version,
                seq = excluded.seq, deleted = 0, key_version = excluded.key_version,
                data = excluded.data, updated_at = excluded.updated_at, dirty = 0,
-               collection_id = excluded.collection_id",
+               collection_id = excluded.collection_id, updated_by = excluded.updated_by",
             params![
                 e.id.to_string(),
                 e.kind,
@@ -573,6 +597,7 @@ impl Store {
                 e.data,
                 labterm_proto::timestamp::to_rfc3339(e.updated_at),
                 collection.map(|c| c.to_string()),
+                e.updated_by_user.map(|u| u.to_string()),
             ],
         )?;
         Ok(())
@@ -1240,12 +1265,66 @@ mod tests {
             data,
             updated_at: OffsetDateTime::now_utc(),
             updated_by_device: None,
+            updated_by_user: None,
         })
         .unwrap();
         let h = s.require::<Host>(id).unwrap();
         assert_eq!(h.data.label, "remote");
         assert_eq!(h.version, 3);
         assert!(!h.dirty);
+    }
+
+    #[test]
+    fn the_server_reported_editor_stays_until_a_local_edit() {
+        let s = store();
+        let vk = SymmetricKey::generate();
+        let v = Uuid::new_v4();
+        s.upsert_vault(
+            v,
+            LocalVaultKind::Team,
+            "T",
+            None,
+            VaultRole::Manager,
+            Some(&vk),
+            1,
+        )
+        .unwrap();
+        let id = Uuid::new_v4();
+        let editor = Uuid::new_v4();
+        let data = aead::encrypt_str(
+            &vk,
+            &Aad::entity("host", &id.to_string()),
+            &serde_json::to_string(&Host {
+                label: "remote".into(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        s.apply_remote(&SyncEntity {
+            secret_rotated_at: None,
+            id,
+            kind: "host".into(),
+            vault_id: v,
+            version: 1,
+            seq: 1,
+            deleted: false,
+            key_version: 1,
+            data,
+            updated_at: OffsetDateTime::now_utc(),
+            updated_by_device: None,
+            updated_by_user: Some(editor),
+        })
+        .unwrap();
+        assert_eq!(
+            s.updated_by("host", Some(v)).unwrap().get(&id),
+            Some(&editor)
+        );
+        // Our own edit isn't theirs any more; the next pull says who it was.
+        let mut h = s.require::<Host>(id).unwrap();
+        h.data.label = "mine".into();
+        s.update(id, &h.data).unwrap();
+        assert!(s.updated_by("host", Some(v)).unwrap().is_empty());
     }
 
     #[test]
@@ -1274,6 +1353,7 @@ mod tests {
             data: "AAAA".into(),
             updated_at: OffsetDateTime::now_utc(),
             updated_by_device: None,
+            updated_by_user: None,
         })
         .unwrap();
         assert!(s.list::<Host>(None).unwrap().is_empty());
@@ -1611,6 +1691,7 @@ mod tests {
             data: "AAAA".into(),
             updated_at: OffsetDateTime::now_utc(),
             updated_by_device: None,
+            updated_by_user: None,
         })
         .unwrap();
         s.update(
