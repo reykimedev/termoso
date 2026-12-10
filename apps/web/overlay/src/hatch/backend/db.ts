@@ -1,6 +1,6 @@
 // This browser's copy of the account, encrypted at rest (decision 0014): AES-256-GCM under a random
 // data key. The data key is stored only wrapped: by the lock password (Argon2id in
-// labterm-web-wasm) and by each enrolled passkey's WebAuthn PRF value (HKDF-SHA256). IndexedDB holds
+// labterm-web-wasm, or PBKDF2 in WebCrypto and Argon2id side by side, Labterm decision 0003) and by each enrolled passkey's WebAuthn PRF value (HKDF-SHA256). IndexedDB holds
 // the wrappers and ciphertext. While unlocked the data key is a non-extractable WebCrypto key; its
 // raw bytes exist only while a wrapper is made or opened.
 import { fail } from "./errors";
@@ -34,9 +34,25 @@ export interface Passkey {
   wrapped: string;
 }
 
+/**
+ * The lock password's wrapper. Without `kdf` the key is Argon2id over `salt`. With
+ * `kdf: "pbkdf2-sha512+argon2id"` (decision 0003) `salt` is the PBKDF2 salt and the other fields
+ * are set. This version reads both and still writes the first, so an older Labterm Web opens it.
+ */
+export interface PasswordWrapper {
+  salt: string;
+  wrapped: string;
+  kdf?: string;
+  argon2Salt?: string;
+  pbkdf2Iterations?: number;
+  mCost?: number;
+  tCost?: number;
+  pCost?: number;
+}
+
 export interface Meta {
   v: 2;
-  password: { salt: string; wrapped: string } | null;
+  password: PasswordWrapper | null;
   passkeys: Passkey[];
 }
 
@@ -106,6 +122,67 @@ async function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey>
     return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
   } finally {
     raw.fill(0);
+  }
+}
+
+const COMBINED_KDF = "pbkdf2-sha512+argon2id";
+// Same bounds as labterm-crypto's `PasswordKdfParams::check`, so WebCrypto never runs a PBKDF2 the
+// wasm side would refuse anyway.
+const MIN_PBKDF2_ITERATIONS = 210_000;
+const MAX_PBKDF2_ITERATIONS = 10_000_000;
+
+/** The key a password wrapper was made with, from its stored KDF and costs. */
+async function passwordKek(password: string, p: PasswordWrapper): Promise<CryptoKey> {
+  if (p.kdf === undefined) return deriveKey(password, unb64(p.salt));
+  const { argon2Salt, pbkdf2Iterations: iterations, mCost, tCost, pCost } = p;
+  if (
+    p.kdf !== COMBINED_KDF ||
+    argon2Salt === undefined ||
+    iterations === undefined ||
+    mCost === undefined ||
+    tCost === undefined ||
+    pCost === undefined
+  )
+    fail("invalid", "This lock was set by a newer Labterm Web.");
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < MIN_PBKDF2_ITERATIONS ||
+    iterations > MAX_PBKDF2_ITERATIONS
+  )
+    fail("invalid", "The lock asks for an unreasonable key derivation cost.");
+  const salt = unb64(p.salt);
+  const secret = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const a = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-512", salt, iterations },
+      secret,
+      512,
+    ),
+  );
+  let raw: Uint8Array<ArrayBuffer> | undefined;
+  try {
+    raw = new Uint8Array(
+      w.deriveLockKeyCombined(
+        password,
+        a,
+        salt,
+        unb64(argon2Salt),
+        iterations,
+        mCost,
+        tCost,
+        pCost,
+      ),
+    );
+    return await aesKey(raw);
+  } finally {
+    a.fill(0);
+    raw?.fill(0);
   }
 }
 
@@ -257,7 +334,7 @@ async function migrate(password: string, m1: MetaV1): Promise<Opened | null> {
 /** The raw data key from the lock password, or `null` for a wrong one. */
 async function rawFromPassword(m: Meta, password: string) {
   if (!m.password) return null;
-  const kek = await deriveKey(password, unb64(m.password.salt));
+  const kek = await passwordKek(password, m.password);
   return unwrap(kek, "password", m.password.wrapped);
 }
 
