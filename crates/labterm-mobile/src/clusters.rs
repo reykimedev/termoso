@@ -538,6 +538,33 @@ impl ConnectUi for ViewUi {
 
 type Ssh = (Arc<SshClient>, Vec<Arc<SshClient>>);
 
+/// Where the policy explorer starts.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum PolicySourceItem {
+    Pod {
+        namespace: String,
+        name: String,
+    },
+    Namespace {
+        namespace: String,
+    },
+    /// kubectl `-l` syntax; `namespace: None` = all namespaces.
+    Selector {
+        namespace: Option<String>,
+        selector: String,
+    },
+}
+
+/// The policy explorer's source picker options.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PolicySourcesItem {
+    pub namespaces: Vec<String>,
+    /// `namespace/name`
+    pub pods: Vec<String>,
+    /// `key=value`, most used first.
+    pub labels: Vec<String>,
+}
+
 /// One open dashboard: keeps the SSH connection to the cluster's host
 /// between reads, so polling does not log in every time. Drop-safe.
 #[derive(uniffi::Object)]
@@ -551,6 +578,8 @@ pub struct ClusterView {
     /// Serialises reads: a slow one is not overtaken by the next poll.
     reading: Mutex<()>,
     runtime: tokio::runtime::Handle,
+    /// The Policies view's last read and its source label, for the policy explorer.
+    policies: Mutex<Option<(Arc<labterm_dash::policies::Inputs>, String)>>,
 }
 
 /// What one call on the open cluster reads.
@@ -576,6 +605,7 @@ enum Op {
 
 enum Out {
     Dashboard(Dashboard),
+    Policies(labterm_dash::policies::Inputs, String),
     Kinds(Vec<Kind>),
     List(clusters::ResourceList),
     Yaml(String),
@@ -611,6 +641,7 @@ impl ClusterView {
             ssh: tokio::sync::Mutex::new(None),
             stopped: CancellationToken::new(),
             reading: Mutex::new(()),
+            policies: Mutex::new(None),
             runtime,
         })
     }
@@ -689,7 +720,7 @@ impl ClusterView {
                             .await?,
                     ),
                     Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
-                    Op::Policies => Out::Dashboard(clusters::policies_api(d, &c, &label).await?),
+                    Op::Policies => Out::Policies(clusters::policy_inputs_api(d, &c).await?, label),
                     Op::Alerts(t) => {
                         let label = format!("{}, {label}", t.label());
                         Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
@@ -730,7 +761,7 @@ impl ClusterView {
                     ),
                     Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
                     Op::Policies => {
-                        Out::Dashboard(clusters::policies_kubectl(client, &c, &label).await?)
+                        Out::Policies(clusters::policy_inputs_kubectl(client, &c).await?, label)
                     }
                     Op::Alerts(t) => {
                         let label = format!("{} via kubectl on {}", t.label(), name(v));
@@ -760,6 +791,14 @@ impl ClusterView {
 }
 
 impl ClusterView {
+    fn last_policies(&self) -> Result<(Arc<labterm_dash::policies::Inputs>, String)> {
+        self.policies
+            .lock()
+            .expect("policies poisoned")
+            .clone()
+            .ok_or_else(|| MobileError::invalid("open the Policies view first"))
+    }
+
     fn call(&self, op: Op) -> Result<Out> {
         let _one = self.reading.lock().expect("reading poisoned");
         if self.stopped.is_cancelled() {
@@ -844,9 +883,51 @@ impl ClusterView {
     /// dashboard. Blocks like [`Self::read`].
     pub fn policies(&self) -> Result<DashboardItem> {
         match self.call(Op::Policies)? {
-            Out::Dashboard(d) => Ok(d.into()),
+            Out::Policies(inputs, label) => {
+                let d = labterm_dash::policies::render(&inputs, &label);
+                *self.policies.lock().expect("policies poisoned") = Some((Arc::new(inputs), label));
+                Ok(d.into())
+            }
             _ => Err(unexpected()),
         }
+    }
+
+    /// Namespaces, pods and labels for the policy explorer's source picker, from the last
+    /// [`Self::policies`] read. Does not block on the network.
+    pub fn policy_sources(&self) -> Result<PolicySourcesItem> {
+        let (inputs, _) = self.last_policies()?;
+        let o = labterm_dash::reach::source_options(&inputs);
+        Ok(PolicySourcesItem {
+            namespaces: o.namespaces,
+            pods: o.pods,
+            labels: o.labels,
+        })
+    }
+
+    /// What a source may reach (`outgoing`) or what may reach it, from the last
+    /// [`Self::policies`] read. Does not block on the network.
+    pub fn policy_reach(&self, source: PolicySourceItem, outgoing: bool) -> Result<DashboardItem> {
+        use labterm_dash::reach::{Direction, Source, explore};
+        let (inputs, label) = self.last_policies()?;
+        let source = match source {
+            PolicySourceItem::Pod { namespace, name } => Source::Pod { namespace, name },
+            PolicySourceItem::Namespace { namespace } => Source::Namespace { namespace },
+            PolicySourceItem::Selector {
+                namespace,
+                selector,
+            } => Source::Selector {
+                namespace,
+                selector,
+            },
+        };
+        let direction = if outgoing {
+            Direction::Outgoing
+        } else {
+            Direction::Incoming
+        };
+        explore(&inputs, &source, direction, &label)
+            .map(Into::into)
+            .map_err(|e| MobileError::invalid(e.to_string()))
     }
 
     /// Alertmanager's alerts as a dashboard. Blocks like [`Self::read`].

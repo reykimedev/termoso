@@ -583,6 +583,8 @@ pub fn run() {
             clusters::cluster_tools,
             clusters::cluster_alerts,
             clusters::cluster_policies,
+            clusters::cluster_policy_sources,
+            clusters::cluster_policy_reach,
             clusters::cluster_logs,
             clusters::cluster_close,
             docker::docker_read,
