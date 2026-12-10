@@ -6,13 +6,17 @@ import {
   accountSuite2Keys,
   beginLogin,
   beginRegistration,
+  beginSuite2Registration,
   createAccountKeys,
   hasSuite2Seed,
   loadCrypto,
   recoveryVerifier,
   rewrapPrivateKey,
+  rewrapPrivateKey2,
   rotateRecovery,
+  type LoginOutput,
   unlockAccount,
+  unlockAccount2,
   unlockWithRecovery,
 } from "@/crypto";
 import { authStore, deviceInfo } from "./store";
@@ -24,8 +28,30 @@ export type LoginOutcome =
 
 interface PendingLogin {
   email: string;
-  /** OPAQUE export key (base64); needed to unwrap the private key once the server authenticates us. */
+  /** OPAQUE export key (base64) and its suite; needed to unwrap the private key once the server authenticates us. */
   exportKey: string;
+  suite: 1 | 2;
+  /** Kept after a suite 1 sign-in only, to register the password in suite 2 once signed in. */
+  password: string | null;
+}
+
+/** The export keys this tab holds for the account KEKs (suite 1 and suite 2). */
+export interface ExportKeys {
+  v1?: string;
+  v2?: string;
+}
+
+function exportKeysOf(out: Pick<LoginOutput, "exportKey" | "suite">): ExportKeys {
+  return out.suite === 2 ? { v2: out.exportKey } : { v1: out.exportKey };
+}
+
+/** Open the account key copy that matches the suite the password was proven in. */
+function unlockWith(out: Pick<LoginOutput, "exportKey" | "suite">, keys: Session["keys"]): string {
+  if (out.suite === 2) {
+    if (!keys.wrapped_private_key2) throw new Error("The server sent no suite 2 key copy");
+    return unlockAccount2(out.exportKey, keys.wrapped_private_key2, keys.public_key);
+  }
+  return unlockAccount(out.exportKey, keys.wrapped_private_key, keys.public_key);
 }
 
 let pending: PendingLogin | null = null;
@@ -43,17 +69,26 @@ export function clearSuite2RecoveryNudge() {
 
 /**
  * Gives the signed-in account its CNSA 2.0 (suite 2) keys and publishes them
- * (docs/CNSA2.md). An account without a seed gets one, wrapped with
- * `exportKey`; without the export key the upgrade waits for the next
- * password sign-in. Best effort: sign-in never fails because of this.
+ * (docs/CNSA2.md). An account without a seed gets one, wrapped with every
+ * export key the server keeps a copy for (both when the password has a
+ * suite 2 record); without them the upgrade waits for the next password
+ * sign-in. Best effort: sign-in never fails because of this.
  */
-export async function ensureSuite2(exportKey: string | null): Promise<void> {
+export async function ensureSuite2(exportKeys: ExportKeys | null): Promise<void> {
   const { session, privateKey } = authStore.get();
   if (!session || !privateKey) return;
   try {
     await loadCrypto();
-    if (!hasSuite2Seed(privateKey) && !exportKey) return;
-    const keys = accountSuite2Keys(privateKey, session.user.id, exportKey ?? undefined);
+    if (!hasSuite2Seed(privateKey)) {
+      const needsCopy2 = session.keys.wrapped_private_key2 != null;
+      if (!exportKeys?.v1 || (needsCopy2 && !exportKeys.v2)) return;
+    }
+    const keys = accountSuite2Keys(
+      privateKey,
+      session.user.id,
+      exportKeys?.v1,
+      session.keys.wrapped_private_key2 != null ? exportKeys?.v2 : undefined,
+    );
     const published = session.keys.suite2_fingerprint;
     if (published === keys.fingerprint) return;
     // Different keys on the server: only a recovery reset replaces them.
@@ -69,6 +104,8 @@ export async function ensureSuite2(exportKey: string | null): Promise<void> {
           ...now.session.keys,
           wrapped_private_key:
             keys.suite2.wrapped_private_key ?? now.session.keys.wrapped_private_key,
+          wrapped_private_key2:
+            keys.suite2.wrapped_private_key2 ?? now.session.keys.wrapped_private_key2,
           suite2_fingerprint: keys.fingerprint,
         },
       },
@@ -77,6 +114,41 @@ export async function ensureSuite2(exportKey: string | null): Promise<void> {
     if (keys.added) localStorage.setItem(SUITE2_NUDGE_KEY, "1");
   } catch (e) {
     console.warn("CNSA 2.0 account keys not published yet", e);
+  }
+}
+
+/**
+ * After a suite 1 sign-in: register the same password in OPAQUE suite 2
+ * (P-384) and give the server the account key wrapped under the suite 2 KEK,
+ * so the next sign-in uses suite 2 (#391). The new session is the step-up.
+ * Wraps exactly what the server's suite 1 copy holds now, and only if that is
+ * the key this tab holds. Best effort; the next sign-in tries again.
+ */
+async function moveToSuite2(email: string, password: string, exportKey: string): Promise<void> {
+  const { session, privateKey } = authStore.get();
+  if (!session || !privateKey) return;
+  try {
+    const current = (await accountApi.get()).keys;
+    if (current.wrapped_private_key2) return;
+    const onServer = unlockAccount(exportKey, current.wrapped_private_key, current.public_key);
+    if (onServer !== privateKey) return;
+    const step = beginSuite2Registration(password, email);
+    const start = await accountApi.opaqueSuite2Start(step.request);
+    const reg = step.finish(start.opaque_response);
+    const wrapped2 = rewrapPrivateKey2(privateKey, reg.exportKey);
+    await accountApi.opaqueSuite2Finish({
+      opaque_upload: reg.upload,
+      wrapped_private_key2: wrapped2,
+      wrapped_private_key: current.wrapped_private_key,
+    });
+    const now = authStore.get();
+    if (now.session?.token !== session.token) return;
+    authStore.signIn(
+      { ...now.session, keys: { ...now.session.keys, wrapped_private_key2: wrapped2 } },
+      now.privateKey,
+    );
+  } catch (e) {
+    console.warn("Password not moved to OPAQUE suite 2 yet", e);
   }
 }
 
@@ -96,19 +168,14 @@ function finishAuth(resp: AuthResponse): LoginOutcome {
       return { kind: "approval", approvalToken: resp.approval_token, emailHint: resp.email_hint };
     case "authenticated": {
       const { status: _status, ...session } = resp;
-      let privateKey: string | null = null;
-      let exportKey: string | null = null;
-      if (pending) {
-        exportKey = pending.exportKey;
-        privateKey = unlockAccount(
-          pending.exportKey,
-          session.keys.wrapped_private_key,
-          session.keys.public_key,
-        );
-        pending = null;
-      }
+      const p = pending;
+      pending = null;
+      const privateKey = p ? unlockWith(p, session.keys) : null;
       authStore.signIn(session, privateKey);
-      void ensureSuite2(exportKey);
+      // The seed first (it may re-wrap the suite 1 copy), then the move.
+      void ensureSuite2(p ? exportKeysOf(p) : null).then(() =>
+        p?.suite === 1 && p.password ? moveToSuite2(p.email, p.password, p.exportKey) : undefined,
+      );
       return { kind: "done", session };
     }
     case "reauthenticated":
@@ -130,8 +197,8 @@ export function isReauthRequired(e: unknown): boolean {
 
 interface PendingReauth {
   reauthId: string;
-  /** OPAQUE export key: also unlocks the private key for this tab when it is missing. */
-  exportKey: string | null;
+  /** OPAQUE output: also unlocks the private key for this tab when it is missing. */
+  proof: Pick<LoginOutput, "exportKey" | "suite"> | null;
 }
 
 let pendingReauth: PendingReauth | null = null;
@@ -142,13 +209,11 @@ function finishReauth(resp: AuthResponse): ReauthOutcome {
       return { kind: "mfa", mfaToken: resp.mfa_token, methods: resp.methods };
     case "reauthenticated": {
       const { session, privateKey } = authStore.get();
-      const exportKey = pendingReauth?.exportKey ?? null;
+      const proof = pendingReauth?.proof ?? null;
       pendingReauth = null;
-      if (session && !privateKey && exportKey) {
-        authStore.unlock(
-          unlockAccount(exportKey, session.keys.wrapped_private_key, session.keys.public_key),
-        );
-        void ensureSuite2(exportKey);
+      if (session && !privateKey && proof) {
+        authStore.unlock(unlockWith(proof, session.keys));
+        void ensureSuite2(exportKeysOf(proof));
       }
       authStore.stepUp(resp.reauth_expires_at);
       return { kind: "done", expiresAt: resp.reauth_expires_at };
@@ -170,12 +235,12 @@ export async function reauthenticate(password: string): Promise<ReauthOutcome> {
   if (!session) throw new Error("Not signed in");
   await loadCrypto();
   const step = password.length > 0 ? beginLogin(password, session.user.email) : null;
-  const start = await authApi.reauthStart(step?.request);
+  const start = await authApi.reauthStart(step?.request, step?.request2);
   switch (start.method) {
     case "password": {
       if (!step || !start.opaque_response) throw new Error("Enter your password");
-      const out = step.finish(start.opaque_response);
-      pendingReauth = { reauthId: start.reauth_id, exportKey: out.exportKey };
+      const out = step.finish(start.opaque_response, start.opaque_suite);
+      pendingReauth = { reauthId: start.reauth_id, proof: out };
       try {
         return finishReauth(
           await authApi.reauthFinish(start.reauth_id, { opaque_finalization: out.finalization }),
@@ -186,10 +251,10 @@ export async function reauthenticate(password: string): Promise<ReauthOutcome> {
       }
     }
     case "email":
-      pendingReauth = { reauthId: start.reauth_id, exportKey: null };
+      pendingReauth = { reauthId: start.reauth_id, proof: null };
       return { kind: "email", emailHint: start.email_hint ?? "" };
     case "none":
-      pendingReauth = { reauthId: start.reauth_id, exportKey: null };
+      pendingReauth = { reauthId: start.reauth_id, proof: null };
       return finishReauth(await authApi.reauthFinish(start.reauth_id, {}));
   }
 }
@@ -222,12 +287,18 @@ export async function login(
   const start = await authApi.loginStart(
     email,
     step.request,
+    step.request2,
     deviceInfo(),
     ssoSession,
     turnstileToken,
   );
-  const out = step.finish(start.opaque_response);
-  pending = { email, exportKey: out.exportKey };
+  const out = step.finish(start.opaque_response, start.opaque_suite);
+  pending = {
+    email,
+    exportKey: out.exportKey,
+    suite: out.suite,
+    password: out.suite === 1 ? password : null,
+  };
   try {
     const resp = await authApi.loginFinish(start.login_id, out.finalization);
     return finishAuth(resp);
@@ -265,18 +336,27 @@ export interface RegisterOutput {
 export async function register(input: RegisterInput): Promise<RegisterOutput> {
   await loadCrypto();
   const step = beginRegistration(input.password, input.email);
-  const start = await authApi.registerStart(input.email, step.request, input.turnstileToken);
-  const reg = step.finish(start.opaque_response);
+  const start = await authApi.registerStart(
+    input.email,
+    step.request,
+    step.request2,
+    input.turnstileToken,
+  );
+  const reg = step.finish(start.opaque_response, start.opaque_response_v2);
   const keys = createAccountKeys(reg.exportKey);
   const displayName = input.displayName?.trim();
   const resp = await authApi.registerFinish({
     email: input.email,
     opaque_upload: reg.upload,
+    opaque_upload_v2: reg.upload2,
     display_name: displayName === undefined || displayName === "" ? undefined : displayName,
     device: deviceInfo(),
     keys: {
       public_key: keys.publicKey,
       wrapped_private_key: keys.wrappedPrivateKey,
+      wrapped_private_key2: reg.exportKey2
+        ? rewrapPrivateKey2(keys.privateKey, reg.exportKey2)
+        : undefined,
       recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
       recovery_verifier: keys.recoveryVerifier,
       personal_vault_sealed_key: keys.personalVaultSealedKey,
@@ -289,7 +369,7 @@ export async function register(input: RegisterInput): Promise<RegisterOutput> {
   }
   const { status: _status, ...session } = resp;
   authStore.signIn(session, keys.privateKey);
-  await ensureSuite2(reg.exportKey);
+  await ensureSuite2({ v1: reg.exportKey, v2: reg.exportKey2 });
   return { session, recoveryPhrase: keys.recoveryPhrase };
 }
 
@@ -304,16 +384,20 @@ export async function startOverFinish(
 ): Promise<RegisterOutput> {
   await loadCrypto();
   const step = beginRegistration(password, email);
-  const start = await authApi.startOverPasswordStart(token, step.request);
-  const reg = step.finish(start.opaque_response);
+  const start = await authApi.startOverPasswordStart(token, step.request, step.request2);
+  const reg = step.finish(start.opaque_response, start.opaque_response_v2);
   const keys = createAccountKeys(reg.exportKey);
   const resp = await authApi.startOverFinish({
     token,
     opaque_upload: reg.upload,
+    opaque_upload_v2: reg.upload2,
     device: deviceInfo(),
     keys: {
       public_key: keys.publicKey,
       wrapped_private_key: keys.wrappedPrivateKey,
+      wrapped_private_key2: reg.exportKey2
+        ? rewrapPrivateKey2(keys.privateKey, reg.exportKey2)
+        : undefined,
       recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
       recovery_verifier: keys.recoveryVerifier,
       personal_vault_sealed_key: keys.personalVaultSealedKey,
@@ -324,7 +408,7 @@ export async function startOverFinish(
   }
   const { status: _status, ...session } = resp;
   authStore.signIn(session, keys.privateKey);
-  await ensureSuite2(reg.exportKey);
+  await ensureSuite2({ v1: reg.exportKey, v2: reg.exportKey2 });
   return { session, recoveryPhrase: keys.recoveryPhrase };
 }
 
@@ -351,14 +435,18 @@ export async function recoverAccount(
   const replaceSuite2 =
     start.suite2_fingerprint != null && start.suite2_fingerprint !== suite2.fingerprint;
   const step = beginRegistration(newPassword, email);
-  const pw = await authApi.passwordStart(step.request, start.recovery_token);
-  const reg = step.finish(pw.opaque_response);
+  const pw = await authApi.passwordStart(step.request, step.request2, start.recovery_token);
+  const reg = step.finish(pw.opaque_response, pw.opaque_response_v2);
   const rotation = rotateRecovery(privateKey);
   const resp = await authApi.passwordFinish({
     suite2: replaceSuite2 ? suite2.suite2 : undefined,
     recovery_token: start.recovery_token,
     opaque_upload: reg.upload,
     wrapped_private_key: rewrapPrivateKey(privateKey, reg.exportKey),
+    opaque_upload_v2: reg.upload2,
+    wrapped_private_key2: reg.exportKey2
+      ? rewrapPrivateKey2(privateKey, reg.exportKey2)
+      : undefined,
     new_recovery: {
       recovery_wrapped_private_key: rotation.recoveryWrappedPrivateKey,
       recovery_verifier: rotation.recoveryVerifier,
@@ -373,7 +461,7 @@ export async function recoverAccount(
   authStore.signIn(session, privateKey);
   // The new recovery copy holds the seed, so no nudge; publish if the server had no keys yet.
   clearSuite2RecoveryNudge();
-  await ensureSuite2(reg.exportKey);
+  await ensureSuite2({ v1: reg.exportKey, v2: reg.exportKey2 });
   return { session, recoveryPhrase: rotation.recoveryPhrase };
 }
 
@@ -386,11 +474,15 @@ export async function changePassword(
   if (!session || !privateKey) throw new Error("Unlock your account first");
   await loadCrypto();
   const step = beginRegistration(newPassword, session.user.email);
-  const pw = await authApi.passwordStart(step.request);
-  const reg = step.finish(pw.opaque_response);
+  const pw = await authApi.passwordStart(step.request, step.request2);
+  const reg = step.finish(pw.opaque_response, pw.opaque_response_v2);
   const resp = await authApi.passwordFinish({
     opaque_upload: reg.upload,
     wrapped_private_key: rewrapPrivateKey(privateKey, reg.exportKey),
+    opaque_upload_v2: reg.upload2,
+    wrapped_private_key2: reg.exportKey2
+      ? rewrapPrivateKey2(privateKey, reg.exportKey2)
+      : undefined,
     revoke_other_sessions: revokeOtherSessions,
   });
   if (resp.status !== "authenticated") {
