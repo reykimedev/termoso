@@ -43,7 +43,15 @@ import { EmptyState } from "@/components/EmptyState";
 import { LockScreen } from "./LockScreen";
 import { WelcomeScreen } from "@/welcome/WelcomeScreen";
 import { RecoveryPrompt } from "@/account/SignIn";
-import { goToSettings, isHomeTab, isNewTab, isSerialTab, isSftpTab, useNav } from "./navigation";
+import {
+  goToSettings,
+  isHomeTab,
+  isNewTab,
+  isSerialTab,
+  isSftpTab,
+  useNav,
+  useNavExpanded,
+} from "./navigation";
 import { NewTabPage } from "./NewTabPage";
 import { SerialPage } from "@/hosts/SerialPage";
 import { startCommands } from "./commands";
@@ -125,6 +133,10 @@ function UnlockedShell() {
 
   useSyncNotices();
   useCloudSyncEvents();
+  // Vault rail + sections on every tab; next to terminals the sections shrink to icons
+  // unless the full sidebar was chosen there (Ctrl+Shift+B).
+  const navExpanded = useNavExpanded();
+  const stripNav = !home && !sftp && !navExpanded;
   useEffect(() => {
     startTerminalEvents(queryClient);
     startMultiplayerEvents();
@@ -177,8 +189,8 @@ function UnlockedShell() {
     >
       <TopBar />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
-        {(home || sftp) && <VaultRail />}
-        {(home || sftp) && <Sidebar />}
+        <VaultRail />
+        <Sidebar compact={stripNav} collapsible={!home && !sftp} />
         <Box
           sx={{
             flex: 1,
