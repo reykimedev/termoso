@@ -35,9 +35,9 @@ index 2c07ec0..ee37c3b 100644
        <TopBar />
        <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
 -        <VaultRail />
--        <Sidebar compact={stripNav} collapsible={!home && !sftp} />
+-        <Sidebar compact={!navExpanded} />
 +        {!phone && <VaultRail />}
-+        {!phone && <Sidebar compact={stripNav} collapsible={!home && !sftp} />}
++        {!phone && <Sidebar compact={!navExpanded} />}
          <Box
            sx={{
              flex: 1,
