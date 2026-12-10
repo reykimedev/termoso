@@ -40,6 +40,8 @@ pub struct TransferPlanCard {
     pub groups: u32,
     /// Clusters inside the groups that go.
     pub clusters: u32,
+    /// Web links inside the groups that go.
+    pub web_links: u32,
     pub blocked: Vec<TransferBlockedCard>,
     pub dependencies: Vec<TransferDependencyCard>,
 }
@@ -58,6 +60,7 @@ pub(crate) fn card(p: TransferPlan) -> TransferPlanCard {
         hosts: p.hosts,
         groups: p.groups,
         clusters: p.clusters,
+        web_links: p.web_links,
         blocked: p
             .blocked
             .into_iter()

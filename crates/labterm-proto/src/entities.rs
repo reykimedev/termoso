@@ -46,6 +46,7 @@ pub const KINDS: &[&str] = &[
     "ai_key",
     "cluster",
     "project",
+    "web_link",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -122,6 +123,14 @@ pub const WEB_LINK_HTTPS: &str = "https";
 
 /// [`payload::WebLink::scheme`] of a plain HTTP web UI.
 pub const WEB_LINK_HTTP: &str = "http";
+
+/// [`payload::WebRoute::kind`]: straight from this device.
+pub const WEB_ROUTE_DIRECT: &str = "direct";
+/// [`payload::WebRoute::kind`]: through a VPN network ([`payload::WebRoute::transport_id`]).
+pub const WEB_ROUTE_VPN: &str = "vpn";
+/// [`payload::WebRoute::kind`]: through an SSH host ([`payload::WebRoute::host_id`]),
+/// which connects on with `direct-tcpip`.
+pub const WEB_ROUTE_SSH: &str = "ssh";
 
 /// Stored in a reference field of [`payload::SshConfig`] (`proxy_id`,
 /// `host_chain_id`, `transport_id`, `oidc_key_id`, `port_knocking_id`,
@@ -860,6 +869,66 @@ pub mod payload {
 
     /// [`AiKey::provider`] of the Claude API.
     pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
+
+    schema! {
+        /// A web UI as an item of its own (docs/WEB_LINKS.md): a URL, the ways to reach it,
+        /// tried in order, and the certificates it may present. It lives in groups like hosts
+        /// and clusters and belongs to no host.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct WebLinkItem {
+            /// Label.
+            pub label: String,
+            /// What the browser tab opens (`https://pve.example.com:8006/`). `http` or
+            /// `https`, a host, no user or password.
+            pub url: String,
+            /// Ways in, tried in order; the first that connects is used. Empty = direct.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub routes: Vec<WebRoute>,
+            /// Server keys the tab trusts although the device doesn't, as on
+            /// [`WebLink::cert_pins`]. They hold on every route, so no route can bring
+            /// another certificate.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub cert_pins: Vec<String>,
+            /// Group.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub group_id: Option<Uuid>,
+            /// Tags.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tag_ids: Vec<Uuid>,
+            /// Icon (`custom:data:…`); `None` = the globe.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub icon: Option<String>,
+            /// Colour (`#rrggbb`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub color: Option<String>,
+            /// Free-form notes.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
+
+    schema! {
+        /// One way to reach a [`WebLinkItem`].
+        #[derive(Default, PartialEq, Eq)]
+        pub struct WebRoute {
+            /// [`super::WEB_ROUTE_DIRECT`], [`super::WEB_ROUTE_VPN`] or [`super::WEB_ROUTE_SSH`].
+            pub kind: String,
+            /// The VPN network, for [`super::WEB_ROUTE_VPN`].
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// The SSH host to go through, for [`super::WEB_ROUTE_SSH`].
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub host_id: Option<Uuid>,
+            /// Where the SSH host connects on to, when not the URL's host: `localhost` for a
+            /// UI that listens on the SSH host's loopback only. The tab still shows and
+            /// checks the URL's name.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub target: Option<String>,
+        }
+    }
 
     schema! {
         /// A Kubernetes cluster shown as a dashboard (docs/DASHBOARDS.md). Read-only: Labterm

@@ -1,4 +1,5 @@
-//! One list of every vault item that lives in groups: hosts, web-only hosts and clusters.
+//! One list of every vault item that lives in groups: hosts, web links (items and web-only
+//! hosts) and clusters.
 //!
 //! The Items page on every client draws [`list`] instead of merging host and cluster lists
 //! itself, so filters, search and order match everywhere. Each card says what it is; the
@@ -7,14 +8,14 @@
 use std::collections::{HashMap, HashSet};
 
 use labterm_core::acl::{Access, VaultRules};
-use labterm_core::model::{Cluster, Entity, Group, Host, Tag};
+use labterm_core::model::{Cluster, Entity, Group, Host, Tag, WebLinkItem};
 use labterm_core::store::Store;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::clusters;
 use crate::error::{ClientError, Result};
 use crate::hosts;
+use crate::{clusters, webitems};
 
 /// What an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,6 +47,10 @@ pub struct ItemCard {
     pub id: Uuid,
     pub vault_id: Uuid,
     pub kind: ItemKind,
+    /// The vault kind behind it (`host`, `web_link`, `cluster`): a Web row
+    /// is a `web_link` item, or a web-only host until the migration ran.
+    #[serde(default)]
+    pub entity_kind: String,
     pub label: String,
     /// The host's address, or the cluster's API server or kubectl host.
     pub subtitle: String,
@@ -218,6 +223,7 @@ pub fn list(store: &Store, vault_id: Uuid, q: &ItemQuery) -> Result<Vec<ItemCard
                 id: h.id,
                 vault_id,
                 kind,
+                entity_kind: "host".into(),
                 label: d.label.clone(),
                 subtitle: d.address.clone(),
                 icon: d.icon.clone(),
@@ -255,8 +261,35 @@ pub fn list(store: &Store, vault_id: Uuid, q: &ItemQuery) -> Result<Vec<ItemCard
                 id: c.id,
                 vault_id,
                 kind: ItemKind::Cluster,
+                entity_kind: "cluster".into(),
                 label: d.label.clone(),
                 subtitle,
+                icon: d.icon.clone(),
+                color: d.color.clone(),
+                group_id: card.group_id,
+                tag_ids: d.tag_ids.clone(),
+                sort_order: d.sort_order,
+            },
+            hay,
+        ));
+    }
+    for w in store.list::<WebLinkItem>(Some(vault_id))? {
+        let d = &w.data;
+        // Like clusters: the group's rule, until items carry rules of their own.
+        if rules.group(d.group_id) == Some(Access::None) {
+            continue;
+        }
+        let card = webitems::get(store, w.id)?;
+        let mut hay = vec![d.label.clone(), d.url.clone(), d.notes.clone()];
+        hay.extend(card.routes.iter().map(|r| r.label.clone()));
+        out.push((
+            ItemCard {
+                id: w.id,
+                vault_id,
+                kind: ItemKind::Web,
+                entity_kind: "web_link".into(),
+                label: card.label.clone(),
+                subtitle: card.url.clone(),
                 icon: d.icon.clone(),
                 color: d.color.clone(),
                 group_id: card.group_id,
@@ -308,7 +341,7 @@ fn subtree(groups: &[Entity<Group>], root: Uuid) -> Vec<Uuid> {
     out
 }
 
-/// Move hosts and clusters, in any mix, into a group (or to the top level) of their vault.
+/// Move hosts, web links and clusters, in any mix, into a group (or to the top level) of their vault.
 /// Refused as a whole, before anything changes, when one can't go there.
 pub fn move_to_group(store: &Store, ids: &[Uuid], group_id: Option<Uuid>) -> Result<()> {
     let group = match group_id {
@@ -317,6 +350,7 @@ pub fn move_to_group(store: &Store, ids: &[Uuid], group_id: Option<Uuid>) -> Res
     };
     let mut host_ids = Vec::new();
     let mut moves = Vec::new();
+    let mut links = Vec::new();
     for id in ids {
         let row = store
             .row(*id)?
@@ -332,6 +366,10 @@ pub fn move_to_group(store: &Store, ids: &[Uuid], group_id: Option<Uuid>) -> Res
                 clusters::check_group(store, group_id)?;
                 moves.push(store.require::<Cluster>(*id)?);
             }
+            "web_link" => {
+                webitems::check_group(store, group_id)?;
+                links.push(store.require::<WebLinkItem>(*id)?);
+            }
             other => {
                 return Err(ClientError::invalid(format!(
                     "a {other} can't go into a group"
@@ -346,10 +384,16 @@ pub fn move_to_group(store: &Store, ids: &[Uuid], group_id: Option<Uuid>) -> Res
             store.update(c.id, &c.data)?;
         }
     }
+    for mut w in links {
+        if w.data.group_id != group_id {
+            w.data.group_id = group_id;
+            store.update(w.id, &w.data)?;
+        }
+    }
     Ok(())
 }
 
-/// Set the manual order: `ids` (hosts and clusters, in any mix) get 0, 1, 2… in this order.
+/// Set the manual order: `ids` (hosts, web links and clusters, in any mix) get 0, 1, 2… in this order.
 pub fn reorder(store: &Store, ids: &[Uuid]) -> Result<()> {
     for (i, id) in ids.iter().enumerate() {
         let order = i32::try_from(i).unwrap_or(i32::MAX);
@@ -369,6 +413,13 @@ pub fn reorder(store: &Store, ids: &[Uuid]) -> Result<()> {
                 if c.data.sort_order != order {
                     c.data.sort_order = order;
                     store.update(c.id, &c.data)?;
+                }
+            }
+            "web_link" => {
+                let mut w = store.require::<WebLinkItem>(*id)?;
+                if w.data.sort_order != order {
+                    w.data.sort_order = order;
+                    store.update(w.id, &w.data)?;
                 }
             }
             _ => {}
@@ -589,5 +640,24 @@ mod tests {
 
         // A group can't be moved this way.
         assert!(move_to_group(&s, &[g], None).is_err());
+
+        // Web link items join the same list, order and moves.
+        let w = s
+            .insert(
+                v,
+                &WebLinkItem {
+                    label: "grafana".into(),
+                    url: "https://grafana.example.com/".into(),
+                    ..WebLinkItem::default()
+                },
+            )
+            .unwrap();
+        move_to_group(&s, &[w], Some(g)).unwrap();
+        reorder(&s, &[w, h, c]).unwrap();
+        let items = list(&s, v, &q).unwrap();
+        assert_eq!(labels(&items), ["grafana", "db", "k3s"]);
+        assert_eq!(items[0].kind, ItemKind::Web);
+        assert_eq!(items[0].entity_kind, "web_link");
+        assert_eq!(items[0].subtitle, "https://grafana.example.com/");
     }
 }

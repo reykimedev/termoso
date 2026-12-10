@@ -892,6 +892,9 @@ function copyGroupTree(
   const clusters = list<{ group_id?: Uuid | null }>("cluster", src.vaultId).filter(
     (c) => c.data.group_id === id,
   );
+  const links = list<{ group_id?: Uuid | null }>("web_link", src.vaultId).filter(
+    (w) => w.data.group_id === id,
+  );
   const groups = list<Group>("group", src.vaultId).filter((g) => g.data.parent_id === id);
   const f = groupForm(id);
   // The form type is the editor's (an existing id, no password); a new copy needs both widened.
@@ -905,6 +908,7 @@ function copyGroupTree(
   } as unknown as Parameters<typeof groupSaveForm>[0]);
   for (const h of hosts) copyHost(h.id, node.id);
   for (const c of clusters) put("cluster", src.vaultId, null, { ...c.data, group_id: node.id });
+  for (const w of links) put("web_link", src.vaultId, null, { ...w.data, group_id: node.id });
   for (const g of groups) if (!seen.has(g.id)) copyGroupTree(g.id, node.id, undefined, seen);
   return node.id;
 }
@@ -919,13 +923,14 @@ export function groupDelete(id: Uuid, recursive: boolean, seen = new Set<Uuid>()
     if (recursive) hostDelete(h.id);
     else put<Host>("host", h.vaultId, h.id, { ...h.data, group_id: parent });
   }
-  // Clusters live in groups too (labterm-client `delete_group`).
-  for (const c of list<{ group_id?: Uuid | null }>("cluster", g.vaultId).filter(
-    (x) => x.data.group_id === id,
-  )) {
-    if (recursive) remove(c.id);
-    else put("cluster", c.vaultId, c.id, { ...c.data, group_id: parent });
-  }
+  // Clusters and web links live in groups too (labterm-client `delete_group`).
+  for (const kind of ["cluster", "web_link"])
+    for (const c of list<{ group_id?: Uuid | null }>(kind, g.vaultId).filter(
+      (x) => x.data.group_id === id,
+    )) {
+      if (recursive) remove(c.id);
+      else put(kind, c.vaultId, c.id, { ...c.data, group_id: parent });
+    }
   for (const c of list<Group>("group", g.vaultId).filter((x) => x.data.parent_id === id)) {
     if (!recursive) put<Group>("group", c.vaultId, c.id, { ...c.data, parent_id: parent });
     else if (!seen.has(c.id)) groupDelete(c.id, true, seen);

@@ -178,6 +178,85 @@ impl TransportDial for SshDial {
     }
 }
 
+/// Time one route of a web link gets before the next one is tried.
+pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tries a web link's routes in order (VPN, then through SSH host A, then
+/// host B, ...) and sticks to the first that worked, so a page's many
+/// connections don't each wait out the dead routes again. If the route
+/// that worked fails later, the list is tried from the top once more.
+pub struct FallbackDial {
+    routes: Vec<Arc<dyn TransportDial>>,
+    per_route: Duration,
+    /// Index of the route that worked last; `usize::MAX` = none yet.
+    last: std::sync::atomic::AtomicUsize,
+}
+
+impl FallbackDial {
+    /// `routes` in the order the link lists them; at least one.
+    pub fn new(routes: Vec<Arc<dyn TransportDial>>) -> Self {
+        Self::with_timeout(routes, ROUTE_TIMEOUT)
+    }
+
+    pub fn with_timeout(routes: Vec<Arc<dyn TransportDial>>, per_route: Duration) -> Self {
+        Self {
+            routes,
+            per_route,
+            last: std::sync::atomic::AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    /// The route in use, for the address bar ("SSH via pve1").
+    pub fn current(&self) -> Option<String> {
+        let i = self.last.load(Ordering::Relaxed);
+        self.routes.get(i).map(|r| r.label())
+    }
+}
+
+impl TransportDial for FallbackDial {
+    fn label(&self) -> String {
+        self.current().unwrap_or_else(|| {
+            self.routes
+                .iter()
+                .map(|r| r.label())
+                .collect::<Vec<_>>()
+                .join(", then ")
+        })
+    }
+
+    fn dial<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let sticky = self.last.load(Ordering::Relaxed);
+            let order = self
+                .routes
+                .get(sticky)
+                .map(|_| sticky)
+                .into_iter()
+                .chain((0..self.routes.len()).filter(|&i| i != sticky));
+            let mut tried = Vec::new();
+            for i in order {
+                let r = &self.routes[i];
+                match tokio::time::timeout(self.per_route, r.dial(host, port)).await {
+                    Ok(Ok(s)) => {
+                        self.last.store(i, Ordering::Relaxed);
+                        return Ok(s);
+                    }
+                    Ok(Err(e)) => tried.push(format!("{}: {e}", r.label())),
+                    Err(_) => tried.push(format!("{}: timed out", r.label())),
+                }
+            }
+            if tried.is_empty() {
+                tried.push("the link has no routes".to_owned());
+            }
+            Err(std::io::Error::other(format!("no route reached it ({})", tried.join("; "))).into())
+        })
+    }
+}
+
 /// Counters for the tab's status line.
 #[derive(Debug, Default)]
 pub struct Stats {
@@ -745,6 +824,65 @@ mod tests {
 
     fn direct() -> Arc<dyn TransportDial> {
         Arc::new(DirectDial { pin: None })
+    }
+
+    /// A route that never answers.
+    struct Hang;
+    impl TransportDial for Hang {
+        fn label(&self) -> String {
+            "hang".into()
+        }
+        fn dial<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+        ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>>
+        {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A route that fails at once and counts its tries.
+    struct Refuse(AtomicU64);
+    impl TransportDial for Refuse {
+        fn label(&self) -> String {
+            "refuse".into()
+        }
+        fn dial<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+        ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>>
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Err(std::io::Error::other("refused").into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn fallback_tries_routes_in_order_and_sticks() {
+        let (port, _rx) = http_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
+        let refuse = Arc::new(Refuse(AtomicU64::new(0)));
+        let f = FallbackDial::with_timeout(
+            vec![Arc::new(Hang), refuse.clone(), direct()],
+            Duration::from_millis(100),
+        );
+        assert_eq!(f.label(), "hang, then refuse, then direct");
+        f.dial("127.0.0.1", port).await.unwrap();
+        assert_eq!(f.current().as_deref(), Some("direct"));
+        assert_eq!(refuse.0.load(Ordering::Relaxed), 1);
+        // The second connection goes straight to the route that worked.
+        f.dial("127.0.0.1", port).await.unwrap();
+        assert_eq!(refuse.0.load(Ordering::Relaxed), 1);
+
+        let none = FallbackDial::with_timeout(vec![Arc::new(Hang)], Duration::from_millis(50));
+        let e = none
+            .dial("127.0.0.1", port)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("hang: timed out"), "{e}");
     }
 
     #[tokio::test]

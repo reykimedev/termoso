@@ -11,6 +11,53 @@ Status: the tab works on desktop (Windows, Linux) and Android, with
 certificate pins. The team CA, "Fill login" and "Remember login" come next,
 then macOS and iOS.
 
+## Web links as items (coming)
+
+Web links are becoming vault items of their own (kind `web_link`), next to
+hosts and clusters, so groups hold them and one link can be reached through
+several hosts. The core is in place (`labterm_client::webitems`); the apps
+switch over in the next step, and the sections below describe today's apps
+until then.
+
+An item is a URL (`http` or `https`, no login in it), a label, certificate
+pins, a group, tags, icon, colour, notes and its place in the group's manual
+order. It belongs to no host: hosts don't list links any more.
+
+**Routes** say how the link is reached, tried in order until one answers
+(5 seconds each); later connections of the same tab go straight to the
+route that worked:
+
+- **direct**: from this device (LAN or internet).
+- **vpn**: through a VPN network of the vault.
+- **ssh**: through an SSH host's connection, on to the link's address or to
+  a `target` as that host resolves it (`localhost` for a UI that listens on
+  the host's loopback).
+
+No route means direct. A link lists at most 8 routes, each naming a VPN
+network or host of its own vault.
+
+**Restricted groups** can't hold web links yet, as for clusters.
+
+**Moving a group** to another vault takes its links along: routes through
+hosts that move too are relinked, routes whose host or network has no match
+in the target vault are dropped.
+
+**The one-time migration** (`webitems::migrate`) turns the older shapes into
+items, once per vault, when the apps start showing them:
+
+- each link on a host (own or from its groups and tags) becomes one item
+  named "host · link", routed the host's way: its VPN network or direct
+  first, then through the host itself over SSH; a link that went through SSH
+  becomes one SSH route to `localhost`;
+- a web-only host becomes items routed by its Web section, and the host
+  goes away;
+- hosts in restricted groups and hosts hidden from you keep their links.
+
+The new items get ids derived from host, scheme and port, so two devices
+migrating the same vault write the same items instead of doubles. The sync
+server's minimum app version goes up with it, so older apps that don't know
+the items can't sync the vault.
+
 ## Links
 
 A link is a scheme (`https` or `http`), a port, an optional path and label,

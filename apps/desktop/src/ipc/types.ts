@@ -3521,7 +3521,8 @@ export type TransferBlocker =
   | "connect_only"
   | "hidden"
   | "restricted"
-  | "cluster";
+  | "cluster"
+  | "web_link";
 
 export type TransferAction =
   "reuse" | "copy" | "leave_out" | "unlink" | "move_along" | "rewrite" | "remove" | "breaks";
@@ -3540,6 +3541,8 @@ export interface TransferPlan {
   groups: number;
   /** Clusters inside the groups that go. */
   clusters: number;
+  /** Web links inside the groups that go. */
+  webLinks?: number;
   blocked: { id: Uuid | null; label: string; reason: TransferBlocker }[];
   dependencies: TransferDependency[];
 }
