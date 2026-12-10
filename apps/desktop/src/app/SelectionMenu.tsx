@@ -23,24 +23,31 @@ function isField(t: EventTarget | null): boolean {
 
 /**
  * Replaces the webview's native context menu (Back/Forward/Reload…), which never makes sense
- * in the app, with a Copy menu when the click is on selected text. Fields keep the native menu
- * for cut/copy/paste; elements with their own menu call preventDefault first and win.
+ * in the app, with a Copy menu when the click is on selected text, also on cards that have
+ * their own menu. Fields keep the native menu for cut/copy/paste.
  */
 export function SelectionMenu() {
   const [menu, setMenu] = useState<{ left: number; top: number; text: string } | null>(null);
   useEffect(() => {
-    const onMenu = (e: globalThis.MouseEvent) => {
-      if (e.defaultPrevented || isField(e.target)) return;
+    // Capture phase: a right click on selected text copies it, even on a card with its own menu.
+    const onSelected = (e: globalThis.MouseEvent) => {
+      if (isField(e.target)) return;
       const text = selectedTextAt(e.target);
-      if (text) {
-        e.preventDefault();
-        setMenu({ left: e.clientX, top: e.clientY, text });
-        return;
-      }
+      if (!text) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu({ left: e.clientX, top: e.clientY, text });
+    };
+    const onOther = (e: globalThis.MouseEvent) => {
+      if (e.defaultPrevented || isField(e.target)) return;
       if (!import.meta.env.DEV) e.preventDefault();
     };
-    document.addEventListener("contextmenu", onMenu);
-    return () => document.removeEventListener("contextmenu", onMenu);
+    document.addEventListener("contextmenu", onSelected, true);
+    document.addEventListener("contextmenu", onOther);
+    return () => {
+      document.removeEventListener("contextmenu", onSelected, true);
+      document.removeEventListener("contextmenu", onOther);
+    };
   }, []);
   return (
     <ActionMenu
