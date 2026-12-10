@@ -43,8 +43,9 @@ const USAGE: &str = "usage:
   labterm secret get NAME [--config PATH]   print a secret keyd allows this caller
   labterm --version
 
-  --seal tpm2 (default) | host+tpm2 | host | none: what systemd-creds seals the
-  enrolment with. host and none leave it readable from a copy of the disk.";
+  --seal tpm2 | host+tpm2 | host | none: what systemd-creds seals the enrolment
+  with. Default: host+tpm2 in a VM, tpm2 on hardware. host and none leave it
+  readable from a copy of the disk.";
 
 enum Command {
     Run(PathBuf),
@@ -58,7 +59,8 @@ enum Command {
     Help,
 }
 
-fn parse(args: &[String]) -> Result<Command, String> {
+/// `default_seal` is asked only when `--seal` is missing where it applies.
+fn parse(args: &[String], default_seal: fn() -> Seal) -> Result<Command, String> {
     let mut it = args.iter().map(String::as_str);
     match it.next() {
         None | Some("-h" | "--help" | "help") => return Ok(Command::Help),
@@ -101,7 +103,12 @@ fn parse(args: &[String]) -> Result<Command, String> {
     if seal.is_some() && matches!(sub, Sub::Run | Sub::Status | Sub::Recovery) {
         return Err("--seal goes with enrol, seal or unlock".into());
     }
-    let seal = seal.unwrap_or(Seal::Tpm2);
+    let needs_seal = matches!(sub, Sub::Enrol(_) | Sub::Seal | Sub::Unlock);
+    let seal = match seal {
+        Some(s) => s,
+        None if needs_seal => default_seal(),
+        None => Seal::Tpm2,
+    };
     Ok(match sub {
         Sub::Run => Command::Run(config),
         Sub::Status => Command::Status(config),
@@ -141,7 +148,7 @@ async fn main() -> ExitCode {
         )
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = match parse(&args) {
+    let command = match parse(&args, Seal::for_this_host) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("labterm: {e}\n{USAGE}");
@@ -276,6 +283,9 @@ fn after_store(how: Seal, paths: &Paths, code: Option<&str>) {
     if let Some(w) = how.warning() {
         eprintln!("{w}");
     }
+    if how != Seal::None && labterm_cli::seal::is_vm() {
+        eprintln!("{}", labterm_cli::seal::VM_BACKUP_NOTE);
+    }
     println!("Restart keyd: systemctl restart labterm-keyd");
 }
 
@@ -348,6 +358,25 @@ async fn run(_path: PathBuf) -> labterm_cli::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tests see hardware: no `--seal` means `tpm2`.
+    fn parse(args: &[String]) -> Result<Command, String> {
+        super::parse(args, || Seal::Tpm2)
+    }
+
+    #[test]
+    fn vm_default_is_host_and_tpm() {
+        assert!(matches!(
+            super::parse(&args("keyd enrol /tmp/e.json"), || Seal::HostTpm2),
+            Ok(Command::Enrol(_, Seal::HostTpm2, _))
+        ));
+        assert!(matches!(
+            super::parse(&args("keyd seal --seal tpm2"), || Seal::HostTpm2),
+            Ok(Command::Seal(Seal::Tpm2, _))
+        ));
+        assert_eq!(Seal::default_for(true), Seal::HostTpm2);
+        assert_eq!(Seal::default_for(false), Seal::Tpm2);
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
