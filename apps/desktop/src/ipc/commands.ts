@@ -26,6 +26,8 @@ import type {
   WebLinkOwner,
   WebLinkView,
   WebOpened,
+  WebItemCard,
+  WebItemForm,
   RdpEvent,
   RdpOp,
   RdpOpened,
@@ -583,14 +585,32 @@ export const webLinksSave = (owner: WebLinkOwner, links: WebLink[]) =>
   invoke<WebLink[]>("web_links_save", { owner, links });
 /** Probes common ports through the host's path; connects and sends HEAD only. */
 export const webFind = (hostId: Uuid) => invoke<WebFound[]>("web_find", { hostId });
+/** Opens a web link item (`itemId`), or a host's own link (`hostId`, `scheme`, `port`). */
 export const webOpen = (
   paneId: Uuid,
-  hostId: Uuid,
-  vaultId: Uuid | null,
-  scheme: string,
-  port: number,
+  target: {
+    itemId?: Uuid | null;
+    hostId?: Uuid | null;
+    vaultId?: Uuid | null;
+    scheme?: string | null;
+    port?: number | null;
+  },
   bounds: WebBounds,
-) => invoke<WebOpened>("web_open", { paneId, hostId, vaultId, scheme, port, bounds });
+) =>
+  invoke<WebOpened>("web_open", {
+    paneId,
+    itemId: target.itemId ?? null,
+    hostId: target.hostId ?? null,
+    vaultId: target.vaultId ?? null,
+    scheme: target.scheme ?? null,
+    port: target.port ?? null,
+    bounds,
+  });
+/** Web link items; links still on hosts move over first. */
+export const webItemsList = (vaultId: Uuid | null) =>
+  invoke<WebItemCard[]>("web_items_list", { vaultId });
+export const webItemSave = (form: WebItemForm) => invoke<WebItemCard>("web_item_save", { form });
+export const webItemDelete = (id: Uuid) => invoke<null>("web_item_delete", { id });
 export const webBounds = (paneId: Uuid, bounds: WebBounds, visible: boolean) =>
   invoke<null>("web_bounds", { paneId, bounds, visible });
 export const webNav = (paneId: Uuid, action: "back" | "forward" | "reload" | "home") =>

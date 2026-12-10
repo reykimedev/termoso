@@ -48,9 +48,12 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<Mode>("overview");
   const [tools, setTools] = useState<ToolRef[]>([]);
-  const [grafana, setGrafana] = useState<{ hostId: Uuid; scheme: string; port: number } | null>(
-    null,
-  );
+  const [grafana, setGrafana] = useState<{
+    itemId: Uuid | null;
+    hostId: Uuid | null;
+    scheme: string;
+    port: number;
+  } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const busy = useRef(false);
 
@@ -105,7 +108,11 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
       .clustersList(target.vault_id ?? null)
       .then((cs) => {
         const g = cs.find((c) => c.id === target.cluster_id)?.grafana;
-        setGrafana(g?.host_id ? { hostId: g.host_id, scheme: g.scheme, port: g.port } : null);
+        setGrafana(
+          g?.web_link_id || g?.host_id
+            ? { itemId: g.web_link_id ?? null, hostId: g.host_id, scheme: g.scheme, port: g.port }
+            : null,
+        );
       })
       .catch(() => undefined);
   }, [paneId, target, dash]);
@@ -172,14 +179,23 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
             size="small"
             startIcon={<OpenInNewRoundedIcon />}
             onClick={() =>
-              openTerminal({
-                kind: "web",
-                host_id: grafana.hostId,
-                vault_id: target.vault_id ?? null,
-                scheme: grafana.scheme,
-                port: grafana.port,
-                label: "Grafana",
-              })
+              openTerminal(
+                grafana.itemId
+                  ? {
+                      kind: "web",
+                      item_id: grafana.itemId,
+                      vault_id: target.vault_id ?? null,
+                      label: "Grafana",
+                    }
+                  : {
+                      kind: "web",
+                      host_id: grafana.hostId,
+                      vault_id: target.vault_id ?? null,
+                      scheme: grafana.scheme,
+                      port: grafana.port,
+                      label: "Grafana",
+                    },
+              )
             }
           >
             {tr("Grafana")}

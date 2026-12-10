@@ -200,6 +200,7 @@ object Routes {
     const val PROJECT = "project/{id}"
     const val DOCKER = "docker/{id}"
     const val CLUSTER_NEW = "clusterNew"
+    const val WEB_ITEM_EDIT = "webItemEdit?id={id}&group={group}"
     const val CLUSTER_EDIT = "clusterEdit/{id}"
     const val SFTP_PICK = "sftpPick"
     const val FORWARDING = "forwarding"
@@ -246,6 +247,7 @@ object Routes {
     fun project(id: String) = "project/$id"
     fun docker(id: String) = "docker/$id"
     fun clusterEdit(id: String) = "clusterEdit/$id"
+    fun webItemEdit(id: String?, group: String?) = "webItemEdit?id=${id ?: ""}&group=${group ?: ""}"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
     fun pfEdit(id: String) = "pfEdit/$id"
@@ -555,6 +557,15 @@ fun MainShell(
     fun openWeb(host: HostItem, link: WebLinkItem) {
         shell.launch {
             runCatching { shell.web.open(host.id, host.vaultId, host.label.ifBlank { host.address }, link) }
+                .onSuccess { nav.navigate(Routes.web(it.id)) { launchSingleTop = true } }
+                .onFailure { shell.notify(it.userMessage()) }
+        }
+    }
+
+    /** A web link item in a web tab; its routes are tried in order. */
+    fun openWebItem(itemId: String) {
+        shell.launch {
+            runCatching { shell.web.openItem(itemId) }
                 .onSuccess { nav.navigate(Routes.web(it.id)) { launchSingleTop = true } }
                 .onFailure { shell.notify(it.userMessage()) }
         }
@@ -1022,6 +1033,8 @@ fun MainShell(
                         onOpenCluster = { nav.navigate(Routes.cluster(it)) { launchSingleTop = true } },
                         onOpenDocker = { nav.navigate(Routes.docker(it)) { launchSingleTop = true } },
                         onNewCluster = { nav.navigate(Routes.CLUSTER_NEW) },
+                        onOpenWebItem = ::openWebItem,
+                        onEditWebItem = { id, g -> nav.navigate(Routes.webItemEdit(id, g)) },
                         onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
                         onOpenProject = { nav.navigate(Routes.project(it)) { launchSingleTop = true } },
                     )
@@ -1041,8 +1054,8 @@ fun MainShell(
                     clusterId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.clusterEdit(it)) },
-                    onOpenGrafana = { hostId, scheme, port ->
-                        shell.launch {
+                    onOpenGrafana = { webLinkId, hostId, scheme, port ->
+                        if (webLinkId != null) openWebItem(webLinkId) else if (hostId != null) shell.launch {
                             runCatching { shell.repo.read { this.host(hostId) } }
                                 .onSuccess { h ->
                                     val link = h.webLinks.firstOrNull { it.scheme == scheme && it.port == port }
@@ -1059,6 +1072,20 @@ fun MainShell(
                     projectId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onRun = ::runOnHost,
+                )
+            }
+            composable(
+                Routes.WEB_ITEM_EDIT,
+                arguments = listOf(
+                    navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("group") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                dev.labdex.labterm.ui.web.WebItemEditScreen(
+                    shell = shell,
+                    itemId = entry.arguments?.getString("id")?.ifEmpty { null },
+                    groupId = entry.arguments?.getString("group")?.ifEmpty { null },
+                    onClose = { nav.popBackStack() },
                 )
             }
             composable(Routes.CLUSTER_NEW) {

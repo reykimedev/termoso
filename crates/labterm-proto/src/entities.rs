@@ -1176,7 +1176,11 @@ pub mod payload {
             /// Path the tool is served under (`/alertmanager`); empty = `/`.
             #[serde(default, skip_serializing_if = "String::is_empty")]
             pub path: String,
-            /// Grafana: the host whose web link opens it.
+            /// Grafana: the web link item that opens it.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub web_link_id: Option<Uuid>,
+            /// Grafana, before links were items: the host whose web link
+            /// opens it.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub host_id: Option<Uuid>,
             /// Grafana: that web link's scheme.

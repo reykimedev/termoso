@@ -3045,9 +3045,48 @@ impl LabtermApp {
                 secrets: self.secrets.clone(),
                 settings: MobileSettings::load(&self.store)?,
                 host_id,
+                item_id: None,
                 vault_id: parse_opt_id(&vault_id)?,
                 scheme,
                 port,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
+    /// Web link items (vault kind `web_link`) of one vault, or of every
+    /// unlocked one; links still on hosts move over first.
+    pub fn web_items(&self, vault_id: Option<String>) -> Result<Vec<crate::web::WebItem>> {
+        crate::web::items(&self.store, parse_opt_id(&vault_id)?)
+    }
+
+    /// Add or change a web link item.
+    pub fn web_item_save(&self, draft: crate::web::WebItemDraft) -> Result<crate::web::WebItem> {
+        crate::web::item_save(&self.store, draft)
+    }
+
+    pub fn web_item_delete(&self, id: String) -> Result<()> {
+        crate::web::item_delete(&self.store, &id)
+    }
+
+    /// Open a web link item in a tab: its routes are tried in order.
+    pub fn web_open_item(
+        &self,
+        item_id: String,
+        listener: Arc<dyn WebTabListener>,
+    ) -> Result<Arc<WebTab>> {
+        Ok(WebTab::launch(
+            RUNTIME.handle().clone(),
+            WebLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                host_id: uuid::Uuid::nil(),
+                item_id: Some(parse_id(&item_id)?),
+                vault_id: None,
+                scheme: String::new(),
+                port: 0,
                 listener,
                 account: Some(self.account.clone()),
             },

@@ -56,7 +56,10 @@ pub struct ClusterItem {
     pub alertmanager: String,
     /// Like [`ClusterItem::alertmanager`].
     pub victorialogs: String,
-    /// The host whose web link opens Grafana, and that link's scheme and port (0 = none).
+    /// The web link item that opens Grafana.
+    pub grafana_web_link_id: Option<String>,
+    /// Before links were items: the host whose web link opens Grafana, and that link's
+    /// scheme and port (0 = none).
     pub grafana_host_id: Option<String>,
     pub grafana_scheme: String,
     pub grafana_port: u16,
@@ -86,6 +89,11 @@ impl From<ClusterCard> for ClusterItem {
             notes: c.notes,
             alertmanager: c.alertmanager,
             victorialogs: c.victorialogs,
+            grafana_web_link_id: c
+                .grafana
+                .as_ref()
+                .and_then(|g| g.web_link_id)
+                .map(|u| u.to_string()),
             grafana_host_id: c
                 .grafana
                 .as_ref()
@@ -130,7 +138,9 @@ pub struct ClusterDraft {
     pub alertmanager: Option<String>,
     /// Like [`ClusterItem::victorialogs`]; `None` keeps the stored setting.
     pub victorialogs: Option<String>,
-    /// Grafana's web link; `None` host removes it.
+    /// The web link item that opens Grafana; with no host either, Grafana is removed.
+    pub grafana_web_link_id: Option<String>,
+    /// Grafana's host web link (before links were items); `None` host removes it.
     pub grafana_host_id: Option<String>,
     pub grafana_scheme: String,
     pub grafana_port: u16,
@@ -448,6 +458,7 @@ pub(crate) fn save(store: &Store, d: ClusterDraft) -> Result<ClusterItem> {
         alertmanager: d.alertmanager,
         victorialogs: d.victorialogs,
         grafana: Some(clusters::GrafanaLink {
+            web_link_id: opt_id(&d.grafana_web_link_id)?,
             host_id: opt_id(&d.grafana_host_id)?.filter(|_| d.grafana_port > 0),
             scheme: if d.grafana_scheme.is_empty() {
                 "https".into()

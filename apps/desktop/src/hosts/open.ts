@@ -1,5 +1,5 @@
 import { goToSftp } from "@/app/navigation";
-import { hostProtocols, type HostCard, type WebLinkView } from "@/ipc/types";
+import { hostProtocols, type HostCard, type Uuid, type WebLinkView } from "@/ipc/types";
 import { openWebDavForHost } from "@/sftp/store";
 import { openTerminal } from "@/terminal/store";
 import { toast } from "@/components/Snackbar";
@@ -59,6 +59,15 @@ export function openRdp(h: Pick<HostCard, "id" | "vaultId" | "label">) {
     return;
   }
   openTerminal({ kind: "rdp", host_id: h.id, vault_id: h.vaultId, label: h.label || null });
+}
+
+/** Open a web link item in a browser tab; its routes are tried in order. */
+export function openWebItem(item: { id: Uuid; vault_id: Uuid; label: string }) {
+  if (IS_WEB) {
+    toast(tr("Open web links in Labterm on your computer or phone."), "info");
+    return;
+  }
+  openTerminal({ kind: "web", item_id: item.id, vault_id: item.vault_id, label: item.label });
 }
 
 /** Open one of a host's web links in a browser tab. */

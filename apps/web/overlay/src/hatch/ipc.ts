@@ -29,6 +29,7 @@ import * as pins from "./backend/pins";
 import * as policyview from "./backend/policyview";
 import * as vpn from "./backend/vpn";
 import * as weblinks from "./backend/weblinks";
+import * as webitems from "./backend/webitems";
 import * as webauthn from "./backend/webauthn";
 import * as sshid from "./backend/sshid";
 import { defaultSettings } from "./backend/settings";
@@ -510,6 +511,9 @@ const commands: Record<string, Handler> = {
   web_links: (a) => weblinks.effective(a.hostId),
   web_links_own: (a) => weblinks.own(a.owner),
   web_links_save: (a) => weblinks.save(a.owner, a.links ?? []),
+  web_items_list: (a) => webitems.listItems(a.vaultId ?? null),
+  web_item_save: (a) => webitems.save(a.form),
+  web_item_delete: (a) => webitems.del(a.id),
   web_find: notInBrowser("Finding web UIs"),
   web_open: notInBrowser("Web tabs"),
   web_cert_read: notInBrowser("Reading certificates"),
