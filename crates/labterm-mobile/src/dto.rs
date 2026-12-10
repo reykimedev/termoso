@@ -1284,6 +1284,14 @@ pub struct KeyItem {
     /// copy or changes) or `read` (no changes); `None` = vault access.
     pub access: Option<String>,
     pub updated_at: i64,
+    /// What the key is for: `ssh`, `git`, `sign`, `auto` or a custom label; never empty.
+    pub uses: Vec<String>,
+    /// Offered for SSH sign-in (has the `ssh` use).
+    pub for_login: bool,
+    pub tag_ids: Vec<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub notes: String,
 }
 
 impl From<keychain::KeyCard> for KeyItem {
@@ -1305,6 +1313,96 @@ impl From<keychain::KeyCard> for KeyItem {
             has_certificate: k.certificate.is_some(),
             access: k.access,
             updated_at: millis(k.updated_at),
+            uses: k.uses,
+            for_login: k.for_login,
+            tag_ids: k.tag_ids.iter().map(|t| t.to_string()).collect(),
+            color: k.color,
+            icon: k.icon,
+            notes: k.notes,
+        }
+    }
+}
+
+/// Uses, tags, colour, icon and notes of a key, as the organise sheet edits them.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyOrganizeDraft {
+    pub uses: Vec<String>,
+    pub tag_ids: Vec<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub notes: String,
+}
+
+/// How the Keychain list is grouped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyGroupBy {
+    Use,
+    Tag,
+    Type,
+    None,
+}
+
+impl From<KeyGroupBy> for labterm_client::keyorg::GroupBy {
+    fn from(g: KeyGroupBy) -> Self {
+        use labterm_client::keyorg::GroupBy as G;
+        match g {
+            KeyGroupBy::Use => G::Use,
+            KeyGroupBy::Tag => G::Tag,
+            KeyGroupBy::Type => G::Type,
+            KeyGroupBy::None => G::None,
+        }
+    }
+}
+
+/// One section of the Keychain list: a use, a tag, a type, or all keys.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyGroupItem {
+    pub key: String,
+    pub title: String,
+    pub color: Option<String>,
+    pub ids: Vec<String>,
+}
+
+/// A use chip: how many keys (of all, not only the matching ones) have it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyUseCountItem {
+    pub value: String,
+    pub label: String,
+    pub count: u32,
+    pub builtin: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeychainViewItem {
+    pub groups: Vec<KeyGroupItem>,
+    pub uses: Vec<KeyUseCountItem>,
+    pub matched: u32,
+}
+
+impl From<labterm_client::keyorg::KeychainView> for KeychainViewItem {
+    fn from(v: labterm_client::keyorg::KeychainView) -> Self {
+        Self {
+            groups: v
+                .groups
+                .into_iter()
+                .map(|g| KeyGroupItem {
+                    key: g.key,
+                    title: g.title,
+                    color: g.color,
+                    ids: g.ids.iter().map(|i| i.to_string()).collect(),
+                })
+                .collect(),
+            uses: v
+                .uses
+                .into_iter()
+                .map(|u| KeyUseCountItem {
+                    value: u.value,
+                    label: u.label,
+                    count: u.count as u32,
+                    builtin: u.builtin,
+                })
+                .collect(),
+            matched: v.matched as u32,
         }
     }
 }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keychain: what keys are for, tags, colour and Group by (#416). -->
+<resources>
+    <string name="key_use_ssh">SSH login</string>
+    <string name="key_use_git">Git hosting</string>
+    <string name="key_use_sign">Signing</string>
+    <string name="key_use_auto">Automation</string>
+    <string name="key_used_for">Used for</string>
+    <string name="key_custom_use">Custom use</string>
+    <string name="key_organize">Tags, colour and notes</string>
+    <string name="key_colour">Colour</string>
+    <string name="keychain_all_count">All %1$d</string>
+    <string name="keychain_group_by">Group by</string>
+    <string name="keychain_group_use">Use</string>
+    <string name="keychain_group_tag">Tag</string>
+    <string name="keychain_group_type">Type</string>
+    <string name="keychain_group_none">None</string>
+    <string name="keychain_create">Create</string>
+    <string name="keychain_import">Import</string>
+</resources>

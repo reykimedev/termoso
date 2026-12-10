@@ -983,6 +983,34 @@ impl LabtermApp {
         Ok(keychain::rename(&self.store, parse_id(&id)?, &label)?.into())
     }
 
+    /// Save a key's uses, tags (of its own vault), colour, icon and notes.
+    pub fn organize_key(&self, id: String, draft: KeyOrganizeDraft) -> Result<KeyItem> {
+        let form = labterm_client::keyorg::KeyOrganizeForm {
+            uses: draft.uses,
+            tag_ids: draft
+                .tag_ids
+                .iter()
+                .map(|t| parse_id(t))
+                .collect::<Result<_>>()?,
+            color: draft.color,
+            icon: draft.icon,
+            notes: draft.notes,
+        };
+        Ok(labterm_client::keyorg::organize(&self.store, parse_id(&id)?, &form)?.into())
+    }
+
+    /// The Keychain list: keys matching `query` (`use:`, `tag:`, `type:`, words), grouped,
+    /// plus the use chips over all keys.
+    pub fn keychain_view(
+        &self,
+        vault_id: Option<String>,
+        query: String,
+        group_by: KeyGroupBy,
+    ) -> Result<KeychainViewItem> {
+        let vault = parse_opt_id(&vault_id)?;
+        Ok(labterm_client::keyorg::view(&self.store, vault, &query, group_by.into())?.into())
+    }
+
     /// `authorized_keys` line for the key.
     pub fn public_key(&self, id: String) -> Result<String> {
         Ok(keychain::public_key(&self.store, parse_id(&id)?)?)

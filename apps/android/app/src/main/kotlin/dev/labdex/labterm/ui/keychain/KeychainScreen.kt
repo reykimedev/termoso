@@ -7,6 +7,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
@@ -43,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -68,6 +78,10 @@ import dev.labdex.labterm.ui.components.SubScreen
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.core.IdentityItem
 import dev.labdex.labterm.core.KeyItem
+import dev.labdex.labterm.core.KeyGroupBy
+import dev.labdex.labterm.core.KeyOrganizeDraft
+import dev.labdex.labterm.core.KeychainViewItem
+import dev.labdex.labterm.ui.components.TileColors
 import kotlinx.coroutines.launch
 
 /** Keys and identities of the selected vault; `+` offers Generate / Paste key / FIDO2 / New identity. */
@@ -86,6 +100,10 @@ fun KeychainScreen(
     val vaultId by shell.selectedVaultId.collectAsStateWithLifecycle()
     val revision by shell.repo.revision.collectAsStateWithLifecycle()
     var keys by remember { mutableStateOf<List<KeyItem>>(emptyList()) }
+    var view by remember { mutableStateOf<KeychainViewItem?>(null) }
+    var groupBy by remember { mutableStateOf(KeyGroupBy.USE) }
+    var useFilter by remember { mutableStateOf<String?>(null) }
+    var organize by remember { mutableStateOf<KeyItem?>(null) }
     var identities by remember { mutableStateOf<List<IdentityItem>>(emptyList()) }
     var menu by remember { mutableStateOf(false) }
     var openid by remember { mutableStateOf<String?>(null) }
@@ -103,9 +121,9 @@ fun KeychainScreen(
     val selCount = selKeys.size + selIds.size
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(vaultId, revision) {
-        runCatching { shell.repo.read { keys(vaultId) to identities(vaultId) } }
-            .onSuccess { (k, i) -> keys = k; identities = i }
+    LaunchedEffect(vaultId, revision, groupBy) {
+        runCatching { shell.repo.read { Triple(keys(vaultId), identities(vaultId), keychainView(vaultId, "", groupBy)) } }
+            .onSuccess { (k, i, v) -> keys = k; identities = i; view = v }
             .onFailure { shell.notify(it.userMessage()) }
     }
 
@@ -136,15 +154,12 @@ fun KeychainScreen(
             Box {
                 FloatingActionButton(onClick = { menu = true }) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    // One Add menu, the same on every client: Create / Import / Credential.
+                    MenuHeader(stringResource(R.string.keychain_create))
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.generate_key)) },
                         leadingIcon = { Icon(Icons.Filled.VpnKey, contentDescription = null) },
                         onClick = { menu = false; onGenerate() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.paste_or_import_key)) },
-                        leadingIcon = { Icon(Icons.Filled.ContentPaste, contentDescription = null) },
-                        onClick = { menu = false; onImport() },
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.new_fido2_key)) },
@@ -152,26 +167,35 @@ fun KeychainScreen(
                         onClick = { menu = false; onFido2() },
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.load_from_security_key)) },
-                        leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null) },
-                        onClick = { menu = false; onFido2Load() },
-                    )
-                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.openid_key)) },
                         leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
                         enabled = vaultId != null,
                         onClick = { menu = false; openid = "key" },
                     )
+                    HorizontalDivider()
+                    MenuHeader(stringResource(R.string.keychain_import))
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.paste_or_import_key)) },
+                        leadingIcon = { Icon(Icons.Filled.ContentPaste, contentDescription = null) },
+                        onClick = { menu = false; onImport() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.load_from_security_key)) },
+                        leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null) },
+                        onClick = { menu = false; onFido2Load() },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.new_identity)) },
+                        leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        onClick = { menu = false; onNewIdentity() },
+                    )
+                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.openid_providers)) },
                         leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
                         enabled = vaultId != null,
                         onClick = { menu = false; openid = "providers" },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.new_identity)) },
-                        leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                        onClick = { menu = false; onNewIdentity() },
                     )
                 }
             }
@@ -195,27 +219,70 @@ fun KeychainScreen(
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)) {
             if (keys.isNotEmpty()) {
-                item { SectionLabel(stringResource(R.string.keys)) }
+                // Use chips (counts over all keys) and the Group by switch, as on the desktop.
                 item {
-                    SectionCard {
-                        keys.forEachIndexed { i, k ->
-                            if (i > 0) RowDivider()
-                            ListRow(
-                                title = k.label,
-                                subtitle = keySubtitle(k),
-                                leading = {
-                                    if (selecting) {
-                                        Checkbox(checked = k.id in selKeys, onCheckedChange = { selKeys = selKeys.toggle(k.id) })
-                                    } else {
-                                        IconTile(Icons.Filled.Key)
-                                    }
-                                },
-                                titleColor = if (k.unreadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.itemClicks(
-                                    onClick = { if (selecting) selKeys = selKeys.toggle(k.id) else onOpenKey(k.id) },
-                                    onMenu = { if (selecting) selKeys = selKeys.toggle(k.id) else keyMenu = k },
-                                ),
-                            ) { if (!selecting) ItemMoreButton({ keyMenu = k }, stringResource(R.string.key_actions)) }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = useFilter == null,
+                                onClick = { useFilter = null },
+                                label = { Text(stringResource(R.string.keychain_all_count, keys.size)) },
+                            )
+                        }
+                        items(view?.uses.orEmpty().filter { it.count > 0u || it.builtin }) { u ->
+                            FilterChip(
+                                selected = useFilter == u.value,
+                                onClick = { useFilter = if (useFilter == u.value) null else u.value },
+                                label = { Text("${keyUseLabel(u.value)} ${u.count}") },
+                            )
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.keychain_group_by), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        listOf(
+                            KeyGroupBy.USE to R.string.keychain_group_use,
+                            KeyGroupBy.TAG to R.string.keychain_group_tag,
+                            KeyGroupBy.TYPE to R.string.keychain_group_type,
+                            KeyGroupBy.NONE to R.string.keychain_group_none,
+                        ).forEach { (g, label) ->
+                            FilterChip(selected = groupBy == g, onClick = { groupBy = g }, label = { Text(stringResource(label)) })
+                        }
+                    }
+                }
+                val byId = keys.associateBy { it.id }
+                val only = useFilter
+                val groups = view?.groups.orEmpty().map { g ->
+                    g to g.ids.mapNotNull { byId[it] }.filter { k -> only == null || only in k.uses }
+                }.filter { it.second.isNotEmpty() }
+                groups.forEach { (g, members) ->
+                    item(key = "group:${g.key}") {
+                        SectionLabel(if (groupBy == KeyGroupBy.NONE) stringResource(R.string.keys) else "${g.title} · ${members.size}")
+                    }
+                    item(key = "cards:${g.key}") {
+                        SectionCard {
+                            members.forEachIndexed { i, k ->
+                                if (i > 0) RowDivider()
+                                ListRow(
+                                    title = k.label,
+                                    subtitle = listOf(keyUsesLine(k), keySubtitle(k)).filter { it.isNotBlank() }.joinToString(" · "),
+                                    leading = {
+                                        if (selecting) {
+                                            Checkbox(checked = k.id in selKeys, onCheckedChange = { selKeys = selKeys.toggle(k.id) })
+                                        } else {
+                                            val tint = TileColors.parse(k.color)
+                                            if (tint != null) IconTile(Icons.Filled.Key, tint = Color.White, container = tint)
+                                            else IconTile(Icons.Filled.Key)
+                                        }
+                                    },
+                                    titleColor = if (k.unreadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.itemClicks(
+                                        onClick = { if (selecting) selKeys = selKeys.toggle(k.id) else onOpenKey(k.id) },
+                                        onMenu = { if (selecting) selKeys = selKeys.toggle(k.id) else keyMenu = k },
+                                    ),
+                                ) { if (!selecting) ItemMoreButton({ keyMenu = k }, stringResource(R.string.key_actions)) }
+                            }
                         }
                     }
                 }
@@ -257,6 +324,30 @@ fun KeychainScreen(
             subtitle = keySubtitle(k),
             leading = { IconTile(Icons.Filled.Key) },
             sections = listOf(
+                SheetSection(
+                    stringResource(R.string.key_used_for),
+                    KEY_USES.map { u ->
+                        val on = u in k.uses
+                        SheetAction(if (on) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, keyUseLabel(u), enabled = k.access == null) {
+                            scope.launch {
+                                runCatching {
+                                    shell.repo.write {
+                                        organizeKey(
+                                            k.id,
+                                            KeyOrganizeDraft(
+                                                uses = if (on) k.uses - u else k.uses + u,
+                                                tagIds = k.tagIds,
+                                                color = k.color,
+                                                icon = k.icon,
+                                                notes = k.notes,
+                                            ),
+                                        )
+                                    }
+                                }.onFailure { shell.notify(it.userMessage()) }
+                            }
+                        }
+                    } + SheetAction(Icons.AutoMirrored.Filled.Label, stringResource(R.string.key_organize), enabled = k.access == null) { organize = k },
+                ),
                 SheetSection(
                     stringResource(R.string.ssh_key),
                     listOfNotNull(
@@ -345,6 +436,10 @@ fun KeychainScreen(
         )
     }
 
+    organize?.let { k ->
+        KeyOrganizeDialog(shell.repo, k, onNotify = shell::notify, onDismiss = { organize = null })
+    }
+
     transfer?.let { (k, i, mv) ->
         KeychainTransferDialog(
             repo = shell.repo,
@@ -420,4 +515,14 @@ fun keyTypeLabel(keyType: String, bits: UInt): String {
     return if (t.startsWith("sk-")) str(R.string.fido2, base) else base
 }
 
-private fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id
+internal fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id
+
+@Composable
+private fun MenuHeader(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+    )
+}
