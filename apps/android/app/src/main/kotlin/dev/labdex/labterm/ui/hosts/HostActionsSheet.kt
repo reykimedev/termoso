@@ -64,7 +64,9 @@ import dev.labdex.labterm.core.Transport
 
 /** `user@address` plus protocol/port when they are not the SSH defaults, with Mosh/Telnet/WebDAV flags. */
 fun hostSubtitle(h: HostItem): String {
-    val target = if (h.username.isNotBlank()) "${h.username}@${h.address}" else h.address
+    // "+2": the host has two other addresses besides the one shown.
+    val address = if (h.extraAddressCount > 0u) "${h.address} +${h.extraAddressCount}" else h.address
+    val target = if (h.username.isNotBlank()) "${h.username}@$address" else address
     val ssh = h.protocol.equals("ssh", true)
     val webdavOnly = h.protocol.equals("webdav", true)
     val s3Only = h.protocol.equals("s3", true)

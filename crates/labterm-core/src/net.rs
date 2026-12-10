@@ -55,6 +55,67 @@ pub struct Dialed<S = TcpStream> {
     pub attempts: Vec<Attempt>,
 }
 
+/// Most extra addresses a host may have (`Host.extra_addresses`).
+pub const MAX_EXTRA_ADDRESSES: usize = 8;
+
+/// How long a lookup of an extra address may take. The main address keeps
+/// the system resolver's own limit; an extra name that doesn't answer in
+/// time is left out rather than holding up the connect.
+pub const EXTRA_LOOKUP_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// An extra address as typed, ready for the resolver: trimmed, brackets
+/// around an IPv6 literal removed. `None` for an empty entry.
+pub fn clean_address(a: &str) -> Option<&str> {
+    let a = a.trim();
+    let a = a
+        .strip_prefix('[')
+        .and_then(|x| x.strip_suffix(']'))
+        .unwrap_or(a);
+    (!a.is_empty()).then_some(a)
+}
+
+/// Every address to try for a host: what `main` resolves to, then each
+/// entry of `extras` (names looked up in parallel, literals as they are),
+/// in that order before [`IpVersion::arrange`](crate::ssh::IpVersion::arrange)
+/// drops duplicates and interleaves the families. A main name that doesn't
+/// resolve is an error only when no extra address resolved either.
+pub async fn candidates(
+    main: &str,
+    extras: &[String],
+    port: u16,
+    ip_version: crate::ssh::IpVersion,
+) -> io::Result<Vec<SocketAddr>> {
+    let lookups = extras
+        .iter()
+        .filter_map(|e| clean_address(e))
+        .take(MAX_EXTRA_ADDRESSES)
+        .map(|e| async move {
+            match tokio::time::timeout(EXTRA_LOOKUP_TIMEOUT, tokio::net::lookup_host((e, port)))
+                .await
+            {
+                Ok(Ok(a)) => a.collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }
+        });
+    let (main_addrs, extra_addrs) = tokio::join!(
+        tokio::net::lookup_host((main, port)),
+        futures::future::join_all(lookups)
+    );
+    let mut all: Vec<SocketAddr> = Vec::new();
+    let main_err = match main_addrs {
+        Ok(a) => {
+            all.extend(a);
+            None
+        }
+        Err(e) => Some(e),
+    };
+    all.extend(extra_addrs.into_iter().flatten());
+    match main_err {
+        Some(e) if all.is_empty() => Err(e),
+        _ => Ok(ip_version.arrange(all)),
+    }
+}
+
 /// `2001:db8::7 timed out, 192.0.2.7 connected` — one line for a log.
 pub fn describe(attempts: &[Attempt]) -> String {
     attempts
@@ -267,6 +328,44 @@ mod tests {
             "{msg}"
         );
         assert!(msg.contains("192.0.2.66:22: connection refused"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn candidates_merge_main_and_extra_addresses() {
+        use crate::ssh::IpVersion;
+        let extras = vec![
+            "[::1]".to_string(),
+            " 127.0.0.2 ".to_string(),
+            "127.0.0.1".to_string(),
+            String::new(),
+        ];
+        let c = candidates("127.0.0.1", &extras, 22, IpVersion::Auto)
+            .await
+            .unwrap();
+        let s: Vec<String> = c.iter().map(|a| a.to_string()).collect();
+        // Duplicates dropped, IPv6 first, IPv4 in the order typed.
+        assert_eq!(s, ["[::1]:22", "127.0.0.1:22", "127.0.0.2:22"]);
+        let c = candidates("127.0.0.1", &extras, 22, IpVersion::V4)
+            .await
+            .unwrap();
+        assert_eq!(c.len(), 2);
+        // A main name that doesn't resolve still connects through an extra one.
+        let c = candidates("nothing.invalid", &extras[..1], 22, IpVersion::Auto)
+            .await
+            .unwrap();
+        assert_eq!(c.len(), 1);
+        assert!(
+            candidates("nothing.invalid", &[], 22, IpVersion::Auto)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn clean_address_strips_brackets_and_space() {
+        assert_eq!(clean_address(" [2001:db8::1] "), Some("2001:db8::1"));
+        assert_eq!(clean_address("host.example.com"), Some("host.example.com"));
+        assert_eq!(clean_address("  "), None);
     }
 
     #[tokio::test]

@@ -74,6 +74,8 @@ pub struct LanTarget {
     pub port: u16,
     /// Which resolved addresses to try.
     pub ip_version: super::IpVersion,
+    /// The host's other addresses; their LAN ones are probed too.
+    pub extra_addresses: Vec<String>,
     /// Where the trusted host key comes from.
     pub known_hosts: KnownHosts,
     /// Offer the hybrid post-quantum key exchange, as the connection would.
@@ -101,7 +103,7 @@ pub async fn lan_check(t: &LanTarget) -> LanCheck {
 
 /// [`lan_check`], with what the name resolved to.
 pub async fn lan_report(t: &LanTarget) -> LanReport {
-    let resolved = resolve(&t.host, t.port, t.ip_version).await;
+    let resolved = resolve(&t.host, &t.extra_addresses, t.port, t.ip_version).await;
     let report = |check| LanReport {
         check,
         resolved: resolved.iter().map(|a| a.ip()).collect(),
@@ -133,18 +135,32 @@ async fn probe_addrs(addrs: Vec<SocketAddr>, t: &LanTarget) -> LanCheck {
 /// resolver: the reachability badge pings the LAN ones instead of opening
 /// an SSH connection every few seconds, which a brute-force guard such as
 /// CrowdSec would count against this machine.
-pub async fn lan_addresses(host: &str, ip_version: super::IpVersion) -> (Vec<IpAddr>, Vec<IpAddr>) {
-    let resolved = resolve(host, 0, ip_version).await;
+pub async fn lan_addresses(
+    host: &str,
+    extra_addresses: &[String],
+    ip_version: super::IpVersion,
+) -> (Vec<IpAddr>, Vec<IpAddr>) {
+    let resolved = resolve(host, extra_addresses, 0, ip_version).await;
     let lan = lan_only(&resolved).iter().map(|a| a.ip()).collect();
     (resolved.iter().map(|a| a.ip()).collect(), lan)
 }
 
-/// The name's addresses right now, through the system resolver: nothing is
-/// cached here, so a laptop that moved to another segment gets that
-/// segment's answer.
-async fn resolve(host: &str, port: u16, ip: super::IpVersion) -> Vec<SocketAddr> {
-    match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, port))).await {
-        Ok(Ok(addrs)) => ip.arrange(addrs.collect()),
+/// The host's addresses right now (main and extra), through the system
+/// resolver: nothing is cached here, so a laptop that moved to another
+/// segment gets that segment's answer.
+async fn resolve(
+    host: &str,
+    extras: &[String],
+    port: u16,
+    ip: super::IpVersion,
+) -> Vec<SocketAddr> {
+    match tokio::time::timeout(
+        LOOKUP_TIMEOUT,
+        crate::net::candidates(host, extras, port, ip),
+    )
+    .await
+    {
+        Ok(Ok(addrs)) => addrs,
         _ => Vec::new(),
     }
 }
@@ -163,6 +179,7 @@ pub(crate) async fn try_lan(opts: &ConnectOptions) -> Option<TcpStream> {
         host: opts.target.host.clone(),
         port: opts.target.port,
         ip_version: opts.ip_version,
+        extra_addresses: opts.extra_addresses.clone(),
         known_hosts: opts.known_hosts.clone(),
         post_quantum_kex: opts.post_quantum_kex,
     };

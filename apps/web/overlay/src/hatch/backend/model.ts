@@ -24,6 +24,8 @@ export interface Host {
   icon?: string | null;
   color?: string | null;
   ip_version?: string;
+  /** Other addresses (IPv4, IPv6 or names, at most 8), raced with `address` on connect. */
+  extra_addresses?: string[];
   mac_address?: string | null;
   startup_snippet_id?: Uuid | null;
   sort_order?: number;
@@ -395,6 +397,47 @@ function protocolOf(h: Host): string {
 // Android and iOS. Older Android builds wrote "ipv4"/"ipv6"; those and
 // "v4"/"v6" read as the same choice, so a host set on another client shows
 // its setting here too.
+/** Most other addresses a host may have (`labterm_core::net::MAX_EXTRA_ADDRESSES`). */
+const MAX_EXTRA_ADDRESSES = 8;
+
+/** An IP literal (IPv6 with an optional `%zone`) or a DNS name, as `labterm-client` checks it. */
+function validAddress(a: string): boolean {
+  const pct = a.indexOf("%");
+  const ip = pct < 0 ? a : a.slice(0, pct);
+  const zone = pct < 0 ? "" : a.slice(pct + 1);
+  const v4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(ip);
+  const v6 = ip.includes(":") && /^[0-9a-fA-F:.]+$/.test(ip);
+  if (v4 || v6) return !a.includes("%") || (v6 && /^[A-Za-z0-9._-]{1,64}$/.test(zone));
+  return (
+    !a.includes("%") &&
+    a.length <= 253 &&
+    a.split(".").every((l) => l.length > 0 && l.length <= 63 && /^[A-Za-z0-9_-]+$/.test(l))
+  );
+}
+
+/**
+ * The extra addresses as saved, the same as the desktop and mobile apps save them: trimmed, IPv6
+ * brackets removed, empty entries, duplicates and the main address dropped.
+ */
+export function cleanExtraAddresses(main: string, list: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of list) {
+    const t = raw.trim();
+    const a = /^\[.*\]$/.test(t) ? t.slice(1, -1) : t;
+    if (!a) continue;
+    const lower = a.toLowerCase();
+    if (lower === main.trim().toLowerCase() || out.some((o) => o.toLowerCase() === lower)) continue;
+    if (!validAddress(a))
+      fail("invalid", '"{address}" is not an IP address or host name', { address: a });
+    out.push(a);
+  }
+  if (out.length > MAX_EXTRA_ADDRESSES)
+    fail("invalid", "a host can have at most {count} other addresses", {
+      count: MAX_EXTRA_ADDRESSES,
+    });
+  return out;
+}
+
 export const ipVersion = (v?: string): "auto" | "prefer4" | "prefer6" | "4" | "6" => {
   const s = (v ?? "").trim().toLowerCase();
   if (s === "4" || s === "v4" || s === "ipv4") return "4";
@@ -425,6 +468,7 @@ export function hostCard(id: Uuid) {
     icon: h.data.icon ?? null,
     color: h.data.color ?? null,
     ipVersion: ipVersion(h.data.ip_version),
+    extraAddresses: h.data.extra_addresses ?? [],
     notes: h.data.notes ?? "",
     sortOrder: h.data.sort_order ?? 0,
     filesProvider: false,
@@ -524,6 +568,7 @@ export function hostForm(id: Uuid) {
     icon: h.data.icon ?? null,
     color: h.data.color ?? null,
     ipVersion: ipVersion(h.data.ip_version),
+    extraAddresses: h.data.extra_addresses ?? [],
     agentForwarding: !!ssh?.agent_forwarding,
     forwardX11: !!ssh?.forward_x11,
     startupSnippetId: h.data.startup_snippet_id ?? null,
@@ -785,6 +830,8 @@ export function hostSave(f: HostFormIn) {
     icon: f.icon,
     color: hostColor(f.color),
     ip_version: f.ipVersion === "auto" ? "" : f.ipVersion,
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- forms from older UI code may omit it
+    extra_addresses: cleanExtraAddresses(address, f.extraAddresses ?? []),
     mac_address: f.macAddress,
     startup_snippet_id: f.startupSnippetId,
     shell_integration: f.shellIntegration,

@@ -101,6 +101,39 @@ struct HostEditorView: View {
 
     // MARK: Form
 
+    /// Most other addresses a host can have (`labterm_core::net::MAX_EXTRA_ADDRESSES`).
+    private static let maxExtraAddresses = 8
+
+    /// The host's other addresses, raced with the main one on connect. The host key is still
+    /// checked against the main address's pins, whichever address answers.
+    @ViewBuilder
+    private func extraAddressRows(_ binding: Binding<HostDraft>) -> some View {
+        ForEach(binding.wrappedValue.extraAddresses.indices, id: \.self) { i in
+            HStack {
+                TextField("Other IP or hostname", text: Binding(
+                    get: { i < binding.wrappedValue.extraAddresses.count ? binding.wrappedValue.extraAddresses[i] : "" },
+                    set: { v in
+                        if i < binding.wrappedValue.extraAddresses.count { binding.wrappedValue.extraAddresses[i] = v }
+                    }
+                ))
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                Button {
+                    binding.wrappedValue.extraAddresses.remove(at: i)
+                } label: {
+                    Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove address")
+            }
+        }
+        if binding.wrappedValue.extraAddresses.count < Self.maxExtraAddresses {
+            Button("Add address") { binding.wrappedValue.extraAddresses.append("") }
+                .accessibilityIdentifier("hostEditor.addAddress")
+        }
+    }
+
     @ViewBuilder
     private func form(_ current: HostDraft) -> some View {
         let binding = Binding(get: { self.draft ?? current }, set: { self.draft = $0 })
@@ -113,6 +146,7 @@ struct HostEditorView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("hostEditor.address")
+                extraAddressRows(binding)
                 Picker("IP version", selection: binding.ipVersion) {
                     Text("Auto (IPv6 first, IPv4 fallback)").tag("auto")
                     Text("Prefer IPv4").tag("prefer4")

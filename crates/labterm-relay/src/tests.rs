@@ -257,6 +257,42 @@ async fn ip_version_filters_the_ticket() {
 }
 
 #[tokio::test]
+async fn extra_hosts_join_the_ticket() {
+    let s = setup(OPEN, Limits::default()).await;
+    let token = s.issuer.good(&[]);
+    let port = s.target.port();
+    // The main name doesn't resolve; the extra address does and is allowed.
+    let (status, body) = s
+        .ticket_with(
+            &token,
+            ORIGIN,
+            serde_json::json!({"host": "nas.invalid", "port": port, "extraHosts": ["127.0.0.1", "[::1]"]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let t: TicketResponse = serde_json::from_value(body).unwrap();
+    // ::1 is not on the allowlist, so only 127.0.0.1 is on the ticket.
+    assert_eq!(
+        t.ips,
+        vec!["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]
+    );
+    assert!(s.connect(&t.ticket, ORIGIN).await.is_ok());
+
+    // Bounded and validated like `host`.
+    let nine: Vec<String> = (1..=9).map(|i| format!("192.0.2.{i}")).collect();
+    for extra in [serde_json::json!(nine), serde_json::json!(["host:22"])] {
+        let (status, _) = s
+            .ticket_with(
+                &token,
+                ORIGIN,
+                serde_json::json!({"host": "127.0.0.1", "port": port, "extraHosts": extra}),
+            )
+            .await;
+        assert_eq!(status, 400, "{extra}");
+    }
+}
+
+#[tokio::test]
 async fn wrong_origin_is_refused_on_both_steps() {
     let s = setup(OPEN, Limits::default()).await;
     let token = s.issuer.good(&[]);

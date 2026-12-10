@@ -247,7 +247,23 @@ func dialRemote(n *node, host string, port int, timeoutMs int, fam family) (net.
 	}
 	ctx, cancel := context.WithTimeout(withFamily(context.Background(), fam), timeout)
 	defer cancel()
-	remote, err := n.client.Dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	hosts := splitHosts(host, fam)
+	if len(hosts) == 0 {
+		return nil, errors.New("none of this host's addresses is of the IP version it is set to")
+	}
+	var remote net.Conn
+	var err error
+	if len(hosts) == 1 {
+		remote, err = n.client.Dial(ctx, "tcp", net.JoinHostPort(hosts[0], strconv.Itoa(port)))
+	} else {
+		// A host with extra addresses: race them as for one name's IPs;
+		// each name still races its own IPs inside its dial.
+		targets := make([]string, len(hosts))
+		for i, h := range hosts {
+			targets[i] = net.JoinHostPort(h, strconv.Itoa(port))
+		}
+		remote, _, err = race(ctx, n.client.Dial, "tcp", targets)
+	}
 	if err != nil {
 		return nil, err
 	}

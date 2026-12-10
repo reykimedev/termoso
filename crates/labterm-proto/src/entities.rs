@@ -265,6 +265,11 @@ pub mod payload {
             pub label: String,
             /// Hostname or IP.
             pub address: String,
+            /// The host's other addresses (IPv4, IPv6 or names, at most 8),
+            /// raced with `address` when connecting. `address` stays the
+            /// host's identity: its host key pins are the ones checked.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub extra_addresses: Vec<String>,
             /// MAC address for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`), if the host sleeps.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub mac_address: Option<String>,
@@ -303,7 +308,7 @@ pub mod payload {
             /// `None` keeps the icon's own colour.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub color: Option<String>,
-            /// Preferred IP version: `auto`, `4`, `6`.
+            /// Preferred IP version: `""` (Auto), `prefer4`, `prefer6`, `4`, `6`.
             #[serde(default)]
             pub ip_version: String,
             /// Backspace mode.

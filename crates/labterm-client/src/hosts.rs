@@ -59,8 +59,10 @@ pub struct HostCard {
     /// User-chosen colour (`#rrggbb`) for the icon tile.
     #[serde(default)]
     pub color: Option<String>,
-    /// `auto` | `4` | `6`.
+    /// `auto` | `prefer4` | `prefer6` | `4` | `6`.
     pub ip_version: String,
+    /// The host's other addresses (the card shows "+N" next to `address`).
+    pub extra_addresses: Vec<String>,
     pub notes: String,
     pub sort_order: i32,
     /// Shown to the system file picker (Android SAF).
@@ -347,9 +349,13 @@ pub struct HostForm {
     /// User-chosen colour (`#rrggbb`); `None` keeps the icon's own colour.
     #[serde(default)]
     pub color: Option<String>,
-    /// `auto` (default) | `4` | `6`.
+    /// `auto` (default) | `prefer4` | `prefer6` | `4` | `6`.
     #[serde(default = "default_ip_version")]
     pub ip_version: String,
+    /// Other addresses of the host (IPv4, IPv6 or names, at most 8), raced
+    /// with `address` on connect. Empty entries are dropped on save.
+    #[serde(default)]
+    pub extra_addresses: Vec<String>,
     pub agent_forwarding: bool,
     /// Trusted X11 forwarding to the local display (desktop only).
     #[serde(default)]
@@ -770,6 +776,56 @@ fn clean_icon(icon: &Option<String>) -> Result<Option<String>> {
         return Err(ClientError::invalid("invalid custom icon"));
     }
     Ok(Some(value.to_string()))
+}
+
+/// The extra addresses as saved: trimmed, IPv6 brackets removed, empty
+/// entries, duplicates and the main address dropped. Each must be an IP
+/// address (an IPv6 zone such as `%eth0` allowed) or a host name; at most
+/// [`labterm_core::net::MAX_EXTRA_ADDRESSES`].
+fn clean_extra_addresses(main: &str, list: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let Some(a) = labterm_core::net::clean_address(raw) else {
+            continue;
+        };
+        if a.eq_ignore_ascii_case(main.trim()) || out.iter().any(|o| o.eq_ignore_ascii_case(a)) {
+            continue;
+        }
+        if !valid_address(a) {
+            return Err(ClientError::invalid(format!(
+                "\"{a}\" is not an IP address or host name"
+            )));
+        }
+        out.push(a.to_string());
+    }
+    if out.len() > labterm_core::net::MAX_EXTRA_ADDRESSES {
+        return Err(ClientError::invalid(format!(
+            "a host can have at most {} other addresses",
+            labterm_core::net::MAX_EXTRA_ADDRESSES
+        )));
+    }
+    Ok(out)
+}
+
+/// An IP literal (IPv6 with an optional `%zone`) or a DNS name.
+fn valid_address(a: &str) -> bool {
+    let (ip, zone) = a.split_once('%').unwrap_or((a, ""));
+    if ip.parse::<std::net::IpAddr>().is_ok() {
+        return zone.is_empty()
+            || (ip.contains(':')
+                && zone.len() <= 64
+                && zone
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')));
+    }
+    !a.contains('%')
+        && a.len() <= 253
+        && a.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
 }
 
 /// Host and group colours are stored as `#rrggbb` so every client can parse
@@ -1335,6 +1391,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             icon: h.data.icon.clone(),
             color: h.data.color.clone(),
             ip_version: ip_version_of(&h.data.ip_version),
+            extra_addresses: h.data.extra_addresses.clone(),
             notes: h.data.notes.clone(),
             sort_order: h.data.sort_order,
             files_provider: h.data.files_provider,
@@ -1701,6 +1758,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         icon: host.data.icon,
         color: host.data.color,
         ip_version: ip_version_of(&host.data.ip_version),
+        extra_addresses: host.data.extra_addresses,
         agent_forwarding: ssh.as_ref().is_some_and(|s| s.agent_forwarding),
         forward_x11: ssh.as_ref().is_some_and(|s| s.forward_x11),
         startup_snippet_id: host.data.startup_snippet_id,
@@ -2227,6 +2285,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         label.to_string()
     };
     host.address = address.to_string();
+    host.extra_addresses = clean_extra_addresses(address, &f.extra_addresses)?;
     host.group_id = f.group_id;
     host.ssh_config_id = ssh_config_id;
     host.telnet_config_id = telnet_config_id;
@@ -3473,6 +3532,7 @@ mod tests {
             icon: None,
             color: None,
             ip_version: "auto".into(),
+            extra_addresses: Vec::new(),
             agent_forwarding: false,
             forward_x11: false,
             startup_snippet_id: None,
@@ -4539,6 +4599,47 @@ mod tests {
         assert_eq!(ident.data.password.as_deref(), Some("pw"));
         let f = form(&s, card.id).unwrap();
         assert_eq!(f.webdav.unwrap().auth, WEBDAV_AUTH_PASSWORD);
+    }
+
+    #[test]
+    fn extra_addresses_are_cleaned_and_round_trip() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut f = new_form(vault);
+        f.address = "nas.example.com".into();
+        f.extra_addresses = vec![
+            " 192.0.2.10 ".into(),
+            "[2001:db8::10]".into(),
+            String::new(),
+            "NAS.example.com".into(),
+            "192.0.2.10".into(),
+            "fe80::1%eth0".into(),
+            "nas-v6.example.com".into(),
+        ];
+        let card = save(&s, &f).unwrap();
+        let want = [
+            "192.0.2.10",
+            "2001:db8::10",
+            "fe80::1%eth0",
+            "nas-v6.example.com",
+        ];
+        assert_eq!(card.extra_addresses, want);
+        assert_eq!(
+            s.require::<Host>(card.id).unwrap().data.extra_addresses,
+            want
+        );
+        assert_eq!(form(&s, card.id).unwrap().extra_addresses, want);
+
+        for bad in ["host:22", "a b", "192.0.2.1%eth0", "http://x"] {
+            let mut f = new_form(vault);
+            f.address = "nas.example.com".into();
+            f.extra_addresses = vec![bad.into()];
+            assert!(save(&s, &f).is_err(), "{bad}");
+        }
+        let mut f = new_form(vault);
+        f.address = "nas.example.com".into();
+        f.extra_addresses = (1..=9).map(|i| format!("192.0.2.{i}")).collect();
+        assert!(save(&s, &f).is_err(), "nine addresses");
     }
 
     #[test]

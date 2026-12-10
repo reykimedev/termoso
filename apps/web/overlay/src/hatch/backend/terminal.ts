@@ -118,6 +118,8 @@ interface Plan {
   port: number;
   /** The host's IP version setting; the relay picks and orders the addresses by it. */
   ipVersion: ReturnType<typeof ipVersion>;
+  /** The host's other addresses; the relay resolves, checks and races them with `address`. */
+  extraAddresses: string[];
   username: string;
   auth: Record<string, unknown>[];
   env: [string, string][];
@@ -159,6 +161,7 @@ function legPlan(r: Resolved, keepAlive: number): Plan {
     address: r.host.data.address,
     port: r.ssh.port ?? 22,
     ipVersion: ipVersion(r.host.data.ip_version),
+    extraAddresses: r.host.data.extra_addresses ?? [],
     // An SSH ID identity logs in as the handle unless it names a user ("" means none).
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
     username: r.identity?.data.username || (sshId ? (sshid.handle() ?? "") : ""),
@@ -203,6 +206,7 @@ function planFor(target: Target): Plan {
       address: t.address,
       port: t.port ?? 22,
       ipVersion: "auto",
+      extraAddresses: [],
       username: t.username ?? "",
       auth: [],
       env: [],
@@ -229,11 +233,8 @@ function planFor(target: Target): Plan {
   return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
 }
 
-async function ticket(
-  address: string,
-  port: number,
-  ipVersion: Plan["ipVersion"],
-): Promise<string> {
+async function ticket(leg: Plan): Promise<string> {
+  const { address, port, ipVersion, extraAddresses } = leg;
   const c = config();
   if (!c.relayUrl)
     fail("not_configured", "This Labterm Web has no relay configured (config.json).");
@@ -241,11 +242,14 @@ async function ticket(
   const res = await fetch(`${c.relayUrl}/v1/tickets`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    // Auto is the relay's default, so only a set choice is sent: relays from before IP version
-    // support refuse unknown fields, and hosts on Auto keep working with them.
-    body: JSON.stringify(
-      ipVersion === "auto" ? { host: address, port } : { host: address, port, ipVersion },
-    ),
+    // Auto and no extra addresses are the relay's defaults, so only what is set is sent: older
+    // relays refuse unknown fields, and plain hosts keep working with them.
+    body: JSON.stringify({
+      host: address,
+      port,
+      ...(ipVersion === "auto" ? {} : { ipVersion }),
+      ...(extraAddresses.length ? { extraHosts: extraAddresses } : {}),
+    }),
     credentials: "omit",
   }).catch(() => fail("network", "Cannot reach the relay at {url}", { url: c.relayUrl }));
   const body = (await res.json().catch(() => ({}))) as {
@@ -295,7 +299,7 @@ export async function prepare(id: Uuid, target: Target) {
   await loadWasm();
   // The relay dials the first leg only; later legs run inside SSH, end to end.
   const first = hops[0] ?? plan;
-  const url = await ticket(first.address, first.port, first.ipVersion);
+  const url = await ticket(first);
   const auth = await legAuth(plan);
   const hopOptions = [];
   for (const h of hops)

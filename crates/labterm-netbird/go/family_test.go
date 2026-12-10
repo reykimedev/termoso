@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"reflect"
@@ -115,5 +116,21 @@ func TestRaceSilentEverywhereEndsWithDeadline(t *testing.T) {
 	_, _, err := race(ctx, fakeDial, "tcp", []string{"[2001:db8::dead]:22", "[2001:db8::dead]:23"})
 	if err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestSplitHostsKeepsOrderAndDropsExcludedLiterals(t *testing.T) {
+	got := splitHosts("nas.example.com, [2001:db8::7],192.0.2.7,,", famAuto)
+	want := []string{"nas.example.com", "2001:db8::7", "192.0.2.7"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("auto: got %v, want %v", got, want)
+	}
+	got = splitHosts("nas.example.com,2001:db8::7,192.0.2.7", famOnly4)
+	want = []string{"nas.example.com", "192.0.2.7"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("only4: got %v, want %v", got, want)
+	}
+	if got := splitHosts("192.0.2.7", famOnly6); len(got) != 0 {
+		t.Fatalf("only6 on an IPv4 literal: got %v", got)
 	}
 }

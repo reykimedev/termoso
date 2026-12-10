@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Hosts can have other addresses besides the main one (IPv4, IPv6 or names, up to 8), under Address in the host editor. Connecting tries them all with the same IPv6/IPv4 fallback, through the relay as well (it needs a relay with `extraHosts` support). The host key is always checked against the main address's known hosts.
 - Host editor: "IP version" offers Auto (IPv6 first, IPv4 fallback), Prefer IPv4, Prefer IPv6, IPv4 only and IPv6 only, the same on every client.
 - Relay fallback between IPv6 and IPv4: a relay ticket now allows up to 8 of the host's addresses, ordered by the host's IP version, and the relay tries the next one when one fails or stays silent for 250 ms. The web app sends the host's IP version with the ticket request (only when it is not Auto). Update the relay before the web app: an older relay refuses requests for hosts set to anything but Auto.
 - Host editor: a host set to IPv4 only or IPv6 only on another client now shows that setting here, instead of Auto, and saving the host no longer clears it.

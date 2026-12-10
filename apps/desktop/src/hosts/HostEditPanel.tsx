@@ -37,6 +37,7 @@ import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
 import { AdminCredentialField } from "./AdminCredentialField";
 import { WebLinksSection } from "./WebLinksSection";
+import { ExtraAddresses } from "./ExtraAddresses";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
 import { DockerSectionCard, dockerSectionValid } from "./DockerSectionCard";
@@ -685,6 +686,11 @@ function HostEditor({
                 sx={{ flex: 1 }}
               />
             </Box>
+            <ExtraAddresses
+              value={form.extraAddresses ?? []}
+              onChange={(v) => set("extraAddresses", v)}
+              disabled={readOnly}
+            />
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
                 {tr("IP version")}

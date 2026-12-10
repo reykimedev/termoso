@@ -892,6 +892,8 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         mac_address: None,
         label,
         address: req.address.trim().to_string(),
+        // The bridge API doesn't edit extra addresses yet; keep the host's.
+        extra_addresses: old.extra_addresses.clone(),
         group_id,
         ssh_config_id,
         telnet_config_id,

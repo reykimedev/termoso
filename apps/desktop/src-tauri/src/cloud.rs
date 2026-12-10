@@ -319,6 +319,7 @@ pub fn apply_scoped(
                     icon: None,
                     color: None,
                     ip_version: "auto".into(),
+                    extra_addresses: Vec::new(),
                     agent_forwarding: false,
                     forward_x11: false,
                     startup_snippet_id: None,

@@ -28,6 +28,12 @@ type ExtendFn = unsafe extern "C" fn(usize, *const c_char, *mut c_int) -> *mut c
 type ProbeFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int) -> *mut c_char;
 type DialConnFn =
     unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> usize;
+/// The main address of a comma-separated host list (`HOST_SEPARATOR`), for a
+/// library from before `tnb_dial_family`, which takes one name only.
+fn first_host(host: &str) -> &str {
+    host.split(crate::HOST_SEPARATOR).next().unwrap_or(host)
+}
+
 /// `tnb_dial_family` / `tnb_dial_conn_family`: the dial with the host's IP
 /// version setting (`go/family.go`) before the error pointer.
 type DialFamilyFn =
@@ -309,7 +315,10 @@ impl Library {
                         family,
                         &mut err,
                     ),
-                    None => dial(handle, c.as_ptr(), c_int::from(port), timeout, &mut err),
+                    None => {
+                        let first = CString::new(first_host(host)).map_err(|e| e.to_string())?;
+                        dial(handle, first.as_ptr(), c_int::from(port), timeout, &mut err)
+                    }
                 }
             };
             if fd < 0 {
@@ -345,7 +354,10 @@ impl Library {
                         family,
                         &mut err,
                     ),
-                    None => (api.dial)(handle, c.as_ptr(), c_int::from(port), timeout, &mut err),
+                    None => {
+                        let first = CString::new(first_host(host)).map_err(|e| e.to_string())?;
+                        (api.dial)(handle, first.as_ptr(), c_int::from(port), timeout, &mut err)
+                    }
                 }
             };
             if h == 0 {

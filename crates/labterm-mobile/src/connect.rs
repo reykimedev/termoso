@@ -855,6 +855,12 @@ async fn ssh_connect(
             ip_version: resolved
                 .map(|r| IpVersion::parse(&r.host.data.ip_version))
                 .unwrap_or_default(),
+            // Only when the host's own address is dialed: a jump-host leg or
+            // an overridden address has its own list (none).
+            extra_addresses: resolved
+                .filter(|r| r.host.data.address.trim() == target.host)
+                .map(|r| r.host.data.extra_addresses.clone())
+                .unwrap_or_default(),
         };
 
         let result = match &via {
