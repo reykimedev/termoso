@@ -36,6 +36,7 @@ pub(crate) type Row = (
     OffsetDateTime,
     Option<Uuid>,
     Option<OffsetDateTime>,
+    Option<Uuid>,
 );
 
 pub(crate) fn to_entity(r: Row) -> SyncEntity {
@@ -51,6 +52,7 @@ pub(crate) fn to_entity(r: Row) -> SyncEntity {
         updated_at,
         updated_by_device,
         secret_rotated_at,
+        updated_by_user,
     ) = r;
     SyncEntity {
         secret_rotated_at,
@@ -64,10 +66,13 @@ pub(crate) fn to_entity(r: Row) -> SyncEntity {
         data,
         updated_at,
         updated_by_device,
+        updated_by_user,
     }
 }
 
-pub(crate) const SELECT: &str = "SELECT id, kind, vault_id, version, seq, deleted, key_version, data, updated_at, updated_by_device, secret_rotated_at FROM entities";
+/// `updated_by_user` is the account of the device that made the last change,
+/// for "last changed by" in the clients.
+pub(crate) const SELECT: &str = "SELECT id, kind, vault_id, version, seq, deleted, key_version, data, updated_at, updated_by_device, secret_rotated_at, (SELECT dv.user_id FROM devices dv WHERE dv.id = entities.updated_by_device) AS updated_by_user FROM entities";
 
 /// A row with its collection (`None` = vault-wide), locked for update.
 pub(crate) async fn fetch_entity_in(

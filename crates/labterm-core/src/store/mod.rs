@@ -46,7 +46,7 @@ pub use logs::{LogItem, LogMeta, LogRow, MAX_CAPTURE_BYTES, Recorder};
 
 const SCHEMA: &str = include_str!("schema.sql");
 const ACCOUNT_AVATAR: &str = "account_avatar";
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Schema 1 → 2: team session logs (per-vault logging flag and cursor,
 /// author / pin / note on log rows).
@@ -89,6 +89,12 @@ const MIGRATE_V7: &str = "
 BEGIN;
 ALTER TABLE vaults ADD COLUMN color TEXT;
 ALTER TABLE vaults ADD COLUMN icon TEXT;
+COMMIT;";
+
+/// Schema 7 → 8: who last changed an entity, as the server reports it.
+const MIGRATE_V8: &str = "
+BEGIN;
+ALTER TABLE entities ADD COLUMN updated_by TEXT;
 COMMIT;";
 
 /// A vault as seen by this device.
@@ -312,6 +318,9 @@ impl Store {
                 }
                 if from < 7 {
                     store.conn().execute_batch(MIGRATE_V7)?;
+                }
+                if from < 8 {
+                    store.conn().execute_batch(MIGRATE_V8)?;
                 }
                 store.set_meta("schema_version", &SCHEMA_VERSION.to_string())?;
             }
@@ -1041,6 +1050,7 @@ mod tests {
                     "ALTER TABLE vaults DROP COLUMN color;
                      ALTER TABLE vaults DROP COLUMN icon;
                      ALTER TABLE entities DROP COLUMN collection_id;
+                     ALTER TABLE entities DROP COLUMN updated_by;
                      ALTER TABLE vaults DROP COLUMN is_default;
                      ALTER TABLE vaults DROP COLUMN session_logging;
                      ALTER TABLE vaults DROP COLUMN logs_cursor;

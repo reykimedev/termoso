@@ -242,6 +242,11 @@ pub struct IdentityCard {
     /// "Vault · Login".
     #[serde(default)]
     pub linked_to: Vec<String>,
+    /// Account that changed it last, as the server reports it (team vaults:
+    /// "Last changed by"). `None` after an edit on this device until the
+    /// next pull, and on older servers.
+    #[serde(default)]
+    pub updated_by: Option<Uuid>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -1235,6 +1240,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
         .collect();
     let certs = certificates_by_key(store, vault_id)?;
     let (linked_label, linked_to) = credential_links(store)?;
+    let editors = store.updated_by(<Identity as labterm_core::model::Payload>::KIND, vault_id)?;
     let mut rules = crate::access::Items::default();
     let mut shown = Vec::new();
     for i in store.list::<Identity>(vault_id)? {
@@ -1265,6 +1271,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
             per_member: i.data.per_member,
             linked_label: linked_label.get(&i.id).cloned(),
             linked_to: linked_to.get(&i.id).cloned().unwrap_or_default(),
+            updated_by: editors.get(&i.id).copied(),
             domain: i.data.domain,
             access,
             updated_at: i.updated_at,

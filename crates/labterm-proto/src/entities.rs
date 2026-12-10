@@ -233,6 +233,11 @@ schema! {
         /// Device that made the last change.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub updated_by_device: Option<Uuid>,
+        /// Account that owns that device, so members see who changed an
+        /// item last ("last changed by"). The server fills it on pull;
+        /// clients never send it. `None` once the device is removed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub updated_by_user: Option<Uuid>,
     }
 }
 

@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS entities (
     data        TEXT NOT NULL,                -- envelope, AAD termoso/v1/entity/<kind>/<id>
     updated_at  TEXT NOT NULL,
     dirty       INTEGER NOT NULL DEFAULT 0,
-    collection_id TEXT                        -- restricted group (collection key); NULL = vault key
+    collection_id TEXT,                       -- restricted group (collection key); NULL = vault key
+    updated_by  TEXT                          -- account that last changed it (server-reported); NULL after a local edit
 );
 CREATE INDEX IF NOT EXISTS entities_vault_kind ON entities (vault_id, kind);
 CREATE INDEX IF NOT EXISTS entities_dirty ON entities (dirty) WHERE dirty = 1;

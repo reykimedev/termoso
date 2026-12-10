@@ -950,6 +950,8 @@ async fn teams_vaults_invites_and_sharing() {
         .await;
     assert_eq!(p.entities.len(), 1);
     assert_eq!(p.entities[0].updated_by_device, Some(bob.session.device_id));
+    // The device's account, for "last changed by" in the clients.
+    assert_eq!(p.entities[0].updated_by_user, Some(bob.id()));
 
     // Team activity log: every step above left a metadata-only entry.
     let audit_path = format!("/teams/{}/audit", team.id);
