@@ -14,7 +14,7 @@ use crate::schema;
 use crate::vault::{VaultKind, VaultRole};
 
 /// Current on-disk format of the credentials file the cabinet hands out.
-pub const CREDENTIALS_VERSION: u32 = 1;
+pub const CREDENTIALS_VERSION: u32 = 2;
 
 /// Current format of a `labterm keyd` enrolment file.
 pub const KEYD_ENROLMENT_VERSION: u32 = 1;
@@ -72,6 +72,11 @@ schema! {
         /// Public key (base64) vault keys are sealed to: X25519 for a
         /// bridge, ML-KEM-1024 for keyd.
         pub public_key: String,
+        /// A bridge's ML-KEM-1024 key (base64), which suite 2 vault keys are
+        /// sealed to (`docs/CNSA2.md`). `None` for bridges made before it:
+        /// they only get suite 1 vaults.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_public_key: Option<String>,
         /// Vaults it may write to.
         pub vaults: Vec<BridgeVault>,
         /// Created.
@@ -100,7 +105,8 @@ schema! {
     pub struct BridgeVaultKey {
         /// Vault.
         pub vault_id: Uuid,
-        /// Vault key sealed to the bridge public key.
+        /// Vault key sealed to the bridge: to its X25519 key for a suite 1
+        /// vault, its ML-KEM-1024 key for a suite 2 vault.
         pub sealed_key: String,
     }
 }
@@ -117,6 +123,10 @@ schema! {
         /// ML-KEM-1024 for keyd. The private half goes into the credentials
         /// or enrolment file and never reaches the server.
         pub public_key: String,
+        /// A bridge's ML-KEM-1024 public key (base64), for suite 2 vaults;
+        /// its seed goes into the credentials file. Not for keyd.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_public_key: Option<String>,
         /// Vaults the bridge may write to, with the key sealed to it.
         pub vaults: Vec<BridgeVaultKey>,
     }
@@ -163,6 +173,10 @@ schema! {
         pub bridge_id: Uuid,
         /// Bridge private key (base64, X25519 secret).
         pub private_key: String,
+        /// ML-KEM-1024 seed (`d ‖ z`, 64 bytes, base64) for suite 2 vaults.
+        /// Version 2 files carry it; version 1 files predate it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kem_seed: Option<String>,
         /// Bearer token.
         pub token: String,
     }

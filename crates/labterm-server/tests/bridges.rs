@@ -49,6 +49,7 @@ async fn create_bridge(
                 kind: BridgeKind::Bridge,
                 name: "ansible".into(),
                 public_key: kp.public_b64(),
+                kem_public_key: None,
                 vaults: vec![BridgeVaultKey {
                     vault_id,
                     sealed_key,
@@ -231,6 +232,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
             kind: BridgeKind::Bridge,
             name: "x".into(),
             public_key: kp.public_b64(),
+            kem_public_key: None,
             vaults: vec![BridgeVaultKey {
                 vault_id: other_vault,
                 sealed_key: sealed::seal_vault_key(kp.public(), &u.personal_vault_key).unwrap(),
@@ -250,6 +252,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
                 kind: BridgeKind::Bridge,
                 name: "cmdb".into(),
                 public_key: kp.public_b64(),
+                kem_public_key: None,
                 vaults: vec![],
             }),
         )
@@ -401,6 +404,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
             kind: BridgeKind::Bridge,
             name: "late".into(),
             public_key: KeyPair::generate().public_b64(),
+            kem_public_key: None,
             vaults: vec![],
         }),
         StatusCode::FORBIDDEN,
