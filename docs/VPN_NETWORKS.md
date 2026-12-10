@@ -106,6 +106,14 @@ hotel network, a host whose key isn't trusted yet) goes through the network
 as usual, so the first connection to a host always goes through the network.
 The setting is synced with the vault, like the network itself.
 
+Hosts on such a network get a badge (**LAN**, **Via VPN** or
+**Unreachable**) from a ping every few seconds while the list is open; it
+never opens an SSH connection. The badge's explanation also shows the round
+trips of the last hour per path, for example "LAN, last 60 min: min 0.3,
+avg 0.6, max 2.1 ms, 0% lost of 720 checks". These numbers come from the same
+ping, are kept in memory only and start fresh when the app restarts. Labterm
+Web has no badge, since a browser can't ping.
+
 ## Names: the network's DNS
 
 Host names resolve the way the network's own client resolves them, without
