@@ -38,6 +38,7 @@ use crate::projects::{
     ProjectDraft, ProjectItem, ProjectsLaunch, ProjectsView, ProjectsViewListener,
 };
 use crate::quiet::{QuietLaunch, QuietRun, QuietRunListener};
+use crate::secrets::{self, SecretDraft, SecretItem};
 use crate::serial::{PipeTerminal, SerialLine, SerialLink, SerialPipe, SerialSession};
 use crate::session::{
     Launch, LaunchTarget, SessionListener, SshSession, TerminalOptions, Transport, ViewerLaunch,
@@ -3206,6 +3207,27 @@ impl LabtermApp {
                 account: Some(self.account.clone()),
             },
         ))
+    }
+
+    // ── secrets (docs/KEYD.md: values labterm keyd hands to automation) ──
+
+    /// Secrets of a vault, by name. Never the values.
+    pub fn secrets(&self, vault_id: String) -> Result<Vec<SecretItem>> {
+        secrets::list(&self.store, &vault_id)
+    }
+
+    /// Create (`draft.id == None`) or edit a secret.
+    pub fn save_secret(&self, draft: SecretDraft) -> Result<SecretItem> {
+        secrets::save(&self.store, draft)
+    }
+
+    pub fn delete_secret(&self, id: String) -> Result<()> {
+        secrets::delete(&self.store, &id)
+    }
+
+    /// The value, only for copying to the clipboard.
+    pub fn reveal_secret(&self, id: String) -> Result<String> {
+        secrets::reveal(&self.store, &id)
     }
 
     // ── snippets ──

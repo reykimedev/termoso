@@ -36,6 +36,7 @@ mod presence;
 mod projects;
 mod quiet;
 mod s3;
+mod secrets;
 mod serial;
 mod session;
 mod settings;
