@@ -155,12 +155,7 @@ fn hex(b: &[u8]) -> String {
 
 /// Highest migration version compiled into this binary.
 pub fn embedded_schema_version() -> i64 {
-    sqlx::migrate!("./migrations")
-        .migrations
-        .iter()
-        .map(|m| m.version)
-        .max()
-        .unwrap_or(0)
+    crate::migrate::embedded_version()
 }
 
 pub async fn schema_version(db: &PgPool) -> anyhow::Result<i64> {
@@ -573,8 +568,7 @@ pub async fn restore(
     }
 
     let db = connect(ctx).await?;
-    sqlx::migrate!("./migrations")
-        .run(&db)
+    crate::migrate::run(&db)
         .await
         .context("running migrations after restore")?;
     let schema_after = schema_version(&db).await?;
