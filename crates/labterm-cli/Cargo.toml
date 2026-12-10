@@ -1,0 +1,33 @@
+[package]
+name = "labterm-cli"
+description = "Labterm on automation hosts: `labterm keyd` serves vault SSH keys under a local policy, with an audit line for every use"
+version.workspace = true
+edition.workspace = true
+publish = false
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+# Runs on automation hosts next to their SSH keys: keep it small, Linux
+# first, no HTTP listener, config only from root-owned files and flags.
+[dependencies]
+labterm-core = { workspace = true }
+russh = { version = "0.65", features = ["rsa"] }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+rand = "0.10"
+
+[[bin]]
+name = "labterm"
+path = "src/main.rs"
