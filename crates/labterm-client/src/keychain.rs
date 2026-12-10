@@ -111,6 +111,18 @@ pub struct KeyCard {
     /// The member's access when a team rule limits it: `connect` (use it,
     /// don't export, copy or change it) or `read` (don't change it).
     pub access: Option<String>,
+    /// What the key is for ([`crate::keyorg`]): never empty, a key without
+    /// uses reads as `["ssh"]`.
+    pub uses: Vec<String>,
+    /// The key is offered for SSH login (its uses include `ssh`).
+    pub for_login: bool,
+    /// Tags of the key's vault.
+    pub tag_ids: Vec<Uuid>,
+    /// `#rrggbb` tile colour.
+    pub color: Option<String>,
+    /// Icon, same values as a host's.
+    pub icon: Option<String>,
+    pub notes: String,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
     pub dirty: bool,
@@ -376,6 +388,12 @@ fn card(
         #[cfg(feature = "fido2")]
         security_key: fido2::describe(&k.private_key, k.passphrase.as_deref()),
         access: None,
+        uses: crate::keyorg::effective_uses(&k.uses),
+        for_login: crate::keyorg::for_login(&k.uses),
+        tag_ids: k.tag_ids.clone(),
+        color: k.color.clone(),
+        icon: k.icon.clone(),
+        notes: k.notes.clone(),
         updated_at: entity.updated_at,
         dirty: entity.dirty,
     }
@@ -401,7 +419,7 @@ pub fn keys_list(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<KeyCard>> 
     Ok(out)
 }
 
-fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
+pub(crate) fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
     let e = store.require::<SshKey>(id)?;
     let usage = key_usage(store, Some(e.vault_id))?;
     let cert = certificate_of(store, &e)?;
@@ -413,7 +431,7 @@ fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
 }
 
 /// Refuse `need` on a key or credential the member's team rules limit.
-fn guard(store: &Store, vault_id: Uuid, id: Uuid, need: ItemUse) -> Result<()> {
+pub(crate) fn guard(store: &Store, vault_id: Uuid, id: Uuid, need: ItemUse) -> Result<()> {
     Ok(labterm_core::acl::check_item(store, vault_id, id, need)?)
 }
 
@@ -459,6 +477,7 @@ pub fn store_security_key(
         key_type: short_type(&material.info),
         fido2_credential_id: credential,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(vault_id, &key)?;
     key_card(store, id)
@@ -542,6 +561,7 @@ pub fn generate(store: &Store, form: &GenerateForm) -> Result<KeyCard> {
         key_type: short_type(&material.info),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(form.vault_id, &key)?;
     key_card(store, id)
@@ -576,6 +596,7 @@ pub fn import(store: &Store, form: &ImportForm) -> Result<KeyCard> {
         key_type: short_type(&material.info),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(form.vault_id, &key)?;
     if let Some(c) = certificate {
@@ -609,6 +630,7 @@ pub fn agent_key(label: &str, public_key: &str) -> Result<SshKey> {
         key_type: AGENT_KEY_TYPE.to_string(),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     })
 }
 
@@ -879,6 +901,10 @@ pub(crate) fn copy_key_into(
     // Providers are per vault: the copy uses the target vault's default.
     if let Some(o) = data.oidc.as_mut() {
         o.provider_id = None;
+    }
+    // Tags are per vault too: the copy carries tags of the same name there.
+    if vault_id != e.vault_id {
+        data.tag_ids = crate::hosts::tags_in_vault(store, &data.tag_ids, vault_id)?;
     }
     let new_id = insert_on(store, vault_id, collection, &data)?;
     if let Some(c) = cert {

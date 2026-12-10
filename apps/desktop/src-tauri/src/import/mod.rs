@@ -1008,6 +1008,7 @@ fn import_key(
             key_type: short_type(&info.key_type),
             fido2_credential_id: None,
             ssh_id: false,
+            ..Default::default()
         }
     } else {
         let material = keys::import(&text, None)?;
@@ -1021,6 +1022,7 @@ fn import_key(
             key_type: short_type(&material.info.key_type),
             fido2_credential_id: None,
             ssh_id: false,
+            ..Default::default()
         }
     };
     let id = store.insert(vault_id, &key)?;

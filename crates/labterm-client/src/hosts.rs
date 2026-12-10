@@ -764,7 +764,7 @@ fn valid_custom_icon(value: &str) -> bool {
     labterm_proto::style::valid_custom_icon(value)
 }
 
-fn clean_icon(icon: &Option<String>) -> Result<Option<String>> {
+pub(crate) fn clean_icon(icon: &Option<String>) -> Result<Option<String>> {
     let value = icon
         .as_deref()
         .map(str::trim)
@@ -830,7 +830,7 @@ fn valid_address(a: &str) -> bool {
 
 /// Host and group colours are stored as `#rrggbb` so every client can parse
 /// them (Android's `Color.parseColor` has no `#rgb`).
-fn clean_color(color: Option<String>) -> Result<Option<String>> {
+pub(crate) fn clean_color(color: Option<String>) -> Result<Option<String>> {
     labterm_proto::style::normalize_color(color.as_deref()).map_err(ClientError::invalid)
 }
 
@@ -1581,7 +1581,7 @@ fn tag_info(store: &Store, id: Uuid) -> Result<TagInfo> {
         .ok_or_else(|| ClientError::not_found("tag"))
 }
 
-/// Remove a tag and unlink it from every host.
+/// Remove a tag and unlink it from every host and key.
 pub fn tag_delete(store: &Store, id: Uuid) -> Result<()> {
     let tag = store.require::<Tag>(id)?;
     let hosts: Vec<Entity<Host>> = store.list(Some(tag.vault_id))?;
@@ -1591,6 +1591,7 @@ pub fn tag_delete(store: &Store, id: Uuid) -> Result<()> {
             store.update(h.id, &h.data)?;
         }
     }
+    crate::keyorg::retag(store, tag.vault_id, &[id], None)?;
     delete_defaults(store, tag.data.ssh_config_id)?;
     Ok(store.delete(id)?)
 }
@@ -1623,6 +1624,7 @@ pub fn tags_merge(store: &Store, sources: &[Uuid], target: Uuid) -> Result<TagIn
         h.data.tag_ids = ids;
         store.update(h.id, &h.data)?;
     }
+    crate::keyorg::retag(store, target_tag.vault_id, &sources, Some(target))?;
     // The target keeps its own settings; the sources' go with them.
     for s in sources {
         delete_defaults(store, store.require::<Tag>(s)?.data.ssh_config_id)?;
@@ -3064,7 +3066,7 @@ fn keep_if_in_vault<T: labterm_core::model::Payload>(
 }
 
 /// Tags of the source host recreated (by label) in the target vault.
-fn tags_in_vault(store: &Store, tag_ids: &[Uuid], vault_id: Uuid) -> Result<Vec<Uuid>> {
+pub(crate) fn tags_in_vault(store: &Store, tag_ids: &[Uuid], vault_id: Uuid) -> Result<Vec<Uuid>> {
     let mut out = Vec::new();
     let mut existing: Vec<Entity<Tag>> = store.list(Some(vault_id))?;
     for tid in tag_ids {

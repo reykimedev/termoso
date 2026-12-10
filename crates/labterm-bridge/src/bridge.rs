@@ -1138,6 +1138,7 @@ fn plan_identity(
                 passphrase: k.passphrase.clone().filter(|p| !p.is_empty()),
                 fido2_credential_id: None,
                 ssh_id: false,
+                ..Default::default()
             };
             plan.put("ssh_key", key_id, &key)?;
             ident.ssh_key_id = Some(key_id);
@@ -1358,6 +1359,7 @@ fn plan_key(v: &VaultState, external_id: &str, req: &KeyRequest) -> Result<Plan>
             fido2_credential_id: None,
             ssh_id: false,
             external_id: Some(external_id.to_string()),
+            ..Default::default()
         },
     )?;
     Ok(plan)

@@ -19,6 +19,7 @@ pub mod host_keys;
 pub mod hosts;
 pub mod items;
 pub mod keychain;
+pub mod keyorg;
 #[cfg(feature = "oidc-cert")]
 pub mod oidc;
 pub mod overlays;

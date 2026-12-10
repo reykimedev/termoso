@@ -118,6 +118,18 @@ pub const AGENT_KEY_TYPE: &str = "agent";
 /// certificate.
 pub const OPKSSH_KEY_TYPE: &str = "opkssh";
 
+/// [`SshKey::uses`] value: logs in to SSH hosts.
+pub const KEY_USE_SSH: &str = "ssh";
+/// [`SshKey::uses`] value: Git hosting (GitHub, GitLab, Gitea…).
+pub const KEY_USE_GIT: &str = "git";
+/// [`SshKey::uses`] value: signs commits, files or releases.
+pub const KEY_USE_SIGN: &str = "sign";
+/// [`SshKey::uses`] value: automation (CI, deploy, service accounts).
+pub const KEY_USE_AUTO: &str = "auto";
+/// The built-in key uses, in display order. Any other value is a label the
+/// user added; it only filters and groups.
+pub const KEY_USES: &[&str] = &[KEY_USE_SSH, KEY_USE_GIT, KEY_USE_SIGN, KEY_USE_AUTO];
+
 /// [`payload::Transport::provider`] of a NetBird network.
 pub const TRANSPORT_NETBIRD: &str = "netbird";
 
@@ -868,6 +880,22 @@ pub mod payload {
             /// OpenID sign-in of an [`OPKSSH_KEY_TYPE`] key.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub oidc: Option<OidcKeyOptions>,
+            /// What the key is for: built-in [`super::KEY_USES`] values and the user's
+            /// own labels. Empty = SSH login, as every key was before uses.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub uses: Vec<String>,
+            /// Tags of the key's vault, the same ones hosts carry.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tag_ids: Vec<Uuid>,
+            /// Colour chosen by the user (`#rrggbb`); tints the key's tile.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub color: Option<String>,
+            /// Icon chosen by the user (same values as [`Host::icon`]).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub icon: Option<String>,
+            /// Free notes.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
         }
     }
 
