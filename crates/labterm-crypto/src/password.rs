@@ -65,6 +65,8 @@ pub enum Purpose {
     WebLock,
     /// Portable backup files.
     Backup,
+    /// OPAQUE's key stretching function in suite 2 ([`crate::opaque2`]).
+    Opaque,
 }
 
 impl Purpose {
@@ -73,6 +75,7 @@ impl Purpose {
             Purpose::LocalSecrets => "local-secrets",
             Purpose::WebLock => "web-lock",
             Purpose::Backup => "backup",
+            Purpose::Opaque => "opaque",
         };
         format!("{NAMESPACE}/password/{name}").into_bytes()
     }
@@ -187,12 +190,24 @@ pub fn combine(
     pbkdf2_salt: &[u8; PBKDF2_SALT_LEN],
     purpose: Purpose,
 ) -> Result<SymmetricKey, CryptoError> {
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    combine_into(a, b, pbkdf2_salt, purpose, out.as_mut())?;
+    Ok(SymmetricKey::from_bytes(*out))
+}
+
+/// [`combine`] into an output of any HKDF length (OPAQUE needs the OPRF's
+/// output length, 48 bytes for P-384).
+pub fn combine_into(
+    a: &[u8; PBKDF2_OUT_LEN],
+    b: &[u8; ARGON2_OUT_LEN],
+    pbkdf2_salt: &[u8; PBKDF2_SALT_LEN],
+    purpose: Purpose,
+    out: &mut [u8],
+) -> Result<(), CryptoError> {
     let mut ikm = Zeroizing::new([0u8; PBKDF2_OUT_LEN + ARGON2_OUT_LEN]);
     ikm[..PBKDF2_OUT_LEN].copy_from_slice(a);
     ikm[PBKDF2_OUT_LEN..].copy_from_slice(b);
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
-    hkdf(ikm.as_ref(), pbkdf2_salt, &purpose.info(), out.as_mut())?;
-    Ok(SymmetricKey::from_bytes(*out))
+    hkdf(ikm.as_ref(), pbkdf2_salt, &purpose.info(), out)
 }
 
 /// Stretch a password into a 32-byte key for `purpose`. Checks `params` first.
