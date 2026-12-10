@@ -32,6 +32,7 @@ import type {
   RecoveryRotate,
   RecoveryStartResponse,
   RegisterFinishRequest,
+  RegistrationStartResponse,
   RoleMapping,
   ScimGroupInfo,
   ScimGroupVault,
@@ -99,10 +100,15 @@ export const serverApi = {
 export const authApi = {
   ssoDiscover: (email: string) =>
     http.get<SsoDiscoverResponse>("/auth/sso/discover", { query: { email } }),
-  registerStart: (email: string, opaque_request: string, turnstile_token?: string) =>
-    http.post<{ opaque_response: string }>(
+  registerStart: (
+    email: string,
+    opaque_request: string,
+    opaque_request_v2: string,
+    turnstile_token?: string,
+  ) =>
+    http.post<RegistrationStartResponse>(
       "/auth/register/start",
-      { email, opaque_request, turnstile_token },
+      { email, opaque_request, opaque_request_v2, turnstile_token },
       anon,
     ),
   registerFinish: (req: RegisterFinishRequest) =>
@@ -111,13 +117,14 @@ export const authApi = {
   loginStart: (
     email: string,
     opaque_request: string,
+    opaque_request_v2: string,
     device: DeviceInfo,
     sso_session?: string,
     turnstile_token?: string,
   ) =>
     http.post<LoginStartResponse>(
       "/auth/login/start",
-      { email, opaque_request, device, sso_session, turnstile_token },
+      { email, opaque_request, opaque_request_v2, device, sso_session, turnstile_token },
       anon,
     ),
   loginFinish: (login_id: string, opaque_finalization: string) =>
@@ -143,10 +150,10 @@ export const authApi = {
       { email, recovery_verifier, turnstile_token },
       anon,
     ),
-  passwordStart: (opaque_request: string, recovery_token?: string) =>
-    http.post<{ opaque_response: string }>(
+  passwordStart: (opaque_request: string, opaque_request_v2: string, recovery_token?: string) =>
+    http.post<RegistrationStartResponse>(
       "/auth/password/start",
-      { opaque_request, recovery_token },
+      { opaque_request, opaque_request_v2, recovery_token },
       recovery_token ? anon : undefined,
     ),
   passwordFinish: (req: PasswordSetupFinishRequest) =>
@@ -154,8 +161,8 @@ export const authApi = {
 
   logout: () => http.post<undefined>("/auth/logout"),
 
-  reauthStart: (opaque_request?: string) =>
-    http.post<ReauthStartResponse>("/auth/reauth/start", { opaque_request }),
+  reauthStart: (opaque_request?: string, opaque_request_v2?: string) =>
+    http.post<ReauthStartResponse>("/auth/reauth/start", { opaque_request, opaque_request_v2 }),
   reauthFinish: (reauth_id: string, proof: { opaque_finalization?: string; code?: string }) =>
     http.post<AuthResponse>("/auth/reauth/finish", { reauth_id, ...proof }),
 
@@ -175,10 +182,10 @@ export const authApi = {
     http.get<StartOverStatus>(`/auth/start-over/${encodeURIComponent(token)}`, anon),
   startOverCancel: (cancel_token: string) =>
     http.post<undefined>("/auth/start-over/cancel", { cancel_token }, anon),
-  startOverPasswordStart: (token: string, opaque_request: string) =>
-    http.post<{ opaque_response: string }>(
+  startOverPasswordStart: (token: string, opaque_request: string, opaque_request_v2: string) =>
+    http.post<RegistrationStartResponse>(
       "/auth/start-over/password/start",
-      { token, opaque_request },
+      { token, opaque_request, opaque_request_v2 },
       anon,
     ),
   startOverFinish: (req: StartOverFinishRequest) =>
@@ -223,6 +230,14 @@ export const accountApi = {
     http.put<undefined>("/account/signing-key", req),
   putSuite2Keys: (req: PublishSuite2KeysRequest) =>
     http.put<undefined>("/account/suite2-keys", req),
+  /** Register the current password in OPAQUE suite 2 (needs a fresh step-up). */
+  opaqueSuite2Start: (opaque_request: string) =>
+    http.post<{ opaque_response: string }>("/account/opaque-suite2/start", { opaque_request }),
+  opaqueSuite2Finish: (req: {
+    opaque_upload: string;
+    wrapped_private_key2: string;
+    wrapped_private_key: string;
+  }) => http.post<undefined>("/account/opaque-suite2/finish", req),
   cancelStartOver: () => http.post<undefined>("/account/start-over/cancel"),
   /** Resolves to `"code_sent"` (202: a confirmation code was mailed) or `"deleted"` (204). */
   delete: async (code?: string): Promise<"code_sent" | "deleted"> => {

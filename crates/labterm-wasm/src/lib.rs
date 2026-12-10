@@ -77,6 +77,12 @@ fn account_kek(export_key_b64: &str) -> Result<SymmetricKey, WasmError> {
     derive_key(&ikm, Label::AccountKek).map_err(js_err)
 }
 
+/// Suite 2 account KEK: HKDF-SHA-384 of a suite 2 export key.
+fn account_kek2(export_key_b64: &str) -> Result<SymmetricKey, WasmError> {
+    let ikm = Zeroizing::new(unb64(export_key_b64).map_err(js_err)?);
+    labterm_crypto::opaque2::account_kek(&ikm).map_err(js_err)
+}
+
 /// Protocol version string embedded in every AAD label.
 #[wasm_bindgen]
 pub fn protocol_version() -> String {
@@ -190,6 +196,113 @@ impl OpaqueLogin {
             .ok_or_else(|| WasmError::new("login already finished"))?;
         let out = opaque::client_login_finish(state, password.as_bytes(), user_id, response)
             .map_err(js_err)?;
+        Ok(LoginResult {
+            finalization: out.finalization_b64,
+            export_key: b64(&out.export_key),
+        })
+    }
+}
+
+/// OPAQUE suite 2 (P-384) registration, same steps as [`OpaqueRegistration`].
+/// Its export key derives the suite 2 account KEK (`unlock_account2`,
+/// `rewrap_private_key2`).
+#[wasm_bindgen]
+pub struct OpaqueRegistration2 {
+    state: Option<labterm_crypto::opaque2::ClientRegistrationState>,
+    request: String,
+}
+
+#[wasm_bindgen]
+impl OpaqueRegistration2 {
+    /// Step 1.
+    #[wasm_bindgen(constructor)]
+    pub fn new(password: &str) -> Result<OpaqueRegistration2, WasmError> {
+        let (request, state) =
+            labterm_crypto::opaque2::client_registration_start(password.as_bytes())
+                .map_err(js_err)?;
+        Ok(Self {
+            state: Some(state),
+            request,
+        })
+    }
+
+    /// Base64 suite 2 `RegistrationRequest` (`opaque_request_v2`).
+    #[wasm_bindgen(getter)]
+    pub fn request(&self) -> String {
+        self.request.clone()
+    }
+
+    /// Step 3, with the server's `opaque_response_v2`. Consumes the state.
+    pub fn finish(
+        &mut self,
+        password: &str,
+        user_id: &str,
+        response: &str,
+    ) -> Result<RegistrationResult, WasmError> {
+        let state = self
+            .state
+            .take()
+            .ok_or_else(|| WasmError::new("registration already finished"))?;
+        let out = labterm_crypto::opaque2::client_registration_finish(
+            state,
+            password.as_bytes(),
+            user_id,
+            response,
+        )
+        .map_err(js_err)?;
+        Ok(RegistrationResult {
+            upload: out.upload_b64,
+            export_key: b64(&out.export_key),
+        })
+    }
+}
+
+/// OPAQUE suite 2 (P-384) login, same steps as [`OpaqueLogin`]. Send its
+/// request as `opaque_request_v2` next to the suite 1 one and finish with the
+/// state of the suite the server names in `opaque_suite`.
+#[wasm_bindgen]
+pub struct OpaqueLogin2 {
+    state: Option<labterm_crypto::opaque2::ClientLoginState>,
+    request: String,
+}
+
+#[wasm_bindgen]
+impl OpaqueLogin2 {
+    /// Step 1.
+    #[wasm_bindgen(constructor)]
+    pub fn new(password: &str) -> Result<OpaqueLogin2, WasmError> {
+        let (request, state) =
+            labterm_crypto::opaque2::client_login_start(password.as_bytes()).map_err(js_err)?;
+        Ok(Self {
+            state: Some(state),
+            request,
+        })
+    }
+
+    /// Base64 suite 2 `CredentialRequest`.
+    #[wasm_bindgen(getter)]
+    pub fn request(&self) -> String {
+        self.request.clone()
+    }
+
+    /// Step 3. Fails with "opaque protocol error" when the password is wrong.
+    pub fn finish(
+        &mut self,
+        password: &str,
+        user_id: &str,
+        response: &str,
+    ) -> Result<LoginResult, WasmError> {
+        let state = self
+            .state
+            .take()
+            .ok_or_else(|| WasmError::new("login already finished"))?;
+        let out = labterm_crypto::opaque2::client_login_finish(
+            state,
+            password.as_bytes(),
+            user_id,
+            response,
+        )
+        .map_err(js_err)?;
         Ok(LoginResult {
             finalization: out.finalization_b64,
             export_key: b64(&out.export_key),
@@ -311,6 +424,31 @@ pub fn unlock_with_recovery(
         .map_err(js_err)?;
     check_public(&secret, public_key)?;
     Ok(secret_b64(&secret))
+}
+
+/// Unwrap the account private key after a suite 2 sign-in, from
+/// `wrapped_private_key2`. Verifies it matches `public_key`.
+#[wasm_bindgen]
+pub fn unlock_account2(
+    export_key2: &str,
+    wrapped_private_key2: &str,
+    public_key: &str,
+) -> Result<String, WasmError> {
+    let kek = account_kek2(export_key2)?;
+    let secret = AccountSecret::unwrap(&kek, &Aad::account_private_key(), wrapped_private_key2)
+        .map_err(js_err)?;
+    check_public(&secret, public_key)?;
+    Ok(secret_b64(&secret))
+}
+
+/// Wrap the private key under the suite 2 KEK of `export_key2`
+/// (`wrapped_private_key2`).
+#[wasm_bindgen]
+pub fn rewrap_private_key2(private_key: &str, export_key2: &str) -> Result<String, WasmError> {
+    let kek = account_kek2(export_key2)?;
+    account_secret(private_key)?
+        .wrap(&kek, &Aad::account_private_key())
+        .map_err(js_err)
 }
 
 fn check_public(secret: &AccountSecret, public_key: &str) -> Result<(), WasmError> {
@@ -450,6 +588,7 @@ export interface AccountSuite2Keys {
     proof_ed25519: string;
     proof_ml_dsa: string;
     wrapped_private_key?: string;
+    wrapped_private_key2?: string;
   };
 }
 "#;
@@ -468,6 +607,8 @@ struct Suite2KeysRequest {
     proof_ml_dsa: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     wrapped_private_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wrapped_private_key2: Option<String>,
 }
 
 /// An account's suite 2 keys, ready to publish.
@@ -492,20 +633,29 @@ pub struct AccountSuite2Keys {
 ///
 /// An account without a seed gets a fresh one (`added`). With `export_key`
 /// the seeded secret is also wrapped for `wrapped_private_key` (sign-in
-/// upgrade); without, the caller wraps it itself (recovery reset).
+/// upgrade), and with `export_key2` (a suite 2 export key) for
+/// `wrapped_private_key2`; without, the caller wraps it itself (recovery
+/// reset). An account with a suite 2 password needs both copies.
 #[wasm_bindgen(unchecked_return_type = "AccountSuite2Keys")]
 pub fn account_suite2_keys(
     private_key: &str,
     user_id: &str,
     export_key: Option<String>,
+    export_key2: Option<String>,
 ) -> Result<JsValue, WasmError> {
-    to_js(&suite2_keys(private_key, user_id, export_key.as_deref())?)
+    to_js(&suite2_keys(
+        private_key,
+        user_id,
+        export_key.as_deref(),
+        export_key2.as_deref(),
+    )?)
 }
 
 fn suite2_keys(
     private_key: &str,
     user_id: &str,
     export_key: Option<&str>,
+    export_key2: Option<&str>,
 ) -> Result<AccountSuite2Keys, WasmError> {
     let mut secret = account_secret(private_key)?;
     let added = secret.ensure_seed();
@@ -517,6 +667,14 @@ fn suite2_keys(
         (Some(k), true) => Some(
             secret
                 .wrap(&account_kek(k)?, &Aad::account_private_key())
+                .map_err(js_err)?,
+        ),
+        _ => None,
+    };
+    let wrapped_private_key2 = match (export_key2, added) {
+        (Some(k), true) => Some(
+            secret
+                .wrap(&account_kek2(k)?, &Aad::account_private_key())
                 .map_err(js_err)?,
         ),
         _ => None,
@@ -536,6 +694,7 @@ fn suite2_keys(
             proof_ed25519: b64(&proof.ed25519),
             proof_ml_dsa: b64(&proof.ml_dsa),
             wrapped_private_key,
+            wrapped_private_key2,
         },
     })
 }
@@ -779,6 +938,45 @@ mod tests {
     }
 
     #[test]
+    fn suite2_password_copies_native() {
+        let export = b64(&[7u8; 64]);
+        let export2 = b64(&[9u8; 48]);
+        let pair = KeyPair::generate();
+        let legacy = SymmetricKey::from_bytes(pair.secret_bytes());
+        let wrapped = aead::wrap_key(
+            &account_kek(&export).unwrap(),
+            &Aad::account_private_key(),
+            &legacy,
+        )
+        .unwrap();
+        let old = unlock_account(&export, &wrapped, &pair.public_b64()).unwrap();
+
+        // Adding the seed with both export keys fills both copies.
+        let up = suite2_keys(&old, "user-1", Some(&export), Some(&export2)).unwrap();
+        let copy1 = up.suite2.wrapped_private_key.as_deref().unwrap();
+        let copy2 = up.suite2.wrapped_private_key2.as_deref().unwrap();
+        assert_eq!(
+            unlock_account(&export, copy1, &pair.public_b64()).unwrap(),
+            up.private_key
+        );
+        assert_eq!(
+            unlock_account2(&export2, copy2, &pair.public_b64()).unwrap(),
+            up.private_key
+        );
+        // The two KEKs differ, so neither copy opens with the other's key.
+        assert!(unlock_account(&export2, copy2, &pair.public_b64()).is_err());
+        assert!(unlock_account2(&export, copy1, &pair.public_b64()).is_err());
+
+        let rewrapped = rewrap_private_key2(&up.private_key, &export2).unwrap();
+        assert_eq!(
+            unlock_account2(&export2, &rewrapped, &pair.public_b64()).unwrap(),
+            up.private_key
+        );
+        let other = KeyPair::generate();
+        assert!(unlock_account2(&export2, &rewrapped, &other.public_b64()).is_err());
+    }
+
+    #[test]
     fn suite2_upgrade_native() {
         use labterm_crypto::suite2::{AccountIdentity2, BindingProof, KemPublicKey, VerifyingKey};
         let export = b64(&[7u8; 64]);
@@ -789,14 +987,14 @@ mod tests {
         let old = unlock_account(&export, &wrapped, &pair.public_b64()).unwrap();
         assert!(!has_suite2_seed(&old).unwrap());
 
-        let up = suite2_keys(&old, "user-1", Some(&export)).unwrap();
+        let up = suite2_keys(&old, "user-1", Some(&export), None).unwrap();
         assert!(up.added);
         assert!(has_suite2_seed(&up.private_key).unwrap());
         // The new wrapped copy holds the seed; unlocking it gives the same keys.
         let rewrapped = up.suite2.wrapped_private_key.as_deref().unwrap();
         let again = unlock_account(&export, rewrapped, &pair.public_b64()).unwrap();
         assert_eq!(again, up.private_key);
-        let same = suite2_keys(&again, "user-1", Some(&export)).unwrap();
+        let same = suite2_keys(&again, "user-1", Some(&export), None).unwrap();
         assert!(!same.added);
         assert!(same.suite2.wrapped_private_key.is_none());
         assert_eq!(same.fingerprint, up.fingerprint);
