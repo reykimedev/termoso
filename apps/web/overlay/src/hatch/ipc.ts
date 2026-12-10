@@ -455,6 +455,10 @@ const commands: Record<string, Handler> = {
   tags_list: (a) => m.tags(a.vaultId ?? null),
   tag_update: (a) => m.tagUpdate(a.id, String(a.label ?? ""), a.color ?? null),
   tag_delete: (a) => m.tagDelete(a.id),
+  entity_save: (a) =>
+    a.kind === "tag"
+      ? m.tagCreate(a.vaultId, a.data ?? {})
+      : fail("unsupported", "{what} is not available in the browser.", { what: String(a.kind) }),
   tags_merge: (a) => m.tagsMerge(a.sources ?? [], a.target),
   tag_form: (a) => m.tagForm(a.id),
   tag_save_form: (a) => m.tagSaveForm(a.form),
