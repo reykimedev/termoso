@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ipc from "./commands";
 import type {
   CloudSyncConfig,
@@ -15,6 +15,7 @@ import type {
   Uuid,
   VaultStatus,
   ColorSchemeData,
+  KeyGroupBy,
 } from "./types";
 
 export const keys = {
@@ -191,6 +192,14 @@ export const useOverlayFor = (vaultId: Uuid, scope: OverlayScope, targetId: Uuid
 
 export const useSshKeys = (vaultId: Uuid | null) =>
   useQuery({ queryKey: keys.sshKeys(vaultId), queryFn: () => ipc.keysList(vaultId) });
+
+/** Grouped Keychain list; lives under `sshKeys` so every key change refreshes it. */
+export const useKeychainView = (vaultId: Uuid | null, query: string, groupBy: KeyGroupBy) =>
+  useQuery({
+    queryKey: [...keys.sshKeys(vaultId), "view", query, groupBy] as const,
+    queryFn: () => ipc.keychainView(vaultId, query, groupBy),
+    placeholderData: keepPreviousData,
+  });
 
 export const useProxies = (vaultId: Uuid | null) =>
   useQuery({

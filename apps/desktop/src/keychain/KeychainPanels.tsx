@@ -89,18 +89,41 @@ import {
   labelFromPath,
 } from "./model";
 import { tr, trn, trx } from "@/i18n";
+import { pickedIcon } from "@/hosts/icons";
+import { isCustomIcon } from "@/hosts/customIcon";
+import { CustomIconGlyph, DistroGlyph } from "@/hosts/HostAvatar";
 
 /* ---------------------------------------------------------------- tiles */
 
+/** The icon a key's kind gets when no icon is picked. */
+export function KeyTypeGlyph({ card }: { card?: KeyCard }) {
+  return card?.securityKey ? (
+    <UsbRoundedIcon />
+  ) : card?.agentBacked ? (
+    <VpnKeyOutlinedIcon />
+  ) : card?.opkssh ? (
+    <BadgeRoundedIcon />
+  ) : (
+    <KeyRoundedIcon />
+  );
+}
+
+/** Key tile: the picked icon or the kind's, tinted with the key's colour. */
 export function KeyTile({ card, size = sizes.tile }: { card?: KeyCard; size?: number }) {
+  const picked = pickedIcon(card?.icon);
+  const custom = card?.icon && isCustomIcon(card.icon) ? card.icon : null;
   return (
-    <IconTile size={size} tone={card?.unreadable ? "warning" : "info"}>
-      {card?.securityKey ? (
-        <UsbRoundedIcon />
-      ) : card?.agentBacked ? (
-        <VpnKeyOutlinedIcon />
+    <IconTile
+      size={size}
+      tone={card?.unreadable ? "warning" : "info"}
+      color={card?.unreadable ? undefined : (card?.color ?? picked?.color ?? undefined)}
+    >
+      {picked ? (
+        <DistroGlyph icon={picked} />
+      ) : custom ? (
+        <CustomIconGlyph value={custom} />
       ) : (
-        <KeyRoundedIcon />
+        <KeyTypeGlyph card={card} />
       )}
     </IconTile>
   );
@@ -1069,7 +1092,10 @@ export function EditKeyPanel({
   exportClosed = false,
   onChangePassphrase,
   onClose,
+  organize,
 }: {
+  /** The Organize section (uses, tags, colour, notes), shown under the key. */
+  organize?: ReactNode;
   card: KeyCard;
   vaultName: string;
   busy: boolean;
@@ -1241,6 +1267,8 @@ export function EditKeyPanel({
           </Alert>
         )}
       </SectionCard>
+
+      {organize}
 
       <SectionCard title={tr("Key export")}>
         <Button

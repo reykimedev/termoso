@@ -30,7 +30,13 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
 import LibraryAddOutlinedIcon from "@mui/icons-material/LibraryAddOutlined";
-import GroupAddRoundedIcon from "@mui/icons-material/GroupAddRounded";
+import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
+import ContentPasteRoundedIcon from "@mui/icons-material/ContentPasteRounded";
+import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import FingerprintRoundedIcon from "@mui/icons-material/FingerprintRounded";
+import LabelOutlinedIcon from "@mui/icons-material/LabelOutlined";
+import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 import VpnKeyOutlinedIcon from "@mui/icons-material/VpnKeyOutlined";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -54,7 +60,6 @@ import {
   Loading,
   SearchField,
   SectionTitle,
-  SplitButton,
   Toolbar,
   ToolIconButton,
   type MenuAction,
@@ -62,15 +67,28 @@ import {
 import { useSnackbar } from "@/components/Snackbar";
 import * as ipc from "@/ipc/commands";
 import { ImportFromHostDialog } from "./ImportFromHostDialog";
-import { useHosts, useIdentities, useSaveSettings, useSettings, useSshKeys } from "@/ipc/hooks";
+import {
+  useHosts,
+  useIdentities,
+  useKeychainView,
+  useSaveSettings,
+  useSettings,
+  useSshKeys,
+  useTags,
+} from "@/ipc/hooks";
+import { TagDot } from "@/hosts/TagChip";
+import { KeyMeta, KeyOrganizeSection, keyUseColor, keyUseLabel } from "./KeyOrganize";
 import { goToSettings } from "@/app/navigation";
-import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
+import { useActiveVault, ViewOnlyChip } from "@/app/vault";
 import {
   errorMessage,
   type HostsView,
   type IdentityCard,
   type ItemAccess,
   type KeyCard,
+  type KeyGroup,
+  type KeyGroupBy,
+  KEY_USES,
 } from "@/ipc/types";
 import { sizes } from "@/theme/theme";
 import {
@@ -90,13 +108,7 @@ import {
   KeyTile,
   NewKeyPanel,
 } from "./KeychainPanels";
-import {
-  certificateState,
-  filterIdentities,
-  filterKeys,
-  identitySubtitle,
-  keyTypeLabel,
-} from "./model";
+import { certificateState, filterIdentities, identitySubtitle, keyTypeLabel } from "./model";
 import { tr, trn, trx } from "@/i18n";
 import { requirePerm } from "@/team/perms";
 import { useScrollMemory } from "@/lib/scrollMemory";
@@ -156,6 +168,14 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [addAnchor, setAddAnchor] = useState<HTMLElement | null>(null);
+  const [groupBy, setGroupByState] = useState<KeyGroupBy>(readGroupBy);
+  const setGroupBy = (g: KeyGroupBy | null) => {
+    if (!g) return;
+    setGroupByState(g);
+    localStorage.setItem(GROUP_BY_KEY, g);
+  };
+  const [useFilter, setUseFilter] = useState<string | null>(null);
   /** Multi-selection for Move/Copy to vault: "k:<id>" for keys, "i:<id>" for credentials. */
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [transfer, setTransfer] = useState<KeychainTransferRequest | null>(null);
@@ -242,7 +262,25 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const loadError = vault.error ?? sshKeys.error ?? identities.error;
   const keyList = useMemo(() => sshKeys.data ?? [], [sshKeys.data]);
   const idList = useMemo(() => identities.data ?? [], [identities.data]);
-  const shownKeys = useMemo(() => filterKeys(keyList, query), [keyList, query]);
+  const keyView = useKeychainView(vaultId, query, groupBy);
+  const keyById = useMemo(() => new Map(keyList.map((k) => [k.id, k])), [keyList]);
+  /** Groups from the core, narrowed to the use chip picked above the list. */
+  const keyGroups = useMemo(
+    () =>
+      (keyView.data?.groups ?? [])
+        .map((g) => ({
+          ...g,
+          cards: g.ids.flatMap((id) => {
+            const k = keyById.get(id);
+            return k && (useFilter === null || k.uses.includes(useFilter)) ? [k] : [];
+          }),
+        }))
+        .filter((g) => g.cards.length > 0),
+    [keyView.data, keyById, useFilter],
+  );
+  const shownKeys = useMemo(() => keyGroups.flatMap((g) => g.cards), [keyGroups]);
+  const tags = useTags(vaultId);
+  const tagById = useMemo(() => new Map((tags.data ?? []).map((t) => [t.id, t])), [tags.data]);
   const shownIds = useMemo(() => filterIdentities(idList, query), [idList, query]);
   const editing =
     panel.kind === "editKey" ? (keyList.find((k) => k.id === panel.id) ?? null) : null;
@@ -315,76 +353,142 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
     ];
   };
 
-  const keyMenu = (card: KeyCard, inPanel: boolean): MenuAction[] => [
-    ...(inPanel
-      ? []
-      : [
-          {
-            label: tr("Edit"),
-            icon: <EditOutlinedIcon fontSize="small" />,
-            onClick: () => openPanel({ kind: "editKey", id: card.id }),
-          },
-        ]),
-    ...(card.opkssh
-      ? [
-          {
-            label: tr("Set up opkssh on host…"),
-            icon: <DnsRoundedIcon fontSize="small" />,
-            onClick: () => setDialog({ kind: "setupOpkssh", card }),
-            divider: true,
-          },
-        ]
-      : [
-          {
-            label: tr("Copy public key"),
-            icon: <ContentCopyRoundedIcon fontSize="small" />,
-            disabled: card.unreadable,
-            onClick: () =>
-              run(async () => {
-                await copy(await ipc.keyPublic(card.id));
-                return tr("Public key copied");
-              }),
-          },
-          {
-            label: tr("Export to host…"),
-            icon: <DnsRoundedIcon fontSize="small" />,
-            disabled: card.unreadable,
-            onClick: () => setDialog({ kind: "exportToHost", card }),
-            divider: card.agentBacked,
-          },
-        ]),
-    ...(card.agentBacked || card.opkssh
-      ? []
-      : [
-          {
-            label: tr("Export private key…"),
-            icon: <FileDownloadRoundedIcon fontSize="small" />,
-            disabled: card.unreadable || secretsClosed(card),
-            onClick: () => setDialog({ kind: "export", card }),
-          },
-          {
-            label: tr("Change passphrase…"),
-            icon: <LockResetRoundedIcon fontSize="small" />,
-            disabled: card.unreadable || readOnly || !!card.access,
-            onClick: () => setDialog({ kind: "passphrase", card }),
-            divider: true,
-          },
-        ]),
-    {
-      label: tr("Collaborate"),
-      icon: <GroupAddRoundedIcon fontSize="small" />,
-      disabled: vault.data?.kind !== "team",
-      onClick: () => openCollaboration(vault.data),
-    },
-    ...transferActions(`k:${card.id}`, card),
-    {
-      label: tr("Remove"),
-      icon: <DeleteOutlineRoundedIcon fontSize="small" />,
-      danger: true,
-      disabled: readOnly || !!card.access,
-      onClick: () => setDialog({ kind: "deleteKey", card }),
-    },
-  ];
+  /** Turn one use on or off from the key menu. */
+  const toggleUse = (card: KeyCard, u: string) =>
+    run(async () => {
+      const on = card.uses.includes(u);
+      await ipc.keyOrganize(card.id, {
+        uses: on ? card.uses.filter((x) => x !== u) : [...card.uses, u],
+        tagIds: card.tagIds,
+        color: card.color,
+        icon: card.icon,
+        notes: card.notes,
+      });
+      return null;
+    });
+
+  /** The key menu, the same on every client: Use, Organize, Key, Vault. */
+  const keyMenu = (card: KeyCard, inPanel: boolean): MenuAction[] => {
+    const locked = readOnly || !!card.access;
+    const useItems: MenuAction[] = [
+      ...(KEY_USES as readonly string[]),
+      ...card.uses.filter((u) => !(KEY_USES as readonly string[]).includes(u)),
+    ].map((u) => ({
+      label: keyUseLabel(u),
+      icon: card.uses.includes(u) ? (
+        <CheckRoundedIcon fontSize="small" />
+      ) : (
+        <Box sx={{ width: 20 }} />
+      ),
+      disabled: locked,
+      onClick: () => toggleUse(card, u),
+    }));
+    return [
+      ...(inPanel
+        ? []
+        : [
+            {
+              label: tr("Edit"),
+              icon: <EditOutlinedIcon fontSize="small" />,
+              onClick: () => openPanel({ kind: "editKey", id: card.id }),
+            },
+          ]),
+      ...(card.opkssh
+        ? [
+            {
+              label: tr("Set up opkssh on host…"),
+              icon: <DnsRoundedIcon fontSize="small" />,
+              onClick: () => setDialog({ kind: "setupOpkssh", card }),
+              divider: true,
+            },
+          ]
+        : [
+            {
+              label: tr("Copy public key"),
+              icon: <ContentCopyRoundedIcon fontSize="small" />,
+              disabled: card.unreadable,
+              onClick: () =>
+                run(async () => {
+                  await copy(await ipc.keyPublic(card.id));
+                  return tr("Public key copied");
+                }),
+            },
+            {
+              label: tr("Copy fingerprint"),
+              icon: <FingerprintRoundedIcon fontSize="small" />,
+              disabled: !card.fingerprint,
+              onClick: () =>
+                run(async () => {
+                  await copy(card.fingerprint);
+                  return tr("Fingerprint copied");
+                }),
+            },
+            {
+              label: tr("Export to host…"),
+              icon: <DnsRoundedIcon fontSize="small" />,
+              disabled: card.unreadable,
+              onClick: () => setDialog({ kind: "exportToHost", card }),
+              divider: true,
+            },
+          ]),
+      {
+        label: tr("Used for"),
+        icon: <LabelOutlinedIcon fontSize="small" />,
+        items: useItems,
+      },
+      {
+        label: tr("Tags, colour and notes…"),
+        icon: <PaletteOutlinedIcon fontSize="small" />,
+        onClick: () => openPanel({ kind: "editKey", id: card.id }),
+        divider: card.opkssh || card.agentBacked,
+      },
+      ...(card.opkssh
+        ? []
+        : [
+            {
+              label: card.certificate ? tr("Replace certificate…") : tr("Attach certificate…"),
+              icon: <WorkspacePremiumOutlinedIcon fontSize="small" />,
+              disabled: locked,
+              onClick: () => openPanel({ kind: "editKey", id: card.id }),
+              divider: card.agentBacked,
+            },
+          ]),
+      ...(card.agentBacked || card.opkssh
+        ? []
+        : [
+            {
+              label: tr("Change passphrase…"),
+              icon: <LockResetRoundedIcon fontSize="small" />,
+              disabled: card.unreadable || locked,
+              onClick: () => setDialog({ kind: "passphrase", card }),
+            },
+            {
+              label: tr("Export private key…"),
+              icon: <FileDownloadRoundedIcon fontSize="small" />,
+              disabled: card.unreadable || secretsClosed(card),
+              onClick: () => setDialog({ kind: "export", card }),
+              divider: true,
+            },
+          ]),
+      ...transferActions(`k:${card.id}`, card),
+      ...(inPanel
+        ? []
+        : [
+            {
+              label: tr("Select several"),
+              icon: <SelectAllRoundedIcon fontSize="small" />,
+              onClick: () => toggle(`k:${card.id}`),
+            },
+          ]),
+      {
+        label: tr("Remove…"),
+        icon: <DeleteOutlineRoundedIcon fontSize="small" />,
+        danger: true,
+        disabled: locked,
+        onClick: () => setDialog({ kind: "deleteKey", card }),
+      },
+    ];
+  };
 
   const identityMenu = (card: IdentityCard, inPanel: boolean): MenuAction[] => [
     ...(inPanel
@@ -397,12 +501,6 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             divider: true,
           },
         ]),
-    {
-      label: tr("Collaborate"),
-      icon: <GroupAddRoundedIcon fontSize="small" />,
-      disabled: vault.data?.kind !== "team",
-      onClick: () => openCollaboration(vault.data),
-    },
     ...transferActions(`i:${card.id}`, card),
     {
       label: tr("Remove"),
@@ -472,6 +570,8 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
         <>
           {keyTypeLabel(k)}
           {k.agentBacked && " · " + tr("SSH agent")}
+          {k.fingerprint && ` · ${shortFingerprint(k.fingerprint)}`}
+          {k.usedBy > 0 && " · " + trn(k.usedBy, "used once", "used {count} times")}
           {k.comment && view === "list" && (
             <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
               {k.comment}
@@ -479,6 +579,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           )}
         </>
       }
+      meta={<KeyMeta card={k} tags={tagById} />}
       trailing={keyTrailing(k)}
       actions={
         <ToolIconButton
@@ -529,17 +630,53 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const wrap = (cards: ReactElement[]) =>
     view === "grid" ? <CardGrid min={300}>{cards}</CardGrid> : <Stack spacing={1}>{cards}</Stack>;
 
-  const newItems: MenuAction[] = [
+  const heading = (label: string): MenuAction => ({
+    label: (
+      <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+        {label}
+      </Typography>
+    ),
+    disabled: true,
+  });
+  /** One Add menu: Create, Import, Credential. */
+  const addItems: MenuAction[] = [
+    heading(tr("Create")),
     {
       label: tr("Generate key"),
       icon: <AutoFixHighRoundedIcon fontSize="small" />,
       onClick: () => openPanel({ kind: "generate" }),
     },
     {
-      label: tr("From SSH agent"),
-      icon: <VpnKeyOutlinedIcon fontSize="small" />,
-      onClick: () => openPanel({ kind: "agent" }),
+      label: tr("Key on a security key (FIDO2)"),
+      icon: <UsbRoundedIcon fontSize="small" />,
+      onClick: () => openPanel({ kind: "fido2" }),
     },
+    {
+      label: tr("OpenID key (opkssh)"),
+      icon: <BadgeOutlinedIcon fontSize="small" />,
+      onClick: () => openPanel({ kind: "opkssh" }),
+      divider: true,
+    },
+    heading(tr("Import")),
+    {
+      label: tr("Paste or pick a file"),
+      icon: <ContentPasteRoundedIcon fontSize="small" />,
+      onClick: () => openPanel({ kind: "newKey", certificate: false }),
+    },
+    ...(IS_WEB
+      ? []
+      : [
+          {
+            label: tr("From the SSH agent"),
+            icon: <VpnKeyOutlinedIcon fontSize="small" />,
+            onClick: () => openPanel({ kind: "agent" }),
+          },
+          {
+            label: tr("From a security key (resident keys)"),
+            icon: <UsbRoundedIcon fontSize="small" />,
+            onClick: () => openPanel({ kind: "fido2" }),
+          },
+        ]),
     {
       label: tr("From a host (~/.ssh)"),
       icon: <DnsOutlinedIcon fontSize="small" />,
@@ -547,21 +684,11 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
         if (!requirePerm(vaultId, "keys.generate")) return;
         setDialog({ kind: "importFromHost" });
       },
-    },
-    {
-      label: tr("OpenID key (opkssh)"),
-      icon: <BadgeOutlinedIcon fontSize="small" />,
-      onClick: () => openPanel({ kind: "opkssh" }),
-    },
-    {
-      label: tr("OpenID providers"),
-      icon: <BadgeOutlinedIcon fontSize="small" />,
-      onClick: () => openPanel({ kind: "oidcProviders" }),
       divider: true,
     },
     {
       label: tr("New credential"),
-      icon: <BadgeOutlinedIcon fontSize="small" />,
+      icon: <PersonOutlineRoundedIcon fontSize="small" />,
       onClick: () => openPanel({ kind: "identity", id: null }),
     },
   ];
@@ -579,7 +706,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                   autoFocus
                   value={query}
                   onChange={setQuery}
-                  placeholder={tr("Search keys and credentials")}
+                  placeholder={tr("Search (use: tag: type:)")}
                 />
               ) : null}
               <ToolIconButton
@@ -607,30 +734,16 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             </>
           }
         >
-          <SplitButton
-            label={tr("New key")}
-            icon={<AddRoundedIcon />}
-            disabled={!vaultId || readOnly}
-            onClick={() => openPanel({ kind: "newKey", certificate: false })}
-            items={newItems}
-          />
           <Button
-            variant="tonal"
-            startIcon={<WorkspacePremiumOutlinedIcon />}
+            variant="contained"
+            startIcon={<AddRoundedIcon />}
+            endIcon={<ExpandMoreRoundedIcon />}
             disabled={!vaultId || readOnly}
-            onClick={() => openPanel({ kind: "newKey", certificate: true })}
+            onClick={(e) => setAddAnchor(e.currentTarget)}
           >
-            {tr("Certificate")}
+            {tr("Add")}
           </Button>
-          <Button
-            variant="text"
-            color="inherit"
-            startIcon={<UsbRoundedIcon />}
-            disabled={!vaultId || readOnly}
-            onClick={() => openPanel({ kind: "fido2" })}
-          >
-            FIDO2
-          </Button>
+          <ActionMenu anchor={addAnchor} onClose={() => setAddAnchor(null)} items={addItems} />
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
@@ -677,6 +790,57 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             <ToolIconButton title={tr("Clear selection (Esc)")} onClick={clearSelection}>
               <CloseRoundedIcon fontSize="small" />
             </ToolIconButton>
+          </Box>
+        )}
+        {!empty && (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 0.75,
+              px: 3,
+              py: 1,
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Chip
+              size="small"
+              label={tr("All {count}", { count: keyList.length })}
+              color={useFilter === null ? "primary" : "default"}
+              variant={useFilter === null ? "filled" : "outlined"}
+              onClick={() => setUseFilter(null)}
+            />
+            {(keyView.data?.uses ?? [])
+              .filter((u) => u.count > 0)
+              .map((u) => (
+                <Chip
+                  key={u.value}
+                  size="small"
+                  label={`${keyUseLabel(u.value)} ${u.count}`}
+                  color={useFilter === u.value ? "primary" : "default"}
+                  variant={useFilter === u.value ? "filled" : "outlined"}
+                  icon={<TagDot color={keyUseColor(u.value)} />}
+                  onClick={() => setUseFilter(useFilter === u.value ? null : u.value)}
+                  sx={{ "& .MuiChip-icon": { ml: "8px", mr: "-4px" } }}
+                />
+              ))}
+            <Box sx={{ flex: 1 }} />
+            <Typography variant="caption" color="text.secondary">
+              {tr("Group by")}
+            </Typography>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={groupBy}
+              onChange={(_e, g: KeyGroupBy | null) => setGroupBy(g)}
+            >
+              <ToggleButton value="use">{tr("Use")}</ToggleButton>
+              <ToggleButton value="tag">{tr("Tag")}</ToggleButton>
+              <ToggleButton value="type">{tr("Type")}</ToggleButton>
+              <ToggleButton value="none">{tr("None")}</ToggleButton>
+            </ToggleButtonGroup>
           </Box>
         )}
         <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
@@ -726,18 +890,41 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             />
           ) : (
             <Stack spacing={3}>
-              {(shownKeys.length > 0 || !query) && (
-                <Box>
-                  <SectionTitle>{tr("Keys")}</SectionTitle>
-                  {shownKeys.length === 0 ? (
+              {(shownKeys.length > 0 || (!query && useFilter === null)) &&
+                (shownKeys.length === 0 ? (
+                  <Box>
+                    <SectionTitle>{tr("Keys")}</SectionTitle>
                     <Typography variant="body2" color="text.secondary">
-                      {tr("No keys yet — use New key or Generate key above.")}
+                      {tr("No keys yet. Use Add above to generate or import one.")}
                     </Typography>
-                  ) : (
-                    wrap(shownKeys.map(keyCard))
-                  )}
-                </Box>
-              )}
+                  </Box>
+                ) : (
+                  keyGroups.map((g) => (
+                    <Box key={g.key}>
+                      <SectionTitle>
+                        <Box
+                          component="span"
+                          sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
+                        >
+                          <Box
+                            component="span"
+                            sx={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: 0.75,
+                              bgcolor: g.color ?? groupAccent(g.key) ?? "text.disabled",
+                            }}
+                          />
+                          {groupTitle(g)}
+                          <Typography component="span" variant="caption" color="text.disabled">
+                            {g.cards.length}
+                          </Typography>
+                        </Box>
+                      </SectionTitle>
+                      {wrap(g.cards.map(keyCard))}
+                    </Box>
+                  ))
+                ))}
               {(shownIds.length > 0 || !query) && (
                 <Box>
                   <SectionTitle>{tr("Credentials")}</SectionTitle>
@@ -892,6 +1079,13 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           readOnly={readOnly || !!editing.access}
           error={panelError}
           menu={keyMenu(editing, true)}
+          organize={
+            <KeyOrganizeSection
+              key={editing.id}
+              card={editing}
+              readOnly={readOnly || !!editing.access}
+            />
+          }
           onClose={closePanel}
           onRename={(label) =>
             runPanel(async () => {
@@ -918,6 +1112,13 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           readOnly={readOnly || !!editing.access}
           error={panelError}
           menu={keyMenu(editing, true)}
+          organize={
+            <KeyOrganizeSection
+              key={editing.id}
+              card={editing}
+              readOnly={readOnly || !!editing.access}
+            />
+          }
           onClose={closePanel}
           onRename={(label) =>
             runPanel(async () => {
@@ -1001,7 +1202,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 msg:
                   keys.length === 0
                     ? tr("No new resident keys on this device")
-                    : `Loaded ${keys.length} ${keys.length === 1 ? "key" : "keys"}`,
+                    : trn(keys.length, "Loaded {count} key", "Loaded {count} keys"),
                 next: first ? { kind: "editKey", id: first.id } : { kind: "none" },
               };
             })
@@ -1215,4 +1416,44 @@ function withAccess(vaultName: string, card: { access: ItemAccess | null }): str
   if (card.access === "connect") return `${vaultName} · ${tr("Connect only")}`;
   if (card.access === "read") return `${vaultName} · ${tr("Read only")}`;
   return vaultName;
+}
+
+const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
+const GROUP_BY_KEY = "labterm.keychain.groupBy";
+
+/** Group by is remembered per device, like the grid / list switch. */
+function readGroupBy(): KeyGroupBy {
+  const v = localStorage.getItem(GROUP_BY_KEY);
+  return v === "tag" || v === "type" || v === "none" ? v : "use";
+}
+
+/** `SHA256:4mK1…q9Zx`: enough to tell keys apart on a card. */
+function shortFingerprint(fp: string): string {
+  const body = fp.replace(/^SHA256:/, "");
+  return body.length > 10 ? `SHA256:${body.slice(0, 4)}…${body.slice(-4)}` : fp;
+}
+
+function groupAccent(key: string): string | null {
+  return key.startsWith("use:") ? keyUseColor(key.slice(4)) : null;
+}
+
+/** Group headings are English from the core; built-in ones go through `tr`. */
+function groupTitle(g: KeyGroup): string {
+  if (g.key.startsWith("use:")) return keyUseLabel(g.key.slice(4));
+  switch (g.key) {
+    case "tag:":
+      return tr("No tag");
+    case "type:security_key":
+      return tr("Security keys");
+    case "type:openid":
+      return tr("OpenID keys");
+    case "type:agent":
+      return tr("SSH agent keys");
+    case "type:stored":
+      return tr("Keys in the vault");
+    case "none":
+      return tr("Keys");
+    default:
+      return g.title;
+  }
 }

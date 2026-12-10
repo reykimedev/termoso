@@ -20,6 +20,7 @@ import * as debuglog from "./backend/debuglog";
 import * as files from "./backend/files";
 import * as history from "./backend/history";
 import * as keytools from "./backend/keytools";
+import * as keyorg from "./backend/keyorg";
 import { asDesktopError, fail } from "./backend/errors";
 import * as m from "./backend/model";
 import * as oidc from "./backend/oidc";
@@ -489,6 +490,8 @@ const commands: Record<string, Handler> = {
   key_generate: (a) => m.keyGenerate(a.form),
   key_import: (a) => m.keyImport(a.form),
   key_rename: (a) => m.keyRename(a.id, a.label),
+  key_organize: (a) => keyorg.organize(a.id, a.form),
+  keychain_view: (a) => keyorg.view(a.vaultId ?? null, String(a.query ?? ""), a.groupBy ?? "use"),
   key_delete: (a) => m.keyDelete(a.id),
   key_copy_to_vault: (a) => copy.keyCopyToVault(a.id, a.vaultId, !!a.moveKey),
   keychain_transfer: (a) => copy.keychainTransfer(a.request),
@@ -702,7 +705,7 @@ const QUIET =
 const ms = (t: number) => Math.round(performance.now() - t);
 
 const WRITE =
-  /(_save|_delete|_duplicate|_move|_generate|_import|_rename|_set_|_remember_|_change_passphrase$|_forget|_pin$|_unpin$|_to_vault$|^backup_restore$|^key_create_opkssh$|^tag_|^tags_merge)/;
+  /(_save|_delete|_duplicate|_move|_generate|_import|_rename|_set_|_remember_|_change_passphrase$|_forget|_pin$|_unpin$|_to_vault$|^backup_restore$|^key_create_opkssh$|^key_organize$|^tag_|^tags_merge)/;
 
 mockWindows("main");
 mockIPC(

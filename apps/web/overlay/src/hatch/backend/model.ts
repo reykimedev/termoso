@@ -7,6 +7,7 @@ import { fail } from "./errors";
 import { type Ent, type Uuid, get, list, put, remove, require, s, vault } from "./state";
 import { w } from "./wasm";
 import { effective as webLinks, normalizePins } from "./weblinks";
+import * as keyorg from "./keyorg";
 
 // Payloads, as in labterm-proto's `entities::payload`.
 export interface Host {
@@ -1291,6 +1292,7 @@ export function tagDelete(id: Uuid) {
         ...h.data,
         tag_ids: h.data.tag_ids.filter((x) => x !== id),
       });
+  keyorg.retag(t.vaultId, [id], null);
   deleteDefaults(t.data.ssh_config_id);
   remove(id);
   return null;
@@ -1309,6 +1311,7 @@ export function tagsMerge(sources: Uuid[], target: Uuid) {
     const next = [...new Set(ids.map((x) => (src.includes(x) ? target : x)))];
     put<Host>("host", h.vaultId, h.id, { ...h.data, tag_ids: next });
   }
+  keyorg.retag(tt.vaultId, src, target);
   for (const x of src) {
     deleteDefaults(require<Tag>(x, "tag").data.ssh_config_id);
     remove(x);
@@ -1552,6 +1555,7 @@ export function keyCard(id: Uuid, rules = new Map<Uuid, Map<Uuid, acl.Access>>()
     }
   }
   const comment = (k.data.public_key ?? info?.publicKey ?? "").split(" ").slice(2).join(" ");
+  const org = k.data as SshKey & keyorg.KeyOrgFields;
   return {
     id: k.id,
     vaultId: k.vaultId,
@@ -1568,6 +1572,12 @@ export function keyCard(id: Uuid, rules = new Map<Uuid, Map<Uuid, acl.Access>>()
     opkssh: k.data.key_type === "opkssh",
     oidc: k.data.key_type === "opkssh" ? (k.data.oidc ?? {}) : null,
     usedBy: list<Identity>("identity", k.vaultId).filter((i) => i.data.ssh_key_id === k.id).length,
+    uses: keyorg.effectiveUses(org.uses),
+    forLogin: keyorg.forLogin(org.uses),
+    tagIds: org.tag_ids ?? [],
+    color: org.color ?? null,
+    icon: org.icon ?? null,
+    notes: org.notes ?? "",
     certificate,
     certificateUnreadable,
     securityKey: info?.securityKey ?? null,
