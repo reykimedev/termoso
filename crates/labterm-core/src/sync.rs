@@ -130,8 +130,9 @@ pub struct SyncReport {
     pub conflicts: usize,
     /// Per-entity server errors (`id`, `code`). The rows stay dirty.
     pub errors: Vec<(Uuid, String)>,
-    /// Kinds the server refused as `unknown_kind` (an older server), sorted.
-    /// Those items stay on this device until the server is updated.
+    /// Kinds the server refused as `unknown_kind`, sorted. Only servers that
+    /// predate syncing any well-formed kind do that; those items stay dirty on this
+    /// device and push once the server is updated.
     pub unknown_kinds: Vec<String>,
     /// History entries pushed / pulled.
     pub history: (usize, usize),
@@ -144,8 +145,10 @@ impl SyncReport {
     pub fn error_message(&self) -> Option<String> {
         if !self.unknown_kinds.is_empty() {
             let kinds: Vec<&str> = self.unknown_kinds.iter().map(|k| kind_label(k)).collect();
+            // Current servers store every well-formed kind; only an outdated
+            // server refuses one, so point at the server, not the app.
             return Some(format!(
-                "This server does not sync {} yet; they stay on this device until the server is updated (unknown_kind)",
+                "Your sync server runs an older version that refuses {}. They stay on this device and sync once the server is updated (unknown_kind)",
                 kinds.join(", ")
             ));
         }
@@ -2392,6 +2395,7 @@ mod tests {
         r.unknown_kinds = vec!["oidc_provider".into(), "transport".into()];
         let m = r.error_message().unwrap();
         assert!(m.contains("OpenID providers, network transports"), "{m}");
+        assert!(m.contains("older version"), "{m}");
         assert!(SyncReport::default().error_message().is_none());
     }
 
