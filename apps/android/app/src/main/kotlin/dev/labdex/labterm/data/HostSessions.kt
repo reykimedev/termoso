@@ -9,10 +9,10 @@ import dev.labdex.labterm.core.SessionState
  * unless it waits for its automatic reconnect (see [SessionManager.waiting]).
  */
 fun SessionManager.liveFor(hostId: String): TerminalSession? {
-    val waiting = waiting.value
+    val waitingIds = waiting.value
     val live = sessions.value.filter {
         it.hostId == hostId && it.reconnectable &&
-            (it.state.value is SessionState.Connecting || it.state.value is SessionState.Connected || it.id in waiting)
+            (it.state.value is SessionState.Connecting || it.state.value is SessionState.Connected || it.id in waitingIds)
     }
     return live.firstOrNull { it.id == activeId.value } ?: live.lastOrNull()
 }

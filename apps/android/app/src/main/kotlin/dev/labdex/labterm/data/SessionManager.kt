@@ -311,7 +311,8 @@ class SessionManager(
 
     init {
         watchNetwork()
-        scope.launch { restoreOnStart() }
+        // Dispatched, not immediate: the rest of the manager is set up first.
+        scope.launch(Dispatchers.Main) { restoreOnStart() }
     }
 
     private fun autoReconnectOn() = repo.settings.value.autoReconnect
@@ -809,8 +810,9 @@ class SessionManager(
      */
     suspend fun openWorkspace(
         targets: List<WorkspaceTarget>,
-        onError: (Throwable) -> Unit,
         unattended: Boolean = false,
+        // Last, so callers can pass it as a trailing lambda.
+        onError: (Throwable) -> Unit,
     ): Int {
         var opened = 0
         for (t in targets) {
