@@ -19,8 +19,10 @@ use labterm_proto::sync::PullRequest;
 use russh::keys::PublicKey;
 use tokio::sync::Mutex;
 
+use crate::enrol::Stored;
 use crate::error::{Error, Result};
 use crate::keyd::{KeySource, Loaded};
+use crate::seal::Protection;
 use crate::secrets::{SecretValue, parse_date, valid_name};
 
 /// Pages pulled per refresh at most; a vault this small never needs more.
@@ -31,6 +33,7 @@ pub struct VaultSource {
     server: ServerClient,
     kem: KemKeyPair,
     enrolment: KeydEnrolment,
+    protection: Option<Protection>,
     state: Mutex<Option<VaultState>>,
 }
 
@@ -53,8 +56,17 @@ impl VaultSource {
             server,
             kem: KemKeyPair::from_seed(&seed),
             enrolment,
+            protection: None,
             state: Mutex::new(None),
         }))
+    }
+
+    /// Source for an enrolment read with [`crate::enrol::load`], which also
+    /// reports how it is kept at rest.
+    pub fn from_stored(stored: Stored) -> Result<Arc<Self>> {
+        let mut source = Arc::into_inner(Self::new(stored.enrolment)?).expect("just made");
+        source.protection = Some(stored.protection);
+        Ok(Arc::new(source))
     }
 
     async fn refresh(&self) -> Result<Loaded> {
@@ -193,6 +205,10 @@ pub fn items(state: &VaultState) -> Loaded {
 impl KeySource for VaultSource {
     fn enrolled(&self) -> bool {
         true
+    }
+
+    fn protection(&self) -> Option<Protection> {
+        self.protection
     }
 
     fn load(&self) -> Pin<Box<dyn Future<Output = Result<Loaded>> + Send + '_>> {

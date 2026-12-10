@@ -2,14 +2,19 @@
 //!
 //! ```text
 //! labterm keyd [--config PATH]               run the daemon (systemd: labterm-keyd.service)
-//! labterm keyd enrol FILE [--config PATH]    store the enrolment file from the cabinet
+//! labterm keyd enrol FILE [--seal S] [--config PATH]
+//!                                            seal and store the enrolment file from the cabinet
+//! labterm keyd seal [--seal S] [--config PATH]
+//!                                            seal an enrolment stored as a plain file
 //! labterm keyd status [--config PATH]        what the running daemon serves
 //! labterm secret get NAME [--config PATH]    print a secret keyd hands this caller
 //! labterm --version
 //! ```
 //!
 //! Config comes from `/etc/labterm/keyd.toml` (root-owned) or `--config`;
-//! nothing from the environment except `RUST_LOG`.
+//! nothing from the environment except `RUST_LOG` and systemd's
+//! `CREDENTIALS_DIRECTORY` (where `LoadCredentialEncrypted=` puts the
+//! opened enrolment).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,19 +22,27 @@ use std::sync::Arc;
 
 use labterm_cli::config::{self, CONFIG_PATH};
 use labterm_cli::keyd::{Keyd, NotEnrolled, default_sink};
+use labterm_cli::seal::{Creds, Paths, Seal};
 use labterm_cli::status;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "usage:
   labterm keyd [--config PATH]              run keyd
-  labterm keyd enrol FILE [--config PATH]   store the enrolment file from the cabinet
+  labterm keyd enrol FILE [--seal S] [--config PATH]
+                                            seal and store the enrolment file from the cabinet
+  labterm keyd seal [--seal S] [--config PATH]
+                                            seal an enrolment stored as a plain file
   labterm keyd status [--config PATH]       show what keyd serves
   labterm secret get NAME [--config PATH]   print a secret keyd allows this caller
-  labterm --version";
+  labterm --version
+
+  --seal tpm2 (default) | host+tpm2 | host | none: what systemd-creds seals the
+  enrolment with. host and none leave it readable from a copy of the disk.";
 
 enum Command {
     Run(PathBuf),
-    Enrol(PathBuf, PathBuf),
+    Enrol(PathBuf, Seal, PathBuf),
+    Seal(Seal, PathBuf),
     Status(PathBuf),
     SecretGet(String, PathBuf),
     Version,
@@ -45,14 +58,25 @@ fn parse(args: &[String]) -> Result<Command, String> {
         Some("secret") => return parse_secret(it),
         Some(other) => return Err(format!("unknown command {other:?}")),
     }
-    let mut status = false;
-    let mut enrol: Option<PathBuf> = None;
+    #[derive(PartialEq)]
+    enum Sub {
+        Run,
+        Status,
+        Enrol(PathBuf),
+        Seal,
+    }
+    let mut sub = Sub::Run;
+    let mut seal: Option<Seal> = None;
     let mut config = PathBuf::from(CONFIG_PATH);
     while let Some(arg) = it.next() {
         match arg {
-            "status" if !status && enrol.is_none() => status = true,
-            "enrol" | "enroll" if !status && enrol.is_none() => {
-                enrol = Some(it.next().ok_or("enrol needs the enrolment file")?.into());
+            "status" if sub == Sub::Run => sub = Sub::Status,
+            "seal" if sub == Sub::Run => sub = Sub::Seal,
+            "enrol" | "enroll" if sub == Sub::Run => {
+                sub = Sub::Enrol(it.next().ok_or("enrol needs the enrolment file")?.into());
+            }
+            "--seal" if seal.is_none() => {
+                seal = Some(Seal::parse(it.next().ok_or("--seal needs a value")?)?);
             }
             "--config" => {
                 config = it.next().ok_or("--config needs a path")?.into();
@@ -61,10 +85,15 @@ fn parse(args: &[String]) -> Result<Command, String> {
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    Ok(match (status, enrol) {
-        (true, _) => Command::Status(config),
-        (_, Some(file)) => Command::Enrol(file, config),
-        _ => Command::Run(config),
+    if seal.is_some() && matches!(sub, Sub::Run | Sub::Status) {
+        return Err("--seal goes with enrol or seal".into());
+    }
+    let seal = seal.unwrap_or(Seal::Tpm2);
+    Ok(match sub {
+        Sub::Run => Command::Run(config),
+        Sub::Status => Command::Status(config),
+        Sub::Enrol(file) => Command::Enrol(file, seal, config),
+        Sub::Seal => Command::Seal(seal, config),
     })
 }
 
@@ -117,7 +146,8 @@ async fn main() -> ExitCode {
             print!("{}", status::read(&cfg.status_file())?.render());
             Ok(())
         }),
-        Command::Enrol(file, path) => enrol(&file, &path),
+        Command::Enrol(file, how, path) => enrol(&file, how, &path),
+        Command::Seal(how, path) => seal(how, &path),
         Command::SecretGet(name, path) => secret_get(&name, &path).await,
         Command::Run(path) => run(path).await,
     };
@@ -131,20 +161,57 @@ async fn main() -> ExitCode {
 }
 
 #[cfg(unix)]
-fn enrol(file: &std::path::Path, path: &std::path::Path) -> labterm_cli::Result<()> {
+fn enrol(file: &std::path::Path, how: Seal, path: &std::path::Path) -> labterm_cli::Result<()> {
     let cfg = config::load(path, true)?;
-    let e = labterm_cli::enrol::enrol(file, &cfg.enrolment_file())?;
+    let paths = Paths::in_dir(&cfg.keyd.state_dir);
+    let e = labterm_cli::enrol::enrol(file, &paths, how, &Creds::default())?;
     println!(
-        "enrolled keyd device {} for vault {}; {} deleted.\nRestart keyd: systemctl restart labterm-keyd",
+        "enrolled keyd device {} for vault {}; {} deleted.",
         e.keyd_id,
         e.vault_id,
         file.display()
     );
+    after_store(how, &paths);
     Ok(())
 }
 
+#[cfg(unix)]
+fn seal(how: Seal, path: &std::path::Path) -> labterm_cli::Result<()> {
+    let cfg = config::load(path, true)?;
+    let paths = Paths::in_dir(&cfg.keyd.state_dir);
+    let e = labterm_cli::enrol::seal_existing(&paths, how, &Creds::default())?;
+    println!(
+        "sealed the enrolment of keyd device {} with {}; no plain copy is left in {}.",
+        e.keyd_id,
+        how.as_str(),
+        cfg.keyd.state_dir.display()
+    );
+    after_store(how, &paths);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn after_store(how: Seal, paths: &Paths) {
+    if how != Seal::None {
+        println!(
+            "The unit needs: LoadCredentialEncrypted={}:{}",
+            labterm_cli::seal::CREDENTIAL_NAME,
+            paths.sealed.display()
+        );
+    }
+    if let Some(w) = how.warning() {
+        eprintln!("{w}");
+    }
+    println!("Restart keyd: systemctl restart labterm-keyd");
+}
+
 #[cfg(not(unix))]
-fn enrol(_file: &std::path::Path, _path: &std::path::Path) -> labterm_cli::Result<()> {
+fn enrol(_file: &std::path::Path, _how: Seal, _path: &std::path::Path) -> labterm_cli::Result<()> {
+    Err(labterm_cli::Error::Config("keyd runs on Linux only".into()))
+}
+
+#[cfg(not(unix))]
+fn seal(_how: Seal, _path: &std::path::Path) -> labterm_cli::Result<()> {
     Err(labterm_cli::Error::Config("keyd runs on Linux only".into()))
 }
 
@@ -170,9 +237,18 @@ async fn secret_get(_name: &str, _path: &std::path::Path) -> labterm_cli::Result
 #[cfg(unix)]
 async fn run(path: PathBuf) -> labterm_cli::Result<()> {
     let cfg = config::load(&path, true)?;
+    let credentials = std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from);
+    let paths = Paths::in_dir(&cfg.keyd.state_dir);
     let source: Arc<dyn labterm_cli::keyd::KeySource> =
-        match labterm_cli::enrol::load(&cfg.enrolment_file())? {
-            Some(e) => labterm_cli::vault::VaultSource::new(e)?,
+        match labterm_cli::enrol::load(&paths, credentials.as_deref(), &Creds::default())? {
+            Some(stored) => {
+                if stored.protection == labterm_cli::seal::Protection::Plain {
+                    tracing::warn!(
+                        "the enrolment is a plain file; seal it with `labterm keyd seal`"
+                    );
+                }
+                labterm_cli::vault::VaultSource::from_stored(stored)?
+            }
             None => Arc::new(NotEnrolled),
         };
     let keyd = Keyd::start(cfg, source, default_sink()).await?;
@@ -212,8 +288,24 @@ mod tests {
         assert!(parse(&args("secret put x")).is_err());
         assert!(parse(&args("secret get a b")).is_err());
         assert!(
-            matches!(parse(&args("keyd enrol /tmp/e.json")), Ok(Command::Enrol(f, _)) if f.as_os_str() == "/tmp/e.json")
+            matches!(parse(&args("keyd enrol /tmp/e.json")), Ok(Command::Enrol(f, Seal::Tpm2, _)) if f.as_os_str() == "/tmp/e.json")
         );
+        assert!(matches!(
+            parse(&args("keyd enrol /tmp/e.json --seal host+tpm2")),
+            Ok(Command::Enrol(_, Seal::HostTpm2, _))
+        ));
+        assert!(matches!(
+            parse(&args("keyd seal --seal host")),
+            Ok(Command::Seal(Seal::Host, _))
+        ));
+        assert!(matches!(
+            parse(&args("keyd seal")),
+            Ok(Command::Seal(Seal::Tpm2, _))
+        ));
+        assert!(parse(&args("keyd enrol /tmp/e.json --seal tpm")).is_err());
+        assert!(parse(&args("keyd --seal none")).is_err());
+        assert!(parse(&args("keyd status --seal none")).is_err());
+        assert!(parse(&args("keyd seal enrol /tmp/e.json")).is_err());
         assert!(parse(&args("keyd enrol")).is_err());
         assert!(parse(&args("keyd status enrol /tmp/e.json")).is_err());
     }
