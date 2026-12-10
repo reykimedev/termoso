@@ -720,8 +720,26 @@ fn apply_vault_list(store: &Store, me: &AccountSecret, remote: &[Vault]) -> Resu
             reseal.push((v.id, v.key_version));
         }
     }
+    // Our personal vault never goes away on the server's word alone: dropping
+    // it would lose edits not pushed yet, and let the server offer a vault of
+    // its own in its place. It goes once another personal vault opened with
+    // a key our account sealed (a new account after starting over).
+    let new_personal = remote.iter().any(|v| {
+        v.kind == labterm_proto::vault::VaultKind::Personal
+            && unlocked.contains(&v.id)
+            && !local
+                .iter()
+                .any(|l| l.id == v.id && l.kind == LocalVaultKind::Personal)
+    });
     for l in local.iter().filter(|l| l.kind.is_synced()) {
         if !remote.iter().any(|v| v.id == l.id) {
+            if l.kind == LocalVaultKind::Personal && !new_personal {
+                tracing::warn!(vault = %l.id, "server left out the personal vault; keeping it");
+                if l.unlocked {
+                    unlocked.push(l.id);
+                }
+                continue;
+            }
             store.remove_vault(l.id)?;
         }
     }
@@ -1365,6 +1383,63 @@ mod tests {
         );
         let row = store.row(host_id).unwrap().unwrap();
         assert!(row.dirty && row.key_version == 2);
+    }
+
+    /// A server that leaves the personal vault out of the list must not wipe
+    /// it (unpushed edits included); a new personal vault our account sealed
+    /// (after starting over) replaces it.
+    #[test]
+    fn personal_vault_left_out_is_kept_until_a_new_one_opens() {
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let me = KeyPair::generate();
+        let real = SymmetricKey::generate();
+        let personal = Uuid::new_v4();
+        let listed = |id, key: &SymmetricKey| {
+            vault(
+                id,
+                VaultKind::Personal,
+                Some(sealed::seal_vault_key_self(&me, key).unwrap()),
+                1,
+            )
+        };
+        apply_vault_list(&store, &acct(&me), &[listed(personal, &real)]).unwrap();
+        let host_id = Uuid::new_v4();
+        store
+            .put_raw(
+                personal,
+                "host",
+                host_id,
+                &serde_json::json!({"label": "a"}),
+            )
+            .unwrap();
+
+        // Left out: kept, still unlocked, the unpushed row too.
+        let applied = apply_vault_list(&store, &acct(&me), &[]).unwrap();
+        assert_eq!(applied.unlocked, vec![personal]);
+        assert!(store.row(host_id).unwrap().unwrap().dirty);
+
+        // Left out while the server offers a "personal" vault it made: kept.
+        let fake = Uuid::new_v4();
+        let mut forged = vault(
+            fake,
+            VaultKind::Personal,
+            Some(sealed::seal_vault_key(me.public(), &SymmetricKey::generate()).unwrap()),
+            1,
+        );
+        forged.team_id = None;
+        apply_vault_list(&store, &acct(&me), &[forged]).unwrap();
+        assert!(store.vault(personal).is_ok());
+
+        // A new personal vault sealed by our account: the old one goes.
+        let next = Uuid::new_v4();
+        let applied = apply_vault_list(
+            &store,
+            &acct(&me),
+            &[listed(next, &SymmetricKey::generate())],
+        )
+        .unwrap();
+        assert_eq!(applied.unlocked, vec![next]);
+        assert!(store.vault(personal).is_err());
     }
 
     /// Team keys are sealed by a manager (anonymous box), so a rotation is
