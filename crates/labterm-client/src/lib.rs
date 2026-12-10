@@ -19,6 +19,7 @@ pub mod host_keys;
 pub mod hosts;
 pub mod items;
 pub mod keychain;
+pub mod keyorg;
 #[cfg(feature = "oidc-cert")]
 pub mod oidc;
 pub mod overlays;
@@ -30,6 +31,7 @@ pub mod rdp;
 #[cfg(feature = "vpn")]
 pub mod reach;
 pub mod reconnect;
+pub mod secrets;
 pub mod snippets;
 pub mod transports;
 pub mod trust;

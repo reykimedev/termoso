@@ -172,6 +172,7 @@ function OverlayEditor({
     group: tr("Connect to every host in this group with your own key."),
     tag: tr("Connect to every host with this tag with your own key."),
     vault: tr("Connect to every host in this team vault with your own key."),
+    credential: tr("Use your own key wherever the team uses this login."),
   }[scope];
 
   return (

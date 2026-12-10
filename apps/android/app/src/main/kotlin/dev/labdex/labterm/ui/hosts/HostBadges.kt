@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonOff
@@ -49,6 +50,7 @@ import dev.labdex.labterm.ui.netbird.color
 import dev.labdex.labterm.ui.netbird.label
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.core.HostItem
+import dev.labdex.labterm.core.HostCredentialItem
 import dev.labdex.labterm.core.HostVpnItem
 import dev.labdex.labterm.core.HostReachItem
 import dev.labdex.labterm.ui.netbird.ReachBadge
@@ -148,6 +150,18 @@ fun rememberActiveForwards(shell: ShellViewModel, vaultId: String?): Map<String,
 /** One small connection fact: an icon on host rows, icon + text in the quick menu. */
 data class HostFact(val icon: ImageVector, val label: String, val warn: Boolean = false)
 
+/** Where a host's login comes from, as one line: "YubiKey (Personal) via Ops login". */
+fun credentialSource(c: HostCredentialItem): String {
+    val vault = when (c.vaultKind) {
+        "personal" -> str(R.string.credential_vault_personal)
+        "local" -> str(R.string.credential_vault_local)
+        else -> c.vaultName
+    }
+    val from = c.label?.let { str(R.string.credential_source_from, it, vault) }
+        ?: str(R.string.credential_source_on_host, vault)
+    return c.memberLabel?.let { str(R.string.credential_source_via, from, it) } ?: from
+}
+
 /**
  * The connection facts of a host besides its VPN network, in a fixed order:
  * how it logs in, a personal overlay, a host key still to confirm, jump
@@ -155,12 +169,19 @@ data class HostFact(val icon: ImageVector, val label: String, val warn: Boolean 
  */
 fun hostFacts(h: HostItem, teamVault: Boolean, forwards: Int): List<HostFact> = buildList {
     val b = h.badges
+    val source = b.credential?.takeIf { !b.credentialUnlinked }?.let(::credentialSource)
+    fun auth(icon: ImageVector, label: String) =
+        add(HostFact(icon, if (source != null) "$label · $source" else label))
     when (b.auth) {
-        "opkssh" -> add(HostFact(Icons.Filled.Badge, str(R.string.badge_auth_opkssh)))
-        "ssh_id" -> add(HostFact(Icons.Filled.Fingerprint, str(R.string.badge_auth_ssh_id)))
-        "certificate" -> add(HostFact(Icons.Filled.VerifiedUser, str(R.string.badge_auth_certificate)))
-        "key" -> add(HostFact(Icons.Filled.Key, str(R.string.badge_auth_key)))
-        "password" -> add(HostFact(Icons.Filled.Password, str(R.string.badge_auth_password)))
+        "opkssh" -> auth(Icons.Filled.Badge, str(R.string.badge_auth_opkssh))
+        "ssh_id" -> auth(Icons.Filled.Fingerprint, str(R.string.badge_auth_ssh_id))
+        "certificate" -> auth(Icons.Filled.VerifiedUser, str(R.string.badge_auth_certificate))
+        "key" -> auth(Icons.Filled.Key, str(R.string.badge_auth_key))
+        "password" -> auth(Icons.Filled.Password, str(R.string.badge_auth_password))
+    }
+    if (b.credentialUnlinked) {
+        val login = b.credential?.memberLabel ?: str(R.string.badge_this_login)
+        add(HostFact(Icons.Filled.LinkOff, str(R.string.badge_link_credential, login), warn = true))
     }
     if (b.overlay) add(HostFact(Icons.Filled.Person, str(R.string.badge_overlay)))
     if (b.overlayPaused) add(HostFact(Icons.Filled.PersonOff, str(R.string.badge_overlay_paused), warn = true))

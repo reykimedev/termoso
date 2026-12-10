@@ -2324,6 +2324,33 @@ pub fn ai_keys_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
 }
 
 #[tauri::command]
+pub fn secrets_list(
+    state: State<'_, AppState>,
+    vault_id: Uuid,
+) -> Result<Vec<labterm_client::secrets::SecretCard>> {
+    labterm_client::secrets::list(&*state.store()?, vault_id)
+}
+
+#[tauri::command]
+pub fn secrets_save(
+    state: State<'_, AppState>,
+    form: labterm_client::secrets::SecretForm,
+) -> Result<labterm_client::secrets::SecretCard> {
+    labterm_client::secrets::save(&*state.store()?, form)
+}
+
+#[tauri::command]
+pub fn secrets_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    labterm_client::secrets::delete(&*state.store()?, id)
+}
+
+/// The value, only for copying to the clipboard.
+#[tauri::command]
+pub fn secrets_reveal(state: State<'_, AppState>, id: Uuid) -> Result<String> {
+    labterm_client::secrets::reveal(&*state.store()?, id)
+}
+
+#[tauri::command]
 pub async fn team_vault_create<R: Runtime>(
     app: AppHandle<R>,
     team_id: Uuid,
@@ -2364,6 +2391,20 @@ pub async fn team_vault_remove_access<R: Runtime>(
     user_id: Uuid,
 ) -> Result<()> {
     team::remove_vault_access(&app, vault_id, user_id).await
+}
+
+/// Our suite 1 vaults that can move to CNSA 2.0 keys.
+#[tauri::command]
+pub async fn vault_upgrades<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<labterm_core::vault_seal::VaultUpgrade>> {
+    team::vault_upgrades(&app).await
+}
+
+/// Move a vault to CNSA 2.0 keys: new key, every item re-encrypted.
+#[tauri::command]
+pub async fn vault_upgrade<R: Runtime>(app: AppHandle<R>, vault_id: Uuid) -> Result<()> {
+    team::upgrade_vault(&app, vault_id).await
 }
 
 #[tauri::command]

@@ -302,12 +302,16 @@ async fn keyd_serves_the_vault_keys_and_pins_it_was_enrolled_for() {
                         "known_host",
                         serde_json::json!({ "hostname": "db.example.com", "key_type": host_type, "public_key": host_b64 }),
                     ),
+                    item(
+                        "secret",
+                        serde_json::json!({ "name": "gitsync-token", "value": "example-token", "expires_on": "2099-01-31" }),
+                    ),
                 ],
                 deletes: vec![],
             }),
         )
         .await;
-    assert_eq!(pushed.results.len(), 2);
+    assert_eq!(pushed.results.len(), 3);
 
     // What the cabinet does: device key, sealed key, commitment.
     let device = KemKeyPair::generate();
@@ -350,6 +354,15 @@ async fn keyd_serves_the_vault_keys_and_pins_it_was_enrolled_for() {
     assert_eq!(loaded.keys[0].public(), user_key.public_key());
     assert_eq!(loaded.pins.len(), 1);
     assert_eq!(loaded.pins[0].key_data(), host_key.public_key().key_data());
+    assert_eq!(loaded.secrets.len(), 1);
+    assert_eq!(loaded.secrets[0].name, "gitsync-token");
+    assert_eq!(
+        loaded.secrets[0]
+            .expires_on
+            .map(|d| d.to_string())
+            .as_deref(),
+        Some("2099-01-31")
+    );
 
     // A commitment to another key: keyd refuses what the server hands it.
     let wrong = sealed::vault_key_commitment(&vault_id.to_string(), 1, &SymmetricKey::generate());

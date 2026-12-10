@@ -45,6 +45,7 @@ export const KINDS = [
   "cluster",
   "project",
   "web_link",
+  "secret",
 ];
 const KNOWN = new Set(KINDS);
 const NIL = "00000000-0000-0000-0000-000000000000";

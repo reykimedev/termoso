@@ -145,7 +145,33 @@ fn valid_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
+/// Whether a file or folder may steer root-level decisions: owned by root,
+/// not writable by group or others, and not a symlink.
+pub fn root_owned(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(p)
+        .is_ok_and(|m| owned_safely(m.uid(), m.mode(), m.file_type().is_symlink(), 0))
+}
+
+/// The rule behind [`root_owned`], for any owner.
+pub fn owned_safely(uid: u32, mode: u32, symlink: bool, owner: u32) -> bool {
+    !symlink && uid == owner && mode & 0o022 == 0
+}
+
 impl Config {
+    /// Read and check a config file that must be owned by root and not
+    /// writable by anyone else (the file and its folder).
+    pub fn load_trusted(path: &Path) -> Result<Self, Error> {
+        let dir = path.parent().unwrap_or(Path::new("/"));
+        if !root_owned(path) || !root_owned(dir) {
+            return Err(Error::Config(format!(
+                "{} and its folder must be owned by root and not writable by others",
+                path.display()
+            )));
+        }
+        Self::load(path)
+    }
+
     /// Read and check a config file.
     pub fn load(path: &Path) -> Result<Self, Error> {
         let text = std::fs::read_to_string(path)
@@ -268,6 +294,16 @@ genesis = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         assert_eq!(c.agent_mode("agent"), Some(Mode::Read));
         assert_eq!(c.agent_mode("agent-adm"), Some(Mode::Write));
         assert_eq!(c.agent_mode("mke"), None);
+    }
+
+    #[test]
+    fn only_root_owned_unwritable_files_are_trusted() {
+        assert!(owned_safely(0, 0o100644, false, 0));
+        assert!(owned_safely(0, 0o40755, false, 0));
+        assert!(!owned_safely(1000, 0o100644, false, 0));
+        assert!(!owned_safely(0, 0o100664, false, 0));
+        assert!(!owned_safely(0, 0o100646, false, 0));
+        assert!(!owned_safely(0, 0o120777, true, 0));
     }
 
     #[test]

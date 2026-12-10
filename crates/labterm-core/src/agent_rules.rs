@@ -119,9 +119,9 @@ impl TryFrom<HostsRaw> for Hosts {
 /// One audit record. Values never appear here, only names and fingerprints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRecord {
-    /// `list`, `bind`, `sign` or `refuse`.
+    /// `list`, `bind`, `sign`, `refuse`, `read` or `read_refused`.
     pub event: AuditEvent,
-    /// Vault item label, for `sign` and `refuse`.
+    /// Vault item label (or secret name), for `sign`, `refuse` and the reads.
     pub item: Option<String>,
     /// systemd unit of the caller.
     pub unit: Option<String>,
@@ -148,6 +148,10 @@ pub enum AuditEvent {
     Sign,
     /// A signature was refused.
     Refuse,
+    /// A secret value was handed out (keyd, step K3).
+    Read,
+    /// A secret was asked for and refused.
+    ReadRefused,
 }
 
 impl AuditEvent {
@@ -158,6 +162,8 @@ impl AuditEvent {
             Self::Bind => "bind",
             Self::Sign => "sign",
             Self::Refuse => "refuse",
+            Self::Read => "read",
+            Self::ReadRefused => "read_refused",
         }
     }
 
@@ -169,6 +175,8 @@ impl AuditEvent {
             Self::Bind => "2da0ff4f170f4f96bb308341d81d9fcb",
             Self::Sign => "ec6d65b3aa3a4eadbdac4efeaf2607c5",
             Self::Refuse => "4af297427a8f4436a4706a8026e08add",
+            Self::Read => "ef32eccd2f6f47bfbcc6ae451a6ba6f7",
+            Self::ReadRefused => "7cc438f2ff7b43399d74967b41e5df75",
         }
     }
 }
@@ -248,11 +256,16 @@ impl AuditSink for JournaldSink {
 /// the length-prefixed form, so a newline in a unit or exe name can't start
 /// a field of its own.
 pub fn journal_entry(identifier: &str, r: &AuditRecord) -> Vec<u8> {
-    let message = match (&r.item, r.event) {
-        (Some(item), _) => format!("ssh agent {} {item}: {}", r.event.as_str(), r.result),
-        (None, _) => format!("ssh agent {}: {}", r.event.as_str(), r.result),
+    let what = match r.event {
+        AuditEvent::Read | AuditEvent::ReadRefused => "keyd secret",
+        _ => "ssh agent",
     };
-    let priority = if r.event == AuditEvent::Refuse || r.result.starts_with("denied") {
+    let message = match &r.item {
+        Some(item) => format!("{what} {} {item}: {}", r.event.as_str(), r.result),
+        None => format!("{what} {}: {}", r.event.as_str(), r.result),
+    };
+    let refused = matches!(r.event, AuditEvent::Refuse | AuditEvent::ReadRefused);
+    let priority = if refused || r.result.starts_with("denied") {
         "4"
     } else {
         "6"
@@ -437,7 +450,7 @@ fn caller_allowed(rule: &Rule, peer: &Peer) -> bool {
 }
 
 /// uid of `name` in the text of an `/etc/passwd` file.
-fn uid_of(passwd: &str, name: &str) -> Option<u32> {
+pub fn uid_of(passwd: &str, name: &str) -> Option<u32> {
     passwd.lines().find_map(|line| {
         let mut parts = line.split(':');
         (parts.next()? == name).then_some(())?;

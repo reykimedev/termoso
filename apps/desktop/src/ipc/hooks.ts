@@ -54,6 +54,7 @@ export const keys = {
   devices: ["account", "devices"] as const,
   mfa: ["account", "mfa"] as const,
   suite2: ["account", "suite2"] as const,
+  vaultUpgrades: ["account", "vault-upgrades"] as const,
   vaultMembers: (id: Uuid) => ["account", "vault-members", id] as const,
   teams: ["account", "teams"] as const,
   sshid: ["account", "sshid"] as const,
@@ -375,6 +376,8 @@ export const useMfaStatus = (enabled: boolean) =>
   useQuery({ queryKey: keys.mfa, queryFn: ipc.accountMfaStatus, enabled });
 export const useSuite2Status = (enabled: boolean) =>
   useQuery({ queryKey: keys.suite2, queryFn: ipc.accountSuite2Status, enabled });
+export const useVaultUpgrades = (enabled: boolean) =>
+  useQuery({ queryKey: keys.vaultUpgrades, queryFn: ipc.vaultUpgrades, enabled });
 /** Members of a team vault; `null` (local / personal vault) asks nothing. */
 export const useVaultMembers = (vaultId: Uuid | null) =>
   useQuery({

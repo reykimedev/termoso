@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HostCard } from "@/ipc/types";
-import { hostFacts, vpnProviderName } from "./HostBadges";
+import { credentialSource, hostFacts, vpnProviderName } from "./HostBadges";
 
 const card = (over: Partial<HostCard>) => ({ useMosh: false, ...over }) as HostCard;
 const none = {
@@ -13,6 +13,43 @@ const none = {
   hostKeyTrusted: null,
   adminLogin: false,
 };
+
+describe("credentialSource", () => {
+  const c = {
+    label: "YubiKey",
+    vaultId: "v",
+    vaultName: "Mike",
+    vaultKind: "personal" as const,
+    memberLabel: "Ops login",
+  };
+
+  it("names the credential, its vault and the team login it fills in", () => {
+    expect(credentialSource(c)).toBe("YubiKey (Personal) via Ops login");
+    expect(credentialSource({ ...c, vaultKind: "team", vaultName: "Lab", memberLabel: null })).toBe(
+      "YubiKey (Lab)",
+    );
+    expect(credentialSource({ ...c, label: null, vaultKind: "local", memberLabel: null })).toBe(
+      "Set on the host (This device)",
+    );
+  });
+
+  it("adds the source to the auth fact and warns while a team login is not linked", () => {
+    const linked = hostFacts(card({ badges: { ...none, auth: "key", credential: c } }));
+    expect(linked[0]?.label).toBe("SSH key · YubiKey (Personal) via Ops login");
+    const unlinked = hostFacts(
+      card({
+        badges: {
+          ...none,
+          credential: { ...c, label: "Ops login", vaultKind: "team" },
+          credentialUnlinked: true,
+        },
+      }),
+    );
+    expect(unlinked.map((f) => f.key)).toEqual(["link"]);
+    expect(unlinked[0]?.warn).toBe(true);
+    expect(unlinked[0]?.label).toBe("Link your credential for Ops login");
+  });
+});
 
 describe("hostFacts", () => {
   it("is empty for a card without badges (older backend)", () => {

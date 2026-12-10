@@ -13,7 +13,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 
 | Claim | Status |
 | --- | --- |
-| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | Planned (step 4) |
+| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4); restricted-group keys follow in step 5, bridges in 4c |
 | Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Planned (steps 5, 7, 8) |
 | SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
@@ -29,7 +29,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups. In three parts, readers before writers:
    - 4a: every client and the server read suite 2 vault keys and items. *Done, see [Vault keys](#vault-keys).*
    - 4b: all new item data is AES-256-GCM, and new team vaults start in suite 2. *Done, see [Vault keys](#vault-keys).*
-   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client; the personal vault of new accounts starts in suite 2; bridges get ML-KEM-1024 keys.
+   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client, and the personal vault of new accounts starts in suite 2. *Done, see [Upgrading old vaults](#upgrading-old-vaults).* Bridges get ML-KEM-1024 keys: *next.*
 5. Signed logs and grants move to ML-DSA-87.
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
@@ -129,11 +129,43 @@ Each vault has a `suite` (server column `vaults.suite`, `Vault::suite`):
   back to suite 1.
 - A member without suite 2 keys cannot get the key of a suite 2 vault; they
   stay pending until they sign in once with an updated app. Bridges cannot
-  be given suite 2 vaults until 4c.
+  be given suite 2 vaults until they get ML-KEM-1024 keys (rest of 4c).
 
 The server hands out members' ML-KEM keys as it hands out their X25519
 keys; checking them against the member's binding proof and fingerprint is
 part of step 5 (signed grants).
+
+### Upgrading old vaults
+
+A vault made before 4b is suite 1: its key is sealed with X25519, and those
+sealed copies stay on the server and in backups, where a future quantum
+computer could open them. Upgrading therefore makes a new key rather than
+re-sealing the old one:
+
+- `labterm_core::vault_seal::upgrades` lists our suite 1 vaults that we may
+  upgrade: the personal vault, and team vaults we manage. For a team vault
+  it names the members who hold the key but have no suite 2 account keys
+  yet; the upgrade waits for them (they get keys at their next sign-in with
+  an updated app).
+- `vault_seal::upgrade` is a key rotation whose new key is sealed in suite 2
+  to every member who holds the key (self-sealed under the seed for the
+  personal vault). The server moves the vault to suite 2. Desktop, Android,
+  iOS and Labterm Web pull first, so every item is on the device, and the
+  vault refresh after the rotation re-encrypts every item under the new key
+  (envelope v2) and pushes it. Other members' devices do the same for rows
+  they hold when they see the new key version.
+- Every client shows the prompt: the "Post-quantum keys" card on the
+  account page (desktop, Labterm Web), the same section on Android and iOS,
+  and a banner on the vault page of the web account. The web account holds
+  no items, so after an upgrade there the members' apps re-encrypt them.
+- Not re-encrypted: restricted-group (collection) keys and rows, which have
+  their own keys and grants (step 5), and session logs already uploaded
+  under the old key.
+
+New accounts get a suite 2 personal vault at registration: the client
+picks its id (`AccountKeysUpload::personal_vault_id`) and seals the key to
+itself under the account seed (81 bytes, bound to the id). The server
+refuses a suite 2 personal vault key without an id.
 
 ## Server-side and small formats
 

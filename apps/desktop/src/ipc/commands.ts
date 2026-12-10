@@ -46,6 +46,8 @@ import type {
   AiCommandResponse,
   AiKeyCard,
   AiKeyForm,
+  SecretCard,
+  SecretForm,
   AiStatus,
   AppInfo,
   DebugLogFile,
@@ -219,6 +221,7 @@ import type {
   TransferRequest,
   TransferResult,
   Suite2Status,
+  VaultUpgrade,
 } from "./types";
 import type {
   AccessRequest,
@@ -914,6 +917,8 @@ export const accountSetSecurityKeysOnly = (enabled: boolean) =>
 export const accountCancelRecoveryWait = () => invoke<null>("account_cancel_recovery_wait");
 export const accountSuite2Status = () => invoke<Suite2Status | null>("account_suite2_status");
 export const accountSuite2DismissNudge = () => invoke<null>("account_suite2_dismiss_nudge");
+export const vaultUpgrades = () => invoke<VaultUpgrade[]>("vault_upgrades");
+export const vaultUpgrade = (vaultId: Uuid) => invoke<null>("vault_upgrade", { vaultId });
 export const accountReauthStart = (password: string) =>
   invoke<ReauthOutcome>("account_reauth_start", { password });
 export const accountReauthMfa = (credential: MfaCredential) =>
@@ -1045,6 +1050,10 @@ export const onAiAgentEvent = (cb: (e: AgentEvent) => void): Promise<UnlistenFn>
 export const aiKeysList = () => invoke<AiKeyCard[]>("ai_keys_list");
 export const aiKeysSave = (form: AiKeyForm) => invoke<AiKeyCard>("ai_keys_save", { form });
 export const aiKeysDelete = (id: Uuid) => invoke<null>("ai_keys_delete", { id });
+export const secretsList = (vaultId: Uuid) => invoke<SecretCard[]>("secrets_list", { vaultId });
+export const secretsSave = (form: SecretForm) => invoke<SecretCard>("secrets_save", { form });
+export const secretsDelete = (id: Uuid) => invoke<null>("secrets_delete", { id });
+export const secretsReveal = (id: Uuid) => invoke<string>("secrets_reveal", { id });
 
 // Kubernetes clusters and their dashboards (src-tauri/src/clusters.rs).
 export const clustersList = (vaultId?: Uuid | null) =>

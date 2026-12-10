@@ -306,6 +306,7 @@ pub async fn add_fido2<R: Runtime>(app: &AppHandle<R>, form: SshIdFido2Form) -> 
             key_type: published.key_type.wire_name().to_string(),
             fido2_credential_id: credential,
             ssh_id: true,
+            ..Default::default()
         },
     )?;
     let profile = api.sshid().await?;

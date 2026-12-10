@@ -111,6 +111,18 @@ pub struct KeyCard {
     /// The member's access when a team rule limits it: `connect` (use it,
     /// don't export, copy or change it) or `read` (don't change it).
     pub access: Option<String>,
+    /// What the key is for ([`crate::keyorg`]): never empty, a key without
+    /// uses reads as `["ssh"]`.
+    pub uses: Vec<String>,
+    /// The key is offered for SSH login (its uses include `ssh`).
+    pub for_login: bool,
+    /// Tags of the key's vault.
+    pub tag_ids: Vec<Uuid>,
+    /// `#rrggbb` tile colour.
+    pub color: Option<String>,
+    /// Icon, same values as a host's.
+    pub icon: Option<String>,
+    pub notes: String,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
     pub dirty: bool,
@@ -222,6 +234,14 @@ pub struct IdentityCard {
     /// A member credential: a login without a secret that each member
     /// fills in with a link to one of their own credentials.
     pub per_member: bool,
+    /// Member credential: the label of your own credential linked to it,
+    /// `None` while you have not linked one.
+    #[serde(default)]
+    pub linked_label: Option<String>,
+    /// Your own credential: the team logins it is linked to, as
+    /// "Vault · Login".
+    #[serde(default)]
+    pub linked_to: Vec<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -376,6 +396,12 @@ fn card(
         #[cfg(feature = "fido2")]
         security_key: fido2::describe(&k.private_key, k.passphrase.as_deref()),
         access: None,
+        uses: crate::keyorg::effective_uses(&k.uses),
+        for_login: crate::keyorg::for_login(&k.uses),
+        tag_ids: k.tag_ids.clone(),
+        color: k.color.clone(),
+        icon: k.icon.clone(),
+        notes: k.notes.clone(),
         updated_at: entity.updated_at,
         dirty: entity.dirty,
     }
@@ -401,7 +427,7 @@ pub fn keys_list(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<KeyCard>> 
     Ok(out)
 }
 
-fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
+pub(crate) fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
     let e = store.require::<SshKey>(id)?;
     let usage = key_usage(store, Some(e.vault_id))?;
     let cert = certificate_of(store, &e)?;
@@ -413,7 +439,7 @@ fn key_card(store: &Store, id: Uuid) -> Result<KeyCard> {
 }
 
 /// Refuse `need` on a key or credential the member's team rules limit.
-fn guard(store: &Store, vault_id: Uuid, id: Uuid, need: ItemUse) -> Result<()> {
+pub(crate) fn guard(store: &Store, vault_id: Uuid, id: Uuid, need: ItemUse) -> Result<()> {
     Ok(labterm_core::acl::check_item(store, vault_id, id, need)?)
 }
 
@@ -459,6 +485,7 @@ pub fn store_security_key(
         key_type: short_type(&material.info),
         fido2_credential_id: credential,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(vault_id, &key)?;
     key_card(store, id)
@@ -542,6 +569,7 @@ pub fn generate(store: &Store, form: &GenerateForm) -> Result<KeyCard> {
         key_type: short_type(&material.info),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(form.vault_id, &key)?;
     key_card(store, id)
@@ -576,6 +604,7 @@ pub fn import(store: &Store, form: &ImportForm) -> Result<KeyCard> {
         key_type: short_type(&material.info),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     };
     let id = store.insert(form.vault_id, &key)?;
     if let Some(c) = certificate {
@@ -609,6 +638,7 @@ pub fn agent_key(label: &str, public_key: &str) -> Result<SshKey> {
         key_type: AGENT_KEY_TYPE.to_string(),
         fido2_credential_id: None,
         ssh_id: false,
+        ..Default::default()
     })
 }
 
@@ -879,6 +909,10 @@ pub(crate) fn copy_key_into(
     // Providers are per vault: the copy uses the target vault's default.
     if let Some(o) = data.oidc.as_mut() {
         o.provider_id = None;
+    }
+    // Tags are per vault too: the copy carries tags of the same name there.
+    if vault_id != e.vault_id {
+        data.tag_ids = crate::hosts::tags_in_vault(store, &data.tag_ids, vault_id)?;
     }
     let new_id = insert_on(store, vault_id, collection, &data)?;
     if let Some(c) = cert {
@@ -1163,6 +1197,36 @@ pub fn delete(store: &Store, id: Uuid) -> Result<()> {
 
 // ───────────────────────────── identities ─────────────────────────────
 
+/// Your links to member credentials, both ways: member credential id → the
+/// label of your credential linked to it, and your credential id → the team
+/// logins it fills in ("Vault · Login"). Only links whose both ends exist.
+type CredentialLinks = (HashMap<Uuid, String>, HashMap<Uuid, Vec<String>>);
+
+fn credential_links(store: &Store) -> Result<CredentialLinks> {
+    let mut by_member = HashMap::new();
+    let mut by_mine: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (o, linked) in store.overlays()? {
+        if !linked || o.data.scope != labterm_proto::entities::OVERLAY_SCOPE_CREDENTIAL {
+            continue;
+        }
+        let tv = o.data.target_vault_id;
+        let (Some(member), Some(mine)) = (
+            store.member_credential(o.data.target_id, tv)?,
+            o.data
+                .identity_id
+                .and_then(|id| store.get_in::<Identity>(id, o.vault_id).ok().flatten()),
+        ) else {
+            continue;
+        };
+        let vault = store.vault(tv).map(|v| v.name).unwrap_or_default();
+        by_member.insert(member.id, mine.data.label.clone());
+        let entry = by_mine.entry(mine.id).or_default();
+        entry.push(format!("{vault} · {}", member.data.label));
+        entry.sort();
+    }
+    Ok((by_member, by_mine))
+}
+
 pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityCard>> {
     let labels: HashMap<Uuid, String> = store
         .list::<SshKey>(vault_id)?
@@ -1170,6 +1234,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
         .map(|k| (k.id, k.data.label))
         .collect();
     let certs = certificates_by_key(store, vault_id)?;
+    let (linked_label, linked_to) = credential_links(store)?;
     let mut rules = crate::access::Items::default();
     let mut shown = Vec::new();
     for i in store.list::<Identity>(vault_id)? {
@@ -1198,6 +1263,8 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
             ssh_id_key_type: i.data.ssh_id_key_type,
             is_admin: i.data.is_admin,
             per_member: i.data.per_member,
+            linked_label: linked_label.get(&i.id).cloned(),
+            linked_to: linked_to.get(&i.id).cloned().unwrap_or_default(),
             domain: i.data.domain,
             access,
             updated_at: i.updated_at,
