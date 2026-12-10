@@ -4,6 +4,7 @@
 //! labterm keyd [--config PATH]               run the daemon (systemd: labterm-keyd.service)
 //! labterm keyd enrol FILE [--config PATH]    store the enrolment file from the cabinet
 //! labterm keyd status [--config PATH]        what the running daemon serves
+//! labterm secret get NAME [--config PATH]    print a secret keyd hands this caller
 //! labterm --version
 //! ```
 //!
@@ -23,12 +24,14 @@ const USAGE: &str = "usage:
   labterm keyd [--config PATH]              run keyd
   labterm keyd enrol FILE [--config PATH]   store the enrolment file from the cabinet
   labterm keyd status [--config PATH]       show what keyd serves
+  labterm secret get NAME [--config PATH]   print a secret keyd allows this caller
   labterm --version";
 
 enum Command {
     Run(PathBuf),
     Enrol(PathBuf, PathBuf),
     Status(PathBuf),
+    SecretGet(String, PathBuf),
     Version,
     Help,
 }
@@ -39,6 +42,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         None | Some("-h" | "--help" | "help") => return Ok(Command::Help),
         Some("-V" | "--version") => return Ok(Command::Version),
         Some("keyd") => {}
+        Some("secret") => return parse_secret(it),
         Some(other) => return Err(format!("unknown command {other:?}")),
     }
     let mut status = false;
@@ -62,6 +66,26 @@ fn parse(args: &[String]) -> Result<Command, String> {
         (_, Some(file)) => Command::Enrol(file, config),
         _ => Command::Run(config),
     })
+}
+
+fn parse_secret<'a>(mut it: impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    if it.next() != Some("get") {
+        return Err("usage: labterm secret get NAME".into());
+    }
+    let mut name: Option<String> = None;
+    let mut config = PathBuf::from(CONFIG_PATH);
+    while let Some(arg) = it.next() {
+        match arg {
+            "--config" => config = it.next().ok_or("--config needs a path")?.into(),
+            "-h" | "--help" => return Ok(Command::Help),
+            other if name.is_none() && !other.starts_with('-') => name = Some(other.into()),
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    Ok(Command::SecretGet(
+        name.ok_or("secret get needs a name")?,
+        config,
+    ))
 }
 
 #[tokio::main]
@@ -94,6 +118,7 @@ async fn main() -> ExitCode {
             Ok(())
         }),
         Command::Enrol(file, path) => enrol(&file, &path),
+        Command::SecretGet(name, path) => secret_get(&name, &path).await,
         Command::Run(path) => run(path).await,
     };
     match result {
@@ -120,6 +145,25 @@ fn enrol(file: &std::path::Path, path: &std::path::Path) -> labterm_cli::Result<
 
 #[cfg(not(unix))]
 fn enrol(_file: &std::path::Path, _path: &std::path::Path) -> labterm_cli::Result<()> {
+    Err(labterm_cli::Error::Config("keyd runs on Linux only".into()))
+}
+
+/// Print the value exactly as stored, with no newline added, so
+/// `$(labterm secret get x)` and pipes see the value itself.
+#[cfg(unix)]
+async fn secret_get(name: &str, path: &std::path::Path) -> labterm_cli::Result<()> {
+    use std::io::Write;
+    // Callers are not root: the config only tells where the socket is.
+    let cfg = config::load(path, false)?;
+    let value = labterm_cli::secrets::get(&cfg.secret_socket(), name).await?;
+    let mut out = std::io::stdout().lock();
+    out.write_all(value.as_bytes())?;
+    out.flush()?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn secret_get(_name: &str, _path: &std::path::Path) -> labterm_cli::Result<()> {
     Err(labterm_cli::Error::Config("keyd runs on Linux only".into()))
 }
 
@@ -161,7 +205,12 @@ mod tests {
         assert!(matches!(parse(&args("")), Ok(Command::Help)));
         assert!(parse(&args("keyd status status")).is_err());
         assert!(parse(&args("keyd --config")).is_err());
-        assert!(parse(&args("secret get x")).is_err());
+        assert!(
+            matches!(parse(&args("secret get gitsync-token")), Ok(Command::SecretGet(n, p)) if n == "gitsync-token" && p.as_os_str() == CONFIG_PATH)
+        );
+        assert!(parse(&args("secret get")).is_err());
+        assert!(parse(&args("secret put x")).is_err());
+        assert!(parse(&args("secret get a b")).is_err());
         assert!(
             matches!(parse(&args("keyd enrol /tmp/e.json")), Ok(Command::Enrol(f, _)) if f.as_os_str() == "/tmp/e.json")
         );
