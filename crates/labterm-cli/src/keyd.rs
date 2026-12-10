@@ -106,6 +106,12 @@ impl Keyd {
         Ok(keyd)
     }
 
+    /// Whether the deny file is there. Fails closed: anything but a clean
+    /// "not found" (no permission, a broken link) counts as denied.
+    pub fn denied(&self) -> bool {
+        !matches!(self.config.keyd.deny_file.try_exists(), Ok(false))
+    }
+
     /// Agent socket path.
     pub fn socket(&self) -> &str {
         self.agent.endpoint()
@@ -114,7 +120,7 @@ impl Keyd {
     /// Reload keys and pins (or drop them all while the deny file exists),
     /// write the status file and return it.
     pub async fn refresh(&self) -> Status {
-        let denied = self.config.keyd.deny_file.exists();
+        let denied = self.denied();
         let (loaded, error) = if denied {
             (Loaded::default(), None)
         } else {
@@ -172,9 +178,17 @@ impl Keyd {
         let mut term = signal(SignalKind::terminate())?;
         let mut tick = tokio::time::interval(Duration::from_secs(self.config.keyd.refresh_seconds));
         tick.tick().await;
+        // The deny file acts within a second, not at the next refresh.
+        let mut watch = tokio::time::interval(Duration::from_secs(1));
+        let mut denied = self.denied();
         loop {
             tokio::select! {
-                _ = tick.tick() => { self.refresh().await; }
+                _ = tick.tick() => { denied = self.refresh().await.denied; }
+                _ = watch.tick() => {
+                    if self.denied() != denied {
+                        denied = self.refresh().await.denied;
+                    }
+                }
                 _ = term.recv() => break,
                 _ = tokio::signal::ctrl_c() => break,
             }
