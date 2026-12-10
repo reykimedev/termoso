@@ -34,10 +34,10 @@ index 2c07ec0..ee37c3b 100644
      >
        <TopBar />
        <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
--        {(home || sftp) && <VaultRail />}
--        {(home || sftp) && <Sidebar />}
-+        {(home || sftp) && !phone && <VaultRail />}
-+        {(home || sftp) && !phone && <Sidebar />}
+-        <VaultRail />
+-        <Sidebar compact={stripNav} collapsible={!home && !sftp} />
++        {!phone && <VaultRail />}
++        {!phone && <Sidebar compact={stripNav} collapsible={!home && !sftp} />}
          <Box
            sx={{
              flex: 1,

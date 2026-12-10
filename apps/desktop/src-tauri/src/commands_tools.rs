@@ -682,6 +682,15 @@ pub async fn identity_copy_to_vault(
     keychain::copy_identity_to_vault(&*state.store()?, id, vault_id, move_identity)
 }
 
+/// Move or copy several keys and credentials into one vault at once.
+#[tauri::command]
+pub async fn keychain_transfer(
+    state: State<'_, AppState>,
+    request: keychain::KeychainTransfer,
+) -> Result<keychain::KeychainTransferResult> {
+    keychain::transfer(&*state.store()?, &request)
+}
+
 #[tauri::command]
 pub fn master_key_migrate(state: State<'_, AppState>) -> Result<MasterKeySource> {
     state.migrate_master_key()

@@ -923,7 +923,7 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
         docker: old.docker,
         // A section set above makes `is_bare` false on its own.
         no_sections: old.no_sections,
-        // Fields this bridge does not know survive its edit, like on the clients.
+        // Fields a newer Labterm client wrote stay as they are.
         unknown: old.unknown,
     };
     plan.put("host", host_id, &host)?;

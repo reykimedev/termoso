@@ -151,7 +151,7 @@ pub struct Inputs {
     missing: BTreeSet<Part>,
     /// Lists that could not be read.
     failed: BTreeSet<Part>,
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
 }
 
 impl Inputs {
@@ -181,7 +181,7 @@ impl Inputs {
         Ok(())
     }
 
-    fn add_list(&mut self, part: Part, list: &Value) {
+    pub(crate) fn add_list(&mut self, part: Part, list: &Value) {
         let items = list
             .get("items")
             .and_then(Value::as_array)
@@ -290,9 +290,9 @@ fn add_kubectl(inputs: &mut Inputs, part: Part, body: &str) {
 
 // ── labels and selectors ──
 
-type Labels = BTreeMap<String, String>;
+pub(crate) type Labels = BTreeMap<String, String>;
 
-fn labels_at(v: &Value) -> Labels {
+pub(crate) fn labels_at(v: &Value) -> Labels {
     v.get("metadata")
         .and_then(|m| m.get("labels"))
         .and_then(Value::as_object)
@@ -304,7 +304,7 @@ fn labels_at(v: &Value) -> Labels {
         .unwrap_or_default()
 }
 
-fn meta<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn meta<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get("metadata")
         .and_then(|m| m.get(key))
         .and_then(Value::as_str)
@@ -313,13 +313,13 @@ fn meta<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// A Kubernetes LabelSelector. `None` in a peer = the field was absent.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Selector {
-    labels: Vec<(String, String)>,
-    exprs: Vec<(String, String, Vec<String>)>,
+pub(crate) struct Selector {
+    pub(crate) labels: Vec<(String, String)>,
+    pub(crate) exprs: Vec<(String, String, Vec<String>)>,
 }
 
 impl Selector {
-    fn parse(v: &Value) -> Selector {
+    pub(crate) fn parse(v: &Value) -> Selector {
         let labels = v
             .get("matchLabels")
             .and_then(Value::as_object)
@@ -353,11 +353,11 @@ impl Selector {
         Selector { labels, exprs }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.labels.is_empty() && self.exprs.is_empty()
     }
 
-    fn matches(&self, l: &Labels) -> bool {
+    pub(crate) fn matches(&self, l: &Labels) -> bool {
         self.labels.iter().all(|(k, v)| l.get(k) == Some(v))
             && self.exprs.iter().all(|(k, op, vals)| match op.as_str() {
                 "In" => l.get(k).is_some_and(|v| vals.contains(v)),
@@ -369,7 +369,7 @@ impl Selector {
             })
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut parts: Vec<String> = self
             .labels
             .iter()
@@ -391,14 +391,14 @@ impl Selector {
 // ── network policies ──
 
 #[derive(Debug, Clone)]
-struct Pod {
-    ns: String,
-    name: String,
-    labels: Labels,
+pub(crate) struct Pod {
+    pub(crate) ns: String,
+    pub(crate) name: String,
+    pub(crate) labels: Labels,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Peer {
+pub(crate) enum Peer {
     /// Pods, in the policy's namespace (`ns: None`) or in namespaces matching `ns`.
     Pods {
         pods: Option<Selector>,
@@ -411,20 +411,48 @@ enum Peer {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Rule {
+pub(crate) struct Rule {
     /// Empty = from (or to) anywhere.
-    peers: Vec<Peer>,
+    pub(crate) peers: Vec<Peer>,
     /// Empty = every port.
-    ports: Vec<String>,
+    pub(crate) ports: Vec<PortSpec>,
+}
+
+/// One entry of a rule's `ports`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PortSpec {
+    pub(crate) proto: String,
+    /// `None` = every port of the protocol.
+    pub(crate) port: Option<PortRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PortRef {
+    /// A number or a range (`endPort`).
+    Range(u32, u32),
+    /// A container port name; which number it is depends on the destination pod.
+    Named(String),
+}
+
+impl PortSpec {
+    pub(crate) fn text(&self) -> String {
+        let proto = &self.proto;
+        match &self.port {
+            None => format!("{proto} all"),
+            Some(PortRef::Range(a, b)) if a == b => format!("{proto} {a}"),
+            Some(PortRef::Range(a, b)) => format!("{proto} {a}-{b}"),
+            Some(PortRef::Named(n)) => format!("{proto} {n}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
-struct NetPol {
-    ns: String,
-    name: String,
-    select: Selector,
-    ingress: Option<Vec<Rule>>,
-    egress: Option<Vec<Rule>>,
+pub(crate) struct NetPol {
+    pub(crate) ns: String,
+    pub(crate) name: String,
+    pub(crate) select: Selector,
+    pub(crate) ingress: Option<Vec<Rule>>,
+    pub(crate) egress: Option<Vec<Rule>>,
 }
 
 impl NetPol {
@@ -467,7 +495,7 @@ impl NetPol {
         }
     }
 
-    fn selects(&self, p: &Pod) -> bool {
+    pub(crate) fn selects(&self, p: &Pod) -> bool {
         p.ns == self.ns && self.select.matches(&p.labels)
     }
 
@@ -524,32 +552,44 @@ fn parse_rule(r: &Value, peers_key: &str) -> Rule {
     let ports = r
         .get("ports")
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(port_text).collect())
+        .map(|a| a.iter().map(port_spec).collect())
         .unwrap_or_default();
     Rule { peers, ports }
 }
 
-fn port_text(p: &Value) -> String {
-    let proto = p.get("protocol").and_then(Value::as_str).unwrap_or("TCP");
+fn port_spec(p: &Value) -> PortSpec {
+    let proto = p
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or("TCP")
+        .to_owned();
     let port = match p.get("port") {
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::String(s)) => s.clone(),
-        _ => return format!("{proto} all"),
+        Some(Value::Number(n)) => n.as_u64().map(|a| {
+            let a = a.min(65535) as u32;
+            let b = p
+                .get("endPort")
+                .and_then(Value::as_u64)
+                .map_or(a, |e| (e.min(65535) as u32).max(a));
+            PortRef::Range(a, b)
+        }),
+        // A number written as a string is still a number to Kubernetes.
+        Some(Value::String(s)) => Some(match s.parse::<u32>() {
+            Ok(n) => PortRef::Range(n, n),
+            Err(_) => PortRef::Named(s.clone()),
+        }),
+        _ => None,
     };
-    match p.get("endPort").and_then(Value::as_u64) {
-        Some(end) => format!("{proto} {port}-{end}"),
-        None => format!("{proto} {port}"),
-    }
+    PortSpec { proto, port }
 }
 
 /// Everything a rule needs to name the pods its peers match.
-struct World<'a> {
-    pods: &'a [Pod],
-    ns_labels: &'a BTreeMap<String, Labels>,
+pub(crate) struct World<'a> {
+    pub(crate) pods: &'a [Pod],
+    pub(crate) ns_labels: &'a BTreeMap<String, Labels>,
 }
 
 impl World<'_> {
-    fn peer_pods(&self, peer: &Peer, policy_ns: &str) -> Vec<&Pod> {
+    pub(crate) fn peer_pods(&self, peer: &Peer, policy_ns: &str) -> Vec<&Pod> {
         let Peer::Pods { pods, ns } = peer else {
             return Vec::new();
         };
@@ -563,7 +603,7 @@ impl World<'_> {
             .collect()
     }
 
-    fn peer_text(&self, peer: &Peer, policy_ns: &str) -> String {
+    pub(crate) fn peer_text(&self, peer: &Peer, policy_ns: &str) -> String {
         match peer {
             Peer::Cidr { cidr, except } if except.is_empty() => cidr.clone(),
             Peer::Cidr { cidr, except } => format!("{cidr} except {}", except.join(", ")),
@@ -596,7 +636,11 @@ impl World<'_> {
         let ports = if rule.ports.is_empty() {
             "all ports".to_owned()
         } else {
-            rule.ports.join(", ")
+            rule.ports
+                .iter()
+                .map(PortSpec::text)
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         format!("{peers} · {ports}")
     }
@@ -664,7 +708,23 @@ fn reach_cell(r: &Reach) -> Cell {
     }
 }
 
-fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) {
+/// The policies, the running pods and the namespaces' labels, as the evaluation needs them.
+pub(crate) struct Model {
+    pub(crate) pols: Vec<NetPol>,
+    pub(crate) pods: Vec<Pod>,
+    pub(crate) ns_labels: BTreeMap<String, Labels>,
+}
+
+impl Model {
+    pub(crate) fn world(&self) -> World<'_> {
+        World {
+            pods: &self.pods,
+            ns_labels: &self.ns_labels,
+        }
+    }
+}
+
+pub(crate) fn model(inputs: &Inputs, notes: &mut Vec<String>) -> Model {
     let pols: Vec<NetPol> = inputs
         .list(Part::NetworkPolicies)
         .iter()
@@ -707,14 +767,21 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
             );
         }
     }
-    let world = World {
-        pods: &pods,
-        ns_labels: &ns_labels,
-    };
+    Model {
+        pols,
+        pods,
+        ns_labels,
+    }
+}
+
+fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) {
+    let m = model(inputs, notes);
+    let world = m.world();
+    let (pols, pods, ns_labels) = (&m.pols, &m.pods, &m.ns_labels);
 
     // Policies.
     let mut pol_rows = Vec::new();
-    for pol in &pols {
+    for pol in pols {
         let selected = pods.iter().filter(|p| pol.selects(p)).count();
         let mut details = vec![Detail::new(
             "Applies to",
@@ -764,14 +831,14 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
     for ns in ns_labels.keys() {
         ns_stats.entry(ns).or_default();
     }
-    for pol in &pols {
+    for pol in pols {
         let s = ns_stats.entry(&pol.ns).or_default();
         s.policies += 1;
         s.deny_in |= pol.deny_all(true);
         s.deny_out |= pol.deny_all(false);
     }
     let mut isolated_in = 0;
-    for pod in &pods {
+    for pod in pods {
         let mine: Vec<&NetPol> = pols.iter().filter(|p| p.selects(pod)).collect();
         let r_in = reach(&mine, true);
         let r_out = reach(&mine, false);

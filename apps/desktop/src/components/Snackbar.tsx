@@ -20,11 +20,15 @@ interface Toast {
   message: string;
   severity: AlertColor;
   action?: ToastAction;
+  /** A short "Saved" confirmation: hides sooner. */
+  brief?: boolean;
 }
 
 interface SnackbarApi {
   notify: (message: string, severity?: AlertColor, action?: ToastAction) => void;
   error: (message: string) => void;
+  /** Confirms an autosave or a quiet save: "Saved", or `message`. Same feedback everywhere. */
+  saved: (message?: string) => void;
 }
 
 const Ctx = createContext<SnackbarApi | null>(null);
@@ -50,13 +54,20 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
       mounted = null;
     };
   }, [notify]);
-  const api = useMemo<SnackbarApi>(() => ({ notify, error: (m) => notify(m, "error") }), [notify]);
+  const api = useMemo<SnackbarApi>(
+    () => ({
+      notify,
+      error: (m) => notify(m, "error"),
+      saved: (m) => setCurrent({ message: m ?? tr("Saved"), severity: "success", brief: true }),
+    }),
+    [notify],
+  );
   return (
     <Ctx.Provider value={api}>
       {children}
       <Snackbar
         open={current !== null}
-        autoHideDuration={current?.action ? 9000 : 4500}
+        autoHideDuration={current?.action ? 9000 : current?.brief ? 2000 : 4500}
         onClose={() => setCurrent(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >
