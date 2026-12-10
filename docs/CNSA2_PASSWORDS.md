@@ -1,6 +1,6 @@
 # CNSA 2.0: passwords, OPAQUE and the remaining suite 1 derivations
 
-Status: **design, proposed** ([decision 0003](decisions/0003-password-kdf-and-opaque-suite.md)).
+Status: **design accepted by Mike (2026-12-10)** ([decision 0003](decisions/0003-password-kdf-and-opaque-suite.md)).
 This adds to the [CNSA 2.0 plan](CNSA2.md) (issue #336). That plan moves keys, envelopes,
 signatures and transport to suite 2. It does not cover the parts that start from a password:
 OPAQUE and Argon2id. This page does, and lists the HKDF-SHA-256 derivations still in suite 1.
@@ -114,12 +114,9 @@ FIDO2 `hmac-secret`) are fixed by the authenticator and stay outside CNSA, like 
 
 About 3-4 weeks. It is independent of #336 steps 4b to 9 and can run alongside them.
 
-## Open questions for Mike
+## Decided (Mike, 2026-12-10)
 
-1. **Password KDF:** PBKDF2 + Argon2id side by side (recommended), PBKDF2 only, or keep Argon2id?
-2. **OPAQUE:** move to P-384 now (CNSA 1.0, interim), or stay on ristretto255 until a
-   post-quantum aPAKE exists and move once?
-3. **Hybrid sealing:** #336 decided pure ML-KEM-1024 for vault keys. A roadmap note asked for an
-   ML-KEM-1024 + P-384 hybrid. Keep the decision (recommended; NSA does not require hybrids and
-   the tests cross-check against FIPS-validated aws-lc-rs), or add P-384 as a guard against a bug
-   in the pre-1.0 RustCrypto `ml-kem`?
+1. **Password KDF:** PBKDF2-HMAC-SHA-512 and Argon2id side by side, combined with HKDF-SHA-384.
+2. **OPAQUE:** move to P-384 now (CNSA 1.0, interim); move again once a post-quantum aPAKE is
+   standardised.
+3. **Vault key sealing:** keep #336's pure ML-KEM-1024, no P-384 hybrid.

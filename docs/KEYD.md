@@ -1,7 +1,7 @@
 # `labterm keyd`: vault keys for automation hosts
 
-Status: **design, proposed** ([decision 0002](decisions/0002-labterm-keyd.md)). Nothing here is
-built yet. Needs a security review and Mike's approval before any code.
+Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002-labterm-keyd.md)).
+Nothing here is built yet. A security review comes before any code.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
 key and a few tokens. Today they sit in files with mode 0600. `labterm keyd` keeps them in a
@@ -244,13 +244,17 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 About 5-6 weeks for one person. K1 waits for CNSA 2.0 step 4b. K3 is the first point where the automation host
 gains something real (its first token); K2 replaces the 0600 automation key.
 
+## Decided (Mike, 2026-12-10)
+
+- **Unlock on the automation host:** a Proxmox vTPM (option A), with remote unlock (C) as the
+  fallback.
+- **SOPS:** the age plugin first (K5). A CNSA key service (OpenBao transit or a transit-compatible
+  endpoint in keyd) only if it turns out to be needed; until then SOPS through age is a dated CNSA
+  exception.
+
 ## Open questions for Mike
 
-1. **Unlock on the automation host:** add a Proxmox vTPM to the VM (recommended), use Tang on the home LAN,
-   or unlock by hand after each reboot?
-2. **SOPS:** is the age plugin (no key file, still not CNSA) worth doing, or go straight to a
-   CNSA key service (OpenBao transit, or a transit-compatible endpoint in keyd)?
-3. **Where command tickets meet keyd:** agent runner keys (Agent host access, phase 2) could live in
+1. **Where command tickets meet keyd:** agent runner keys (Agent host access, phase 2) could live in
    keyd on the runner host. Plan it now or after K2?
-4. **Labdex:** should the Labdex container get its git sync token from keyd on its own host too, which
+2. **Labdex:** should the Labdex container get its git sync token from keyd on its own host too, which
    means a second keyd device there?

@@ -1,6 +1,6 @@
 # 0003: Password-derived keys and the OPAQUE suite under CNSA 2.0
 
-Status: **proposed** (needs a security review and Mike's approval). Design:
+Status: **accepted** (Mike, 2026-12-10). A security review comes before any code. Design:
 [CNSA2_PASSWORDS.md](../CNSA2_PASSWORDS.md).
 
 ## Context
@@ -20,6 +20,7 @@ SP 800-132 should be used for passwords; that is PBKDF2.
   combined stretching, as CNSA 1.0 interim. The account KEK comes from HKDF-SHA-384.
 - **Migration** is silent: re-registration at the next successful sign-in, re-wrap at the next
   unlock, readers one release before writers, suite 1 writing off after two releases.
+- **Vault key sealing** stays pure ML-KEM-1024 as #336 decided; no P-384 hybrid.
 - **Remaining HKDF-SHA-256 labels** move to HKDF-SHA-384 when what they wrap is next written.
 
 ## Alternatives

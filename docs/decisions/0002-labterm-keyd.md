@@ -1,6 +1,6 @@
 # 0002: `labterm keyd` for automation keys and a few secrets
 
-Status: **proposed** (needs a security review and Mike's approval). Design: [KEYD.md](../KEYD.md).
+Status: **accepted** (Mike, 2026-12-10). A security review comes before any code. Design: [KEYD.md](../KEYD.md).
 
 ## Context
 
@@ -23,8 +23,10 @@ secrets would go to OpenBao, and Labdex holds references only.
   signs only for host keys pinned in the collection and for callers named in local policy.
 - **A handful of secrets** reach systemd units through `LoadCredential=` on a keyd socket, with
   `labterm secret get` as a fallback. keyd is not a general secrets manager.
-- **Unlock at boot** uses a TPM 2.0 where there is one (a Proxmox vTPM for VMs), with remote
-  unlock from the app as the fallback. A key file on the same disk is not an option.
+- **Unlock at boot** uses a TPM 2.0 (a Proxmox vTPM for VMs), with remote unlock from the app as
+  the fallback.
+- **SOPS** goes through an age plugin first. A CNSA key service comes only if needed; until then
+  SOPS through age is a dated CNSA exception. A key file on the same disk is not an option.
 - **Every use is audited** to journald (shipped to VictoriaLogs), with a value-free summary in the
   team audit log.
 - Until keyd exists, automation keys stay 0600 files (no interim TPM step).
