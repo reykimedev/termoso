@@ -414,13 +414,10 @@ pub fn unlock_with_recovery(
     public_key: &str,
 ) -> Result<String, WasmError> {
     let recovery = RecoveryKey::parse(recovery_phrase).map_err(js_err)?;
-    let kek = recovery.kek().map_err(js_err)?;
-    let secret = AccountSecret::unwrap(
-        &kek,
-        &Aad::recovery_private_key(),
-        recovery_wrapped_private_key,
-    )
-    .map_err(js_err)?;
+    // Suite 1 or suite 2 copy: the envelope version picks the KEK.
+    let secret = recovery
+        .unwrap_account(recovery_wrapped_private_key)
+        .map_err(js_err)?;
     check_public(&secret, public_key)?;
     Ok(secret_b64(&secret))
 }

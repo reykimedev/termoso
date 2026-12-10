@@ -1,6 +1,8 @@
 //! Recovery key: a 24-word BIP39 mnemonic (256-bit entropy).
 //!
-//! * `recovery KEK`      – wraps the account private key (second copy).
+//! * `recovery KEK`      – wraps the account private key (second copy). Suite 1
+//!   ([`RecoveryKey::kek`], HKDF-SHA256) or suite 2 ([`RecoveryKey::kek_v2`],
+//!   HKDF-SHA-384); [`RecoveryKey::unwrap_account`] reads both.
 //! * `recovery verifier` – 32 bytes the client sends to the server to prove it
 //!   holds the recovery key when resetting the password. The server stores only
 //!   `blake3(verifier)`.
@@ -9,8 +11,10 @@ use bip39::{Language, Mnemonic};
 use zeroize::Zeroizing;
 
 use crate::CryptoError;
-use crate::kdf::{Label, derive_key};
+use crate::aead::Aad;
+use crate::kdf::{Label, LabelV2, derive_key, derive_key_v2};
 use crate::keys::SymmetricKey;
+use crate::suite2::AccountSecret;
 
 /// Number of words in a recovery phrase.
 pub const WORD_COUNT: usize = 24;
@@ -64,6 +68,20 @@ impl RecoveryKey {
         derive_key(&self.entropy(), Label::RecoveryKek)
     }
 
+    /// Suite 2 KEK (HKDF-SHA-384, `labterm/v2/recovery-kek`). Wrap the account
+    /// secret under it with [`AccountSecret::wrap`].
+    pub fn kek_v2(&self) -> Result<SymmetricKey, CryptoError> {
+        derive_key_v2(&self.entropy(), LabelV2::RecoveryKek, &[])
+    }
+
+    /// Open `recovery_wrapped_private_key` made under [`Self::kek_v2`] or
+    /// [`Self::kek`]. Both write the same envelope, so the AEAD tag decides.
+    pub fn unwrap_account(&self, wrapped: &str) -> Result<AccountSecret, CryptoError> {
+        let aad = Aad::recovery_private_key();
+        AccountSecret::unwrap(&self.kek_v2()?, &aad, wrapped)
+            .or_else(|_| AccountSecret::unwrap(&self.kek()?, &aad, wrapped))
+    }
+
     /// Secret for a vault lock recovery code (`vault_lock`); unrelated to
     /// [`Self::kek`], so the same words can't open the account key.
     pub fn vault_lock_secret(&self) -> Result<SymmetricKey, CryptoError> {
@@ -111,6 +129,30 @@ mod tests {
             rk.kek().unwrap().as_bytes()
         );
         assert_eq!(parsed.verifier().unwrap(), rk.verifier().unwrap());
+    }
+
+    #[test]
+    fn unwrap_account_reads_both_suites() {
+        let rk = RecoveryKey::generate();
+        let mut secret =
+            AccountSecret::from_bytes(&crate::keys::KeyPair::generate().secret_bytes()).unwrap();
+        secret.ensure_seed();
+        let aad = Aad::recovery_private_key();
+        // Old copies: v1 KEK in a v1 envelope, or in a v2 one since CNSA step 4.
+        let old_v1 = crate::encoding::b64(
+            &crate::aead::encrypt_v1(&rk.kek().unwrap(), &aad, &secret.to_bytes()).unwrap(),
+        );
+        let v1 = secret.wrap(&rk.kek().unwrap(), &aad).unwrap();
+        let v2 = secret.wrap(&rk.kek_v2().unwrap(), &aad).unwrap();
+        for wrapped in [&old_v1, &v1, &v2] {
+            let out = rk.unwrap_account(wrapped).unwrap();
+            assert_eq!(*out.to_bytes(), *secret.to_bytes());
+        }
+        // Another phrase opens none.
+        let other = RecoveryKey::generate();
+        for wrapped in [&old_v1, &v1, &v2] {
+            assert!(other.unwrap_account(wrapped).is_err());
+        }
     }
 
     #[test]
