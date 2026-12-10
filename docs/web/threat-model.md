@@ -52,6 +52,6 @@ What Labterm Web protects, from whom, and where it stops. Update it when a new w
 
 | Secret | Where | Rotation |
 | --- | --- | --- |
-| Relay ticket signing key (Ed25519) | `*_FILE` secret in the cluster (SOPS) | Any time: tickets live 30 s |
+| Relay ticket signing key (ML-DSA-87 seed) | `*_FILE` secret in the cluster (SOPS) | Any time: tickets live 30 s |
 | Release manifest signing key (Ed25519) | GitHub `release` environment | TODO(Mike): rotation plan, key published in the loader |
 | Authentik client for the relay and opkssh | Authentik; the relay holds no client secret (public client, PKCE) | n/a |

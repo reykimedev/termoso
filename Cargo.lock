@@ -5840,6 +5840,7 @@ dependencies = [
  "futures-util",
  "ipnet",
  "jsonwebtoken",
+ "labterm-crypto",
  "labterm-relay-proto",
  "rand_core 0.6.4",
  "reqwest 0.13.5",
@@ -5860,8 +5861,7 @@ name = "labterm-relay-proto"
 version = "0.12.1"
 dependencies = [
  "base64 0.23.1",
- "ed25519-dalek 3.0.0",
- "rand_core 0.6.4",
+ "labterm-crypto",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

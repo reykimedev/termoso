@@ -17,8 +17,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
-use ed25519_dalek::SigningKey;
 use futures_util::{SinkExt, StreamExt};
+use labterm_crypto::suite2::{SigningKeyPair, VerifyingKey};
 use labterm_relay_proto::{Claims, MAX_TICKET_IPS, TICKET_VERSION};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -36,7 +36,10 @@ const MAX_HOST_LEN: usize = 253;
 pub struct Relay {
     pub allowlist: Allowlist,
     pub verifier: Verifier,
-    pub key: SigningKey,
+    /// ML-DSA-87 ticket key.
+    pub key: SigningKeyPair,
+    /// Its public half, derived once.
+    verify_key: VerifyingKey,
     pub origins: Vec<String>,
     pub limits: Limits,
     pub metrics: Metrics,
@@ -46,10 +49,16 @@ pub struct Relay {
 }
 
 impl Relay {
-    pub fn new(config: &Config, allowlist: Allowlist, verifier: Verifier, key: SigningKey) -> Self {
+    pub fn new(
+        config: &Config,
+        allowlist: Allowlist,
+        verifier: Verifier,
+        key: SigningKeyPair,
+    ) -> Self {
         Self {
             allowlist,
             verifier,
+            verify_key: key.public(),
             key,
             origins: config.allowed_origins.clone(),
             limits: config.limits.clone(),
@@ -349,7 +358,17 @@ async fn issue_ticket(
         exp: now() + r.limits.ticket_seconds,
         jti: random_id(),
     };
-    let ticket = labterm_relay_proto::sign(&r.key, &claims);
+    let ticket = match labterm_relay_proto::sign(&r.key, &claims) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!(event = "ticket.sign_failed", detail = %e);
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ticket",
+                "ticket could not be signed",
+            );
+        }
+    };
     r.metrics.tickets_issued.fetch_add(1, Ordering::Relaxed);
     tracing::info!(target: "audit", event = "ticket.issued", sub = %who.sub, user = %who.name,
         groups = ?who.groups, %target, ips = ?ips, port = req.port, %origin);
@@ -442,12 +461,7 @@ async fn connect(
     let Ok(Query(q)) = query else {
         return fail(StatusCode::BAD_REQUEST, "ticket", "ticket missing");
     };
-    let claims = match labterm_relay_proto::verify(
-        &r.key.verifying_key(),
-        &q.ticket,
-        &origin,
-        now(),
-    ) {
+    let claims = match labterm_relay_proto::verify(&r.verify_key, &q.ticket, &origin, now()) {
         Ok(c) => c,
         Err(e) => {
             r.metrics.connect_denied("ticket");
