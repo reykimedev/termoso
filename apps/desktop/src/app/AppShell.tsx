@@ -133,10 +133,9 @@ function UnlockedShell() {
 
   useSyncNotices();
   useCloudSyncEvents();
-  // Vault rail + sections on every tab; next to terminals the sections shrink to icons
-  // unless the full sidebar was chosen there (Ctrl+Shift+B).
+  // Vault rail + sections on every tab. Collapsed (Ctrl+Shift+B) they shrink to icons,
+  // on pages and next to terminals alike, so the choice holds when switching tabs.
   const navExpanded = useNavExpanded();
-  const stripNav = !home && !sftp && !navExpanded;
   useEffect(() => {
     startTerminalEvents(queryClient);
     startMultiplayerEvents();
@@ -190,7 +189,7 @@ function UnlockedShell() {
       <TopBar />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         <VaultRail />
-        <Sidebar compact={stripNav} collapsible={!home && !sftp} />
+        <Sidebar compact={!navExpanded} />
         <Box
           sx={{
             flex: 1,

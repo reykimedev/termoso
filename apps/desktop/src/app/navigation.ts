@@ -92,20 +92,21 @@ export const navStore = createStore<NavState>({
 
 export const useNav = <S>(selector: (s: NavState) => S) => useStore(navStore, selector);
 
-// On terminal tabs the sidebar shrinks to an icon strip; Ctrl+Shift+B (or the strip's
-// expand button) shows the full sidebar there. Remembered per device.
+// The sidebar is either full or an icon strip, the same on pages and terminal tabs;
+// Ctrl+Shift+B or the collapse/expand button switches it. Remembered per device; with
+// nothing stored it starts full, so pages look as before until someone collapses it.
 const NAV_EXPANDED_KEY = "labterm.navExpanded";
 const navExpandedStore = createStore<{ expanded: boolean }>({
   expanded: (() => {
     try {
-      return localStorage.getItem(NAV_EXPANDED_KEY) === "1";
+      return localStorage.getItem(NAV_EXPANDED_KEY) !== "0";
     } catch {
-      return false;
+      return true;
     }
   })(),
 });
 
-/** Full sidebar on terminal tabs instead of the icon strip. */
+/** Full sidebar instead of the icon strip, on every tab. */
 export const useNavExpanded = () => useStore(navExpandedStore, (s) => s.expanded);
 
 export function toggleNavExpanded() {
