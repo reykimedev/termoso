@@ -90,7 +90,7 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "ze
 p384 = { version = "0.13", default-features = false, features = ["arithmetic", "hash2curve", "voprf"] }
 crypto_box = { version = "0.9", features = ["seal"] }
 hkdf = "0.12"
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 aws-lc-rs = "1"
 aws-lc-sys = "0.47"
@@ -116,7 +116,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 figment = { version = "0.10", features = ["env", "toml"] }
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder", "hostname", "pool"] }
-metrics = "0.24"
+metrics = "0.25"
 # Labterm Web relay (crates/labterm-relay): no default TLS, rustls with ring, no C toolchain.
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 ipnet = { version = "2", features = ["serde"] }
@@ -125,7 +125,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Maintained fork of serde_yaml (deprecated; unsafe-libyaml is unmaintained, RUSTSEC-2024-0449).
 serde_norway = "0.9"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 url = "2"
 bytes = "1"
 http = "1"
