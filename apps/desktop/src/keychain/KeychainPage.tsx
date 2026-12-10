@@ -43,7 +43,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { PersonalLinks } from "./PersonalLinks";
+import { PersonalLinkPanel, PersonalLinks } from "./PersonalLinks";
 import { SecretsSection } from "./SecretsSection";
 import {
   KeychainTransferDialog,
@@ -52,6 +52,7 @@ import {
 } from "./KeychainTransferDialog";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
+import ChecklistRoundedIcon from "@mui/icons-material/ChecklistRounded";
 import { Page } from "@/components/PageHeader";
 import {
   ActionMenu,
@@ -69,6 +70,7 @@ import * as ipc from "@/ipc/commands";
 import { ImportFromHostDialog } from "./ImportFromHostDialog";
 import {
   useHosts,
+  useOverlays,
   useIdentities,
   useKeychainView,
   useSaveSettings,
@@ -123,7 +125,8 @@ type Panel =
   | { kind: "fido2" }
   | { kind: "agent" }
   | { kind: "opkssh" }
-  | { kind: "oidcProviders"; back?: Panel };
+  | { kind: "oidcProviders"; back?: Panel }
+  | { kind: "link"; id: string | null };
 
 type Dialog =
   | { kind: "none" }
@@ -159,6 +162,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const sshKeys = useSshKeys(vaultId);
   const identities = useIdentities(vaultId);
   const hosts = useHosts(vaultId);
+  const overlays = useOverlays();
   const settings = useSettings();
   const saveSettings = useSaveSettings();
 
@@ -285,6 +289,10 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const editing =
     panel.kind === "editKey" ? (keyList.find((k) => k.id === panel.id) ?? null) : null;
   const providersBack = panel.kind === "oidcProviders" ? panel.back : undefined;
+  const editingLink =
+    panel.kind === "link" && panel.id !== null
+      ? ((overlays.data ?? []).find((o) => o.id === panel.id) ?? null)
+      : null;
   const editingIdentity =
     panel.kind === "identity" && panel.id !== null
       ? (idList.find((i) => i.id === panel.id) ?? null)
@@ -303,22 +311,30 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       else next.add(id);
       return next;
     });
-  const clearSelection = () => setChecked(new Set());
+  /** "Select" in the toolbar: plain clicks pick cards until the selection is cleared. */
+  const [selecting, setSelecting] = useState(false);
+  const clearSelection = () => {
+    setChecked(new Set());
+    setSelecting(false);
+  };
   const selectAll = () =>
     setChecked(
       new Set([...shownKeys.map((k) => `k:${k.id}`), ...shownIds.map((i) => `i:${i.id}`)]),
     );
   useEffect(() => {
-    if (selCount === 0) return;
+    if (selCount === 0 && !selecting) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setChecked(new Set());
+      if (e.key === "Escape") {
+        setChecked(new Set());
+        setSelecting(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selCount]);
+  }, [selCount, selecting]);
   /** Ctrl/Cmd/Shift-click selects; while a selection exists, a plain click adds to it. */
   const selectClick = (e: MouseEvent<HTMLElement>, id: string) => {
-    if (e.ctrlKey || e.metaKey || e.shiftKey || selCount > 0) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || selCount > 0 || selecting) {
       toggle(id);
       return true;
     }
@@ -710,6 +726,14 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 />
               ) : null}
               <ToolIconButton
+                title={tr("Select several (to move or copy to another vault)")}
+                active={selecting || selCount > 0}
+                disabled={!vaultId}
+                onClick={() => (selecting || selCount > 0 ? clearSelection() : setSelecting(true))}
+              >
+                <ChecklistRoundedIcon fontSize="small" />
+              </ToolIconButton>
+              <ToolIconButton
                 title={tr("Search")}
                 active={searchOpen}
                 onClick={() => {
@@ -747,14 +771,16 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
-        {selCount > 0 && (
+        {(selCount > 0 || selecting) && (
           <Box
             role="toolbar"
             aria-label={tr("Selection")}
             sx={{
               display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
               gap: 1,
+              "& .MuiButton-root": { whiteSpace: "nowrap" },
               px: 3,
               py: 0.75,
               bgcolor: "surface.high",
@@ -763,13 +789,15 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             }}
           >
             <Typography variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
-              {tr("{what} selected", { what: keychainWhat(selKeys.length, selIds.length) })}
+              {selCount === 0
+                ? tr("Click keys and credentials to select them")
+                : tr("{what} selected", { what: keychainWhat(selKeys.length, selIds.length) })}
             </Typography>
             <Button
               size="small"
               variant="tonal"
               startIcon={<DriveFileMoveOutlinedIcon />}
-              disabled={readOnly}
+              disabled={readOnly || selCount === 0}
               onClick={() => setTransfer({ keys: selKeys, identities: selIds, mode: "move" })}
             >
               {tr("Move to vault…")}
@@ -779,6 +807,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               variant="text"
               color="inherit"
               startIcon={<LibraryAddOutlinedIcon />}
+              disabled={selCount === 0}
               onClick={() => setTransfer({ keys: selKeys, identities: selIds, mode: "copy" })}
             >
               {tr("Copy to vault…")}
@@ -946,7 +975,16 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                   )}
                 </Box>
               )}
-              {!query && <PersonalLinks />}
+              {!query && vaultId && (
+                <PersonalLinks
+                  vaultId={vaultId}
+                  vaultKind={vault.data?.kind ?? "local"}
+                  dense={view === "list"}
+                  selectedId={panel.kind === "link" ? panel.id : null}
+                  onOpen={(id) => openPanel({ kind: "link", id })}
+                  onNew={() => openPanel({ kind: "link", id: null })}
+                />
+              )}
               {query && shownKeys.length === 0 && shownIds.length === 0 && (
                 <EmptyState
                   compact
@@ -1060,6 +1098,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             });
           }}
         />
+      )}
+      {panel.kind === "link" && (panel.id === null || editingLink) && (
+        <PersonalLinkPanel key={panel.id ?? "new"} link={editingLink} onClose={closePanel} />
       )}
       {vaultId && panel.kind === "oidcProviders" && (
         <OidcProvidersPanel
