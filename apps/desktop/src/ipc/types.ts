@@ -473,6 +473,8 @@ export interface HostCard {
   vaultId: Uuid;
   label: string;
   address: string;
+  /** The host's other addresses (the card shows "+N"). */
+  extraAddresses?: string[];
   groupId: Uuid | null;
   groupPath: string[];
   /** Primary protocol: `ssh` unless the host is Telnet-only. */
@@ -607,6 +609,8 @@ export interface HostForm {
   vaultId: Uuid;
   label: string;
   address: string;
+  /** Other addresses (IPv4, IPv6 or names, at most 8), raced with `address` on connect. */
+  extraAddresses?: string[];
   groupId: Uuid | null;
   /** The host has an SSH section (the SSH fields below belong to it). */
   ssh: boolean;
@@ -1006,6 +1010,7 @@ export function emptyHostForm(vaultId: Uuid, groupId: Uuid | null): HostForm {
     icon: null,
     color: null,
     ipVersion: "auto",
+    extraAddresses: [],
     agentForwarding: false,
     forwardX11: false,
     startupSnippetId: null,

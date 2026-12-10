@@ -155,6 +155,11 @@ pub struct ConnectOptions {
     pub progress: Option<Arc<dyn ConnectProgress>>,
     /// Address family to dial when the host name resolves to both.
     pub ip_version: IpVersion,
+    /// The host's other addresses (`Host.extra_addresses`), raced with what
+    /// `target.host` resolves to on the direct path, the LAN check and the
+    /// VPN path. The host key is still checked against `target.host`'s pins:
+    /// the key proves which machine answered, whichever address it was.
+    pub extra_addresses: Vec<String>,
 }
 
 /// Which resolved addresses to try for the direct TCP leg, and in what
@@ -280,6 +285,7 @@ impl ConnectOptions {
             post_quantum_kex: true,
             progress: None,
             ip_version: IpVersion::Auto,
+            extra_addresses: Vec::new(),
         }
     }
 }
@@ -485,8 +491,9 @@ impl SshClient {
                     }
                 }
                 opts.report(ConnectPhase::Connecting { via: t.label() });
+                let hosts = crate::transport::host_list(&opts.target.host, &opts.extra_addresses);
                 return t
-                    .dial_family(&opts.target.host, opts.target.port, opts.ip_version)
+                    .dial_addresses(&hosts, opts.target.port, opts.ip_version)
                     .await
                     .map(proxy::ProxyStream::Transport);
             }
@@ -516,11 +523,13 @@ impl SshClient {
                 None => {
                     opts.report(ConnectPhase::Resolving);
                     let resolving = Instant::now();
-                    let addrs = opts.ip_version.arrange(
-                        tokio::net::lookup_host((opts.target.host.as_str(), opts.target.port))
-                            .await?
-                            .collect(),
-                    );
+                    let addrs = crate::net::candidates(
+                        &opts.target.host,
+                        &opts.extra_addresses,
+                        opts.target.port,
+                        opts.ip_version,
+                    )
+                    .await?;
                     tracing::debug!(
                         host = %opts.target.host,
                         addrs = addrs.len(),

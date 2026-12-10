@@ -433,6 +433,10 @@ struct HostRow: View {
         if host.protocol != "ssh" {
             text += " · \(host.protocol)"
         }
+        // "+2": the host has two other addresses besides the one shown.
+        if host.extraAddressCount > 0 {
+            text += " · +\(host.extraAddressCount)"
+        }
         if showPath, !host.groupPath.isEmpty {
             text = host.groupPath.joined(separator: " / ") + " · " + text
         }

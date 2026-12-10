@@ -365,6 +365,7 @@ private fun HostForm(
                     stringResource(R.string.hostname_or_ip_address),
                     keyboard = KeyboardType.Uri,
                 )
+                ExtraAddressRows(draft.extraAddresses) { list -> vm.update { it.copy(extraAddresses = list) } }
             }
             RowDivider()
             ChevronRow(
@@ -1766,6 +1767,50 @@ private fun WebSection(
                     onPick = { id -> onChange(draft.copy(transportId = id)) },
                 )
             }
+        }
+    }
+}
+
+/** Most other addresses a host can have (`labterm_core::net::MAX_EXTRA_ADDRESSES`). */
+private const val MAX_EXTRA_ADDRESSES = 8
+
+/** `IPv4`, `IPv6` or `Name`, read from what was typed; null while the row is empty. */
+internal fun addressKind(a: String): String? {
+    val s = a.trim().removeSurrounding("[", "]")
+    return when {
+        s.isEmpty() -> null
+        Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(s) -> "IPv4"
+        s.contains(':') -> "IPv6"
+        else -> "Name"
+    }
+}
+
+/**
+ * The host's other addresses, raced with the main one on connect. The host key is still checked
+ * against the main address's pins, whichever address answers.
+ */
+@Composable
+private fun ExtraAddressRows(value: List<String>, onChange: (List<String>) -> Unit) {
+    value.forEachIndexed { i, a ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = a,
+                onValueChange = { v -> onChange(value.toMutableList().also { it[i] = v }) },
+                label = { Text(stringResource(R.string.other_ip_or_hostname)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+            addressKind(a)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton(onClick = { onChange(value.filterIndexed { j, _ -> j != i }) }) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.remove_address))
+            }
+        }
+    }
+    if (value.size < MAX_EXTRA_ADDRESSES) {
+        TextButton(onClick = { onChange(value + "") }) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Text(stringResource(R.string.add_address))
         }
     }
 }

@@ -43,6 +43,8 @@ pub struct TelnetOptions {
     pub timeout: Duration,
     /// Address family to use when the host resolves to both.
     pub ip_version: IpVersion,
+    /// The host's other addresses, raced with what `host` resolves to.
+    pub extra_addresses: Vec<String>,
     /// Optional SOCKS/HTTP proxy for the TCP leg.
     pub proxy: Option<crate::ssh::proxy::ProxyConfig>,
 }
@@ -202,11 +204,13 @@ impl TelnetTerminal {
                 };
                 return Ok(s);
             }
-            let addrs = opts.ip_version.arrange(
-                tokio::net::lookup_host((opts.host.as_str(), opts.port))
-                    .await?
-                    .collect(),
-            );
+            let addrs = crate::net::candidates(
+                &opts.host,
+                &opts.extra_addresses,
+                opts.port,
+                opts.ip_version,
+            )
+            .await?;
             if addrs.is_empty() {
                 return Err(CoreError::Terminal(format!(
                     "telnet: {} did not resolve to any {} address",
@@ -363,6 +367,7 @@ mod tests {
             size: TermSize { cols: 80, rows: 24 },
             timeout: Duration::from_secs(5),
             ip_version,
+            extra_addresses: Vec::new(),
             proxy: None,
         }
     }

@@ -1060,6 +1060,34 @@ async fn unknown_host_key_is_rejected_by_strict_prompt() {
     ));
 }
 
+/// A host whose main name doesn't answer connects through an extra address,
+/// and its key is checked against the pins of the main name, not of the
+/// address that answered: a pin for that address alone is not enough.
+#[tokio::test]
+async fn extra_address_connects_and_checks_the_main_names_pin() {
+    let h = start().await;
+    let main = "nas.invalid";
+    let opts = || {
+        let mut o = h.opts(Arc::new(StrictPrompt));
+        o.target.host = main.into();
+        o.extra_addresses = vec!["127.0.0.1".into()];
+        o.auth
+            .push(AuthMethod::Password(Zeroizing::new(PASSWORD.into())));
+        o
+    };
+    // Pinned under the extra address only: refused.
+    h.kh.trust("127.0.0.1", h.port, &h.host_key).unwrap();
+    let err = SshClient::connect(opts()).await.err().unwrap();
+    assert!(matches!(err, CoreError::HostKeyRejected { .. }), "{err:?}");
+    // Pinned under the main name: connects through 127.0.0.1.
+    h.kh.trust(main, h.port, &h.host_key).unwrap();
+    let c = SshClient::connect(opts()).await.unwrap();
+    assert_eq!(
+        c.peer_addr().map(|a| a.ip().to_string()).as_deref(),
+        Some("127.0.0.1")
+    );
+}
+
 /// Stands in for an in-app overlay network: records what it was asked to
 /// dial and connects to the test server on loopback instead.
 struct LoopbackTransport {
@@ -1200,6 +1228,7 @@ async fn lan_check_reports_what_direct_at_home_would_do() {
         host: host.into(),
         port,
         ip_version: IpVersion::Auto,
+        extra_addresses: Vec::new(),
         known_hosts: h.kh.clone(),
         post_quantum_kex: true,
     };

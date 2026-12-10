@@ -429,6 +429,9 @@
     <string name="environment_variables">Environment variables</string>
     <string name="value_">Value</string>
     <string name="add_variable">Add variable</string>
+    <string name="add_address">Add address</string>
+    <string name="remove_address">Remove address</string>
+    <string name="other_ip_or_hostname">Other IP or hostname</string>
     <string name="notes">Notes</string>
     <string name="ssh_id_handle">SSH ID handle</string>
     <string name="username_password_key_and_ssh_id_come_from">Username, password, key and SSH ID come from the credential “%1$s”.</string>

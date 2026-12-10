@@ -960,6 +960,7 @@ async fn connect<R: Runtime>(
                     size,
                     timeout: Duration::from_secs(20),
                     ip_version: IpVersion::Auto,
+                    extra_addresses: Vec::new(),
                     proxy: None,
                 })
                 .await?;
@@ -1086,6 +1087,7 @@ async fn connect<R: Runtime>(
                     size,
                     timeout: Duration::from_secs(20),
                     ip_version: IpVersion::parse(&resolved.host.data.ip_version),
+                    extra_addresses: resolved.host.data.extra_addresses.clone(),
                     proxy: match &resolved.proxy {
                         Some(p) => Some(proxy_config(&state, &p.data)?),
                         None => None,
@@ -1845,6 +1847,12 @@ async fn ssh_connect<R: Runtime>(
             })),
             ip_version: resolved
                 .map(|r| IpVersion::parse(&r.host.data.ip_version))
+                .unwrap_or_default(),
+            // Only when the host's own address is dialed: a jump-host leg or
+            // an overridden address has its own list (none).
+            extra_addresses: resolved
+                .filter(|r| r.host.data.address.trim() == target.host)
+                .map(|r| r.host.data.extra_addresses.clone())
                 .unwrap_or_default(),
         };
 

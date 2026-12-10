@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -154,4 +155,28 @@ func race(ctx context.Context, dial dialFunc, network string, targets []string) 
 		}
 	}
 	return nil, -1, lastErr
+}
+
+// splitHosts turns the host argument of a dial into the addresses to try:
+// one name or IP, or a host's main address and its extra ones separated by
+// commas (no name or IP holds a comma). Empty entries and IP literals of a
+// family the setting excludes are dropped; names stay, their lookup filters
+// by family. The order is kept: main address first.
+func splitHosts(host string, f family) []string {
+	var out []string
+	for _, h := range strings.Split(host, ",") {
+		h = strings.TrimSpace(h)
+		h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+		if h == "" {
+			continue
+		}
+		if ip, err := netip.ParseAddr(h); err == nil {
+			ip = ip.Unmap()
+			if (f == famOnly4 && !ip.Is4()) || (f == famOnly6 && !ip.Is6()) {
+				continue
+			}
+		}
+		out = append(out, h)
+	}
+	return out
 }

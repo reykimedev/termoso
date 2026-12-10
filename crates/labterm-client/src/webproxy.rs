@@ -798,6 +798,7 @@ mod route {
                 host: r.host.data.address.clone(),
                 port: r.port(),
                 ip_version: IpVersion::parse(&r.host.data.ip_version),
+                extra_addresses: r.host.data.extra_addresses.clone(),
                 known_hosts: KnownHosts::new(store.clone(), store.local_vault()?.id),
                 post_quantum_kex: false,
             };

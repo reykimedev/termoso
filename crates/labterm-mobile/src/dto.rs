@@ -96,6 +96,9 @@ pub struct HostItem {
     pub vault_id: String,
     pub label: String,
     pub address: String,
+    /// How many other addresses the host has (shown as "+N").
+    #[uniffi(default = 0)]
+    pub extra_address_count: u32,
     pub group_id: Option<String>,
     pub group_path: Vec<String>,
     /// `ssh` | `telnet` | `webdav` | `s3` | `serial` (the primary protocol; `webdav` /
@@ -247,6 +250,7 @@ impl From<hosts::HostCard> for HostItem {
             vault_id: c.vault_id.to_string(),
             label: c.label,
             address: c.address,
+            extra_address_count: u32::try_from(c.extra_addresses.len()).unwrap_or(u32::MAX),
             group_id: c.group_id.map(|g| g.to_string()),
             group_path: c.group_path,
             protocol: c.protocol,
@@ -324,8 +328,11 @@ pub struct HostDraft {
     /// User-chosen colour (`#rrggbb`); `None` keeps the icon colour.
     #[uniffi(default = None)]
     pub color: Option<String>,
-    /// `auto` | `4` | `6`.
+    /// `auto` | `prefer4` | `prefer6` | `4` | `6`.
     pub ip_version: String,
+    /// The host's other addresses (IPv4, IPv6 or names, at most 8).
+    #[uniffi(default = [])]
+    pub extra_addresses: Vec<String>,
     pub agent_forwarding: bool,
     /// Trusted X11 forwarding; kept in sync for desktop, mobile has no local
     /// X server and skips the request.
@@ -653,6 +660,7 @@ impl HostDraft {
             icon: None,
             color: None,
             ip_version: "auto".into(),
+            extra_addresses: Vec::new(),
             agent_forwarding: false,
             forward_x11: false,
             startup_snippet_id: None,
@@ -709,6 +717,7 @@ impl From<hosts::HostForm> for HostDraft {
             icon: f.icon,
             color: f.color,
             ip_version: f.ip_version,
+            extra_addresses: f.extra_addresses,
             agent_forwarding: f.agent_forwarding,
             forward_x11: f.forward_x11,
             startup_snippet_id: f.startup_snippet_id.map(|s| s.to_string()),
@@ -777,6 +786,7 @@ impl HostDraft {
         base.icon = self.icon;
         base.color = self.color;
         base.ip_version = self.ip_version;
+        base.extra_addresses = self.extra_addresses;
         base.agent_forwarding = self.agent_forwarding;
         base.forward_x11 = self.forward_x11;
         base.startup_snippet_id = parse_opt_id(&self.startup_snippet_id)?;
@@ -938,6 +948,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         icon: None,
         color: None,
         ip_version: "auto".into(),
+        extra_addresses: Vec::new(),
         agent_forwarding: false,
         forward_x11: false,
         startup_snippet_id: None,

@@ -121,6 +121,10 @@ pub struct TicketRequest {
     /// Optional, so clients that don't send it keep working.
     #[serde(default, rename = "ipVersion")]
     pub ip_version: Option<String>,
+    /// The host's other addresses (names or IP literals, IPv6 with or without brackets), at
+    /// most [`MAX_TICKET_IPS`]. Each is resolved and checked against the allowlist like `host`.
+    #[serde(default, rename = "extraHosts")]
+    pub extra_hosts: Vec<String>,
 }
 
 /// Which address families to use and which goes first, from the host's IP version setting.
@@ -241,7 +245,21 @@ async fn issue_ticket(
         return fail(StatusCode::BAD_REQUEST, "request", "expected {host, port}");
     };
     let family = Family::parse(req.ip_version.as_deref());
-    if !valid_host(&req.host) || req.port == 0 || family.is_none() {
+    let extra_hosts: Vec<&str> = req
+        .extra_hosts
+        .iter()
+        .map(|h| {
+            h.strip_prefix('[')
+                .and_then(|x| x.strip_suffix(']'))
+                .unwrap_or(h)
+        })
+        .collect();
+    if !valid_host(&req.host)
+        || req.port == 0
+        || family.is_none()
+        || extra_hosts.len() > MAX_TICKET_IPS
+        || !extra_hosts.iter().all(|h| valid_host(h))
+    {
         deny("request");
         return fail(
             StatusCode::BAD_REQUEST,
@@ -262,15 +280,23 @@ async fn issue_ticket(
 
     // Resolve once, here, and bind the ticket to the address: the connect step never resolves
     // again, so DNS can't point an allowed name somewhere else in between.
-    let addrs: Vec<SocketAddr> = match tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::net::lookup_host((req.host.as_str(), req.port)),
-    )
-    .await
-    {
-        Ok(Ok(a)) => a.collect(),
-        _ => vec![],
-    };
+    // The host's own name first, then its extra addresses, all looked up at once.
+    let port = req.port;
+    let lookups = std::iter::once(req.host.as_str())
+        .chain(extra_hosts.iter().copied())
+        .map(|h| async move {
+            match tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((h, port)))
+                .await
+            {
+                Ok(Ok(a)) => a.collect::<Vec<SocketAddr>>(),
+                _ => vec![],
+            }
+        });
+    let addrs: Vec<SocketAddr> = futures_util::future::join_all(lookups)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
     if addrs.is_empty() {
         deny("resolve");
         return fail(

@@ -484,7 +484,7 @@ async fn on_lan(resolved: &ResolvedHost) -> bool {
         return false;
     }
     let ip = labterm_core::ssh::IpVersion::parse(&resolved.host.data.ip_version);
-    !labterm_core::ssh::lan_addresses(address, ip)
+    !labterm_core::ssh::lan_addresses(address, &resolved.host.data.extra_addresses, ip)
         .await
         .1
         .is_empty()

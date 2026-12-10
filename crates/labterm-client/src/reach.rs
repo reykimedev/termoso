@@ -135,6 +135,7 @@ static SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> =
 struct Plan {
     key: Key,
     ip_version: IpVersion,
+    extra_addresses: Vec<String>,
 }
 
 fn plan(store: &Arc<Store>, host_id: Uuid) -> Option<Plan> {
@@ -156,6 +157,7 @@ fn plan(store: &Arc<Store>, host_id: Uuid) -> Option<Plan> {
             network_running: vpn::state(store, t.id) == VpnState::Connected,
         },
         ip_version: IpVersion::parse(&r.host.data.ip_version),
+        extra_addresses: r.host.data.extra_addresses.clone(),
     })
 }
 
@@ -245,7 +247,7 @@ pub fn recheck(host_id: Uuid) {
 }
 
 async fn check(p: &Plan) -> Found {
-    let (resolved, lan) = lan_addresses(&p.key.address, p.ip_version).await;
+    let (resolved, lan) = lan_addresses(&p.key.address, &p.extra_addresses, p.ip_version).await;
     let mut found = Found {
         state: Reach::VpnOff,
         lan_address: None,

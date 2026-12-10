@@ -1511,7 +1511,24 @@ impl TransportDial for Dialer {
     ) -> Pin<Box<dyn std::future::Future<Output = Result<BoxStream>> + Send + 'a>> {
         Box::pin(self.netbird.dial(self, host, port, ip_version))
     }
+
+    /// The library races every address itself (`go/family.go`), so all of
+    /// them go in one dial, comma-separated (no name or IP holds a comma).
+    fn dial_addresses<'a>(
+        &'a self,
+        hosts: &'a [String],
+        port: u16,
+        ip_version: labterm_core::ssh::IpVersion,
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<BoxStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let list = hosts.join(HOST_SEPARATOR);
+            self.netbird.dial(self, &list, port, ip_version).await
+        })
+    }
 }
+
+/// Separates the addresses of one host in a dial (`go/family.go` `splitHosts`).
+pub(crate) const HOST_SEPARATOR: &str = ",";
 
 /// Counts a stream against its node; dropping the last one starts the idle
 /// timer.
