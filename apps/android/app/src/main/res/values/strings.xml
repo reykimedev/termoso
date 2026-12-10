@@ -336,7 +336,7 @@
     <string name="duplicate">Duplicate</string>
     <string name="reconnect">Reconnect</string>
     <string name="auto_reconnect">Reconnect automatically</string>
-    <string name="auto_reconnect_summary">When the network comes back or changes, or the app returns to the front, dropped SSH sessions reconnect with the old screen kept above the new prompt</string>
+    <string name="auto_reconnect_summary">Dropped SSH sessions try again after 2, 5, 15 and 30 s, then every minute until the host is back, and right away when the network or VPN returns or the app comes to the front. The old screen stays above the new prompt. Tabs open when the app quit reopen on start. A retry never asks for a password or sign-in; it waits for your Reconnect.</string>
     <string name="search_in_terminal">Search in terminal</string>
     <string name="search_terminal_hint">Find in scrollback</string>
     <string name="match_n_of_m">%1$d of %2$d</string>
@@ -1400,6 +1400,7 @@
     <string name="files_locked_root_summary">Unlock Labterm to browse SFTP hosts</string>
     <string name="files_unlock_labterm_first">Unlock Labterm first</string>
     <string name="files_host_no_longer_exists">This host no longer exists in Labterm</string>
+    <string name="web_item_gone">This web link no longer exists in Labterm</string>
     <string name="files_connection_timed_out">Connection timed out</string>
     <string name="files_host_key_needs_confirmation">Connect to %1$s from Labterm once to confirm its host key</string>
     <string name="files_host_needs_credentials">%1$s asks for a password. Connect from Labterm and choose to remember it</string>

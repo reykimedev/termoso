@@ -404,6 +404,7 @@ fn app() -> (Arc<LabtermApp>, tempfile::TempDir) {
 fn opts() -> TerminalOptions {
     TerminalOptions {
         admin: false,
+        unattended: false,
         cols: 40,
         rows: 6,
         term_type: String::new(),
@@ -474,6 +475,7 @@ fn connecting_checks_the_host_vault() {
             other.clone(),
             TerminalOptions {
                 admin: false,
+                unattended: false,
                 transport: Transport::Telnet,
                 ..opts()
             },
@@ -957,6 +959,7 @@ async fn telnet_quick_and_saved_host() {
             local_vault(&app),
             TerminalOptions {
                 admin: false,
+                unattended: false,
                 transport: Transport::Telnet,
                 ..opts()
             },
@@ -1449,6 +1452,7 @@ async fn saved_host_over_mosh() {
             local_vault(&app),
             TerminalOptions {
                 admin: false,
+                unattended: false,
                 transport: Transport::Ssh,
                 ..opts()
             },

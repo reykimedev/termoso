@@ -258,6 +258,13 @@ export async function signIn(id: Uuid) {
   return { identity: result.identity, useUntil };
 }
 
+/** Whether a connection with this key would have to sign in first (no usable certificate). */
+export function needsSignIn(k: Ent<SshKey>): boolean {
+  const s = resolve(k);
+  const sess = sessions.get(k.id);
+  return !(sess?.made === JSON.stringify(s) && sess.useUntil > now() + SLACK_SECS);
+}
+
 /** Before a connection: the auth method for an opkssh key, signing in when needed. */
 export async function preConnect(k: Ent<SshKey>): Promise<Record<string, unknown>> {
   const s = resolve(k);

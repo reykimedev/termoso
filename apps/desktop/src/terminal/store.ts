@@ -40,7 +40,7 @@ import type {
   TabViewMode,
   Uuid,
 } from "@/ipc/types";
-import { errorMessage, isDesktopError } from "@/ipc/types";
+import { NEEDS_USER, errorMessage, isDesktopError } from "@/ipc/types";
 import type { ZmodemKind } from "@/ipc/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { downloadDir } from "@tauri-apps/api/path";
@@ -93,7 +93,6 @@ import { OutputHold } from "./outputHold";
 import { sessionTitle } from "./sessionTitle";
 import { leafState, type LeafState, restoreKeystrokes, withLeafState } from "./restore";
 import {
-  RECONNECT_ATTEMPTS,
   dequeueReconnect as dequeueReconnectQueue,
   enqueueReconnect,
   type ReconnectQueue,
@@ -1842,7 +1841,12 @@ function writeOutput(paneId: Uuid, bytes: Uint8Array) {
   });
 }
 
-function startSession(paneId: Uuid, target: OpenTarget) {
+/**
+ * `unattended`: an automatic reconnect. It never shows a prompt or a sign-in;
+ * when it needs one it stops with `needs_user` and the pane waits for the
+ * user's Reconnect.
+ */
+function startSession(paneId: Uuid, target: OpenTarget, unattended = false) {
   // A web tab opens its web view itself once its pane has a place on screen
   // (see WebPane); there is no terminal session.
   // Dashboards read the cluster themselves (see ClusterPane), and a remote
@@ -1859,7 +1863,7 @@ function startSession(paneId: Uuid, target: OpenTarget) {
   const cols = rt?.term.cols ?? 80;
   const rows = rt?.term.rows ?? 24;
   ipc
-    .terminalOpen(paneId, target, cols, rows, paneOutput(paneId))
+    .terminalOpen(paneId, target, cols, rows, paneOutput(paneId), unattended)
     .then((info) => {
       patchPane(paneId, {
         title: sessionTitle(info),
@@ -1916,7 +1920,8 @@ function startSession(paneId: Uuid, target: OpenTarget) {
         });
         appendLog(paneId, message, "error");
         writeSystemLine(paneId, message, "31");
-        if (retries.has(paneId)) queueReconnect(paneId);
+        if (isDesktopError(e) && e.kind === NEEDS_USER) stopForUser(paneId);
+        else if (retries.has(paneId)) queueReconnect(paneId);
       }
     });
 }
@@ -2047,6 +2052,12 @@ export interface OpenLayoutOptions {
   viewMode?: TabViewMode;
   templateId?: Uuid | null;
   background?: boolean;
+  /**
+   * Reopened by Labterm itself (the previous session on start): connect
+   * without prompts and keep retrying like a dropped session until the host
+   * answers; one that needs a password or sign-in waits for Reconnect.
+   */
+  unattended?: boolean;
 }
 
 /**
@@ -2103,7 +2114,9 @@ export function openLayout(template: LayoutTemplate, opts: OpenLayoutOptions = {
   }));
   for (const { paneId, target } of opened) {
     applyPaneLook(paneId);
-    startSession(paneId, target);
+    if (opts.unattended && (target.kind === "host" || target.kind === "quick"))
+      retries.set(paneId, 0);
+    startSession(paneId, target, opts.unattended);
   }
   return tab.id;
 }
@@ -2582,7 +2595,52 @@ function resumeDropped() {
     // A fresh round of attempts, starting now.
     retries.set(id, 0);
     dequeueReconnect(id);
-    void reconnectPane(id);
+    void reconnectPane(id, true);
+  }
+}
+
+/** An automatic attempt needed a password, host key or sign-in: wait for the user's Reconnect. */
+function stopForUser(paneId: Uuid) {
+  retries.delete(paneId);
+  dropped.delete(paneId);
+  dequeueReconnect(paneId);
+  writeSystemLine(paneId, tr("[press Reconnect to sign in and reconnect]"), "33");
+}
+
+// A VPN network that comes back changes nothing the OS reports (the embedded
+// client is not a system VPN), so while sessions wait, watch the networks'
+// states and retry when one reaches "connected".
+const VPN_WATCH_MS = 5_000;
+let vpnWatch: ReturnType<typeof setInterval> | null = null;
+let vpnSeen = new Map<Uuid, string>();
+
+function watchVpnWhileDropped() {
+  if (dropped.size === 0) {
+    if (vpnWatch) clearInterval(vpnWatch);
+    vpnWatch = null;
+    vpnSeen = new Map();
+    return;
+  }
+  if (vpnWatch) return;
+  vpnWatch = setInterval(() => void checkVpnBack(), VPN_WATCH_MS);
+}
+
+async function checkVpnBack() {
+  if (dropped.size === 0) return watchVpnWhileDropped();
+  try {
+    if (!(await ipc.vpnAvailable())) return;
+    const ids = (await ipc.vpnNetworks(null)).map((n) => n.id);
+    if (!ids.length) return;
+    const states = await ipc.vpnStates(ids);
+    let back = false;
+    for (const [id, st] of Object.entries(states)) {
+      const before = vpnSeen.get(id);
+      if (st.state === "connected" && before !== undefined && before !== "connected") back = true;
+      vpnSeen.set(id, st.state);
+    }
+    if (back) resumeDropped();
+  } catch {
+    // No VPN support here (Labterm Web) or the vault is locked: the timer still retries.
   }
 }
 
@@ -2597,14 +2655,13 @@ function autoReconnects(pane: Pane): boolean {
 /**
  * A live session dropped without the user asking for it: put the pane on the
  * reconnection queue. Panes that joined while a countdown is running share it.
+ * It stays there until the host is back, the tab closes or the user stops it.
  */
 function queueReconnect(paneId: Uuid) {
   const attempts = retries.get(paneId) ?? 0;
-  if (attempts >= RECONNECT_ATTEMPTS) {
-    retries.delete(paneId);
-    return;
-  }
   retries.set(paneId, attempts);
+  dropped.add(paneId);
+  watchVpnWhileDropped();
   update((s) => {
     const reconnect = enqueueReconnect(s.reconnect, paneId, attempts, Date.now());
     return reconnect === s.reconnect ? s : { ...s, reconnect };
@@ -2616,16 +2673,17 @@ function armReconnectTimer() {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   const q = terminalStore.get().reconnect;
   if (!q) return;
-  reconnectTimer = setTimeout(fireReconnect, Math.max(0, q.dueAt - Date.now()));
+  reconnectTimer = setTimeout(() => fireReconnect(true), Math.max(0, q.dueAt - Date.now()));
 }
 
-function fireReconnect() {
+/** `unattended`: the countdown ran out, nobody pressed Reconnect. */
+function fireReconnect(unattended: boolean) {
   reconnectTimer = null;
   const q = terminalStore.get().reconnect;
   update((s) => ({ ...s, reconnect: null }));
   for (const id of q?.paneIds ?? []) {
     retries.set(id, (retries.get(id) ?? 0) + 1);
-    void reconnectPane(id);
+    void reconnectPane(id, unattended);
   }
 }
 
@@ -2643,7 +2701,7 @@ function dequeueReconnect(paneId: Uuid) {
 /** Snackbar "Reconnect": try every queued pane right away. */
 export function reconnectNow() {
   if (reconnectTimer) clearTimeout(reconnectTimer);
-  fireReconnect();
+  fireReconnect(false);
 }
 
 /** Snackbar "Close terminal": drop every queued pane. */
@@ -2670,9 +2728,10 @@ export function dismissReconnect() {
 
 /**
  * Open a new session to the pane's target in the same xterm, keeping the
- * scrollback; the pane id stays the session id.
+ * scrollback; the pane id stays the session id. `unattended` for the
+ * automatic attempts (see `startSession`).
  */
-export async function reconnectPane(paneId: Uuid) {
+export async function reconnectPane(paneId: Uuid, unattended = false) {
   const pane = terminalStore.get().panes[paneId];
   if (!pane || pane.status === "connecting" || pane.status === "connected") return;
   dequeueReconnect(paneId);
@@ -2704,7 +2763,7 @@ export async function reconnectPane(paneId: Uuid) {
   writeSystemLine(paneId, tr("Reconnecting…"));
   await ipc.terminalClose(paneId).catch(() => undefined);
   if (terminalStore.get().panes[paneId]?.status !== "connecting") return;
-  startSession(paneId, pane.target);
+  startSession(paneId, pane.target, unattended);
 }
 
 function removePane(paneId: Uuid) {
@@ -3127,8 +3186,8 @@ function onSessionEvent(ev: SessionEvent) {
         appendLog(ev.id, ev.message, "error");
         writeSystemLine(ev.id, ev.message, "31");
         if (wasLive) reportDrop(ev.id);
-        if (wasLive && autoReconnects(pane)) dropped.add(ev.id);
-        if ((wasLive && autoReconnects(pane)) || retries.has(ev.id)) queueReconnect(ev.id);
+        if (ev.kind === NEEDS_USER) stopForUser(ev.id);
+        else if ((wasLive && autoReconnects(pane)) || retries.has(ev.id)) queueReconnect(ev.id);
       }
       break;
     case "closed":

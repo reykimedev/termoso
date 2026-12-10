@@ -125,8 +125,9 @@ pub struct MobileSettings {
     pub term_type: String,
     #[serde(default = "default_true")]
     pub terminal_bell: bool,
-    /// Reconnect dropped SSH sessions by itself when the network comes back or changes, or the app
-    /// returns to the foreground.
+    /// Reconnect dropped SSH sessions by itself (see `reconnect_delay_ms`), again
+    /// when the network or a VPN network comes back or the app returns to the foreground, and
+    /// reopen the tabs that were open when the app quit.
     #[serde(default = "default_true")]
     pub auto_reconnect: bool,
     #[serde(default = "default_true")]

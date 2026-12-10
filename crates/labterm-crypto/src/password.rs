@@ -20,7 +20,7 @@
 //! format change, and pass what they read through [`PasswordKdfParams::check`].
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use sha2::Sha512;
+use sha2_011::Sha512;
 use zeroize::Zeroizing;
 
 use crate::CryptoError;

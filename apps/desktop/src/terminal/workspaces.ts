@@ -142,6 +142,20 @@ function persist(immediate = false) {
   }
 }
 
+/**
+ * With auto reconnect on, the tabs that were open when Labterm quit come back
+ * by themselves, unless something is open already (a reloaded window whose
+ * sessions still run, a deep link).
+ */
+async function reopensOnStart(): Promise<boolean> {
+  try {
+    const [settings, live] = await Promise.all([ipc.settingsGet(), ipc.sessionsList()]);
+    return settings.autoReconnect && live.length === 0 && terminalStore.get().tabs.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 let started = false;
 
 /** Load templates and the previous session, then mirror open tabs to the store. */
@@ -150,10 +164,11 @@ export function startWorkspaces() {
   started = true;
   void ipc
     .workspacesGet()
-    .then((st) => {
+    .then(async (st) => {
       const previous = st.lastSession && st.lastSession.tabs.length > 0 ? st.lastSession : null;
       lastSaved = JSON.stringify({ templates: st.templates, tabs: previous?.tabs ?? [] });
       update((w) => ({ ...w, loaded: true, templates: st.templates, previous }));
+      if (previous && (await reopensOnStart())) restorePrevious(true);
     })
     .catch(() => update((w) => ({ ...w, loaded: true })))
     .finally(() => persist());
@@ -333,8 +348,11 @@ export function tabDiffersFromTemplate(tab: TerminalTab, s: TerminalState): bool
 
 // ───────────────────────────── previous session ─────────────────────────────
 
-/** Reopen every tab from the previous session; the first one becomes active. */
-export function restorePrevious(): number {
+/**
+ * Reopen every tab from the previous session; the first one becomes active.
+ * `unattended` when Labterm does it by itself on start (see `OpenLayoutOptions`).
+ */
+export function restorePrevious(unattended = false): number {
   const snap = workspacesStore.get().previous;
   if (!snap) return 0;
   update((s) => ({ ...s, previous: null }));
@@ -345,6 +363,7 @@ export function restorePrevious(): number {
       viewMode: tab.viewMode,
       templateId: templateById(tab.templateId) ? tab.templateId : null,
       background: first !== null,
+      unattended,
     });
     first ??= id;
   }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  RECONNECT_ATTEMPTS,
   dequeueReconnect,
   disconnectedLabel,
   enqueueReconnect,
@@ -11,11 +10,15 @@ const A = "00000000-0000-0000-0000-00000000000a";
 const B = "00000000-0000-0000-0000-00000000000b";
 
 describe("reconnectDelayMs", () => {
-  it("starts at 30 s and caps at 60 s", () => {
-    expect(reconnectDelayMs(1)).toBe(30_000);
-    expect(reconnectDelayMs(2)).toBe(60_000);
-    expect(reconnectDelayMs(3)).toBe(60_000);
-    expect(reconnectDelayMs(RECONNECT_ATTEMPTS)).toBe(60_000);
+  // Same numbers as labterm_client::reconnect::delay_ms.
+  it("starts fast and settles at a minute for good", () => {
+    expect(reconnectDelayMs(0)).toBe(2_000);
+    expect(reconnectDelayMs(1)).toBe(2_000);
+    expect(reconnectDelayMs(2)).toBe(5_000);
+    expect(reconnectDelayMs(3)).toBe(15_000);
+    expect(reconnectDelayMs(4)).toBe(30_000);
+    expect(reconnectDelayMs(5)).toBe(60_000);
+    expect(reconnectDelayMs(500)).toBe(60_000);
   });
 });
 
@@ -23,32 +26,33 @@ describe("enqueueReconnect", () => {
   it("opens a countdown for the first dropped pane", () => {
     expect(enqueueReconnect(null, A, 0, 1_000)).toEqual({
       paneIds: [A],
-      dueAt: 31_000,
-      delayMs: 30_000,
-      attemptsLeft: RECONNECT_ATTEMPTS,
+      dueAt: 3_000,
+      delayMs: 2_000,
+      attempt: 1,
     });
   });
 
-  it("uses the longer wait after the first failed attempt", () => {
-    const q = enqueueReconnect(null, A, 1, 0);
-    expect(q?.delayMs).toBe(60_000);
-    expect(q?.attemptsLeft).toBe(RECONNECT_ATTEMPTS - 1);
+  it("waits longer after each failed attempt", () => {
+    expect(enqueueReconnect(null, A, 1, 0).delayMs).toBe(5_000);
+    expect(enqueueReconnect(null, A, 3, 0).delayMs).toBe(30_000);
   });
 
-  it("gives up after the last attempt", () => {
-    expect(enqueueReconnect(null, A, RECONNECT_ATTEMPTS, 0)).toBeNull();
-    expect(enqueueReconnect(null, A, RECONNECT_ATTEMPTS + 1, 0)).toBeNull();
+  it("never gives up", () => {
+    const q = enqueueReconnect(null, A, 10_000, 0);
+    expect(q.delayMs).toBe(60_000);
+    expect(q.attempt).toBe(10_001);
   });
 
-  it("lets a second pane join the running countdown without resetting it", () => {
+  it("lets a pane join a countdown that ends sooner without resetting it", () => {
     const first = enqueueReconnect(null, A, 0, 1_000);
-    const both = enqueueReconnect(first, B, 3, 20_000);
-    expect(both).toEqual({
-      paneIds: [A, B],
-      dueAt: 31_000,
-      delayMs: 30_000,
-      attemptsLeft: RECONNECT_ATTEMPTS - 3,
-    });
+    const both = enqueueReconnect(first, B, 3, 2_000);
+    expect(both).toEqual({ paneIds: [A, B], dueAt: 3_000, delayMs: 2_000, attempt: 1 });
+  });
+
+  it("pulls a long countdown in for a fresh drop", () => {
+    const waiting = enqueueReconnect(null, A, 8, 0);
+    const both = enqueueReconnect(waiting, B, 0, 10_000);
+    expect(both).toEqual({ paneIds: [A, B], dueAt: 12_000, delayMs: 2_000, attempt: 1 });
   });
 
   it("is idempotent for a pane already queued", () => {

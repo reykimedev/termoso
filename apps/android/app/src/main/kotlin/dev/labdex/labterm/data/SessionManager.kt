@@ -46,7 +46,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import dev.labdex.labterm.core.TransportState
+import dev.labdex.labterm.core.reconnectDelayMs
 import kotlinx.coroutines.withContext
 
 /**
@@ -268,6 +271,9 @@ class TerminalSession(
  * The foreground service mirrors the session count so Android keeps the process
  * (and the sockets) alive while the user is in another app.
  */
+/** Error kind of an automatic attempt that needed the user (`labterm_mobile::connect::NEEDS_USER`). */
+const val NEEDS_USER = "needs_user"
+
 /** Lines of the old screen shown above a reconnected shell. */
 private const val CARRY_LINES = 300u
 
@@ -294,8 +300,133 @@ class SessionManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var reconnectJob: Job? = null
 
+    /** Pending automatic attempt per session id (see [retryAfter]). */
+    private val retryJobs = HashMap<String, Job>()
+    /** State watcher per open session (see [watchDrops]). */
+    private val watchers = HashMap<String, Job>()
+    private val _waiting = MutableStateFlow<Set<String>>(emptySet())
+    /** Sessions that dropped and wait for their next automatic attempt; a host tap attaches to them. */
+    val waiting: StateFlow<Set<String>> = _waiting.asStateFlow()
+    private var vpnWatch: Job? = null
+
     init {
         watchNetwork()
+        // Dispatched, not immediate: the rest of the manager is set up first.
+        scope.launch(Dispatchers.Main) { restoreOnStart() }
+    }
+
+    private fun autoReconnectOn() = repo.settings.value.autoReconnect
+
+    /** Remote sessions only: a local shell or a USB console has nothing to come back to. */
+    private fun autoReconnects(s: TerminalSession) = s.reconnectable && (s.hostId != null || s.quick != null)
+
+    /** Whether [state] is an automatic attempt that stopped for a password, host key or sign-in. */
+    private fun needsUser(state: SessionState) = state is SessionState.Failed && state.kind == NEEDS_USER
+
+    /**
+     * Follow a session that is connecting: when it comes up it is done; when it fails or drops,
+     * the next attempt follows after the shared schedule's wait (2, 5, 15, 30 s, then every
+     * minute) until the host is back, the tab is closed or the setting is turned off.
+     */
+    private fun follow(id: String, attempt: Int) {
+        retryJobs.remove(id)?.cancel()
+        val session = find(id) ?: return settle(id)
+        _waiting.update { it + id }
+        retryJobs[id] = scope.launch {
+            val end = session.state.first { it !is SessionState.Connecting }
+            when {
+                end is SessionState.Connected -> settle(id)
+                needsUser(end) || session.rust.endedOnPurpose() -> settle(id)
+                else -> retryAfter(id, attempt + 1)
+            }
+        }
+        watchVpnWhileWaiting()
+    }
+
+    /** Wait, then try [id] again without prompts; see [follow]. */
+    private fun retryAfter(id: String, attempt: Int) {
+        retryJobs.remove(id)?.cancel()
+        _waiting.update { it + id }
+        retryJobs[id] = scope.launch {
+            delay(reconnectDelayMs(attempt.toUInt()).toLong())
+            if (!autoReconnectOn()) return@launch settle(id)
+            retryJobs.remove(id)
+            val fresh = runCatching { reconnect(id, unattended = true) }.getOrNull()
+            settle(id)
+            if (fresh != null) follow(fresh.id, attempt)
+        }
+        watchVpnWhileWaiting()
+    }
+
+    private fun settle(id: String) {
+        retryJobs.remove(id)
+        _waiting.update { it - id }
+    }
+
+    private fun stopRetrying(id: String) {
+        retryJobs.remove(id)?.cancel()
+        _waiting.update { it - id }
+        watchers.remove(id)?.cancel()
+    }
+
+    /** A connected session that closes without the user (no exit status, no Disconnect) is a drop. */
+    private fun watchDrops(session: TerminalSession) {
+        watchers.remove(session.id)?.cancel()
+        watchers[session.id] = scope.launch {
+            var wasConnected = false
+            session.state.collect { st ->
+                when (st) {
+                    is SessionState.Connected -> wasConnected = true
+                    is SessionState.Closed, is SessionState.Failed -> {
+                        if (wasConnected && autoReconnectOn() && autoReconnects(session) &&
+                            !session.rust.endedOnPurpose() && find(session.id) != null
+                        ) {
+                            retryAfter(session.id, 1)
+                        }
+                        wasConnected = false
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    /**
+     * NetBird coming back changes nothing Android reports (it is not a system VPN), so while
+     * sessions wait, read their hosts' networks and try them right away when one connects.
+     */
+    private fun watchVpnWhileWaiting() {
+        if (vpnWatch?.isActive == true) return
+        vpnWatch = scope.launch {
+            val seen = HashMap<String, Boolean>()
+            while (_waiting.value.isNotEmpty()) {
+                delay(5_000)
+                val hostIds = _waiting.value.mapNotNull { find(it)?.hostId }.toSet()
+                val back = runCatching {
+                    withContext(Dispatchers.IO) {
+                        repo.read {
+                            val nets = hostIds.mapNotNull { h -> runCatching { host(h).vpn?.id }.getOrNull() }.toSet()
+                            nets.any { n ->
+                                val up = runCatching { transportState(n) }.getOrNull() is TransportState.Connected
+                                val before = seen.put(n, up)
+                                up && before == false
+                            }
+                        }
+                    }
+                }.getOrDefault(false)
+                if (back) reconnectDropped(now = true)
+            }
+        }
+    }
+
+    /**
+     * With auto reconnect on, the tabs that were open when the app quit come back by themselves
+     * (once per unlock, when nothing is open yet).
+     */
+    private suspend fun restoreOnStart() {
+        val previous = workspaces?.previous?.value ?: return
+        if (!autoReconnectOn() || _sessions.value.isNotEmpty()) return
+        openWorkspace(previous.targets, onError = {}, unattended = true)
     }
 
     /**
@@ -325,17 +456,27 @@ class SessionManager(
      */
     fun onForeground() = reconnectDropped()
 
-    private fun reconnectDropped() {
-        if (!repo.settings.value.autoReconnect) return
+    /**
+     * Try every session that dropped on its own right away, without prompts (network back,
+     * app in front, VPN network connected). Ones that ended on purpose or wait for the user's
+     * Reconnect stay as they are.
+     */
+    private fun reconnectDropped(now: Boolean = false) {
+        if (!autoReconnectOn()) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             // Let routes settle; a captive portal or DNS that is not up yet fails anyway.
-            delay(1500)
+            if (!now) delay(1500)
             val dropped = _sessions.value.filter { s ->
-                s.reconnectable && (s.hostId != null || s.quick != null) &&
-                    s.state.value.let { it is SessionState.Closed || it is SessionState.Failed }
+                autoReconnects(s) && !s.rust.endedOnPurpose() &&
+                    s.state.value.let { (it is SessionState.Closed || it is SessionState.Failed) && !needsUser(it) }
             }
-            for (s in dropped) runCatching { reconnect(s.id) }
+            for (s in dropped) {
+                retryJobs.remove(s.id)?.cancel()
+                _waiting.update { it - s.id }
+                val fresh = runCatching { reconnect(s.id, unattended = true) }.getOrNull() ?: continue
+                follow(fresh.id, 1)
+            }
         }
     }
 
@@ -356,6 +497,7 @@ class SessionManager(
         vaultId: String,
         transport: Transport = Transport.AUTO,
         admin: Boolean = false,
+        unattended: Boolean = false,
     ): TerminalSession {
         val host: HostItem = repo.read { host(hostId) }
         repo.perms.require(
@@ -367,7 +509,7 @@ class SessionManager(
             },
         )
         val bridge = SessionBridge()
-        val rust = repo.read { connectHost(hostId, vaultId, options(transport, admin), bridge) }
+        val rust = repo.read { connectHost(hostId, vaultId, options(transport, admin, unattended), bridge) }
         val telnet = transport == Transport.TELNET || host.protocol == "telnet"
         val user = host.username.takeIf { it.isNotBlank() && !telnet }?.let { "$it@" } ?: ""
         val mosh = !telnet && (transport == Transport.MOSH || (transport == Transport.AUTO && host.useMosh))
@@ -397,11 +539,11 @@ class SessionManager(
         )
     }
 
-    suspend fun connectQuick(target: QuickTarget): TerminalSession {
+    suspend fun connectQuick(target: QuickTarget, unattended: Boolean = false): TerminalSession {
         val bridge = SessionBridge()
         val telnet = target.protocol == "telnet"
         val transport = if (telnet) Transport.TELNET else Transport.SSH
-        val rust = repo.read { connectQuick(target, options(transport), bridge) }
+        val rust = repo.read { connectQuick(target, options(transport, unattended = unattended), bridge) }
         val text = if (telnet) "${target.host}:${target.port} · Telnet" else listOf(target.username, "${target.host}:${target.port}").filter { it.isNotBlank() }.joinToString("@")
         return register(TerminalSession(rust.id(), target.host, text, null, null, target, transport, null, rust, bridge))
     }
@@ -597,20 +739,31 @@ class SessionManager(
     }
 
     /** Replace a closed/failed session with a fresh connection to the same target. */
-    suspend fun reconnect(id: String): TerminalSession? {
+    /**
+     * Replace a closed/failed session with a fresh connection to the same target. [unattended]
+     * for the automatic attempts: no prompts, and the tab in front stays in front.
+     */
+    suspend fun reconnect(id: String, unattended: Boolean = false): TerminalSession? {
         val old = find(id) ?: return null
+        val front = _activeId.value
+        if (!unattended) {
+            retryJobs.remove(id)?.cancel()
+            _waiting.update { it - id }
+        }
         // Carry the old screen over so the user keeps their context above the new prompt.
         val carried = withContext(Dispatchers.IO) { runCatching { old.rust.dumpText(CARRY_LINES) }.getOrDefault("") }
         val fresh = when {
             old.hostId != null && old.vaultId != null ->
-                connectHost(old.hostId, old.vaultId, old.transport, old.admin)
-            old.quick != null -> connectQuick(old.quick)
+                connectHost(old.hostId, old.vaultId, old.transport, old.admin, unattended)
+            old.quick != null -> connectQuick(old.quick, unattended)
             old.local != null -> connectLocal(old.local, old.target)
             old.serial != null -> connectSerial(old.serial.adapterKey, old.serial.line, old.serial.consoleOf)
             else -> return null
         }
         fresh.tabGroupIds.value = old.tabGroupIds.value
         _sessions.update { list -> list.filterNot { it.id == fresh.id }.map { if (it.id == id) fresh else it } }
+        watchers.remove(id)?.cancel()
+        _activeId.value = if (front == id || front == null) fresh.id else front
         withContext(Dispatchers.IO) {
             runCatching { old.rust.disconnect() }
             if (carried.isNotBlank()) {
@@ -632,33 +785,47 @@ class SessionManager(
             runCatching { session.rust.setPalette(theme?.palette ?: fallback) }
         }
 
-    private fun options(transport: Transport, admin: Boolean = false) = TerminalOptions(
+    private fun options(transport: Transport, admin: Boolean = false, unattended: Boolean = false) = TerminalOptions(
         cols = 80u,
         rows = 24u,
         termType = "",
         palette = null,
         transport = transport,
         admin = admin,
+        unattended = unattended,
     )
 
     private fun register(session: TerminalSession): TerminalSession {
+        watchDrops(session)
         _sessions.update { it + session }
         _activeId.value = session.id
         workspaces?.record(_sessions.value)
         return session
     }
 
-    /** Open every target of a workspace (or the previous session); failures are reported, not fatal. */
-    suspend fun openWorkspace(targets: List<WorkspaceTarget>, onError: (Throwable) -> Unit): Int {
+    /**
+     * Open every target of a workspace (or the previous session); failures are reported, not
+     * fatal. [unattended] when the app reopens the previous session by itself: no prompts, and
+     * a host that doesn't answer yet is retried like a dropped session.
+     */
+    suspend fun openWorkspace(
+        targets: List<WorkspaceTarget>,
+        unattended: Boolean = false,
+        // Last, so callers can pass it as a trailing lambda.
+        onError: (Throwable) -> Unit,
+    ): Int {
         var opened = 0
         for (t in targets) {
             runCatching {
                 when (t) {
-                    is WorkspaceTarget.Host -> connectHost(t.hostId, t.vaultId, t.transport)
-                    is WorkspaceTarget.Quick -> connectQuick(t.target)
+                    is WorkspaceTarget.Host -> connectHost(t.hostId, t.vaultId, t.transport, unattended = unattended)
+                    is WorkspaceTarget.Quick -> connectQuick(t.target, unattended)
                     is WorkspaceTarget.Local -> connectLocal(t.shell, t.title)
                 }
-            }.onSuccess { opened++ }.onFailure(onError)
+            }.onSuccess {
+                opened++
+                if (unattended && autoReconnects(it)) follow(it.id, 1)
+            }.onFailure(onError)
         }
         return opened
     }
@@ -667,6 +834,7 @@ class SessionManager(
     suspend fun close(id: String) {
         val session = find(id) ?: return
         serialPorts.remove(id)
+        stopRetrying(id)
         _sessions.update { list -> list.filterNot { it.id == id } }
         pruneTabGroups()
         if (_activeId.value == id) _activeId.value = _sessions.value.lastOrNull()?.id
@@ -679,7 +847,10 @@ class SessionManager(
         val wanted = ids.toSet()
         val closing = _sessions.value.filter { it.id in wanted }
         if (closing.isEmpty()) return
-        wanted.forEach { serialPorts.remove(it) }
+        wanted.forEach {
+            serialPorts.remove(it)
+            stopRetrying(it)
+        }
         _sessions.update { list -> list.filterNot { it.id in wanted } }
         pruneTabGroups()
         if (_activeId.value in wanted) _activeId.value = _sessions.value.lastOrNull()?.id

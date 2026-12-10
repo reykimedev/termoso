@@ -69,6 +69,10 @@ export function sessionInfo(id: Uuid): SessionInfo | null {
 
 export const isOpen = (id: Uuid) => !!sessions.get(id)?.ssh;
 const prompts = new Map<string, (answer: Record<string, unknown> | null) => void>();
+/** Sessions connecting on their own (an automatic reconnect): no prompts, no sign-in pop-ups. */
+const unattended = new Set<Uuid>();
+/** Unattended sessions that needed the user; their connect fails with `needs_user`. */
+const blocked = new Set<Uuid>();
 const enc = new TextEncoder();
 
 type Target =
@@ -92,6 +96,10 @@ function ask(
   target: string,
   request: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null> {
+  if (unattended.has(sessionId)) {
+    blocked.add(sessionId);
+    return Promise.resolve(null);
+  }
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
     prompts.set(id, resolve);
@@ -233,12 +241,20 @@ function planFor(target: Target): Plan {
   return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
 }
 
-async function ticket(leg: Plan): Promise<string> {
+async function ticket(id: Uuid, leg: Plan): Promise<string> {
   const { address, port, ipVersion, extraAddresses } = leg;
   const c = config();
   if (!c.relayUrl)
     fail("not_configured", "This Labterm Web has no relay configured (config.json).");
-  const token = await oidc.idToken();
+  let token: string | null;
+  if (unattended.has(id)) {
+    // No sign-in pop-up for an automatic reconnect (the browser would block it anyway).
+    token = await oidc.idTokenQuiet();
+    if (!token) {
+      blocked.add(id);
+      fail("auth", "Sign in again to reconnect");
+    }
+  } else token = await oidc.idToken();
   const res = await fetch(`${c.relayUrl}/v1/tickets`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -271,11 +287,16 @@ function hostKeyInfo(k: { host: string; keyType: string; fingerprint: string; pu
 
 /** What a connection to `target` needs: the relay ticket, pins, sign-in methods and prompts. */
 /** A leg's sign-in methods, in the order the desktop tries them. */
-async function legAuth(leg: Plan): Promise<Record<string, unknown>[]> {
+async function legAuth(id: Uuid, leg: Plan): Promise<Record<string, unknown>[]> {
   const auth: Record<string, unknown>[] = [];
   for (const m of leg.auth) {
     if (m.type !== "opksshKey") auth.push(m);
-    else auth.push(await opkssh.preConnect(require<SshKey>(String(m.keyId), "ssh_key")));
+    else {
+      const k = require<SshKey>(String(m.keyId), "ssh_key");
+      // An automatic reconnect doesn't open the OpenID sign-in; it skips the key.
+      if (unattended.has(id) && opkssh.needsSignIn(k)) blocked.add(id);
+      else auth.push(await opkssh.preConnect(k));
+    }
   }
   if (!leg.keysOnly) {
     if (leg.password) auth.push({ type: "password", password: leg.password });
@@ -299,8 +320,8 @@ export async function prepare(id: Uuid, target: Target) {
   await loadWasm();
   // The relay dials the first leg only; later legs run inside SSH, end to end.
   const first = hops[0] ?? plan;
-  const url = await ticket(first);
-  const auth = await legAuth(plan);
+  const url = await ticket(id, first);
+  const auth = await legAuth(id, plan);
   const hopOptions = [];
   for (const h of hops)
     hopOptions.push({
@@ -308,7 +329,7 @@ export async function prepare(id: Uuid, target: Target) {
       port: h.port,
       username: h.username,
       knownHosts: pins(h.vaultId),
-      auth: await legAuth(h),
+      auth: await legAuth(id, h),
     });
   // labterm-web-wasm sets `hop` (user@host[:port]) on prompts for a jump host.
   const promptTarget = (data: Record<string, unknown>) =>
@@ -525,6 +546,8 @@ export function open(a: {
   cols: number;
   rows: number;
   output: OutputChannel;
+  /** An automatic reconnect: fails with `needs_user` instead of asking. */
+  unattended?: boolean;
 }) {
   let plan: Plan;
   try {
@@ -556,13 +579,20 @@ export function open(a: {
   };
   sessions.set(a.id, sess);
   setTimeout(() => sessionEvent({ type: "connecting", id: a.id, info }), 0);
-  void run(a.id, sess, a.target, a.cols, a.rows).catch((e: unknown) => {
-    const err = asDesktopError(e);
-    if (!sess.closed) {
-      sessionEvent({ type: "error", id: a.id, message: err.message });
-      finish(a.id);
-    }
-  });
+  if (a.unattended) unattended.add(a.id);
+  void run(a.id, sess, a.target, a.cols, a.rows)
+    .catch((e: unknown) => {
+      const err = asDesktopError(e);
+      const kind = blocked.has(a.id) && err.kind !== "cancelled" ? "needs_user" : err.kind;
+      if (!sess.closed) {
+        sessionEvent({ type: "error", id: a.id, message: err.message, kind });
+        finish(a.id);
+      }
+    })
+    .finally(() => {
+      unattended.delete(a.id);
+      blocked.delete(a.id);
+    });
   return info;
 }
 

@@ -20,6 +20,9 @@ crypto_box = { workspace = true }
 ed25519-dalek = { workspace = true }
 hkdf = { workspace = true }
 pbkdf2 = { workspace = true }
+# pbkdf2 0.13 is on digest 0.11, so its hash comes from sha2 0.11; the rest of the crate stays on
+# the workspace sha2 (0.10) with hkdf/hmac until they move too.
+sha2_011 = { package = "sha2", version = "0.11" }
 sha2 = { workspace = true }
 blake3 = { workspace = true }
 rand_core = { workspace = true }
