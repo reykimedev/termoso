@@ -7,7 +7,7 @@ use common::*;
 use futures::{SinkExt, StreamExt};
 use labterm_crypto::keys::{KeyPair, SymmetricKey};
 use labterm_crypto::sealed;
-use labterm_proto::bridge::{BridgeVaultKey, CreateBridgeRequest};
+use labterm_proto::bridge::{BridgeKind, BridgeVaultKey, CreateBridgeRequest};
 use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
 use reqwest::Method;
 use tokio_tungstenite::tungstenite::Message;
@@ -64,6 +64,7 @@ async fn gateway_relays_for_vault_members_only() {
             "/account/bridges",
             Some(owner.token()),
             Some(&CreateBridgeRequest {
+                kind: BridgeKind::Bridge,
                 name: "lab-gw".into(),
                 public_key: kp.public_b64(),
                 vaults: vec![BridgeVaultKey {

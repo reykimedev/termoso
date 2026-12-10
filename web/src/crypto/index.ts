@@ -3,6 +3,7 @@ import wasmUrl from "./pkg/labterm_wasm_bg.wasm?url";
 
 export type {
   AccountSuite2Keys,
+  GeneratedKemKeyPair,
   GeneratedKeyPair,
   NewAccountKeys,
   RecoveryRotation,
@@ -77,6 +78,8 @@ export const recoveryVerifier = wasm.recovery_verifier;
 export const recoveryWords = wasm.recovery_words;
 export const publicKeyOf = wasm.public_key_of;
 export const generateKeyPair = wasm.generate_key_pair;
+export const generateKemKeyPair = wasm.generate_kem_key_pair;
+export const vaultKeyCommitment = wasm.vault_key_commitment;
 export const generateVaultKey = wasm.generate_vault_key;
 export const sealVaultKey = wasm.seal_vault_key;
 export const sealVaultKeySelf = wasm.seal_vault_key_self;

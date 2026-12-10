@@ -100,3 +100,6 @@ tokio-tungstenite = "0.30"
 labterm-core = { workspace = true, features = ["fido2-soft"] }
 # The API bridge runtime is exercised end to end against the in-process server.
 labterm-bridge = { workspace = true }
+# keyd's vault source against the in-process server.
+labterm-cli = { path = "../labterm-cli" }
+russh = { version = "0.65", features = ["rsa"] }

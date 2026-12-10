@@ -16,6 +16,24 @@ use crate::vault::{VaultKind, VaultRole};
 /// Current on-disk format of the credentials file the cabinet hands out.
 pub const CREDENTIALS_VERSION: u32 = 1;
 
+/// Current format of a `labterm keyd` enrolment file.
+pub const KEYD_ENROLMENT_VERSION: u32 = 1;
+
+schema! {
+    /// What a headless device is.
+    #[derive(Copy, PartialEq, Eq, Default)]
+    #[serde(rename_all = "snake_case")]
+    pub enum BridgeKind {
+        /// API bridge: writes hosts and credentials, X25519 key.
+        #[default]
+        Bridge,
+        /// `labterm keyd` on an automation host: reads one suite 2 team
+        /// vault and nothing else, ML-KEM-1024 key, token for
+        /// `POST /sync/pull` and `GET /bridge/me` only (docs/KEYD.md).
+        Keyd,
+    }
+}
+
 schema! {
     /// A vault a bridge may write to.
     pub struct BridgeVault {
@@ -46,9 +64,13 @@ schema! {
         pub id: Uuid,
         /// Label chosen when creating it.
         pub name: String,
+        /// Bridge or keyd.
+        #[serde(default)]
+        pub kind: BridgeKind,
         /// The device row the bridge's session belongs to.
         pub device_id: Uuid,
-        /// Bridge public key (base64), needed to seal vault keys to it.
+        /// Public key (base64) vault keys are sealed to: X25519 for a
+        /// bridge, ML-KEM-1024 for keyd.
         pub public_key: String,
         /// Vaults it may write to.
         pub vaults: Vec<BridgeVault>,
@@ -88,8 +110,12 @@ schema! {
     pub struct CreateBridgeRequest {
         /// Label.
         pub name: String,
-        /// Bridge public key (base64), generated client-side; the private
-        /// half goes into the credentials file and never reaches the server.
+        /// Bridge or keyd.
+        #[serde(default)]
+        pub kind: BridgeKind,
+        /// Public key (base64), generated client-side: X25519 for a bridge,
+        /// ML-KEM-1024 for keyd. The private half goes into the credentials
+        /// or enrolment file and never reaches the server.
         pub public_key: String,
         /// Vaults the bridge may write to, with the key sealed to it.
         pub vaults: Vec<BridgeVaultKey>,
@@ -113,6 +139,9 @@ schema! {
         pub id: Uuid,
         /// Label.
         pub name: String,
+        /// Bridge or keyd.
+        #[serde(default)]
+        pub kind: BridgeKind,
         /// Owning user.
         pub user_id: Uuid,
         /// Device id the bridge session runs under (`updated_by_device`).
@@ -163,5 +192,30 @@ schema! {
     pub struct GatewayList {
         /// Gateways sharing a vault with the caller.
         pub gateways: Vec<GatewayInfo>,
+    }
+}
+
+schema! {
+    /// Enrolment file for `labterm keyd enrol`, made once by the cabinet.
+    /// keyd seals it at rest and deletes the plain copy.
+    pub struct KeydEnrolment {
+        /// File format version ([`KEYD_ENROLMENT_VERSION`]).
+        pub version: u32,
+        /// Server base URL.
+        pub server: String,
+        /// keyd id (a row in `bridges` with kind `keyd`).
+        pub keyd_id: Uuid,
+        /// Bearer token: `POST /sync/pull` and `GET /bridge/me` only.
+        pub token: String,
+        /// ML-KEM-1024 seed (`d ‖ z`, 64 bytes, base64): the device's
+        /// private key.
+        pub kem_seed: String,
+        /// The one vault keyd reads.
+        pub vault_id: Uuid,
+        /// Key version the commitment is for.
+        pub key_version: i32,
+        /// `labterm_crypto::sealed::vault_key_commitment` of that key,
+        /// computed in the cabinet. keyd refuses any other key.
+        pub key_commitment: String,
     }
 }

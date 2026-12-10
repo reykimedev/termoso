@@ -12,6 +12,12 @@ pub enum Error {
     /// The agent or policy refused to start.
     #[error("{0}")]
     Core(#[from] labterm_core::error::CoreError),
+    /// The enrolment file is missing, malformed or doesn't match the vault.
+    #[error("enrolment: {0}")]
+    Enrolment(String),
+    /// The server or the vault answered something keyd can't use.
+    #[error("vault: {0}")]
+    Vault(String),
     /// keyd is not running, or its status file is unreadable.
     #[error("status: {0}")]
     Status(String),

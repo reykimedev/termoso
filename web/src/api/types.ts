@@ -891,9 +891,14 @@ export interface BridgeVault {
   sealed_key?: string;
 }
 
+/** `keyd` is a `labterm keyd` device (docs/KEYD.md): one suite 2 vault, read only. */
+export type BridgeKind = "bridge" | "keyd";
+
 export interface Bridge {
   id: string;
   name: string;
+  /** Absent on servers from before keyd. */
+  kind?: BridgeKind;
   device_id: string;
   public_key: string;
   vaults: BridgeVault[];
@@ -920,6 +925,18 @@ export interface BridgeCredentials {
   bridge_id: string;
   private_key: string;
   token: string;
+}
+
+/** `labterm keyd enrol` file (labterm_proto::bridge::KeydEnrolment). */
+export interface KeydEnrolment {
+  version: 1;
+  server: string;
+  keyd_id: string;
+  token: string;
+  kem_seed: string;
+  vault_id: string;
+  key_version: number;
+  key_commitment: string;
 }
 
 // ── 0.9.1 enterprise ──

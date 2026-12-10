@@ -3,7 +3,8 @@
 Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002-labterm-keyd.md)).
 Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378), and the first part of K1:
 the `labterm` program (`crates/labterm-cli`) with `keyd`, `keyd status`, `keyd.toml` and the deny file.
-It runs, but serves no keys until enrolment lands. Each step gets a
+The second part of K1 adds the keyd device type (server and cabinet), `labterm keyd enrol` and
+the vault sync, so keyd serves the vault's SSH keys. Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -20,7 +21,7 @@ Goals:
   reach the one service that needs them.
 - Every signature and every handout is checked against a local policy and logged.
 - Revoking the host in the cabinet stops it at once, without a visit to the host.
-- Built on what exists: bridge enrolment, collections, `agent_server.rs`, suite 2.
+- Built on what exists: bridge enrolment, suite 2 team vaults, `agent_server.rs`, suite 2.
 
 Not goals:
 
@@ -36,7 +37,7 @@ Not goals:
 ## Where it fits
 
 ```text
- cabinet (browser) ──seals collection key──▶ Labterm server ◀──sync (ciphertext)── labterm keyd
+ cabinet (browser) ──seals vault key v2────▶ Labterm server ◀──sync (ciphertext)── labterm keyd
                                               (sees blobs)                          │ automation host
                                                                                      ├─ SSH agent socket ──▶ ansible / ssh / git
                                                                                      ├─ credential socket ──▶ systemd units (LoadCredential=)
@@ -58,35 +59,42 @@ library for sync and credentials), `labterm-core` (agent server) and `labterm-cr
 > **Changed (Mike, 2026-12-10):** keyd reads from its **own small suite 2 team vault** (for example
 > `automation`), not from a collection. Collection keys still go out as X25519 `crypto_box` grants,
 > and only to people, until CNSA 2.0 step 5, so a collection can't give keyd CNSA keys yet. A
-> dedicated vault gives the same least access, because it holds only automation items. The device
-> gets an ML-KEM-1024 key, the vault key reaches it as a sealed key v2 (bound to the vault id), and
-> keyd pins that vault key at enrolment instead of a membership log. The steps below still describe
-> the collection design; the next K1 PR rewrites them for the vault. Moving keyd onto a collection
-> can come after step 5.
+> dedicated vault gives the same least access, because it holds only automation items. Moving keyd
+> onto a collection can come after step 5.
 
-1. A manager makes a **restricted group** (a collection, [decision 0001](decisions/0001-collection-keys.md))
-   in a team vault, for example `automation`. It holds only what automation needs: the automation
-   SSH key, the few secret items and the `known_host` pins of the hosts it may reach.
-2. In the cabinet the manager creates a keyd device, the same way as a bridge, and grants it that
-   collection only. The browser makes the device's key pair, seals the collection key to it with a
-   bound envelope from the manager's key, and adds the grant to the signed membership log. The
-   server never sees a private key.
-3. The cabinet shows a **one-time enrolment file**. On the host, `labterm keyd enrol <file>`
-   reads it, seals it at rest (see [Unlock](#5-unlock-at-boot)) and deletes the plain copy.
-4. keyd pins the collection's creator identity from the enrolment file, verifies the membership
-   log on every sync, and refuses any key that the log does not back.
+1. A manager makes a small **suite 2 team vault**, for example `automation`. It holds only what
+   automation needs: the automation SSH key, the few secret items and the `known_host` pins of the
+   hosts it may reach.
+2. In the cabinet (Account, Bridges, **New keyd device**) the manager names the device and picks
+   that vault. Only suite 2 team vaults the manager can manage are offered. The browser makes the
+   device's ML-KEM-1024 key pair, seals the vault key to it as a sealed key v2 (bound to the vault
+   id) and computes a SHA-384 commitment to the vault key. The server stores the public key and
+   the sealed vault key; it never sees the private key or the vault key.
+3. The cabinet shows a **one-time enrolment file** (JSON: server URL, device id, token, ML-KEM
+   seed, vault id, key version, commitment). On the host,
+   `sudo labterm keyd enrol <file>` checks it, writes it to `/var/lib/labterm/keyd/enrolment.json`
+   (mode 0600, never overwritten) and deletes the copy it was given. Until K4 that file is the
+   secret at rest; K4 seals it to the TPM (see [Unlock](#5-unlock-at-boot)).
+4. On start keyd asks the server who it is, opens the sealed vault key with its ML-KEM key, and
+   refuses to serve anything unless the key matches the commitment from the enrolment file. A
+   server that swaps the vault key (or the vault) gets no keys served. It then pulls the vault and
+   serves its `ssh_key` items under the rules in `keyd.toml`, with the vault's `known_host` items
+   as host pins. It pulls again every `refresh_seconds`.
 
-The keyd token can call `/sync/*` and `/bridge/me` only, like a bridge token. The device has
-`viewer` rights on the collection: it can read items, never write them. The cabinet lists keyd
-devices with their last use and IP, and revokes them.
+The server enforces the rest:
 
-With suite 2 (CNSA 2.0 step 4b), the device key pair is ML-KEM-1024 + ML-DSA-87 and the collection
-key reaches it as a sealed key v2. Until then it is X25519 like a bridge. keyd should not ship
-before step 4b, so it starts on suite 2 and never needs a migration.
+- A keyd device holds **exactly one vault**, which must be a suite 2 team vault the creator
+  manages. Its vault set can't be changed afterwards (`409`); a new vault means a new device.
+- A keyd token can only call `POST /sync/pull` and `GET /bridge/me`. Pushes, the gateway, host
+  agent access and everything else answer `403`. keyd can read items, never write them.
+- The cabinet lists keyd devices with their last use and IP, and revokes them like bridges.
+
+The device key pair is ML-KEM-1024 only. keyd never signs anything to the server, so it has no
+ML-DSA key; its token is its sign-in, as for bridges.
 
 ## 2. SSH agent
 
-keyd serves the collection's SSH keys with `labterm_core::agent_server`: list and sign only; add,
+keyd serves the vault's SSH keys with `labterm_core::agent_server`: list and sign only; add,
 remove and lock answer `SSH_AGENT_FAILURE`. The socket is `/run/labterm/keyd/agent.sock`, mode
 0660, group `labterm-keyd`. Ansible, `ssh` and `git` point `SSH_AUTH_SOCK` at it.
 
@@ -99,7 +107,7 @@ What keyd adds to the agent:
   It refuses every signature on a connection after a failed bind, like OpenSSH's own agent. The
   desktop agent gets these checks too.
 - **Host policy.** A key signs only for host keys on its allow list. The list comes from the
-  collection's `known_host` pins, so it is signed vault data, not local config. A request with no
+  vault's `known_host` pins, so it is signed vault data, not local config. A request with no
   binding is refused unless the key allows it (`unbound = true`, for `git` commit signing). That
   never covers an SSH sign-in: a sign-in always needs a binding, so the pins always hold. A forwarded
   binding is always refused: an automation key is never forwarded.
@@ -117,7 +125,7 @@ Policy lives in `/etc/labterm/keyd.toml`, owned by root, and only narrows what t
 item = "automation-ecdsa-p384"           # vault item label
 units = ["ansible-pull.service", "labdex-runner.service"]
 uids = ["sv-ansible"]
-hosts = "pins"                           # only host keys pinned in the collection
+hosts = "pins"                           # only host keys pinned in the vault
 unbound = false                          # true: also sign non-sign-in data (git); sign-ins always need session-bind
 max_signs_per_minute = 120
 ```
@@ -125,7 +133,7 @@ max_signs_per_minute = 120
 ## 3. Secrets: `labterm secret get`
 
 A secret is a vault item of kind `secret` (name, value, optional expiry date and notes) inside the
-collection. Expected count: under ten. Examples: a Git hosting project token for a sync job,
+vault. Expected count: under ten. Examples: a Git hosting project token for a sync job,
 and the Labdex key vault unlock key.
 
 Preferred delivery is **systemd credentials**. systemd's `LoadCredential=` can name an
@@ -161,7 +169,7 @@ An item's expiry date raises a warning in `labterm keyd status` and the audit lo
 ## 4. age plugin for SOPS
 
 SOPS supports age plugins (getsops/sops#1641). keyd can act as the plugin
-`age-plugin-labterm`, so the host's age identity lives in the collection, not in a `keys.txt`:
+`age-plugin-labterm`, so the host's age identity lives in the vault, not in a `keys.txt`:
 
 - The identity item holds a normal age identity. The recipients in `.sops.yaml` stay normal age
   recipients, so people and CI encrypt as before.
@@ -216,9 +224,10 @@ alive and what it did.
 
 ## 7. Revocation and rotation
 
-- **Revoke the device** in the cabinet: the token dies, and the next membership log entry ends its
-  grant, which marks the collection as owing a rotation.
-- **Rotate the collection key** (any manager): keyd can no longer read new items.
+- **Revoke the device** in the cabinet: the token dies at once.
+- **Rotate the vault key** (any manager): keyd can no longer read new items. keyd sees the new key
+  version, stops serving and says "enrol a new keyd device"; the cabinet marks the device the same
+  way. A device is never re-sealed to a new key: enrol a new one and revoke the old one.
 - **What is not undone:** values keyd already handed out. Rotate them at the source (new GitLab
   token, new SSH key on the hosts). The design keeps this list short on purpose.
 - `/etc/labterm/keyd.deny` stops keyd at once without the server, like `/etc/labterm/deny` for
@@ -231,7 +240,7 @@ alive and what it did.
 | Copy of the VM disk or a backup | The key | Nothing (option A/B/C) |
 | Non-root user on the host | Nothing unless in the group | Signatures for allowed hosts while in `labterm-keyd`, all logged |
 | Root on the host | The key, for ever | Signatures and values while keyd runs; stops at revocation |
-| Labterm server or its database | Nothing | Ciphertext only; cannot add a key (signed membership log) |
+| Labterm server or its database | Nothing | Ciphertext only; cannot add a key or swap the vault key (the vault key commitment is pinned at enrolment) |
 | A stolen enrolment file | n/a | Deleted after enrolment; if kept, revoke the device |
 
 The main gain is that root on the automation host no longer gets a key it can take away and use
@@ -249,7 +258,7 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 | Step | What | Size |
 | --- | --- | --- |
 | K0 | This design and decision 0002 | done when merged |
-| K1 | `labterm-cli` crate, keyd device type in server and cabinet, enrolment, sync of one collection, `keyd status` | 1-1.5 weeks |
+| K1 | `labterm-cli` crate, keyd device type in server and cabinet, enrolment, sync of one suite 2 vault, `keyd status` | 1-1.5 weeks |
 | K2 | Agent: session-bind, host and caller policy, rate limit, audit to journald (#378) | 1 week |
 | K3 | Secrets: `secret` item kind on all clients, credential socket, `secret get` | 1 week |
 | K4 | Unlock: TPM2 via systemd-creds, remote unlock from the app | 1 week |

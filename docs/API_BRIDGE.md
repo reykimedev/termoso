@@ -46,6 +46,11 @@ not hold; the owner's client re-encrypts them on rotation.
 Revoking the bridge in the cabinet kills its token immediately. The bridge
 never receives the account password, recovery key or any other vault's key.
 
+`labterm keyd` devices ([KEYD.md](KEYD.md)) are bridges with `kind: "keyd"`: one suite 2 team
+vault sealed with ML-KEM-1024 (sealed key v2), a token that can only pull and read `/bridge/me`,
+a vault set that never changes, and no gateway access. The cabinet creates them with
+**New keyd device** on the same page.
+
 ## Running the bridge
 
 ```bash

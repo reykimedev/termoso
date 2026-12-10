@@ -39,6 +39,9 @@ pub struct SessionInfo {
     /// Set for API-bridge sessions, which are confined to sync.
     #[serde(default)]
     pub bridge_id: Option<Uuid>,
+    /// The bridge is a `labterm keyd` device: pull and `/bridge/me` only.
+    #[serde(default)]
+    pub keyd: bool,
 }
 
 impl SessionInfo {
@@ -225,18 +228,21 @@ pub async fn validate(state: &AppState, token: &str) -> ApiResult<SessionInfo> {
         OffsetDateTime,
         Option<OffsetDateTime>,
         Option<Uuid>,
+        bool,
     );
     let row: Option<(Row, String)> = sqlx::query_as(
         "SELECT s.id, s.user_id, s.device_id, s.expires_at, u.is_admin, u.disabled, u.email_verified,
-                s.last_used_at, s.created_at, s.reauth_at, s.bridge_id, s.token_hash
+                s.last_used_at, s.created_at, s.reauth_at, s.bridge_id,
+                COALESCE(b.kind = 'keyd', false), s.token_hash
          FROM sessions s JOIN users u ON u.id = s.user_id
+         LEFT JOIN bridges b ON b.id = s.bridge_id
          WHERE s.token_hash = ANY($1) AND s.revoked_at IS NULL AND s.expires_at > now()",
     )
     .bind(crate::util::token_hashes(token))
     .fetch_optional(&state.db)
     .await?
     .map(
-        |(a, b, c, d, e, f, g, h2, i, j, k, stored): (
+        |(a, b, c, d, e, f, g, h2, i, j, k, l, stored): (
             Uuid,
             Uuid,
             Uuid,
@@ -248,8 +254,9 @@ pub async fn validate(state: &AppState, token: &str) -> ApiResult<SessionInfo> {
             OffsetDateTime,
             Option<OffsetDateTime>,
             Option<Uuid>,
+            bool,
             String,
-        )| ((a, b, c, d, e, f, g, h2, i, j, k), stored),
+        )| ((a, b, c, d, e, f, g, h2, i, j, k, l), stored),
     );
     // A session from before SHA-384 token hashes: store the new hash, so
     // revocation (which clears the cache by the stored hash) stays exact.
@@ -276,6 +283,7 @@ pub async fn validate(state: &AppState, token: &str) -> ApiResult<SessionInfo> {
         created_at,
         reauth_at,
         bridge_id,
+        keyd,
     )) = row
     else {
         return Err(Error::unauthorized());
@@ -292,6 +300,7 @@ pub async fn validate(state: &AppState, token: &str) -> ApiResult<SessionInfo> {
         created_at: Some(created_at),
         reauth_at,
         bridge_id,
+        keyd,
     };
     state.cache.set_json(&key, &info, CACHE_TTL).await?;
     Ok(info)
