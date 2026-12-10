@@ -9,7 +9,8 @@ to systemd units and `labterm secret get` (#412). K3b: the desktop app, Labterm 
 Android create, edit, copy and delete secrets in the Keychain (Secrets section). The iOS app has
 no Keychain screen yet; secrets come with it. K4a seals the enrolment with the TPM through
 systemd-creds (`labterm keyd enrol --seal`, `labterm keyd seal`), and K4b adds a recovery code
-for when the TPM no longer opens it (`labterm keyd unlock`). Each step gets a
+for when the TPM no longer opens it (`labterm keyd unlock`). K5 lets SOPS decrypt with an age
+identity that stays inside keyd (`age-plugin-labterm`). Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -196,11 +197,40 @@ SOPS supports age plugins (getsops/sops#1641). keyd can act as the plugin
   (`AGE-PLUGIN-LABTERM-1...`); the plugin asks keyd to unwrap the file key and never sees the
   identity itself.
 
+### K5: how it is built
+
+1. Put the host's age identity in keyd's vault as a **secret** item, for example `sops-age`, with
+   the value `AGE-SECRET-KEY-1...` (classic X25519, what most `.sops.yaml` files use today) or
+   `AGE-SECRET-KEY-PQ-1...` (age's ML-KEM-768 + X25519 hybrid).
+2. Allow callers in `keyd.toml`. An item with an `[[age]]` rule can't also have a `[[secret]]`
+   rule, so the identity itself is never handed out:
+
+   ```toml
+   [[age]]
+   item = "sops-age"
+   units = ["flux-sops-sync.service"]   # or uids = ["sv-ansible"]
+   max_reads_per_minute = 60            # unwraps per minute
+   ```
+
+3. Make the identity file once: `age-plugin-labterm identity sops-age > /etc/labterm/sops-age.txt`.
+   It holds only the item's name (`AGE-PLUGIN-LABTERM-1...`), no key material, so it can be
+   world-readable. Point SOPS at it: `SOPS_AGE_KEY_FILE=/etc/labterm/sops-age.txt`.
+4. `labterm keyd status` lists each age identity with its public recipient (`age1...`,
+   `age1pq1...`) to put in `.sops.yaml`.
+
+When SOPS decrypts, it starts `age-plugin-labterm`, which sends the file's recipient stanzas to
+keyd's `age.sock` (same mode and group as the other sockets). keyd checks the caller against the
+rule (unit or uid, deny file, rate limit), writes the audit record (`unwrap` /
+`unwrap_refused`, journald message "keyd age") and only then unwraps. It answers with the
+16-byte file key, never the identity. Encrypting is unchanged: SOPS encrypts to the plain
+recipient.
+
 **CNSA note.** age's own wrapping is X25519 or ML-KEM-768 + X25519 with ChaCha20-Poly1305 and a
 128-bit file key. That is not CNSA 2.0, whatever keyd does. The plugin removes the key file, not
 the algorithm gap. The CNSA route for SOPS is a key service with AES-256: OpenBao transit
-(`hc_vault_transit_uri`) or, later, a transit-compatible endpoint in keyd. That is an open
-question below, not part of the first version.
+(`hc_vault_transit_uri`) or, later, a transit-compatible endpoint in keyd. Until then SOPS
+through age is a dated exception (Mike, 2026-12-10); it is in the claims table of
+[CNSA2.md](CNSA2.md).
 
 ## 5. Unlock at boot
 
@@ -293,7 +323,7 @@ unit:
 
 | Field | Example |
 | --- | --- |
-| `MESSAGE_ID` | fixed per event type (`list`, `bind`, `sign`, `refuse`, `read`, `read_refused`; later `unlock`, `sync`) |
+| `MESSAGE_ID` | fixed per event type (`list`, `bind`, `sign`, `refuse`, `read`, `read_refused`, `unwrap`, `unwrap_refused`; later `unlock`, `sync`) |
 | `LABTERM_ITEM` | `automation-ecdsa-p384`, or a secret's name |
 | `LABTERM_UNIT` / `LABTERM_UID` / `LABTERM_EXE` | `ansible-pull.service` / `sv-ansible` / `ssh` |
 | `LABTERM_HOSTKEY` | `SHA256:...` of the bound host key |

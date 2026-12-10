@@ -16,6 +16,10 @@
 //! [[secret]]
 //! item = "gitsync-token"
 //! units = ["gitsync.service"]
+//!
+//! [[age]]
+//! item = "sops-age"
+//! uids = ["sv-ansible"]
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -95,6 +99,11 @@ pub struct Config {
     /// is never handed out.
     #[serde(default)]
     pub secret: Vec<SecretRule>,
+    /// One table per age identity (a `secret` item holding
+    /// `AGE-SECRET-KEY-...`) keyd may unwrap with. The identity itself is
+    /// never handed out, so an item can't also have a `[[secret]]` rule.
+    #[serde(default)]
+    pub age: Vec<SecretRule>,
 }
 
 impl Config {
@@ -106,6 +115,11 @@ impl Config {
     /// Path of the socket systemd's `LoadCredential=` reads secrets from.
     pub fn credential_socket(&self) -> PathBuf {
         self.keyd.runtime_dir.join("cred.sock")
+    }
+
+    /// Path of the socket `age-plugin-labterm` asks.
+    pub fn age_socket(&self) -> PathBuf {
+        self.keyd.runtime_dir.join("age.sock")
     }
 
     /// Path of the socket `labterm secret get` asks.
@@ -130,6 +144,16 @@ pub fn parse(text: &str) -> Result<Config> {
     }
     if cfg.keyd.refresh_seconds == 0 {
         return Err(Error::Config("refresh_seconds must be at least 1".into()));
+    }
+    if let Some(r) = cfg
+        .age
+        .iter()
+        .find(|a| cfg.secret.iter().any(|s| s.item == a.item))
+    {
+        return Err(Error::Config(format!(
+            "{:?} has both a [[secret]] and an [[age]] rule: an age identity is never handed out",
+            r.item
+        )));
     }
     Ok(cfg)
 }
@@ -216,6 +240,14 @@ mod tests {
         assert!(parse("[[key]]\nitem = \"k\"\nhosts = \"any\"\n").is_err());
         assert!(parse("[[secret]]\nitem = \"s\"\nhosts = \"pins\"\n").is_err());
         assert!(parse("").unwrap().key.is_empty());
+        let both = "[[secret]]\nitem = \"a\"\n[[age]]\nitem = \"a\"\n";
+        assert!(parse(both).is_err());
+        let age = parse("[[age]]\nitem = \"sops-age\"\nuids = [1000]\n").unwrap();
+        assert_eq!(age.age[0].item, "sops-age");
+        assert_eq!(
+            age.age_socket(),
+            PathBuf::from("/run/labterm/keyd/age.sock")
+        );
     }
 
     #[cfg(unix)]
