@@ -1,6 +1,7 @@
 import { teamsApi, vaultsApi } from "@/api/endpoints";
 import type { PendingVaultKey, Team, Vault, VaultMember } from "@/api/types";
 import { requireUnlocked } from "@/auth/unlock";
+import { tr } from "@/i18n";
 import {
   generateVaultKey,
   loadCrypto,
@@ -123,8 +124,14 @@ export async function upsertMemberWithKey(
  * Vaults an API bridge can be given: the caller can write to them and holds the current key.
  * Bridges have only an X25519 key so far, so suite 2 vaults are left out.
  */
-export function bridgeEligible(vaults: Vault[]): Vault[] {
-  return vaults.filter((v) => v.my_role !== "viewer" && !!v.sealed_key && (v.suite ?? 1) === 1);
+/**
+ * Vaults an API bridge can write: ones we can write ourselves and hold the key of. Suite 2 vaults
+ * need a bridge with an ML-KEM-1024 key (`withKem`); bridges made before that get suite 1 only.
+ */
+export function bridgeEligible(vaults: Vault[], withKem = true): Vault[] {
+  return vaults.filter(
+    (v) => v.my_role !== "viewer" && !!v.sealed_key && (withKem || (v.suite ?? 1) === 1),
+  );
 }
 
 /** Vaults a `labterm keyd` device can read: suite 2 team vaults the caller manages and holds. */
@@ -152,18 +159,33 @@ export async function sealForKeyd(
 }
 
 /**
- * Seals the caller's copy of each vault key to a bridge public key. Runs entirely
- * in this tab: the server receives sealed boxes only.
+ * Seals the caller's copy of each vault key to a bridge: to its X25519 key for a suite 1 vault,
+ * to its ML-KEM-1024 key (bound to the vault) for a suite 2 vault. Runs entirely in this tab:
+ * the server receives sealed keys only.
  */
 export async function sealVaultKeysFor(
-  bridgePublicKey: string,
+  bridge: { public_key: string; kem_public_key?: string },
   vaults: Vault[],
 ): Promise<{ vault_id: string; sealed_key: string }[]> {
   await requireUnlocked();
   const out = [];
   for (const v of vaults) {
     const vaultKey = await openMyVaultKey(v);
-    out.push({ vault_id: v.id, sealed_key: sealVaultKey(bridgePublicKey, vaultKey) });
+    const suite2 = (v.suite ?? 1) >= 2;
+    if (suite2 && !bridge.kem_public_key) {
+      throw new Error(
+        tr("“{name}” uses CNSA 2.0 keys: make a new bridge, which gets an ML-KEM-1024 key", {
+          name: v.name,
+        }),
+      );
+    }
+    out.push({
+      vault_id: v.id,
+      sealed_key:
+        suite2 && bridge.kem_public_key
+          ? sealVaultKeyTo("", bridge.kem_public_key, v.id, 2, vaultKey)
+          : sealVaultKey(bridge.public_key, vaultKey),
+    });
   }
   return out;
 }

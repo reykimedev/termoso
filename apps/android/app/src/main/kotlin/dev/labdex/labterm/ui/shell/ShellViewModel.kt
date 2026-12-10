@@ -23,6 +23,7 @@ import dev.labdex.labterm.core.QuickTarget
 import dev.labdex.labterm.core.SessionState
 import dev.labdex.labterm.core.SnippetRun
 import dev.labdex.labterm.core.Transport
+import dev.labdex.labterm.core.UnlinkedCredentialItem
 import dev.labdex.labterm.core.VaultInfo
 import dev.labdex.labterm.ui.sftp.showsProgress
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,21 @@ class ShellViewModel(
 
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    /** A connect that stopped at a team member credential you haven't linked yet. */
+    data class LinkRequest(
+        val hostId: String,
+        val transport: Transport,
+        val admin: Boolean,
+        val credential: UnlinkedCredentialItem,
+    )
+
+    private val _linkRequest = MutableStateFlow<LinkRequest?>(null)
+    val linkRequest: StateFlow<LinkRequest?> = _linkRequest.asStateFlow()
+
+    fun dismissLinkRequest() {
+        _linkRequest.value = null
+    }
 
     init {
         viewModelScope.launch {
@@ -145,7 +161,16 @@ class ShellViewModel(
         admin: Boolean = false,
     ): TerminalSession? =
         runCatching { sessions.connectHost(hostId, vaultId, transport, admin) }
-            .onFailure { notify(it.userMessage()) }
+            .onFailure { e ->
+                // Offer the link instead of only saying it is missing.
+                val missing = (e as? MobileException.Other)?.takeIf { it.kind == "credential_not_linked" }
+                    ?.let { runCatching { repo.read { unlinkedForHost(hostId, admin) } }.getOrNull() }
+                if (missing != null) {
+                    _linkRequest.value = LinkRequest(hostId, transport, admin, missing)
+                } else {
+                    notify(e.userMessage())
+                }
+            }
             .getOrNull()
 
     private fun requireVault(): String =

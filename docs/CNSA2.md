@@ -13,7 +13,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 
 | Claim | Status |
 | --- | --- |
-| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4); restricted-group keys follow in step 5, bridges in 4c |
+| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4), API bridges made since 4c; restricted-group keys follow in step 5 |
 | Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Planned (steps 5, 7, 8) |
 | SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
@@ -29,7 +29,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups. In three parts, readers before writers:
    - 4a: every client and the server read suite 2 vault keys and items. *Done, see [Vault keys](#vault-keys).*
    - 4b: all new item data is AES-256-GCM, and new team vaults start in suite 2. *Done, see [Vault keys](#vault-keys).*
-   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client, and the personal vault of new accounts starts in suite 2. *Done, see [Upgrading old vaults](#upgrading-old-vaults).* Bridges get ML-KEM-1024 keys: *next.*
+   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client, and the personal vault of new accounts starts in suite 2. *Done, see [Upgrading old vaults](#upgrading-old-vaults).* Bridges get ML-KEM-1024 keys. *Done, see [API bridges](#api-bridges).*
 5. Signed logs and grants move to ML-DSA-87.
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
@@ -106,8 +106,8 @@ bytes, suite 1 self 73, suite 2 self 81, suite 2 sealed 1617); the length
 picks the format. `aead::decrypt` opens v2 item envelopes too, so every
 reader (desktop, Android, iOS through the core; Labterm Web and the web
 account through `labterm-wasm`) reads suite 2 vaults. The server accepts
-1617-byte sealed keys. Bridges still hold only an X25519 key and get suite
-2 keys in 4c.
+1617-byte sealed keys. API bridges read them with their own ML-KEM-1024
+key (see [API bridges](#api-bridges)).
 
 From 4b every client writes new data in envelope v2: `aead::encrypt` is
 AES-256-GCM (`suite2::encrypt`), for vault items, local store secrets and
@@ -128,8 +128,8 @@ Each vault has a `suite` (server column `vaults.suite`, `Vault::suite`):
   keys, and the server moves the vault to suite 2 with it. It never goes
   back to suite 1.
 - A member without suite 2 keys cannot get the key of a suite 2 vault; they
-  stay pending until they sign in once with an updated app. Bridges cannot
-  be given suite 2 vaults until they get ML-KEM-1024 keys (rest of 4c).
+  stay pending until they sign in once with an updated app. Likewise an API
+  bridge made before 4c (no ML-KEM-1024 key) cannot be given a suite 2 vault.
 
 The server hands out members' ML-KEM keys as it hands out their X25519
 keys; checking them against the member's binding proof and fingerprint is
@@ -161,6 +161,23 @@ re-sealing the old one:
 - Not re-encrypted: restricted-group (collection) keys and rows, which have
   their own keys and grants (step 5), and session logs already uploaded
   under the old key.
+
+### API bridges
+
+A bridge made in the web account now gets an ML-KEM-1024 key pair next to
+its X25519 one, both made in the browser. The public key is stored with the
+bridge (`bridges.kem_public_key`, `CreateBridgeRequest::kem_public_key`); the
+64-byte seed goes into the credentials file, which is version 2
+(`BridgeCredentials::kem_seed`). Suite 2 vault keys are sealed to the ML-KEM
+key, bound to the vault (1617 bytes), suite 1 ones to the X25519 key as
+before. The server checks that each sealed key is in its vault's suite and
+refuses a suite 2 vault for a bridge without an ML-KEM key. The bridge picks
+the key by the sealed key's length.
+
+Bridges made before this keep working with their version 1 file for suite 1
+vaults. They cannot get suite 2 vaults (including a personal vault or team
+vault that was upgraded); the web account marks them "Classic keys only",
+and the fix is a new bridge.
 
 New accounts get a suite 2 personal vault at registration: the client
 picks its id (`AccountKeysUpload::personal_vault_id`) and seals the key to

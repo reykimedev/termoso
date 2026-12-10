@@ -8,9 +8,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use labterm_client::webitems::{self, LinkPlan, RouteView, WebItemCard, WebItemForm};
 use labterm_client::weblinks::{self, Owner, Scope, WebLinkView};
 use labterm_client::webproxy::{self, SshDial, Target, WebProxy};
-use labterm_core::model::{ResolvedHost, WebLink};
+use labterm_core::model::{ResolvedHost, WebLink, WebRoute};
 use labterm_core::ssh::{SshClient, SshTarget};
 use labterm_core::store::Store;
 use labterm_core::transport::TransportDial;
@@ -21,7 +22,7 @@ use crate::connect::{
     ConnectStage, ConnectUi, Connector, PromptAnswer, PromptRequest, SecretCache, connect_resolved,
     stage_label,
 };
-use crate::dto::parse_id;
+use crate::dto::{parse_id, parse_opt_id};
 use crate::error::{MobileError, Result};
 use crate::settings::MobileSettings;
 
@@ -43,6 +44,131 @@ pub struct WebLinkItem {
     /// Only in an editor: server keys trusted on this port although the
     /// device doesn't trust their certificate (`sha256/…`).
     pub cert_pins: Vec<String>,
+}
+
+/// One way to a web link item: `direct`, `vpn` or `ssh`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebRouteItem {
+    pub kind: String,
+    /// `vpn`: the VPN network.
+    pub transport_id: Option<String>,
+    /// `ssh`: the host whose connection it goes through.
+    pub host_id: Option<String>,
+    /// `ssh`: where that host connects on to (`localhost`); empty = the link's host.
+    pub target: Option<String>,
+    /// "direct", the network's name or "via <host>" (ignored when saving).
+    pub label: String,
+}
+
+/// A web link item (vault kind `web_link`) as lists show it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebItem {
+    pub id: String,
+    pub vault_id: String,
+    pub label: String,
+    pub url: String,
+    /// Tried in order; never empty (no route = direct).
+    pub routes: Vec<WebRouteItem>,
+    pub cert_pins: Vec<String>,
+    pub group_id: Option<String>,
+    pub tag_ids: Vec<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub notes: String,
+    pub sort_order: i32,
+}
+
+/// What the web link editor saves.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WebItemDraft {
+    /// `None` adds a link.
+    pub id: Option<String>,
+    /// For a new link; `None` = the personal vault, else the local one.
+    pub vault_id: Option<String>,
+    pub label: String,
+    pub url: String,
+    pub routes: Vec<WebRouteItem>,
+    /// `None` keeps the stored pins.
+    pub cert_pins: Option<Vec<String>>,
+    pub group_id: Option<String>,
+    pub tag_ids: Vec<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub notes: String,
+}
+
+impl From<RouteView> for WebRouteItem {
+    fn from(r: RouteView) -> Self {
+        Self {
+            kind: r.kind,
+            transport_id: r.transport_id.map(|u| u.to_string()),
+            host_id: r.host_id.map(|u| u.to_string()),
+            target: r.target,
+            label: r.label,
+        }
+    }
+}
+
+impl From<WebItemCard> for WebItem {
+    fn from(c: WebItemCard) -> Self {
+        Self {
+            id: c.id.to_string(),
+            vault_id: c.vault_id.to_string(),
+            label: c.label,
+            url: c.url,
+            routes: c.routes.into_iter().map(Into::into).collect(),
+            cert_pins: c.cert_pins,
+            group_id: c.group_id.map(|u| u.to_string()),
+            tag_ids: c.tag_ids.iter().map(|u| u.to_string()).collect(),
+            icon: c.icon,
+            color: c.color,
+            notes: c.notes,
+            sort_order: c.sort_order,
+        }
+    }
+}
+
+/// Web link items; links still on hosts move over first.
+pub(crate) fn items(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<WebItem>> {
+    webitems::migrate_all(store);
+    Ok(webitems::list(store, vault_id)?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+pub(crate) fn item_save(store: &Store, d: WebItemDraft) -> Result<WebItem> {
+    let mut routes = Vec::new();
+    for r in d.routes {
+        routes.push(WebRoute {
+            kind: r.kind,
+            transport_id: parse_opt_id(&r.transport_id)?,
+            host_id: parse_opt_id(&r.host_id)?,
+            target: r.target.filter(|t| !t.trim().is_empty()),
+        });
+    }
+    let mut tag_ids = Vec::new();
+    for t in &d.tag_ids {
+        tag_ids.push(parse_id(t)?);
+    }
+    let form = WebItemForm {
+        id: parse_opt_id(&d.id)?,
+        vault_id: parse_opt_id(&d.vault_id)?,
+        label: d.label,
+        url: d.url,
+        routes,
+        cert_pins: d.cert_pins,
+        group_id: parse_opt_id(&d.group_id)?,
+        tag_ids,
+        icon: d.icon,
+        color: d.color,
+        notes: d.notes,
+    };
+    Ok(webitems::save(store, &form)?.into())
+}
+
+pub(crate) fn item_delete(store: &Store, id: &str) -> Result<()> {
+    Ok(webitems::delete(store, parse_id(id)?)?)
 }
 
 /// A certificate as the pin dialog shows it (`labterm_client::webcert`).
@@ -237,7 +363,16 @@ impl ConnectUi for TabUi {
     }
 }
 
+/// A web link item's tab: its plan and the SSH route the connection is for.
+struct ItemLive {
+    id: Uuid,
+    plan: LinkPlan,
+    ssh_route: Option<RouteView>,
+}
+
 struct Live {
+    /// Set for a web link item's tab; host fields below are unused then.
+    item: Option<ItemLive>,
     _proxy: WebProxy,
     scope: Scope,
     ssh: Option<(Arc<SshClient>, Vec<Arc<SshClient>>)>,
@@ -279,6 +414,8 @@ pub(crate) struct WebLaunch {
     pub secrets: Arc<SecretCache>,
     pub settings: MobileSettings,
     pub host_id: Uuid,
+    /// A web link item instead of a host's link.
+    pub item_id: Option<Uuid>,
     pub vault_id: Option<Uuid>,
     pub scheme: String,
     pub port: u16,
@@ -317,9 +454,16 @@ impl WebTab {
         });
         let (store, settings) = (l.store, l.settings);
         let (host_id, vault_id, scheme, port) = (l.host_id, l.vault_id, l.scheme, l.port);
+        let item_id = l.item_id;
         runtime.spawn(async move {
+            let opening = async {
+                match item_id {
+                    Some(id) => open_item(&inner, store, &settings, id).await,
+                    None => open(&inner, store, &settings, host_id, vault_id, &scheme, port).await,
+                }
+            };
             let opened = tokio::select! {
-                r = open(&inner, store, &settings, host_id, vault_id, &scheme, port) => r,
+                r = opening => r,
                 _ = inner.stopped.cancelled() => Err(MobileError::Cancelled),
             };
             if inner.stopped.is_cancelled() {
@@ -423,6 +567,7 @@ async fn open(
     };
     Ok((
         Live {
+            item: None,
             _proxy: proxy,
             scope,
             ssh,
@@ -432,6 +577,71 @@ async fn open(
             vault_id,
             address,
             via: web_via,
+        },
+        ready,
+    ))
+}
+
+/// A web link item: its routes tried in order, the first that answers kept.
+async fn open_item(
+    inner: &Arc<Inner>,
+    store: Arc<Store>,
+    settings: &MobileSettings,
+    item_id: Uuid,
+) -> Result<(Live, WebTabState)> {
+    let card = webitems::get(&store, item_id)?;
+    let plan = webitems::plan(&store, item_id)?;
+    let mut last_ssh: Option<RouteView> = None;
+    let picked = webitems::pick_route(&store, &plan, |host| {
+        last_ssh = plan
+            .routes
+            .iter()
+            .find(|r| r.host_id == Some(host))
+            .cloned();
+        let (inner, store, settings) = (inner.clone(), store.clone(), settings.clone());
+        async move {
+            let resolved = store.resolve_host_to_connect(host, None)?;
+            let conn = ssh_to(&inner, &settings, &resolved).await?;
+            Ok::<_, MobileError>((conn.0.clone(), conn))
+        }
+    })
+    .await;
+    let picked = match picked {
+        Ok(p) => p,
+        Err((msg, spare)) => {
+            for (c, _) in spare {
+                let _ = c.disconnect().await;
+            }
+            return Err(MobileError::invalid(msg));
+        }
+    };
+    for (c, _) in picked.spare {
+        let _ = c.disconnect().await;
+    }
+    let ssh_route = picked.conn.as_ref().and(last_ssh);
+    let proxy = WebProxy::start(Target::new(&plan.host).allow(plan.port, picked.dial)).await?;
+    let ready = WebTabState::Ready {
+        proxy_port: proxy.addr().port(),
+        url: plan.url.clone(),
+        label: card.label,
+        via: picked.via,
+    };
+    Ok((
+        Live {
+            scope: plan.scope(),
+            address: plan.host.clone(),
+            item: Some(ItemLive {
+                id: item_id,
+                plan,
+                ssh_route,
+            }),
+            _proxy: proxy,
+            ssh: picked.conn,
+            store: store.clone(),
+            settings: settings.clone(),
+            host_id: Uuid::nil(),
+            vault_id: None,
+            via: None,
         },
         ready,
     ))
@@ -492,8 +702,13 @@ impl WebTab {
             .filter(|u| u.scheme() == "https")
             .and_then(|u| u.port_or_known_default());
         match port {
-            Some(port) if l.scope.allows_str(&url) => weblinks::pins(&l.store, l.host_id, port)
-                .is_ok_and(|p| labterm_client::webcert::trusts(&p, &der)),
+            Some(port) if l.scope.allows_str(&url) => {
+                let pins = match &l.item {
+                    Some(i) => webitems::get(&l.store, i.id).map(|c| c.cert_pins).ok(),
+                    None => weblinks::pins(&l.store, l.host_id, port).ok(),
+                };
+                pins.is_some_and(|p| labterm_client::webcert::trusts(&p, &der))
+            }
             _ => false,
         }
     }
@@ -502,6 +717,55 @@ impl WebTab {
     /// connection (whose host key was checked), connecting SSH when the tab
     /// has none yet. Blocks; call off the main thread.
     pub fn read_cert(&self, port: u16) -> Result<WebCertItem> {
+        let item = {
+            let live = self.inner.live.lock().expect("live poisoned");
+            live.as_ref().and_then(|l| {
+                l.item.as_ref().map(|i| {
+                    (
+                        i.plan.clone(),
+                        i.ssh_route.clone(),
+                        l.ssh.as_ref().map(|(c, _)| c.clone()),
+                        l.store.clone(),
+                        l.settings.clone(),
+                    )
+                })
+            })
+        };
+        if let Some((plan, ssh_route, client, store, settings)) = item {
+            return self.runtime.block_on(async {
+                // Only over SSH, whose host key was checked: the tab's own
+                // route, else the link's first SSH route (a connection of
+                // its own, closed after).
+                let (route, client, own) = match (ssh_route, client) {
+                    (Some(r), Some(c)) => (r, c, None),
+                    _ => {
+                        let r = plan
+                            .routes
+                            .iter()
+                            .find(|r| r.kind == "ssh")
+                            .cloned()
+                            .ok_or_else(|| {
+                                MobileError::invalid(
+                                    "this link has no route through SSH to read the certificate over: paste it instead",
+                                )
+                            })?;
+                        let host = r
+                            .host_id
+                            .ok_or_else(|| MobileError::invalid("the route's host is gone"))?;
+                        let resolved = store.resolve_host_to_connect(host, None)?;
+                        let conn = ssh_to(&self.inner, &settings, &resolved).await?;
+                        (r, conn.0.clone(), Some(conn.0))
+                    }
+                };
+                let to = plan.ssh_to(&route).to_owned();
+                let dial = SshDial::through(client, route.label.trim_start_matches("via "), &to);
+                let info = labterm_client::webcert::fetch(&dial, &to, port).await;
+                if let Some(c) = own {
+                    let _ = c.disconnect().await;
+                }
+                Ok(info?.into())
+            });
+        }
         self.runtime.block_on(async {
             let (store, settings, host_id, vault_id, address, via, ssh) = {
                 let live = self.inner.live.lock().expect("live poisoned");
@@ -567,7 +831,10 @@ impl WebTab {
         let l = live
             .as_ref()
             .ok_or_else(|| MobileError::invalid("this tab is closed"))?;
-        Ok(weblinks::add_pin(&l.store, l.host_id, port, &pin)?)
+        match &l.item {
+            Some(i) => Ok(webitems::add_pin(&l.store, i.id, &pin)?),
+            None => Ok(weblinks::add_pin(&l.store, l.host_id, port, &pin)?),
+        }
     }
 
     /// Reply to a prompt raised through the listener.

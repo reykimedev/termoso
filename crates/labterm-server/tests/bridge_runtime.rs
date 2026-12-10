@@ -11,8 +11,9 @@ use common::*;
 use labterm_bridge::credentials::parse_credentials;
 use labterm_bridge::{Bridge, RestConfig, router};
 use labterm_crypto::aead::{self, Aad};
-use labterm_crypto::keys::KeyPair;
+use labterm_crypto::keys::{KeyPair, SymmetricKey};
 use labterm_crypto::sealed;
+use labterm_crypto::suite2::{AccountSecret, KemKeyPair};
 use labterm_proto::bridge::*;
 use labterm_proto::entities::payload::{Group, Host, Identity, SshConfig, SshKey, Tag};
 use labterm_proto::sync::{PullRequest, PullResponse};
@@ -40,6 +41,7 @@ struct Rig {
     vault_id: Uuid,
     bridge_id: Uuid,
     kp: KeyPair,
+    kem: KemKeyPair,
     base: String,
     key: String,
 }
@@ -146,6 +148,7 @@ async fn rig_with(s: &TestServer, name: &str, rate_limit: u32) -> Rig {
         .await;
     let vault_id = vaults.vaults[0].id;
     let kp = KeyPair::generate();
+    let kem = KemKeyPair::generate();
     let created: CreateBridgeResponse = s
         .json(
             Method::POST,
@@ -155,6 +158,7 @@ async fn rig_with(s: &TestServer, name: &str, rate_limit: u32) -> Rig {
                 kind: BridgeKind::Bridge,
                 name: "ansible".into(),
                 public_key: kp.public_b64(),
+                kem_public_key: Some(labterm_crypto::encoding::b64(&kem.public().to_bytes())),
                 vaults: vec![BridgeVaultKey {
                     vault_id,
                     sealed_key: sealed::seal_vault_key(kp.public(), &user.personal_vault_key)
@@ -170,6 +174,7 @@ async fn rig_with(s: &TestServer, name: &str, rate_limit: u32) -> Rig {
         server: format!("http://{}", s.addr),
         bridge_id: created.bridge.id,
         private_key: labterm_crypto::encoding::b64(&kp.secret_bytes()),
+        kem_seed: Some(labterm_crypto::encoding::b64(kem.seed())),
         token: created.token.clone(),
     })
     .unwrap();
@@ -195,6 +200,7 @@ async fn rig_with(s: &TestServer, name: &str, rate_limit: u32) -> Rig {
         vault_id,
         bridge_id: created.bridge.id,
         kp,
+        kem,
         base,
         key,
     }
@@ -1114,4 +1120,136 @@ async fn snippets_identities_keys_round_trip() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = r.call(Method::DELETE, "/v1/snippet/uptime/", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A suite 2 team vault managed by `owner`, with its key.
+async fn suite2_vault(s: &TestServer, owner: &User) -> (Uuid, SymmetricKey) {
+    let mut me = AccountSecret {
+        key_pair: KeyPair::from_secret_bytes(&owner.keypair.secret_bytes()).unwrap(),
+        seed: None,
+    };
+    me.ensure_seed();
+    let owner_kem = me.seed.as_ref().unwrap().kem().unwrap().public();
+    let team: serde_json::Value = s
+        .json(
+            Method::POST,
+            "/teams",
+            Some(owner.token()),
+            Some(&serde_json::json!({ "name": "PQ" })),
+        )
+        .await;
+    let team_id: Uuid = team["id"].as_str().unwrap().parse().unwrap();
+    let key = SymmetricKey::generate();
+    let id = Uuid::new_v4();
+    let vault: labterm_proto::vault::Vault = s
+        .json(
+            Method::POST,
+            &format!("/teams/{team_id}/vaults"),
+            Some(owner.token()),
+            Some(&labterm_proto::vault::CreateVaultRequest {
+                id: Some(id),
+                name: "pq".into(),
+                members: vec![labterm_proto::vault::VaultMemberUpsert {
+                    user_id: owner.id(),
+                    role: labterm_proto::vault::VaultRole::Manager,
+                    sealed_key: sealed::seal_vault_key_v2(&owner_kem, &id.to_string(), &key)
+                        .unwrap(),
+                }],
+            }),
+        )
+        .await;
+    assert_eq!(vault.suite, 2);
+    (id, key)
+}
+
+/// CNSA 2.0 step 4c: a bridge with an ML-KEM-1024 key takes suite 2 vaults
+/// (key sealed to that key, bound to the vault) next to suite 1 ones.
+#[tokio::test]
+async fn suite2_vaults_open_with_the_bridge_kem_key() {
+    let s = server!();
+    let r = rig(s, "bridge-pq").await;
+    let (team_vault, key) = suite2_vault(s, &r.user).await;
+
+    // A suite 1 sealed key for a suite 2 vault is refused.
+    let status = s
+        .call(
+            Method::PUT,
+            &format!("/account/bridges/{}/vaults", r.bridge_id),
+            Some(r.user.token()),
+            Some(&vec![BridgeVaultKey {
+                vault_id: team_vault,
+                sealed_key: sealed::seal_vault_key(r.kp.public(), &key).unwrap(),
+            }]),
+        )
+        .await
+        .status();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _: Bridge_ = s
+        .json(
+            Method::PUT,
+            &format!("/account/bridges/{}/vaults", r.bridge_id),
+            Some(r.user.token()),
+            Some(&vec![
+                BridgeVaultKey {
+                    vault_id: r.vault_id,
+                    sealed_key: sealed::seal_vault_key(r.kp.public(), &r.user.personal_vault_key)
+                        .unwrap(),
+                },
+                BridgeVaultKey {
+                    vault_id: team_vault,
+                    sealed_key: sealed::seal_vault_key_v2(
+                        &r.kem.public(),
+                        &team_vault.to_string(),
+                        &key,
+                    )
+                    .unwrap(),
+                },
+            ]),
+        )
+        .await;
+    let st = r.ok(Method::POST, "/v1/sync/", None).await;
+    let vaults = st["vaults"].as_array().unwrap();
+    assert_eq!(vaults.len(), 2);
+    assert!(vaults.iter().all(|v| v["ready"] == true), "{st}");
+
+    // It writes into the suite 2 vault like any other.
+    r.ok(
+        Method::POST,
+        "/v1/host/pq-1/",
+        Some(serde_json::json!({ "address": "pq.example.com", "vault": team_vault.to_string() })),
+    )
+    .await;
+}
+
+/// A bridge made before ML-KEM keys cannot be given a suite 2 vault.
+#[tokio::test]
+async fn bridges_without_a_kem_key_get_no_suite2_vault() {
+    let s = server!();
+    let user = register(s, &unique_email("bridge-old"), "pw-bridge-1234567").await;
+    let (team_vault, key) = suite2_vault(s, &user).await;
+    let kem = KemKeyPair::generate();
+    let resp = s
+        .call(
+            Method::POST,
+            "/account/bridges",
+            Some(user.token()),
+            Some(&CreateBridgeRequest {
+                kind: BridgeKind::Bridge,
+                name: "old".into(),
+                public_key: KeyPair::generate().public_b64(),
+                kem_public_key: None,
+                vaults: vec![BridgeVaultKey {
+                    vault_id: team_vault,
+                    sealed_key: sealed::seal_vault_key_v2(
+                        &kem.public(),
+                        &team_vault.to_string(),
+                        &key,
+                    )
+                    .unwrap(),
+                }],
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }

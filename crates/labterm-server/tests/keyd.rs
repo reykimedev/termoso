@@ -65,6 +65,7 @@ fn request(public_key: String, vaults: Vec<BridgeVaultKey>) -> CreateBridgeReque
         kind: BridgeKind::Keyd,
         name: "auto-01".into(),
         public_key,
+        kem_public_key: None,
         vaults,
     }
 }

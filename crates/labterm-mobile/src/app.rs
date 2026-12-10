@@ -38,6 +38,7 @@ use crate::projects::{
     ProjectDraft, ProjectItem, ProjectsLaunch, ProjectsView, ProjectsViewListener,
 };
 use crate::quiet::{QuietLaunch, QuietRun, QuietRunListener};
+use crate::secrets::{self, SecretDraft, SecretItem};
 use crate::serial::{PipeTerminal, SerialLine, SerialLink, SerialPipe, SerialSession};
 use crate::session::{
     Launch, LaunchTarget, SessionListener, SshSession, TerminalOptions, Transport, ViewerLaunch,
@@ -1440,6 +1441,20 @@ impl LabtermApp {
             forward_x11: draft.forward_x11,
         };
         Ok(labterm_client::overlays::save(&self.store, &form)?.into())
+    }
+
+    /// The team's member credential connecting to `host_id` (as admin when
+    /// `admin`) still waits for a link for, after a `credential_not_linked`
+    /// error.
+    pub fn unlinked_for_host(
+        &self,
+        host_id: String,
+        admin: bool,
+    ) -> Result<Option<UnlinkedCredentialItem>> {
+        Ok(
+            labterm_client::overlays::unlinked_for_host(&self.store, parse_id(&host_id)?, admin)?
+                .map(Into::into),
+        )
     }
 
     /// Use a paused host link again after the team changed the address.
@@ -3031,9 +3046,48 @@ impl LabtermApp {
                 secrets: self.secrets.clone(),
                 settings: MobileSettings::load(&self.store)?,
                 host_id,
+                item_id: None,
                 vault_id: parse_opt_id(&vault_id)?,
                 scheme,
                 port,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
+    /// Web link items (vault kind `web_link`) of one vault, or of every
+    /// unlocked one; links still on hosts move over first.
+    pub fn web_items(&self, vault_id: Option<String>) -> Result<Vec<crate::web::WebItem>> {
+        crate::web::items(&self.store, parse_opt_id(&vault_id)?)
+    }
+
+    /// Add or change a web link item.
+    pub fn web_item_save(&self, draft: crate::web::WebItemDraft) -> Result<crate::web::WebItem> {
+        crate::web::item_save(&self.store, draft)
+    }
+
+    pub fn web_item_delete(&self, id: String) -> Result<()> {
+        crate::web::item_delete(&self.store, &id)
+    }
+
+    /// Open a web link item in a tab: its routes are tried in order.
+    pub fn web_open_item(
+        &self,
+        item_id: String,
+        listener: Arc<dyn WebTabListener>,
+    ) -> Result<Arc<WebTab>> {
+        Ok(WebTab::launch(
+            RUNTIME.handle().clone(),
+            WebLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                host_id: uuid::Uuid::nil(),
+                item_id: Some(parse_id(&item_id)?),
+                vault_id: None,
+                scheme: String::new(),
+                port: 0,
                 listener,
                 account: Some(self.account.clone()),
             },
@@ -3153,6 +3207,27 @@ impl LabtermApp {
                 account: Some(self.account.clone()),
             },
         ))
+    }
+
+    // ── secrets (docs/KEYD.md: values labterm keyd hands to automation) ──
+
+    /// Secrets of a vault, by name. Never the values.
+    pub fn secrets(&self, vault_id: String) -> Result<Vec<SecretItem>> {
+        secrets::list(&self.store, &vault_id)
+    }
+
+    /// Create (`draft.id == None`) or edit a secret.
+    pub fn save_secret(&self, draft: SecretDraft) -> Result<SecretItem> {
+        secrets::save(&self.store, draft)
+    }
+
+    pub fn delete_secret(&self, id: String) -> Result<()> {
+        secrets::delete(&self.store, &id)
+    }
+
+    /// The value, only for copying to the clipboard.
+    pub fn reveal_secret(&self, id: String) -> Result<String> {
+        secrets::reveal(&self.store, &id)
     }
 
     // ── snippets ──

@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,11 +23,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.R
-import dev.labdex.labterm.core.HostItem
-import dev.labdex.labterm.core.WebLinkItem
+import dev.labdex.labterm.core.WebItem
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.ui.components.EmptyState
-import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.ui.components.ListRow
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SectionCard
@@ -32,10 +33,9 @@ import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.shell.ShellViewModel
 
 /**
- * The Hosts screen's Web links tab: the links of every host under [groupId]
- * (or with [tag]), own and inherited, like bookmarks; grouped by host group,
- * filtered by [query], a tap opens the tab. Links are edited on their host,
- * group or tag.
+ * The Hosts screen's Web links tab: the vault's web link items under
+ * [groupId] (or with [tag]), grouped by group and filtered by [query]. A tap
+ * opens the link in a tab; the pencil edits it.
  */
 @Composable
 fun WebLinksList(
@@ -44,79 +44,82 @@ fun WebLinksList(
     tag: String?,
     query: String,
     padding: PaddingValues,
-    onOpen: (HostItem, WebLinkItem) -> Unit,
+    onOpen: (String) -> Unit,
+    onEdit: (String) -> Unit,
 ) {
     val revision by shell.repo.revision.collectAsStateWithLifecycle()
     val vaultId by shell.selectedVaultId.collectAsStateWithLifecycle()
-    var hosts by remember { mutableStateOf<List<HostItem>>(emptyList()) }
+    var rows by remember { mutableStateOf<List<Pair<String, WebItem>>>(emptyList()) }
     LaunchedEffect(revision, vaultId, groupId, tag) {
         val v = vaultId ?: return@LaunchedEffect
         runCatching {
             shell.repo.read {
-                val all = hosts(v)
-                when {
-                    tag != null -> all.filter { h -> h.tags.any { it.equals(tag, ignoreCase = true) } }
-                    groupId == null -> all
+                val items = webItems(v)
+                val groups = groups(v)
+                val names = groups.associate { it.id to it.label }
+                val shown = when {
+                    tag != null -> {
+                        val ids = tags(v).filter { it.label.equals(tag, ignoreCase = true) }.map { it.id }.toSet()
+                        items.filter { w -> w.tagIds.any { it in ids } }
+                    }
+                    groupId == null -> items
                     else -> {
-                        val groups = groups(v)
                         val under = mutableSetOf(groupId)
                         var grew = true
                         while (grew) {
                             grew = groups.filter { it.parentId in under }.map { it.id }.let { under.addAll(it) }
                         }
-                        all.filter { it.groupId in under }
+                        items.filter { it.groupId in under }
                     }
                 }
+                shown.map { (it.groupId?.let { g -> names[g] } ?: "") to it }
             }
         }
-            .onSuccess { hosts = it }
+            .onSuccess { rows = it }
             .onFailure { shell.notify(it.userMessage()) }
     }
     val q = query.trim().lowercase()
-    val groups = hosts
-        .flatMap { h -> h.webLinks.map { h to it } }
-        .filter { (h, l) ->
+    val groups = rows
+        .filter { (_, w) ->
             q.isEmpty() ||
-                (listOf(h.label, h.address, l.label, l.url) + h.groupPath + h.tags)
+                (listOf(w.label, w.url, w.notes) + w.routes.map { it.label })
                     .joinToString(" ").lowercase().contains(q)
         }
-        .groupBy { (h, _) -> h.groupPath.joinToString(" / ") }
+        .groupBy({ it.first }, { it.second })
         .toSortedMap(compareBy<String> { it.isNotEmpty() }.thenBy { it.lowercase() })
 
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
             EmptyState(
                 title = stringResource(if (q.isEmpty()) R.string.web_links_none else R.string.web_links_no_match),
-                hint = if (q.isEmpty()) stringResource(R.string.web_links_none_hint) else "",
+                hint = if (q.isEmpty()) stringResource(R.string.web_items_none_hint) else "",
                 icon = Icons.Filled.Language,
             )
         }
         return
     }
+    val then = stringResource(R.string.web_route_then)
     LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
-        groups.forEach { (group, rows) ->
+        groups.forEach { (group, items) ->
             item(key = "g:$group") {
                 SectionLabel(group.ifEmpty { stringResource(R.string.no_group) }, Modifier.padding(top = 8.dp))
                 SectionCard {
-                    rows.forEachIndexed { i, (h, l) ->
+                    items.forEachIndexed { i, w ->
                         if (i > 0) RowDivider()
                         ListRow(
-                            title = "${h.label.ifBlank { h.address }} · ${l.label}",
-                            subtitle = listOfNotNull(l.url, way(h, l)).joinToString(" · "),
-                            leading = { HostAvatar(h.osName, icon = h.icon, color = h.color) },
-                            modifier = Modifier.clickable { onOpen(h, l) },
+                            title = w.label,
+                            subtitle = "${w.url} · ${w.routes.joinToString(then) { it.label }}",
+                            leading = { Icon(Icons.Filled.Language, contentDescription = null) },
+                            modifier = Modifier.clickable { onOpen(w.id) },
+                            trailing = {
+                                IconButton(onClick = { onEdit(w.id) }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit))
+                                }
+                            },
                         )
                     }
                 }
             }
         }
     }
-}
-
-/** How a link is reached: through an SSH host, the host's SSH session, or its VPN network. */
-@Composable
-private fun way(h: HostItem, l: WebLinkItem): String? = when {
-    h.webVia != null -> stringResource(R.string.web_via, h.webVia!!)
-    l.viaSsh -> stringResource(R.string.web_through_ssh)
-    else -> h.vpn?.label
 }

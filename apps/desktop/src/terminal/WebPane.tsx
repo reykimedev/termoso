@@ -69,7 +69,17 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
       }
       setError(null);
       ipc
-        .webOpen(paneId, target.host_id, target.vault_id ?? null, target.scheme, target.port, b)
+        .webOpen(
+          paneId,
+          {
+            itemId: target.item_id,
+            hostId: target.host_id,
+            vaultId: target.vault_id,
+            scheme: target.scheme,
+            port: target.port,
+          },
+          b,
+        )
         .then((o) => {
           if (cancelled) return;
           setUrl(o.url);

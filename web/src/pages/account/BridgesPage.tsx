@@ -49,7 +49,7 @@ import { Section } from "@/components/Section";
 import { Paged } from "@/components/Pager";
 import { useSnackbar } from "@/components/Snackbar";
 import { formatDateTime, formatRelative } from "@/components/format";
-import { generateKeyPair, loadCrypto } from "@/crypto";
+import { generateKemKeyPair, generateKeyPair, loadCrypto } from "@/crypto";
 import { bridgeEligible, keydEligible, sealVaultKeysFor } from "@/vaults/keys";
 import { CreateKeydDialog, EnrolmentDialog } from "./KeydDialogs";
 
@@ -177,13 +177,21 @@ function CreateBridgeDialog({
     mutationFn: async () => {
       await loadCrypto();
       const pair = generateKeyPair();
-      const sealed = await sealVaultKeysFor(pair.publicKey, chosen);
-      const r = await withStepUp(() => bridgesApi.create(name.trim(), pair.publicKey, sealed));
+      // ML-KEM-1024 for suite 2 vaults (CNSA 2.0); X25519 for suite 1 ones.
+      const kem = generateKemKeyPair();
+      const sealed = await sealVaultKeysFor(
+        { public_key: pair.publicKey, kem_public_key: kem.kemPublicKey },
+        chosen,
+      );
+      const r = await withStepUp(() =>
+        bridgesApi.create(name.trim(), pair.publicKey, kem.kemPublicKey, sealed),
+      );
       const creds: BridgeCredentials = {
-        version: 1,
+        version: 2,
         server: window.location.origin,
         bridge_id: r.bridge.id,
         private_key: pair.privateKey,
+        kem_seed: kem.kemSeed,
         token: r.token,
       };
       return { creds, bridge: r.bridge };
@@ -344,7 +352,7 @@ function EditVaultsDialog({
 
   const save = useMutation({
     mutationFn: async () => {
-      const sealed = await sealVaultKeysFor(bridge.public_key, chosen);
+      const sealed = await sealVaultKeysFor(bridge, chosen);
       return withStepUp(() => bridgesApi.setVaults(bridge.id, sealed));
     },
     onSuccess: () => {
@@ -538,6 +546,19 @@ export function BridgesPage() {
                                 label={tr("Vault key rotated: enrol a new device")}
                               />
                             )}
+                            {!keyd && !b.kem_public_key && (
+                              <Tooltip
+                                title={tr(
+                                  "Made before CNSA 2.0 keys, so it cannot get vaults that use them. Make a new bridge to replace it.",
+                                )}
+                              >
+                                <Chip
+                                  size="small"
+                                  variant="outlined"
+                                  label={tr("Classic keys only")}
+                                />
+                              </Tooltip>
+                            )}
                             {!keyd && pending.length > 0 && (
                               <Chip
                                 size="small"
@@ -673,7 +694,7 @@ export function BridgesPage() {
         <EditVaultsDialog
           key={editing.id}
           bridge={editing}
-          vaults={eligible}
+          vaults={editing.kem_public_key ? eligible : bridgeEligible(vaults.data.vaults, false)}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null);

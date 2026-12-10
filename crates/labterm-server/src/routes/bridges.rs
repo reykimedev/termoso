@@ -54,7 +54,7 @@ fn validate_kem_public_key(key: &str) -> ApiResult<()> {
     match unb64(key) {
         Ok(b) if b.len() == labterm_crypto::suite2::KEM_PUBLIC_LEN => Ok(()),
         _ => Err(Error::bad_request(
-            "public_key must be a base64 ML-KEM-1024 key for keyd",
+            "expected a base64 ML-KEM-1024 public key",
         )),
     }
 }
@@ -111,8 +111,15 @@ pub async fn in_scope(state: &AppState, auth: &Auth, vault_id: Uuid) -> ApiResul
     Ok(row.is_some_and(|(sealed,)| sealed))
 }
 
-/// The owner must be able to write the vault themselves and hold its key.
-async fn check_vaults(state: &AppState, user_id: Uuid, keys: &[BridgeVaultKey]) -> ApiResult<()> {
+/// The owner must be able to write the vault themselves and hold its key,
+/// and the key must be sealed in the vault's suite: a suite 2 vault needs a
+/// bridge with an ML-KEM-1024 key (`has_kem`).
+async fn check_vaults(
+    state: &AppState,
+    user_id: Uuid,
+    keys: &[BridgeVaultKey],
+    has_kem: bool,
+) -> ApiResult<()> {
     if keys.len() > MAX_VAULTS {
         return Err(Error::bad_request("Too many vaults for one bridge"));
     }
@@ -122,7 +129,17 @@ async fn check_vaults(state: &AppState, user_id: Uuid, keys: &[BridgeVaultKey]) 
             return Err(Error::bad_request("Duplicate vault"));
         }
         validate_sealed(&k.sealed_key)?;
-        vaults::require_write(state, k.vault_id, user_id).await?;
+        let a = vaults::require_write(state, k.vault_id, user_id).await?;
+        if a.suite >= 2 && !has_kem {
+            return Err(Error::bad_request(
+                "This vault uses suite 2 (ML-KEM-1024) keys: make a new bridge, which gets an ML-KEM-1024 key",
+            ));
+        }
+        if vaults::sealed_suite(&k.sealed_key)? != a.suite {
+            return Err(Error::bad_request(
+                "sealed_key is not in this vault's key suite",
+            ));
+        }
     }
     Ok(())
 }
@@ -181,12 +198,13 @@ type BridgeRow = (
     String,
     Uuid,
     String,
+    Option<String>,
     OffsetDateTime,
     Option<OffsetDateTime>,
     Option<String>,
 );
 
-const SELECT_BRIDGE: &str = "SELECT b.id, b.name, b.kind, b.device_id, b.public_key, b.created_at,
+const SELECT_BRIDGE: &str = "SELECT b.id, b.name, b.kind, b.device_id, b.public_key, b.kem_public_key, b.created_at,
         (SELECT max(s.last_used_at) FROM sessions s WHERE s.bridge_id = b.id AND s.last_used_at > s.created_at),
         d.last_ip
      FROM bridges b JOIN devices d ON d.id = b.device_id";
@@ -203,7 +221,17 @@ async fn load_all(state: &AppState, user_id: Uuid) -> ApiResult<Vec<Bridge>> {
     Ok(rows
         .into_iter()
         .map(
-            |(id, name, kind, device_id, public_key, created_at, last_used_at, last_ip)| Bridge {
+            |(
+                id,
+                name,
+                kind,
+                device_id,
+                public_key,
+                kem_public_key,
+                created_at,
+                last_used_at,
+                last_ip,
+            )| Bridge {
                 id,
                 name,
                 kind: if kind == "keyd" {
@@ -213,6 +241,7 @@ async fn load_all(state: &AppState, user_id: Uuid) -> ApiResult<Vec<Bridge>> {
                 },
                 device_id,
                 public_key,
+                kem_public_key,
                 vaults: vaults.remove(&id).unwrap_or_default(),
                 created_at,
                 last_used_at,
@@ -256,7 +285,16 @@ pub async fn create(
         check_keyd_vault(&state, auth.user_id(), &req.vaults).await?;
     } else {
         validate_public_key(&req.public_key)?;
-        check_vaults(&state, auth.user_id(), &req.vaults).await?;
+        if let Some(k) = &req.kem_public_key {
+            validate_kem_public_key(k)?;
+        }
+        check_vaults(
+            &state,
+            auth.user_id(),
+            &req.vaults,
+            req.kem_public_key.is_some(),
+        )
+        .await?;
     }
     let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM bridges WHERE user_id = $1")
         .bind(auth.user_id())
@@ -286,8 +324,8 @@ pub async fn create(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO bridges (id, user_id, device_id, name, public_key, kind)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO bridges (id, user_id, device_id, name, public_key, kind, kem_public_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(bridge_id)
     .bind(auth.user_id())
@@ -295,6 +333,11 @@ pub async fn create(
     .bind(&name)
     .bind(&req.public_key)
     .bind(if keyd { "keyd" } else { "bridge" })
+    .bind(if keyd {
+        None
+    } else {
+        req.kem_public_key.as_deref()
+    })
     .execute(&mut *tx)
     .await?;
     for k in &req.vaults {
@@ -364,7 +407,13 @@ pub async fn set_vaults(
             "keyd devices keep the vault they were enrolled with: enrol a new one",
         ));
     }
-    check_vaults(&state, auth.user_id(), &keys).await?;
+    check_vaults(
+        &state,
+        auth.user_id(),
+        &keys,
+        before.kem_public_key.is_some(),
+    )
+    .await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM bridge_vaults WHERE bridge_id = $1")
         .bind(id)

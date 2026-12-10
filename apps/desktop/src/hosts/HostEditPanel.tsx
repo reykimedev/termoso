@@ -36,7 +36,6 @@ import { ServerKeyField } from "./ServerKeyField";
 import { NewItemVaultField } from "./NewItemVaultField";
 import { MyCredentialsSection } from "./MyCredentialsSection";
 import { AdminCredentialField } from "./AdminCredentialField";
-import { WebLinksSection } from "./WebLinksSection";
 import { ExtraAddresses } from "./ExtraAddresses";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
@@ -1200,17 +1199,9 @@ function HostEditor({
               onChange={(w) => set("web", w)}
               onRemove={() => set("web", null)}
             />
-          ) : (
-            <AddSectionButton
-              label={tr("Add Web")}
-              onClick={() => set("web", { transportId: null, viaHostId: null })}
-            />
-          )}
-
-          <WebLinksSection
-            owner={hostId ? { kind: "host", id: hostId } : null}
-            readOnly={readOnly}
-          />
+          ) : null}
+          {/* Web links are items of their own now (Hosts page, Web links); a Web
+              section shows only on a host whose links haven't moved over yet. */}
 
           {form.telnet ? (
             <SectionCard

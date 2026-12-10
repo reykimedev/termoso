@@ -39,6 +39,8 @@ const ME_TTL: Duration = Duration::from_secs(30);
 pub struct Bridge {
     server: ServerClient,
     key_pair: KeyPair,
+    /// ML-KEM-1024 key for suite 2 vaults; `None` with version 1 credentials.
+    kem: Option<labterm_crypto::suite2::KemKeyPair>,
     bridge_id: Uuid,
     inner: Mutex<Inner>,
 }
@@ -89,6 +91,7 @@ impl Bridge {
         let b = Self {
             server,
             key_pair: creds.key_pair,
+            kem: creds.kem,
             bridge_id: me.id,
             inner: Mutex::new(Inner {
                 me: me.clone(),
@@ -139,7 +142,7 @@ impl Bridge {
             let key = bv
                 .sealed_key
                 .as_deref()
-                .and_then(|s| match sealed::open_vault_key(&self.key_pair, s) {
+                .and_then(|s| match self.open_key(bv.vault_id, s) {
                     Ok(k) => Some(k),
                     Err(_) => {
                         tracing::error!(vault = %bv.vault_id, "sealed vault key does not open with the bridge key");
@@ -167,6 +170,24 @@ impl Bridge {
         }
         inner.me = me;
         inner.me_at = Instant::now();
+    }
+
+    /// A vault key sealed to us: suite 2 (ML-KEM-1024, bound to the vault)
+    /// by length, else the suite 1 sealed box.
+    fn open_key(
+        &self,
+        vault_id: Uuid,
+        sealed_key: &str,
+    ) -> std::result::Result<labterm_crypto::keys::SymmetricKey, labterm_crypto::CryptoError> {
+        let suite2 = labterm_crypto::encoding::unb64(sealed_key)
+            .is_ok_and(|b| b.len() == labterm_crypto::suite2::SEALED_KEY_LEN);
+        match (&self.kem, suite2) {
+            (Some(kem), true) => {
+                sealed::open_vault_key_v2_with(kem, &vault_id.to_string(), sealed_key)
+            }
+            (None, true) => Err(labterm_crypto::CryptoError::Key),
+            (_, false) => sealed::open_vault_key(&self.key_pair, sealed_key),
+        }
     }
 
     async fn refresh_me(&self, inner: &mut Inner, force: bool) -> Result<()> {
