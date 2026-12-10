@@ -113,11 +113,6 @@ impl Config {
         self.keyd.runtime_dir.join("secret.sock")
     }
 
-    /// Path of the stored enrolment.
-    pub fn enrolment_file(&self) -> PathBuf {
-        self.keyd.state_dir.join("enrolment.json")
-    }
-
     /// Path of the status file.
     pub fn status_file(&self) -> PathBuf {
         self.keyd.runtime_dir.join("status.json")

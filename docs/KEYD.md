@@ -7,7 +7,8 @@ device type (server and cabinet), `labterm keyd enrol` and the vault sync, so ke
 vault's SSH keys (#383, #396). K3a added the `secret` item kind and hands secrets
 to systemd units and `labterm secret get` (#412). K3b: the desktop app, Labterm Web (#419) and
 Android create, edit, copy and delete secrets in the Keychain (Secrets section). The iOS app has
-no Keychain screen yet; secrets come with it. Each step gets a
+no Keychain screen yet; secrets come with it. K4a seals the enrolment with the TPM through
+systemd-creds (`labterm keyd enrol --seal`, `labterm keyd seal`). Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -75,9 +76,10 @@ library for sync and credentials), `labterm-core` (agent server) and `labterm-cr
    the sealed vault key; it never sees the private key or the vault key.
 3. The cabinet shows a **one-time enrolment file** (JSON: server URL, device id, token, ML-KEM
    seed, vault id, key version, commitment). On the host,
-   `sudo labterm keyd enrol <file>` checks it, writes it to `/var/lib/labterm/keyd/enrolment.json`
-   (mode 0600, never overwritten) and deletes the copy it was given. Until K4 that file is the
-   secret at rest; K4 seals it to the TPM (see [Unlock](#5-unlock-at-boot)).
+   `sudo labterm keyd enrol <file>` checks it, seals it with the TPM (`systemd-creds encrypt
+   --with-key=tpm2`), opens it once to check the TPM gives it back, writes only the sealed
+   credential to `/var/lib/labterm/keyd/enrolment.cred` (mode 0600, root, never overwritten) and
+   deletes the copy it was given. See [Unlock](#5-unlock-at-boot) for `--seal`.
 4. On start keyd asks the server who it is, opens the sealed vault key with its ML-KEM key, and
    refuses to serve anything unless the key matches the commitment from the enrolment file. A
    server that swaps the vault key (or the vault) gets no keys served. It then pulls the vault and
@@ -218,7 +220,49 @@ keyd runs as a system service with its own user `labterm-keyd`.
 Recommendation for a VM like our automation host: **A with a Proxmox vTPM**, and **C** as the fallback when the TPM
 answer fails (for example after the VM moves). B can be added later.
 
-Until keyd exists, the automation key stays a 0600 file (Mike's decision, 2026-12-09).
+### K4a: sealing with systemd-creds (built)
+
+`labterm keyd enrol FILE --seal S` and `labterm keyd seal --seal S` choose what seals the
+enrolment:
+
+| `--seal` | systemd-creds key | When |
+| --- | --- | --- |
+| `tpm2` (default) | The TPM; PCR 7 (Secure Boot state), systemd's default | Hosts with a TPM or vTPM |
+| `host+tpm2` | The TPM and `/var/lib/systemd/credential.secret` | Same, and a disk copy plus the TPM is still not enough |
+| `host` | `/var/lib/systemd/credential.secret` only | Option D: no TPM yet. Warns: a copy of the disk opens it |
+| `none` | Nothing: `enrolment.json`, 0600, owned by keyd | As in K1. Warns |
+
+The sealed file is named `enrolment` inside (systemd refuses it under another name) and stays
+owned by root. The unit loads it:
+
+```ini
+[Service]
+User=labterm-keyd
+StateDirectory=labterm/keyd
+LoadCredentialEncrypted=enrolment:/var/lib/labterm/keyd/enrolment.cred
+```
+
+systemd opens it at start and gives keyd the plain bytes in `$CREDENTIALS_DIRECTORY/enrolment`,
+a private in-memory directory only the service sees. keyd never reads the TPM itself and its user
+needs no TPM access. Run by hand as root, keyd and `keyd status` open `enrolment.cred` with
+`systemd-creds decrypt`. A sealed file that doesn't open is an error; keyd never falls back to a
+plain file next to it. `keyd status` shows `enrolment: sealed` or warns about a plain file.
+
+`labterm keyd seal` turns a K1 plain enrolment into a sealed one and deletes the plain file, or
+seals a sealed one again another way (for example `--seal tpm2` once a `host`-sealed VM gets a
+vTPM). A plain file deleted this way may still sit in old disk blocks or backups: if that
+matters, enrol a new device and revoke the old one.
+
+If the TPM answer changes (new vTPM, Secure Boot switched, VM restored on another host), systemd
+can't open the credential and the unit fails to start. Until K4b, enrol a new device. K4b adds
+remote unlock (option C) for this case.
+
+**CNSA note.** systemd-creds encrypts with AES-256-GCM, but derives the key with SHA-256 and the
+TPM seal uses the TPM's own algorithms (often RSA-2048 or P-256 storage keys). It is listed in the
+claims table of [CNSA2.md](CNSA2.md) as not CNSA 2.0; the enrolment's contents (the ML-KEM-1024
+seed, the token) are what it protects.
+
+Until keyd runs on the automation host, the automation key stays a 0600 file (Mike's decision, 2026-12-09).
 
 ## 6. Audit
 
