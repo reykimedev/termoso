@@ -9,6 +9,7 @@ import * as agent from "./backend/agent";
 import * as acl from "./backend/acl";
 import * as backup from "./backend/backup";
 import * as clusters from "./backend/clusters";
+import * as secrets from "./backend/secrets";
 import * as projects from "./backend/projects";
 import * as docker from "./backend/docker";
 import { withBadges } from "./backend/badges";
@@ -635,6 +636,12 @@ const commands: Record<string, Handler> = {
   ai_keys_list: () => agent.keysList(),
   ai_keys_save: (a) => agent.keysSave(a.form),
   ai_keys_delete: (a) => agent.keysDelete(a.id),
+
+  // Vault secrets for automation hosts (docs/KEYD.md): the value only through reveal, for Copy.
+  secrets_list: (a) => secrets.secretsList(a.vaultId),
+  secrets_save: (a) => secrets.secretsSave(a.form),
+  secrets_delete: (a) => secrets.secretsDelete(a.id),
+  secrets_reveal: (a) => secrets.secretsReveal(a.id),
 
   // Kubernetes cluster dashboards (docs/DASHBOARDS.md): kubectl over the browser's SSH.
   clusters_list: (a) => clusters.listClusters(a.vaultId ?? null),

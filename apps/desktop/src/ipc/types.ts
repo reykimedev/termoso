@@ -3748,6 +3748,29 @@ export type WebEvent =
 /* ------------------------------------------------------------- Agent tab */
 
 /** A Claude API key in the personal vault (`ai_key`); lists never carry the key. */
+/** A vault secret for automation (docs/KEYD.md); lists never carry the value. */
+export interface SecretCard {
+  id: Uuid;
+  vault_id: Uuid;
+  name: string;
+  /** YYYY-MM-DD. */
+  expires_on: string | null;
+  /** Expires within 14 days. */
+  expiring: boolean;
+  expired: boolean;
+  notes: string;
+}
+
+export interface SecretForm {
+  id?: Uuid | null;
+  vault_id: Uuid;
+  name: string;
+  /** Empty or null keeps the stored value when editing. */
+  value?: string | null;
+  expires_on?: string | null;
+  notes: string;
+}
+
 export interface AiKeyCard {
   id: Uuid;
   vault_id: Uuid;

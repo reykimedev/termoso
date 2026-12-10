@@ -4,8 +4,9 @@ Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002
 Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378), and K1: the `labterm`
 program (`crates/labterm-cli`) with `keyd`, `keyd status`, `keyd.toml` and the deny file, the keyd
 device type (server and cabinet), `labterm keyd enrol` and the vault sync, so keyd serves the
-vault's SSH keys (#383, #396). K3a adds the `secret` item kind and hands secrets
-to systemd units and `labterm secret get`; creating secrets in the apps is K3b. Each step gets a
+vault's SSH keys (#383, #396). K3a added the `secret` item kind and hands secrets
+to systemd units and `labterm secret get` (#412). K3b: the desktop app and Labterm Web create,
+edit, copy and delete secrets in the Keychain (Secrets section); Android and iOS follow. Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH

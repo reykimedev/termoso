@@ -38,6 +38,7 @@ import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PersonalLinks } from "./PersonalLinks";
+import { SecretsSection } from "./SecretsSection";
 import {
   KeychainTransferDialog,
   keychainWhat,
@@ -767,6 +768,11 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 />
               )}
             </Stack>
+          )}
+          {vaultId && !loading && !loadError && (
+            <Box sx={{ mt: 3 }}>
+              <SecretsSection vaultId={vaultId} readOnly={readOnly} query={query} />
+            </Box>
           )}
         </Box>
       </Page>
