@@ -134,6 +134,14 @@ impl PasswordSalts {
         crate::random_bytes(&mut argon2);
         Self { pbkdf2, argon2 }
     }
+
+    /// Salts read back from storage. Wrong lengths are an error.
+    pub fn from_slices(pbkdf2: &[u8], argon2: &[u8]) -> Result<Self, CryptoError> {
+        Ok(Self {
+            pbkdf2: pbkdf2.try_into().map_err(|_| CryptoError::Kdf)?,
+            argon2: argon2.try_into().map_err(|_| CryptoError::Kdf)?,
+        })
+    }
 }
 
 /// `a`: PBKDF2-HMAC-SHA-512 over the password.

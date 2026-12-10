@@ -11,7 +11,11 @@
 //! ```
 //!
 //! The header carries only what is needed to derive the key (format version,
-//! Argon2id parameters, salt). Vault names, counts and every entity live inside
+//! key derivation, its costs and salts). `kdf` is `argon2id`, or
+//! `pbkdf2-sha512+argon2id` (CNSA 2.0, decision 0003), which adds
+//! `pbkdf2_iterations` and `argon2_salt` and uses `salt` as the PBKDF2 salt.
+//! Readers take both; writers still write `argon2id` until every client reads
+//! the new one. Vault names, counts and every entity live inside
 //! the XChaCha20-Poly1305 envelope, which is bound to the header through the
 //! associated data so the parameters cannot be swapped.
 //!
@@ -25,6 +29,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use labterm_core::store::{EntityFilter, LocalVaultKind, Store};
 use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::kdf::{self, PasswordParams};
+use labterm_crypto::password::{self, PasswordKdfParams, PasswordSalts, Purpose};
 use labterm_proto::entities::KINDS;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -53,6 +58,12 @@ struct Header {
     t_cost: u32,
     p_cost: u32,
     salt: String,
+    /// `pbkdf2-sha512+argon2id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pbkdf2_iterations: Option<u32>,
+    /// `pbkdf2-sha512+argon2id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    argon2_salt: Option<String>,
 }
 
 /// Decrypted contents of a backup.
@@ -89,15 +100,37 @@ fn aad(header_json: &[u8]) -> Aad {
 }
 
 fn derive(password: &str, header: &Header) -> Result<labterm_crypto::keys::SymmetricKey> {
+    let corrupted = || ClientError::invalid("backup header is corrupted");
+    if header.kdf == password::KDF_NAME {
+        let params = PasswordKdfParams {
+            pbkdf2_iterations: header.pbkdf2_iterations.ok_or_else(corrupted)?,
+            argon2_m_cost: header.m_cost,
+            argon2_t_cost: header.t_cost,
+            argon2_p_cost: header.p_cost,
+        };
+        // Floor and caps, so a hostile backup can neither pin the machine nor
+        // pass for a strong one.
+        params
+            .check()
+            .map_err(|_| ClientError::invalid("backup asks for unreasonable KDF cost"))?;
+        let pbkdf2_salt = B64.decode(&header.salt).map_err(|_| corrupted())?;
+        let argon2_salt = B64
+            .decode(header.argon2_salt.as_deref().ok_or_else(corrupted)?)
+            .map_err(|_| corrupted())?;
+        let salts =
+            PasswordSalts::from_slices(&pbkdf2_salt, &argon2_salt).map_err(|_| corrupted())?;
+        return Ok(
+            password::derive(password.as_bytes(), &salts, &params, Purpose::Backup)
+                .map_err(labterm_core::error::CoreError::from)?,
+        );
+    }
     if header.kdf != "argon2id" {
         return Err(ClientError::invalid(format!(
             "unsupported backup key derivation {}",
             header.kdf
         )));
     }
-    let salt = B64
-        .decode(&header.salt)
-        .map_err(|_| ClientError::invalid("backup header is corrupted"))?;
+    let salt = B64.decode(&header.salt).map_err(|_| corrupted())?;
     // Cap the parameters a file may request so a hostile backup cannot pin the
     // machine (4 GiB, 64 passes).
     if header.m_cost > 4 * 1024 * 1024 || header.t_cost > 64 || header.p_cost > 16 {
@@ -197,19 +230,46 @@ pub fn seal(payload: &Payload, password: &str) -> Result<Vec<u8>> {
             "backup password must be at least {MIN_PASSWORD_CHARS} characters"
         )));
     }
-    let plaintext = Zeroizing::new(serde_json::to_vec(payload)?);
+    seal_with_header(payload, password, argon2id_header())
+}
 
+/// What [`seal`] writes today. Switches to [`combined_header`] once a release
+/// that reads it has shipped on every client (step 2 of #372).
+fn argon2id_header() -> Header {
     let mut salt = [0u8; kdf::PASSWORD_SALT_LEN];
     labterm_crypto::random_bytes(&mut salt);
     let params = PasswordParams::default();
-    let header = Header {
+    Header {
         version: FORMAT_VERSION,
         kdf: "argon2id".to_string(),
         m_cost: params.m_cost,
         t_cost: params.t_cost,
         p_cost: params.p_cost,
         salt: B64.encode(salt),
-    };
+        pbkdf2_iterations: None,
+        argon2_salt: None,
+    }
+}
+
+/// PBKDF2-HMAC-SHA-512 and Argon2id side by side (decision 0003).
+#[cfg_attr(not(test), allow(dead_code))]
+fn combined_header() -> Header {
+    let salts = PasswordSalts::generate();
+    let params = PasswordKdfParams::default();
+    Header {
+        version: FORMAT_VERSION,
+        kdf: password::KDF_NAME.to_string(),
+        m_cost: params.argon2_m_cost,
+        t_cost: params.argon2_t_cost,
+        p_cost: params.argon2_p_cost,
+        salt: B64.encode(salts.pbkdf2),
+        pbkdf2_iterations: Some(params.pbkdf2_iterations),
+        argon2_salt: Some(B64.encode(salts.argon2)),
+    }
+}
+
+fn seal_with_header(payload: &Payload, password: &str, header: Header) -> Result<Vec<u8>> {
+    let plaintext = Zeroizing::new(serde_json::to_vec(payload)?);
     let header_json = serde_json::to_vec(&header)?;
     let key = derive(password, &header)?;
     let envelope = aead::encrypt(&key, &aad(&header_json), &plaintext)
@@ -795,6 +855,58 @@ mod tests {
         assert_eq!(rep.skipped, 4);
         assert_eq!(rep.added, 0);
         discard(opened.preview_id);
+    }
+
+    #[test]
+    fn reads_pbkdf2_and_argon2id_backups() {
+        let (s, v) = store();
+        seed(&s, v);
+        let payload = collect(&s, &[v]).unwrap();
+        let bytes = seal_with_header(&payload, "correct horse battery", combined_header()).unwrap();
+        let header_len =
+            u32::from_le_bytes(bytes[MAGIC.len()..MAGIC.len() + 4].try_into().unwrap());
+        let header: Header =
+            serde_json::from_slice(&bytes[MAGIC.len() + 4..MAGIC.len() + 4 + header_len as usize])
+                .unwrap();
+        assert_eq!(header.kdf, "pbkdf2-sha512+argon2id");
+        assert_eq!(open(&bytes, "wrong password!").unwrap_err().kind, "auth");
+        let opened = open(&bytes, "correct horse battery").unwrap();
+        assert_eq!(opened.vaults[0].entities.len(), 4);
+    }
+
+    #[test]
+    fn argon2id_header_is_unchanged() {
+        // The header bytes are the AEAD's associated data: old files must still match.
+        let json = String::from_utf8(serde_json::to_vec(&argon2id_header()).unwrap()).unwrap();
+        assert!(json.starts_with(r#"{"version":1,"kdf":"argon2id","m_cost":65536,"#));
+        assert!(!json.contains("pbkdf2") && !json.contains("argon2_salt"));
+    }
+
+    #[test]
+    fn combined_header_needs_its_fields_and_costs() {
+        let (s, v) = store();
+        seed(&s, v);
+        let payload = collect(&s, &[v]).unwrap();
+        let weak = Header {
+            pbkdf2_iterations: Some(1000),
+            ..combined_header()
+        };
+        let no_iterations = Header {
+            pbkdf2_iterations: None,
+            ..combined_header()
+        };
+        let no_salt = Header {
+            argon2_salt: None,
+            ..combined_header()
+        };
+        let short_salt = Header {
+            argon2_salt: Some(B64.encode([0u8; 8])),
+            ..combined_header()
+        };
+        for header in [weak, no_iterations, no_salt, short_salt] {
+            let err = seal_with_header(&payload, "correct horse battery", header).unwrap_err();
+            assert_eq!(err.kind, "invalid");
+        }
     }
 
     #[test]

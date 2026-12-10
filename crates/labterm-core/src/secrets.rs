@@ -9,8 +9,11 @@
 //! warn the user.
 //!
 //! Optionally the user puts the key behind a master password instead: the
-//! random key is then wrapped with an Argon2id-derived key and stored in
-//! `master.pw`, and no plaintext copy is kept anywhere. The database format
+//! random key is then wrapped with a password-derived key and stored in
+//! `master.pw`, and no plaintext copy is kept anywhere. The record's `kdf` is
+//! `argon2id`, or `pbkdf2-sha512+argon2id` (CNSA 2.0, decision 0003). This
+//! version reads both and still writes `argon2id`, so a profile keeps
+//! unlocking if an older Labterm opens it. The database format
 //! never changes — only who holds the key.
 //!
 //! [`factors`] adds hardware-backed wrappers next to (or instead of) the
@@ -23,6 +26,7 @@ use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::encoding::{b64, unb64};
 use labterm_crypto::kdf::{self, PASSWORD_SALT_LEN, PasswordParams};
 use labterm_crypto::keys::SymmetricKey;
+use labterm_crypto::password::{self, PasswordKdfParams, PasswordSalts, Purpose};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -60,9 +64,24 @@ struct PasswordRecord {
     m_cost: u32,
     t_cost: u32,
     p_cost: u32,
+    /// The Argon2id salt for `argon2id`, the PBKDF2 salt for the combined KDF.
     salt: String,
+    /// `pbkdf2-sha512+argon2id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pbkdf2_iterations: Option<u32>,
+    /// `pbkdf2-sha512+argon2id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    argon2_salt: Option<String>,
     /// AEAD envelope over the raw 32-byte master key.
     wrapped: String,
+}
+
+/// How a new `master.pw` derives its wrapping key.
+#[derive(Clone, Copy)]
+enum WrapKdf {
+    Argon2id(PasswordParams),
+    #[cfg_attr(not(test), allow(dead_code))]
+    Combined(PasswordKdfParams),
 }
 
 /// Loaded master key and its provenance.
@@ -198,7 +217,9 @@ pub fn set_password(
             "master password must be at least {MIN_PASSWORD_CHARS} characters"
         )));
     }
-    let record = wrap_record(key, password, PasswordParams::default())?;
+    // The combined KDF is written once a release that reads it has shipped
+    // (step 2 of #372).
+    let record = wrap_record(key, password, WrapKdf::Argon2id(PasswordParams::default()))?;
     write_atomic(
         &profile_dir.join(PASSWORD_FILE_NAME),
         &serde_json::to_vec_pretty(&record)?,
@@ -292,37 +313,85 @@ fn store_plain(
 }
 
 fn record_aad(record: &PasswordRecord) -> Aad {
-    Aad::label(&[
-        "master-key",
-        "password",
-        &record.version.to_string(),
-        &record.salt,
-    ])
+    let version = record.version.to_string();
+    let mut parts = vec!["master-key", "password", &version, &record.salt];
+    // `argon2id` records keep the label they were written with.
+    if record.kdf != "argon2id" {
+        parts.push(&record.kdf);
+        parts.push(record.argon2_salt.as_deref().unwrap_or(""));
+    }
+    Aad::label(&parts)
 }
 
-fn wrap_record(
-    key: &SymmetricKey,
-    password: &str,
-    params: PasswordParams,
-) -> Result<PasswordRecord> {
-    let mut salt = [0u8; PASSWORD_SALT_LEN];
-    labterm_crypto::random_bytes(&mut salt);
-    let mut record = PasswordRecord {
-        version: PASSWORD_FORMAT_VERSION,
-        kdf: "argon2id".into(),
-        m_cost: params.m_cost,
-        t_cost: params.t_cost,
-        p_cost: params.p_cost,
-        salt: b64(&salt),
-        wrapped: String::new(),
+fn wrap_record(key: &SymmetricKey, password: &str, kdf: WrapKdf) -> Result<PasswordRecord> {
+    let mut record = match kdf {
+        WrapKdf::Argon2id(params) => {
+            let mut salt = [0u8; PASSWORD_SALT_LEN];
+            labterm_crypto::random_bytes(&mut salt);
+            PasswordRecord {
+                version: PASSWORD_FORMAT_VERSION,
+                kdf: "argon2id".into(),
+                m_cost: params.m_cost,
+                t_cost: params.t_cost,
+                p_cost: params.p_cost,
+                salt: b64(&salt),
+                pbkdf2_iterations: None,
+                argon2_salt: None,
+                wrapped: String::new(),
+            }
+        }
+        WrapKdf::Combined(params) => {
+            let salts = PasswordSalts::generate();
+            PasswordRecord {
+                version: PASSWORD_FORMAT_VERSION,
+                kdf: password::KDF_NAME.into(),
+                m_cost: params.argon2_m_cost,
+                t_cost: params.argon2_t_cost,
+                p_cost: params.argon2_p_cost,
+                salt: b64(&salts.pbkdf2),
+                pbkdf2_iterations: Some(params.pbkdf2_iterations),
+                argon2_salt: Some(b64(&salts.argon2)),
+                wrapped: String::new(),
+            }
+        }
     };
-    let wrapping = kdf::password_key(password.as_bytes(), &salt, params)?;
+    let wrapping = wrapping_key(&record, password)?;
     record.wrapped = aead::encrypt_b64(&wrapping, &record_aad(&record), key.as_bytes())?;
     Ok(record)
 }
 
-fn unwrap_record(record: &PasswordRecord, password: &str) -> Result<SymmetricKey> {
-    if record.version != PASSWORD_FORMAT_VERSION || record.kdf != "argon2id" {
+/// The key that wraps the master key, from the record's KDF and costs.
+fn wrapping_key(record: &PasswordRecord, password: &str) -> Result<SymmetricKey> {
+    let corrupted = || CoreError::Invalid("master.pw is corrupted".into());
+    let unreasonable = || CoreError::Invalid("master.pw asks for unreasonable KDF cost".into());
+    if record.version != PASSWORD_FORMAT_VERSION {
+        return Err(CoreError::Invalid(format!(
+            "unsupported master.pw format (version {}, {})",
+            record.version, record.kdf
+        )));
+    }
+    if record.kdf == password::KDF_NAME {
+        let params = PasswordKdfParams {
+            pbkdf2_iterations: record.pbkdf2_iterations.ok_or_else(corrupted)?,
+            argon2_m_cost: record.m_cost,
+            argon2_t_cost: record.t_cost,
+            argon2_p_cost: record.p_cost,
+        };
+        // Floor and caps: a tampered record must not pin the machine.
+        params.check().map_err(|_| unreasonable())?;
+        let pbkdf2_salt = unb64(&record.salt).map_err(|_| corrupted())?;
+        let argon2_salt =
+            unb64(record.argon2_salt.as_deref().ok_or_else(corrupted)?).map_err(|_| corrupted())?;
+        let salts =
+            PasswordSalts::from_slices(&pbkdf2_salt, &argon2_salt).map_err(|_| corrupted())?;
+        return Ok(password::derive(
+            password.as_bytes(),
+            &salts,
+            &params,
+            Purpose::LocalSecrets,
+        )?);
+    }
+    if record.kdf != "argon2id" {
         return Err(CoreError::Invalid(format!(
             "unsupported master.pw format (version {}, {})",
             record.version, record.kdf
@@ -330,18 +399,19 @@ fn unwrap_record(record: &PasswordRecord, password: &str) -> Result<SymmetricKey
     }
     // A tampered record must not be able to pin the machine.
     if record.m_cost > 4 * 1024 * 1024 || record.t_cost > 64 || record.p_cost > 16 {
-        return Err(CoreError::Invalid(
-            "master.pw asks for unreasonable KDF cost".into(),
-        ));
+        return Err(unreasonable());
     }
-    let salt =
-        unb64(&record.salt).map_err(|_| CoreError::Invalid("master.pw is corrupted".into()))?;
+    let salt = unb64(&record.salt).map_err(|_| corrupted())?;
     let params = PasswordParams {
         m_cost: record.m_cost,
         t_cost: record.t_cost,
         p_cost: record.p_cost,
     };
-    let wrapping = kdf::password_key(password.as_bytes(), &salt, params)?;
+    Ok(kdf::password_key(password.as_bytes(), &salt, params)?)
+}
+
+fn unwrap_record(record: &PasswordRecord, password: &str) -> Result<SymmetricKey> {
+    let wrapping = wrapping_key(record, password)?;
     let raw = Zeroizing::new(
         aead::decrypt_b64(&wrapping, &record_aad(record), &record.wrapped)
             .map_err(|_| CoreError::WrongPassword)?,
@@ -642,6 +712,8 @@ mod tests {
             t_cost: 1,
             p_cost: 1,
             salt: b64(&[0u8; PASSWORD_SALT_LEN]),
+            pbkdf2_iterations: None,
+            argon2_salt: None,
             wrapped: String::new(),
         };
         std::fs::write(
@@ -653,6 +725,83 @@ mod tests {
             unlock_with_password(dir.path(), &profile, "x"),
             Err(CoreError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn reads_a_pbkdf2_and_argon2id_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = test_profile();
+        let key = SymmetricKey::generate();
+        let record = wrap_record(
+            &key,
+            "correct horse battery",
+            WrapKdf::Combined(PasswordKdfParams::default()),
+        )
+        .unwrap();
+        let json = serde_json::to_vec_pretty(&record).unwrap();
+        assert!(String::from_utf8_lossy(&json).contains("pbkdf2-sha512+argon2id"));
+        std::fs::write(dir.path().join(PASSWORD_FILE_NAME), &json).unwrap();
+
+        assert!(matches!(
+            unlock_with_password(dir.path(), &profile, "Correct horse battery"),
+            Err(CoreError::WrongPassword)
+        ));
+        let unlocked = unlock_with_password(dir.path(), &profile, "correct horse battery").unwrap();
+        assert_eq!(unlocked.key.as_bytes(), key.as_bytes());
+        assert!(verify_password(dir.path(), "correct horse battery").is_ok());
+        delete(dir.path(), &profile).unwrap();
+    }
+
+    #[test]
+    fn argon2id_record_is_written_as_before() {
+        let key = SymmetricKey::generate();
+        let record = wrap_record(
+            &key,
+            "correct horse battery",
+            WrapKdf::Argon2id(PasswordParams::default()),
+        )
+        .unwrap();
+        let json = String::from_utf8(serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(json.contains(r#""kdf":"argon2id""#));
+        assert!(!json.contains("pbkdf2") && !json.contains("argon2_salt"));
+        assert_eq!(
+            unwrap_record(&record, "correct horse battery")
+                .unwrap()
+                .as_bytes(),
+            key.as_bytes()
+        );
+    }
+
+    #[test]
+    fn combined_record_needs_its_fields_and_sane_costs() {
+        let key = SymmetricKey::generate();
+        let good = wrap_record(
+            &key,
+            "correct horse battery",
+            WrapKdf::Combined(PasswordKdfParams::default()),
+        )
+        .unwrap();
+        let mutations: [fn(&mut PasswordRecord); 5] = [
+            |r| r.pbkdf2_iterations = Some(1000),
+            |r| r.pbkdf2_iterations = None,
+            |r| r.argon2_salt = None,
+            |r| r.argon2_salt = Some(b64(&[0u8; 8])),
+            |r| r.m_cost = u32::MAX,
+        ];
+        for mutate in mutations {
+            let mut bad = PasswordRecord {
+                kdf: good.kdf.clone(),
+                salt: good.salt.clone(),
+                argon2_salt: good.argon2_salt.clone(),
+                wrapped: good.wrapped.clone(),
+                ..good
+            };
+            mutate(&mut bad);
+            assert!(matches!(
+                unwrap_record(&bad, "correct horse battery"),
+                Err(CoreError::Invalid(_))
+            ));
+        }
     }
 
     #[test]
