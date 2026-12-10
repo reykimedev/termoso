@@ -347,7 +347,10 @@ pub fn link_target(
                     dials.push(Arc::new(SshDial::through(c.clone(), via, to)));
                 }
             }
-            _ => dials.push(Arc::new(DirectDial { pin: None })),
+            _ => dials.push(Arc::new(DirectDial {
+                pin: None,
+                ip_version: labterm_core::ssh::IpVersion::Auto,
+            })),
         }
     }
     if dials.is_empty() {
