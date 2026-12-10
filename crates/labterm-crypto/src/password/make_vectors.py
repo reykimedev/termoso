@@ -9,7 +9,15 @@ Run from anywhere, with Python `cryptography` and `argon2-cffi` installed:
 
 One vector per line, space separated, all bytes in hex:
 purpose password (- when empty) salt_p salt_a iterations m_cost t_cost p_cost a b key
+
+With --opaque-ksf it prints the OPAQUE suite 2 key stretching vector instead (input and output,
+48 bytes each, zero salts, fixed costs; see opaque2.rs):
+
+    /tmp/vec/bin/python crates/labterm-crypto/src/password/make_vectors.py --opaque-ksf \
+        > crates/labterm-crypto/src/opaque2/ksf_vector.txt
 """
+
+import sys
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives import hashes
@@ -33,5 +41,13 @@ def main() -> None:
         print(purpose, password.hex() or "-", salt_p.hex(), salt_a.hex(), iterations, m, t, p, a.hex(), b.hex(), key.hex())
 
 
+def opaque_ksf() -> None:
+    oprf_output = bytes(range(48))
+    a = PBKDF2HMAC(hashes.SHA512(), 64, bytes(32), 210_000).derive(oprf_output)
+    b = hash_secret_raw(oprf_output, bytes(16), time_cost=3, memory_cost=64 * 1024, parallelism=1, hash_len=32, type=Type.ID, version=19)
+    out = HKDF(hashes.SHA384(), 48, bytes(32), b"labterm/v2/password/opaque").derive(a + b)
+    print(oprf_output.hex(), out.hex())
+
+
 if __name__ == "__main__":
-    main()
+    opaque_ksf() if "--opaque-ksf" in sys.argv else main()

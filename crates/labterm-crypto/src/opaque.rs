@@ -42,11 +42,11 @@ pub fn ksf() -> Argon2<'static> {
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
-fn oe<E: std::fmt::Debug>(e: E) -> CryptoError {
+pub(crate) fn oe<E: std::fmt::Debug>(e: E) -> CryptoError {
     CryptoError::Opaque(format!("{e:?}"))
 }
 
-fn ids(user: &str) -> Identifiers<'_> {
+pub(crate) fn ids(user: &str) -> Identifiers<'_> {
     Identifiers {
         client: Some(user.as_bytes()),
         server: Some(SERVER_ID),

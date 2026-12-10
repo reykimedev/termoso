@@ -5351,6 +5351,7 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "opaque-ke",
+ "p384 0.13.1",
  "pbkdf2 0.12.2",
  "rand_core 0.6.4",
  "serde",
