@@ -8,7 +8,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 use crate::error::{CoreError, Result};
@@ -203,7 +202,7 @@ impl TelnetTerminal {
                 };
                 return Ok(s);
             }
-            let addrs = opts.ip_version.filter(
+            let addrs = opts.ip_version.arrange(
                 tokio::net::lookup_host((opts.host.as_str(), opts.port))
                     .await?
                     .collect(),
@@ -215,16 +214,11 @@ impl TelnetTerminal {
                     opts.ip_version.label()
                 )));
             }
-            let mut last: Option<std::io::Error> = None;
-            for addr in &addrs {
-                match TcpStream::connect(addr).await {
-                    Ok(s) => return Ok(s),
-                    Err(e) => last = Some(e),
-                }
+            let dialed = crate::net::dial_any(&addrs, |_| {}).await?;
+            if dialed.attempts.len() > 1 {
+                tracing::info!(host = %opts.host, "telnet: {}", crate::net::describe(&dialed.attempts));
             }
-            Err(last
-                .map(CoreError::from)
-                .unwrap_or_else(|| CoreError::Terminal("telnet: no address to connect to".into())))
+            Ok(dialed.stream)
         })
         .await
         .map_err(|_| {

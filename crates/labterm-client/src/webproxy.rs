@@ -96,6 +96,9 @@ fn canonical_host(h: &str) -> String {
 pub struct DirectDial {
     /// Dial this address instead of resolving the name.
     pub pin: Option<IpAddr>,
+    /// Which families to try and in what order; every address the name
+    /// resolves to races with the IPv6/IPv4 fallback.
+    pub ip_version: labterm_core::ssh::IpVersion,
 }
 
 impl TransportDial for DirectDial {
@@ -111,7 +114,18 @@ impl TransportDial for DirectDial {
         Box::pin(async move {
             let s = match self.pin {
                 Some(ip) => TcpStream::connect(SocketAddr::new(ip, port)).await?,
-                None => TcpStream::connect((canonical_host(host).as_str(), port)).await?,
+                None => {
+                    let name = canonical_host(host);
+                    let resolved = tokio::net::lookup_host((name.as_str(), port)).await?;
+                    let addrs = self.ip_version.arrange(resolved.collect());
+                    if addrs.is_empty() {
+                        return Err(labterm_core::error::CoreError::Invalid(format!(
+                            "{host} has no {} address",
+                            self.ip_version.label()
+                        )));
+                    }
+                    labterm_core::net::dial_any(&addrs, |_| {}).await?.stream
+                }
             };
             let _ = s.set_nodelay(true);
             Ok(Box::new(s) as BoxStream)
@@ -660,7 +674,10 @@ mod route {
             ));
         }
         let Some(transport) = r.transport.as_ref() else {
-            return Ok(Arc::new(DirectDial { pin: None }));
+            return Ok(Arc::new(DirectDial {
+                pin: None,
+                ip_version: IpVersion::parse(&r.host.data.ip_version),
+            }));
         };
         let dial = crate::vpn::dialer(store, Some(&r))
             .ok_or_else(|| ClientError::invalid("this host's VPN network isn't available here"))?;
@@ -675,6 +692,7 @@ mod route {
             if let LanCheck::Trusted(addr) = lan_check(&t).await {
                 return Ok(Arc::new(DirectDial {
                     pin: Some(addr.ip()),
+                    ip_version: IpVersion::Auto,
                 }));
             }
         }
@@ -744,7 +762,10 @@ mod tests {
     }
 
     fn direct() -> Arc<dyn TransportDial> {
-        Arc::new(DirectDial { pin: None })
+        Arc::new(DirectDial {
+            pin: None,
+            ip_version: Default::default(),
+        })
     }
 
     #[tokio::test]

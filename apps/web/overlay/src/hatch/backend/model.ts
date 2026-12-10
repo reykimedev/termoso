@@ -333,13 +333,15 @@ function protocolOf(h: Host): string {
   return "s3";
 }
 
-// Stored as "4", "6" or "" (Auto), as on desktop, Android and iOS. Older
-// Android builds wrote "ipv4"/"ipv6"; those and "v4"/"v6" read as the same
-// choice, so a host set on another client shows its setting here too.
-const ipVersion = (v?: string): "auto" | "4" | "6" => {
+// Stored as "4", "6", "prefer4", "prefer6" or "" (Auto), as on desktop,
+// Android and iOS. Older Android builds wrote "ipv4"/"ipv6"; those and
+// "v4"/"v6" read as the same choice, so a host set on another client shows
+// its setting here too.
+const ipVersion = (v?: string): "auto" | "prefer4" | "prefer6" | "4" | "6" => {
   const s = (v ?? "").trim().toLowerCase();
   if (s === "4" || s === "v4" || s === "ipv4") return "4";
   if (s === "6" || s === "v6" || s === "ipv6") return "6";
+  if (s === "prefer4" || s === "prefer6") return s;
   return "auto";
 };
 
