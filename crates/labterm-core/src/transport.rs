@@ -41,4 +41,18 @@ pub trait TransportDial: Send + Sync {
         host: &'a str,
         port: u16,
     ) -> Pin<Box<dyn Future<Output = Result<BoxStream>> + Send + 'a>>;
+
+    /// [`TransportDial::dial`] with the host's IP version setting: which
+    /// address families a name may connect over and which goes first. A
+    /// transport that resolves names itself races the addresses the way
+    /// [`crate::net::dial_any`] does; the default ignores the setting.
+    fn dial_family<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        ip_version: crate::ssh::IpVersion,
+    ) -> Pin<Box<dyn Future<Output = Result<BoxStream>> + Send + 'a>> {
+        let _ = ip_version;
+        self.dial(host, port)
+    }
 }

@@ -1105,6 +1105,16 @@ impl Netbird {
         keys.load(&config.peer_slot()).is_some()
     }
 
+    /// Whether this device keeps a sign-in that renews `config`'s login by
+    /// itself (the identity provider's refresh token). Without one, the
+    /// user signs in again once the server's login expiry runs out.
+    pub fn renews_login(&self, config: &NetworkConfig, keys: &dyn PeerKeys) -> bool {
+        config.provider == TRANSPORT_NETBIRD
+            && config.setup_key.is_none()
+            && self.has_peer(config, keys)
+            && load_session(keys, config).is_some()
+    }
+
     /// Start an SSO sign-in to `config`'s network. Open
     /// [`SignIn::auth_url`] in a browser, then call [`Self::finish_sign_in`].
     /// Signing in again keeps this device's peer (the saved key). With an
@@ -1303,7 +1313,13 @@ impl Netbird {
         }
     }
 
-    async fn dial(&self, d: &Dialer, host: &str, port: u16) -> Result<BoxStream> {
+    async fn dial(
+        &self,
+        d: &Dialer,
+        host: &str,
+        port: u16,
+        ip_version: labterm_core::ssh::IpVersion,
+    ) -> Result<BoxStream> {
         let config = &d.config;
         let started = Instant::now();
         let node = self.node(config, &d.device_name, &d.keys).await?;
@@ -1318,7 +1334,7 @@ impl Netbird {
         let host_owned = host.to_string();
         let opened = tokio::task::spawn_blocking(move || {
             let lib = ffi::library(path.as_deref())?;
-            open_stream(lib, handle, &host_owned, port)
+            open_stream(lib, handle, &host_owned, port, ip_version.wire())
         })
         .await
         .map_err(|e| CoreError::Transport(format!("netbird: {e}")))?
@@ -1484,7 +1500,16 @@ impl TransportDial for Dialer {
         host: &'a str,
         port: u16,
     ) -> Pin<Box<dyn std::future::Future<Output = Result<BoxStream>> + Send + 'a>> {
-        Box::pin(self.netbird.dial(self, host, port))
+        Box::pin(self.netbird.dial(self, host, port, Default::default()))
+    }
+
+    fn dial_family<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        ip_version: labterm_core::ssh::IpVersion,
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<BoxStream>> + Send + 'a>> {
+        Box::pin(self.netbird.dial(self, host, port, ip_version))
     }
 }
 
@@ -1560,14 +1585,15 @@ fn open_stream(
     handle: usize,
     host: &str,
     port: u16,
+    family: i32,
 ) -> std::result::Result<Opened, String> {
     #[cfg(unix)]
     if !prefer_conn()
-        && let Some(r) = lib.dial(handle, host, port, 20_000)
+        && let Some(r) = lib.dial(handle, host, port, 20_000, family)
     {
         return r.map(Opened::Fd);
     }
-    match lib.dial_conn(handle, host, port, 20_000) {
+    match lib.dial_conn(handle, host, port, 20_000, family) {
         Some(r) => r.map(Opened::Conn),
         None => Err("this NetBird library cannot open connections here".into()),
     }

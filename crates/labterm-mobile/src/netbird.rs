@@ -35,6 +35,10 @@ pub struct TransportItem {
     /// The account this device signs in as (remembered on this device
     /// only); `None` = whoever signs in.
     pub account: Option<String>,
+    /// The login renews by itself (saved refresh token); without, this
+    /// device signs in again when the server's login expiry runs out.
+    #[uniffi(default = false)]
+    pub renews: bool,
     /// Try a host's LAN address directly first, the network only when
     /// that doesn't answer.
     pub direct_first: bool,
@@ -52,6 +56,7 @@ fn to_item(store: &Arc<Store>, e: Entity<Transport>) -> TransportItem {
     }
     item.signed_in = status.signed_in;
     item.account = status.account;
+    item.renews = status.renews;
     item
 }
 
@@ -68,6 +73,7 @@ impl From<Entity<Transport>> for TransportItem {
             team: false,
             signed_in: false,
             account: None,
+            renews: false,
             direct_first: e.data.direct_first,
             idle_secs: e.data.idle_secs,
         }
@@ -118,8 +124,16 @@ pub(crate) fn set_device_name(name: &str) {
 
 /// The network a host connects through when connecting needs a sign-in
 /// first: no setup key and this device has not joined yet.
-pub(crate) fn needs_sign_in(store: &Arc<Store>, resolved: &ResolvedHost) -> Option<TransportItem> {
-    vpn::needs_sign_in(store, resolved).map(|e| to_item(store, e))
+/// Get the host's network ready before connecting: starts it (renewing
+/// an expired login by itself when it can) and returns it when this device
+/// has to sign in first, never joined or the login expired for good.
+pub(crate) async fn prepare(
+    store: &Arc<Store>,
+    resolved: &ResolvedHost,
+) -> Result<Option<TransportItem>> {
+    Ok(vpn::prepare(store, resolved)
+        .await?
+        .map(|e| to_item(store, e)))
 }
 
 /// App link the sign-in's browser tab ends on (see the Android manifest).

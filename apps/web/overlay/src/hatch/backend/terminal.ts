@@ -10,7 +10,7 @@ import * as opkssh from "./opkssh";
 import * as sshid from "./sshid";
 import * as history from "./history";
 import * as policy from "./policy";
-import { type Host, type Resolved, type SshKey, isBare, pins } from "./model";
+import { type Host, type Resolved, type SshKey, ipVersion, isBare, pins } from "./model";
 import { resolveToConnect, resolveToConnectAsAdmin } from "./overlays";
 import * as vpn from "./vpn";
 import * as webauthn from "./webauthn";
@@ -116,6 +116,8 @@ interface Plan {
   label: string;
   address: string;
   port: number;
+  /** The host's IP version setting; the relay picks and orders the addresses by it. */
+  ipVersion: ReturnType<typeof ipVersion>;
   username: string;
   auth: Record<string, unknown>[];
   env: [string, string][];
@@ -156,6 +158,7 @@ function legPlan(r: Resolved, keepAlive: number): Plan {
     label: r.host.data.label,
     address: r.host.data.address,
     port: r.ssh.port ?? 22,
+    ipVersion: ipVersion(r.host.data.ip_version),
     // An SSH ID identity logs in as the handle unless it names a user ("" means none).
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
     username: r.identity?.data.username || (sshId ? (sshid.handle() ?? "") : ""),
@@ -199,6 +202,7 @@ function planFor(target: Target): Plan {
       label: t.address,
       address: t.address,
       port: t.port ?? 22,
+      ipVersion: "auto",
       username: t.username ?? "",
       auth: [],
       env: [],
@@ -225,7 +229,11 @@ function planFor(target: Target): Plan {
   return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
 }
 
-async function ticket(address: string, port: number): Promise<string> {
+async function ticket(
+  address: string,
+  port: number,
+  ipVersion: Plan["ipVersion"],
+): Promise<string> {
   const c = config();
   if (!c.relayUrl)
     fail("not_configured", "This Labterm Web has no relay configured (config.json).");
@@ -233,7 +241,11 @@ async function ticket(address: string, port: number): Promise<string> {
   const res = await fetch(`${c.relayUrl}/v1/tickets`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ host: address, port }),
+    // Auto is the relay's default, so only a set choice is sent: relays from before IP version
+    // support refuse unknown fields, and hosts on Auto keep working with them.
+    body: JSON.stringify(
+      ipVersion === "auto" ? { host: address, port } : { host: address, port, ipVersion },
+    ),
     credentials: "omit",
   }).catch(() => fail("network", "Cannot reach the relay at {url}", { url: c.relayUrl }));
   const body = (await res.json().catch(() => ({}))) as {
@@ -283,7 +295,7 @@ export async function prepare(id: Uuid, target: Target) {
   await loadWasm();
   // The relay dials the first leg only; later legs run inside SSH, end to end.
   const first = hops[0] ?? plan;
-  const url = await ticket(first.address, first.port);
+  const url = await ticket(first.address, first.port, first.ipVersion);
   const auth = await legAuth(plan);
   const hopOptions = [];
   for (const h of hops)

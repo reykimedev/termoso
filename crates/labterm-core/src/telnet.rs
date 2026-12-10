@@ -216,7 +216,7 @@ impl TelnetTerminal {
             }
             let dialed = crate::net::dial_any(&addrs, |_| {}).await?;
             if dialed.attempts.len() > 1 {
-                tracing::info!(host = %opts.host, "telnet: {}", crate::net::describe(&dialed.attempts));
+                tracing::info!("telnet: {}", crate::net::summary(&dialed.attempts));
             }
             Ok(dialed.stream)
         })

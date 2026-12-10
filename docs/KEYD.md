@@ -1,7 +1,9 @@
 # `labterm keyd`: vault keys for automation hosts
 
 Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002-labterm-keyd.md)).
-Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378). Each step gets a
+Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378), and the first part of K1:
+the `labterm` program (`crates/labterm-cli`) with `keyd`, `keyd status`, `keyd.toml` and the deny file.
+It runs, but serves no keys until enrolment lands. Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -52,6 +54,15 @@ Binary: `labterm` in a new crate `labterm-cli`, with the subcommands `keyd`, `se
 library for sync and credentials), `labterm-core` (agent server) and `labterm-crypto`.
 
 ## 1. Enrolment
+
+> **Changed (Mike, 2026-12-10):** keyd reads from its **own small suite 2 team vault** (for example
+> `automation`), not from a collection. Collection keys still go out as X25519 `crypto_box` grants,
+> and only to people, until CNSA 2.0 step 5, so a collection can't give keyd CNSA keys yet. A
+> dedicated vault gives the same least access, because it holds only automation items. The device
+> gets an ML-KEM-1024 key, the vault key reaches it as a sealed key v2 (bound to the vault id), and
+> keyd pins that vault key at enrolment instead of a membership log. The steps below still describe
+> the collection design; the next K1 PR rewrites them for the vault. Moving keyd onto a collection
+> can come after step 5.
 
 1. A manager makes a **restricted group** (a collection, [decision 0001](decisions/0001-collection-keys.md))
    in a team vault, for example `automation`. It holds only what automation needs: the automation

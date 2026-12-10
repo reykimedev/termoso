@@ -28,6 +28,12 @@ type ExtendFn = unsafe extern "C" fn(usize, *const c_char, *mut c_int) -> *mut c
 type ProbeFn = unsafe extern "C" fn(usize, *const c_char, c_int, c_int) -> *mut c_char;
 type DialConnFn =
     unsafe extern "C" fn(usize, *const c_char, c_int, c_int, *mut *mut c_char) -> usize;
+/// `tnb_dial_family` / `tnb_dial_conn_family`: the dial with the host's IP
+/// version setting (`go/family.go`) before the error pointer.
+type DialFamilyFn =
+    unsafe extern "C" fn(usize, *const c_char, c_int, c_int, c_int, *mut *mut c_char) -> c_int;
+type DialConnFamilyFn =
+    unsafe extern "C" fn(usize, *const c_char, c_int, c_int, c_int, *mut *mut c_char) -> usize;
 type ConnIoFn = unsafe extern "C" fn(usize, *mut c_char, c_int) -> c_int;
 type ConnFn = unsafe extern "C" fn(usize);
 type LogCb = unsafe extern "C" fn(*const c_char, c_int);
@@ -52,6 +58,8 @@ unsafe extern "C" fn on_log(line: *const c_char, len: c_int) {
 #[derive(Clone, Copy)]
 pub(crate) struct ConnApi {
     dial: DialConnFn,
+    /// Missing in libraries older than the IPv6/IPv4 race.
+    dial_family: Option<DialConnFamilyFn>,
     read: ConnIoFn,
     write: ConnIoFn,
     close_write: ConnFn,
@@ -64,6 +72,9 @@ pub(crate) struct Library {
     /// The socket pair dial; not built on Windows.
     #[cfg_attr(not(unix), allow(dead_code))]
     dial: Option<DialFn>,
+    /// The socket pair dial with the IP version; missing in older libraries.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    dial_family: Option<DialFamilyFn>,
     /// Missing in libraries older than the Windows build.
     conn: Option<ConnApi>,
     stop: StopFn,
@@ -185,6 +196,9 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
             (Ok(dial), Ok(read), Ok(write), Ok(close_write), Ok(close), Ok(free)) => {
                 Some(ConnApi {
                     dial: std::mem::transmute::<*mut c_void, DialConnFn>(dial),
+                    dial_family: sym("tnb_dial_conn_family")
+                        .ok()
+                        .map(|p| std::mem::transmute::<*mut c_void, DialConnFamilyFn>(p)),
                     read: std::mem::transmute::<*mut c_void, ConnIoFn>(read),
                     write: std::mem::transmute::<*mut c_void, ConnIoFn>(write),
                     close_write: std::mem::transmute::<*mut c_void, ConnFn>(close_write),
@@ -205,9 +219,13 @@ unsafe fn open(path: &str) -> std::result::Result<Library, String> {
         if dial.is_none() && conn.is_none() {
             return Err("NetBird library lacks tnb_dial".into());
         }
+        let dial_family = sym("tnb_dial_family")
+            .ok()
+            .map(|p| std::mem::transmute::<*mut c_void, DialFamilyFn>(p));
         Ok(Library {
             start: std::mem::transmute::<*mut c_void, StartFn>(sym("tnb_start")?),
             dial,
+            dial_family,
             conn,
             stop: std::mem::transmute::<*mut c_void, StopFn>(sym("tnb_stop")?),
             free: std::mem::transmute::<*mut c_void, FreeFn>(sym("tnb_free")?),
@@ -274,19 +292,25 @@ impl Library {
         host: &str,
         port: u16,
         timeout_ms: u32,
+        family: c_int,
     ) -> Option<std::result::Result<OwnedFd, String>> {
         let dial = self.dial?;
         Some((|| {
             let c = CString::new(host).map_err(|e| e.to_string())?;
             let mut err: *mut c_char = std::ptr::null_mut();
+            let timeout = timeout_ms.min(c_int::MAX as u32) as c_int;
             let fd = unsafe {
-                dial(
-                    handle,
-                    c.as_ptr(),
-                    c_int::from(port),
-                    timeout_ms.min(c_int::MAX as u32) as c_int,
-                    &mut err,
-                )
+                match self.dial_family {
+                    Some(f) => f(
+                        handle,
+                        c.as_ptr(),
+                        c_int::from(port),
+                        timeout,
+                        family,
+                        &mut err,
+                    ),
+                    None => dial(handle, c.as_ptr(), c_int::from(port), timeout, &mut err),
+                }
             };
             if fd < 0 {
                 return Err(self.take(err));
@@ -304,19 +328,25 @@ impl Library {
         host: &str,
         port: u16,
         timeout_ms: u32,
+        family: c_int,
     ) -> Option<std::result::Result<Conn, String>> {
         let api = self.conn?;
         Some((|| {
             let c = CString::new(host).map_err(|e| e.to_string())?;
             let mut err: *mut c_char = std::ptr::null_mut();
+            let timeout = timeout_ms.min(c_int::MAX as u32) as c_int;
             let h = unsafe {
-                (api.dial)(
-                    handle,
-                    c.as_ptr(),
-                    c_int::from(port),
-                    timeout_ms.min(c_int::MAX as u32) as c_int,
-                    &mut err,
-                )
+                match api.dial_family {
+                    Some(f) => f(
+                        handle,
+                        c.as_ptr(),
+                        c_int::from(port),
+                        timeout,
+                        family,
+                        &mut err,
+                    ),
+                    None => (api.dial)(handle, c.as_ptr(), c_int::from(port), timeout, &mut err),
+                }
             };
             if h == 0 {
                 return Err(self.take(err));

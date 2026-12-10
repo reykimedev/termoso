@@ -44,13 +44,20 @@ func connOf(h C.uintptr_t) (*conn, bool) {
 //
 //export tnb_dial_conn
 func tnb_dial_conn(h C.uintptr_t, host *C.char, port C.int, timeoutMs C.int, errOut **C.char) C.uintptr_t {
+	return tnb_dial_conn_family(h, host, port, timeoutMs, C.int(famAuto), errOut)
+}
+
+// tnb_dial_conn_family is tnb_dial_conn with the host's IP version setting.
+//
+//export tnb_dial_conn_family
+func tnb_dial_conn_family(h C.uintptr_t, host *C.char, port C.int, timeoutMs C.int, fam C.int, errOut **C.char) C.uintptr_t {
 	*errOut = nil
 	n, ok := lookup(h)
 	if !ok {
 		*errOut = cstr("node is not running")
 		return 0
 	}
-	remote, err := dialRemote(n, C.GoString(host), int(port), int(timeoutMs))
+	remote, err := dialRemote(n, C.GoString(host), int(port), int(timeoutMs), family(fam))
 	if err != nil {
 		*errOut = cstr(err.Error())
 		return 0

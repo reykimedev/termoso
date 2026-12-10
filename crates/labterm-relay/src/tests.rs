@@ -152,12 +152,26 @@ impl Setup {
         host: &str,
         port: u16,
     ) -> (u16, serde_json::Value) {
+        self.ticket_with(
+            token,
+            origin,
+            serde_json::json!({"host": host, "port": port}),
+        )
+        .await
+    }
+
+    async fn ticket_with(
+        &self,
+        token: &str,
+        origin: &str,
+        body: serde_json::Value,
+    ) -> (u16, serde_json::Value) {
         let r = self
             .http
             .post(format!("http://{}/v1/tickets", self.relay))
             .header("origin", origin)
             .bearer_auth(token)
-            .json(&serde_json::json!({"host": host, "port": port}))
+            .json(&body)
             .send()
             .await
             .unwrap();
@@ -211,6 +225,35 @@ async fn ticket_then_pipe() {
 
     // Single use: the same ticket can't open a second pipe.
     assert_eq!(s.connect(&t.ticket, ORIGIN).await.err(), Some(403));
+}
+
+#[tokio::test]
+async fn ip_version_filters_the_ticket() {
+    let s = setup(OPEN, Limits::default()).await;
+    let token = s.issuer.good(&[]);
+    let port = s.target.port();
+    let body = |v: &str| serde_json::json!({"host": "127.0.0.1", "port": port, "ipVersion": v});
+
+    let (status, body4) = s.ticket_with(&token, ORIGIN, body("4")).await;
+    assert_eq!(status, 200, "{body4}");
+    let t: TicketResponse = serde_json::from_value(body4).unwrap();
+    assert_eq!(t.ips, vec![t.ip]);
+    assert!(s.connect(&t.ticket, ORIGIN).await.is_ok());
+
+    // IPv6 only leaves no address for an IPv4 literal.
+    let (status, _) = s.ticket_with(&token, ORIGIN, body("6")).await;
+    assert_eq!(status, 403);
+    // Unknown spellings and unknown fields are refused, not ignored.
+    let (status, _) = s.ticket_with(&token, ORIGIN, body("ipv4")).await;
+    assert_eq!(status, 400);
+    let (status, _) = s
+        .ticket_with(
+            &token,
+            ORIGIN,
+            serde_json::json!({"host": "127.0.0.1", "port": port, "extra": 1}),
+        )
+        .await;
+    assert_eq!(status, 400);
 }
 
 #[tokio::test]

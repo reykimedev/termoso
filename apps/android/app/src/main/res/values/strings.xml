@@ -2140,6 +2140,10 @@
     <string name="vpn_dns_name">DNS name</string>
     <string name="vpn_account">Account</string>
     <string name="vpn_whoever_signed_in">Whoever signed in</string>
+    <string name="vpn_sign_in_and_connect">Sign in and connect</string>
+    <string name="vpn_login">Login</string>
+    <string name="vpn_login_renews">Renews by itself</string>
+    <string name="vpn_login_no_renew">Sign in again when it expires: the identity provider sent no refresh token (allow the offline_access scope)</string>
     <string name="vpn_management_server">Management server</string>
     <string name="vpn_signal_server">Signal server</string>
     <string name="vpn_not_connected">Not connected</string>

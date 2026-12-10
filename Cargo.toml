@@ -11,6 +11,7 @@ members = [
     "crates/labterm-winhello",
     "crates/labterm-server",
     "crates/labterm-bridge",
+    "crates/labterm-cli",
     "crates/labterm-oidc-cert",
     "crates/labterm-netbird",
     "crates/labterm-ping",

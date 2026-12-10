@@ -7,8 +7,8 @@ plaintext: the browser runs SSH itself, and the relay only carries its encrypted
 
 | Path | What |
 | --- | --- |
-| `POST /v1/tickets` | `Authorization: Bearer <Authentik ID token>`, body `{"host": "…", "port": 22}`. Checks the token, resolves the host once, checks the allowlist on the resolved address, and answers `{ticket, ip, port, expiresIn}`. Body at most 4 KiB, unknown fields refused. |
-| `GET /v1/connect?ticket=…` | WebSocket. The ticket is single use, lives 30 s, and is bound to the user, the resolved address, the port and the page's origin. Binary frames only; a text frame closes the pipe. |
+| `POST /v1/tickets` | `Authorization: Bearer <Authentik ID token>`, body `{"host": "…", "port": 22, "ipVersion": "prefer4"}` (`ipVersion` optional: `auto`, `prefer4`, `prefer6`, `4` or `6`; default `auto`, IPv6 first). Checks the token, resolves the host once, checks the allowlist on every resolved address, and answers `{ticket, ip, ips, port, expiresIn}`: `ips` are the allowed addresses in dial order (at most 8, IPv6 and IPv4 interleaved by `ipVersion`), `ip` is the first. Body at most 4 KiB, unknown fields refused. |
+| `GET /v1/connect?ticket=…` | WebSocket. The ticket is single use, lives 30 s, and is bound to the user, the allowed addresses, the port and the page's origin. The allowlist is checked again for each address; the relay dials them Happy Eyeballs style (the next one starts when one fails or after 250 ms) and pipes the first that answers. Binary frames only; a text frame closes the pipe. |
 | `GET /healthz` | Liveness. |
 | `GET /metrics` | Prometheus text: tickets, sessions, bytes, refusals by reason. Not authenticated: keep it off the public route (the shipped `IngressRoute` only forwards `/v1/` and `/healthz`). |
 
