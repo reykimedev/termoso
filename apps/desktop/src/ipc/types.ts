@@ -3876,6 +3876,22 @@ export interface DashTable {
   filter?: string;
 }
 
+/** Where the network policy explorer starts (labterm_dash::reach::Source). */
+export type PolicySource =
+  | { kind: "pod"; namespace: string; name: string }
+  | { kind: "namespace"; namespace: string }
+  | { kind: "selector"; namespace?: string; selector: string };
+
+export type PolicyDirection = "outgoing" | "incoming";
+
+export interface PolicySourceOptions {
+  namespaces: string[];
+  /** `namespace/name` */
+  pods: string[];
+  /** `key=value`, most used first */
+  labels: string[];
+}
+
 export interface Dashboard {
   source: string;
   state: DashState;

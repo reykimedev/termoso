@@ -42,9 +42,6 @@ import dev.labdex.labterm.core.ClusterView
 import dev.labdex.labterm.core.KubeKindItem
 import dev.labdex.labterm.core.ResourceListItem
 import dev.labdex.labterm.data.userMessage
-import dev.labdex.labterm.ui.components.PickerRow
-import dev.labdex.labterm.ui.components.RowDivider
-import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.keychain.copyText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -78,7 +75,6 @@ internal fun ResourcesBody(view: ClusterView?, refresh: Int, onReading: (Boolean
     var kindKey by rememberSaveable { mutableStateOf<String?>(null) }
     var list by remember(view) { mutableStateOf<ResourceListItem?>(null) }
     var error by remember(view) { mutableStateOf<String?>(null) }
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var openObject by remember { mutableStateOf<OpenObject?>(null) }
     var retry by remember { mutableStateOf(0) }
@@ -108,17 +104,15 @@ internal fun ResourcesBody(view: ClusterView?, refresh: Int, onReading: (Boolean
     }
 
     val table = list?.table
-    val filterCol = table?.filter?.let { f -> table.columns.indexOfFirst { it.id == f } }?.takeIf { it >= 0 }
-    val rows = table?.rows.orEmpty().filter { r ->
-        filter == null || filterCol == null || r.cells.getOrNull(filterCol)?.text == filter
-    }
+    // A new kind starts with no filter and on page 1.
+    val tableState = rememberDashTableState(kindKey)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "kind") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box {
                     OutlinedTextField(
-                        value = kind?.let { "${it.kind} · ${it.fullName()}" } ?: stringResource(R.string.cluster_reading),
+                        value = kind?.let { "${it.kind} · ${it.fullName()}" } ?: stringResource(R.string.cluster_loading_kinds),
                         onValueChange = {},
                         readOnly = true,
                         label = { Text(stringResource(R.string.cluster_kind)) },
@@ -127,17 +121,6 @@ internal fun ResourcesBody(view: ClusterView?, refresh: Int, onReading: (Boolean
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Box(Modifier.matchParentSize().clickable(enabled = kinds != null) { picking = true })
-                }
-                if (table != null && filterCol != null) {
-                    val values = table.rows.mapNotNull { it.cells.getOrNull(filterCol)?.text }.distinct().sorted()
-                    PickerRow(
-                        label = table.columns[filterCol].label,
-                        value = filter ?: stringResource(R.string.cluster_namespace_all),
-                        options = listOf<Pair<String?, String>>(null to stringResource(R.string.cluster_namespace_all)) + values.map { it to it },
-                        selected = filter,
-                        onPick = { filter = it },
-                        empty = null,
-                    )
                 }
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -149,36 +132,19 @@ internal fun ResourcesBody(view: ClusterView?, refresh: Int, onReading: (Boolean
             }
         }
         if (table != null && kind != null) {
-            if (rows.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        stringResource(R.string.cluster_nothing),
-                        modifier = Modifier.padding(24.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            dashTable(table, tableState, open = emptySet(), onToggle = {}, onClick = { r ->
+                val slash = r.id.indexOf('/')
+                openObject = if (slash < 0) {
+                    OpenObject(kind, null, r.id)
+                } else {
+                    OpenObject(kind, r.id.substring(0, slash), r.id.substring(slash + 1))
                 }
-            } else {
-                item(key = "rows:${table.id}") {
-                    SectionCard(Modifier.padding(horizontal = 16.dp)) {
-                        rows.forEachIndexed { i, r ->
-                            if (i > 0) RowDivider()
-                            DashRow(table, r, hideCol = if (filter != null) filterCol else null, expanded = false, onClick = {
-                                val slash = r.id.indexOf('/')
-                                openObject = if (slash < 0) {
-                                    OpenObject(kind, null, r.id)
-                                } else {
-                                    OpenObject(kind, r.id.substring(0, slash), r.id.substring(slash + 1))
-                                }
-                            })
-                        }
-                    }
-                }
-            }
+            })
         }
     }
 
     if (picking) {
-        KindPicker(kinds.orEmpty(), onPick = { kindKey = it.key(); filter = null; list = null; picking = false }, onDismiss = { picking = false })
+        KindPicker(kinds.orEmpty(), onPick = { kindKey = it.key(); list = null; picking = false }, onDismiss = { picking = false })
     }
     openObject?.let { o -> ObjectDialog(view, o) { openObject = null } }
 }
@@ -251,7 +217,7 @@ private fun ObjectDialog(view: ClusterView?, o: OpenObject, onDismiss: () -> Uni
                 Text(o.kind.kind, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when {
                     error != null -> Text(error ?: "", color = MaterialTheme.colorScheme.error)
-                    yaml == null -> Text(stringResource(R.string.cluster_reading), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    yaml == null -> Text(stringResource(R.string.dash_loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> SelectionContainer {
                         Text(
                             yaml ?: "",

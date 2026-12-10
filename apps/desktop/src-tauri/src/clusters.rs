@@ -14,8 +14,8 @@ use labterm_client::clusters::{
 use labterm_client::webproxy::{DirectDial, SshDial};
 use labterm_core::model::{CLUSTER_SOURCE_API, Cluster, Host};
 use labterm_core::transport::TransportDial;
-use labterm_dash::Dashboard;
 use labterm_dash::kubeconfig::Candidate;
+use labterm_dash::{Dashboard, policies, reach};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -33,6 +33,9 @@ pub struct Dashboards {
 struct Live {
     cluster_id: Uuid,
     conn: Option<HostConnection>,
+    /// The Policies view's last read and its source label: the policy explorer works on it
+    /// without reading again.
+    policies: Option<(Arc<policies::Inputs>, String)>,
 }
 
 #[tauri::command]
@@ -99,6 +102,7 @@ enum Op {
 
 enum Out {
     Dashboard(Dashboard),
+    Policies(policies::Inputs, String),
     Kinds(Vec<Kind>),
     List(ResourceList),
     Yaml(String),
@@ -124,8 +128,10 @@ async fn run(
     let live = tabs.entry(pane_id).or_insert(Live {
         cluster_id,
         conn: None,
+        policies: None,
     });
     if live.cluster_id != cluster_id {
+        live.policies = None;
         if let Some(c) = live.conn.take() {
             c.close().await;
         }
@@ -175,7 +181,7 @@ async fn run(
                     clusters::object_api(d, &c, &kind, namespace.as_deref(), &name, reveal).await?,
                 ),
                 Op::Tools => Out::Tools(clusters::tools_api(d, &c).await?),
-                Op::Policies => Out::Dashboard(clusters::policies_api(d, &c, &label).await?),
+                Op::Policies => Out::Policies(clusters::policy_inputs_api(d, &c).await?, label),
                 Op::Alerts(t) => {
                     let label = format!("{}, {label}", t.label());
                     Out::Dashboard(clusters::alerts_api(d, &c, &t, &label).await?)
@@ -218,7 +224,7 @@ async fn run(
                 Op::Tools => Out::Tools(clusters::tools_kubectl(client, &c).await?),
                 Op::Policies => {
                     let label = format!("kubectl on {}", host_name(&v.data));
-                    Out::Dashboard(clusters::policies_kubectl(client, &c, &label).await?)
+                    Out::Policies(clusters::policy_inputs_kubectl(client, &c).await?, label)
                 }
                 Op::Alerts(t) => {
                     let label = format!("{} via kubectl on {}", t.label(), host_name(&v.data));
@@ -245,7 +251,11 @@ async fn run(
             conn.close().await;
         }
     }
-    result
+    let result = result?;
+    if let Out::Policies(inputs, label) = &result {
+        live.policies = Some((Arc::new(inputs.clone()), label.clone()));
+    }
+    Ok(result)
 }
 
 /// Which object [`cluster_object`] reads.
@@ -348,9 +358,46 @@ pub async fn cluster_policies(
     cluster_id: Uuid,
 ) -> Result<Dashboard> {
     match run(&app, &dashboards, pane_id, cluster_id, Op::Policies).await? {
-        Out::Dashboard(d) => Ok(d),
+        Out::Policies(inputs, label) => Ok(policies::render(&inputs, &label)),
         _ => Err(unexpected()),
     }
+}
+
+/// The Policies view's last read, for the policy explorer.
+async fn last_policies(
+    dashboards: &Dashboards,
+    pane_id: Uuid,
+) -> Result<(Arc<policies::Inputs>, String)> {
+    dashboards
+        .tabs
+        .lock()
+        .await
+        .get(&pane_id)
+        .and_then(|l| l.policies.clone())
+        .ok_or_else(|| DesktopError::invalid("open the Policies view first"))
+}
+
+/// Namespaces, pods and labels to pick a policy explorer source from.
+#[tauri::command]
+pub async fn cluster_policy_sources(
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+) -> Result<reach::SourceOptions> {
+    let (inputs, _) = last_policies(&dashboards, pane_id).await?;
+    Ok(reach::source_options(&inputs))
+}
+
+/// What `source` may reach (or what may reach it), from the Policies view's last read.
+#[tauri::command]
+pub async fn cluster_policy_reach(
+    dashboards: State<'_, Dashboards>,
+    pane_id: Uuid,
+    source: reach::Source,
+    direction: reach::Direction,
+) -> Result<Dashboard> {
+    let (inputs, label) = last_policies(&dashboards, pane_id).await?;
+    reach::explore(&inputs, &source, direction, &label)
+        .map_err(|e| DesktopError::invalid(e.to_string()))
 }
 
 /// Alertmanager's alerts, as a dashboard.

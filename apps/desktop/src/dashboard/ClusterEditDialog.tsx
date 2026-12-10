@@ -179,7 +179,7 @@ export function ClusterEditDialog({
           <Field label={tr("Name")}>
             <TextField value={label} onChange={(e) => setLabel(e.target.value)} autoFocus />
           </Field>
-          <Field label={tr("Read with")}>
+          <Field label={tr("Read through")}>
             <ToggleButtonGroup
               exclusive
               size="small"
@@ -264,7 +264,7 @@ export function ClusterEditDialog({
                     </Typography>
                     {hostSelect(caHost, setCaHost, tr("Pick a control-plane node"))}
                     <Button onClick={() => void readCa()} disabled={!caHost || busy}>
-                      {tr("Read")}
+                      {tr("Read CA")}
                     </Button>
                   </Stack>
                 </Stack>
@@ -284,7 +284,7 @@ export function ClusterEditDialog({
                 >
                   <MenuItem value="token">{tr("Token")}</MenuItem>
                   <MenuItem value="client_cert">{tr("Client certificate")}</MenuItem>
-                  <MenuItem value="">{tr("Nothing yet")}</MenuItem>
+                  <MenuItem value="">{tr("Not set yet")}</MenuItem>
                 </TextField>
               </Field>
               {auth === "token" && (

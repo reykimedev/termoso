@@ -1349,6 +1349,27 @@ impl LabtermApp {
         Ok(keychain::delete_identity(&self.store, parse_id(&id)?)?)
     }
 
+    /// Move or copy several keys and credentials into one vault at once.
+    /// Returns how many keys and credentials went (in that order).
+    pub fn transfer_keychain(
+        &self,
+        key_ids: Vec<String>,
+        identity_ids: Vec<String>,
+        vault_id: String,
+        move_items: bool,
+    ) -> Result<Vec<u32>> {
+        let r = keychain::transfer(
+            &self.store,
+            &keychain::KeychainTransfer {
+                key_ids: parse_ids(&key_ids)?,
+                identity_ids: parse_ids(&identity_ids)?,
+                vault_id: parse_id(&vault_id)?,
+                mv: move_items,
+            },
+        )?;
+        Ok(vec![r.keys, r.identities])
+    }
+
     // ---- pinned vaults (synced per user, never per team) ----------------
 
     /// Pinned vault ids, first pin first.

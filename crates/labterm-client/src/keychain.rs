@@ -1408,6 +1408,138 @@ fn key_referenced(store: &Store, key: &Entity<SshKey>) -> Result<bool> {
         .any(|i| i.data.ssh_key_id == Some(key.id)))
 }
 
+/// Several keys and credentials to move or copy into one vault at once.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeychainTransfer {
+    #[serde(default)]
+    pub key_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub identity_ids: Vec<Uuid>,
+    /// Target vault.
+    pub vault_id: Uuid,
+    /// Delete the originals once every copy is written.
+    #[serde(rename = "move")]
+    pub mv: bool,
+}
+
+/// What [`transfer`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeychainTransferResult {
+    pub keys: u32,
+    pub identities: u32,
+}
+
+/// Move or copy several keys and credentials into `vault_id` in one go.
+///
+/// Every item is checked before anything is written, then all copies are
+/// made; a failure halfway removes the copies again, so the target never
+/// holds half a selection. Originals are deleted only after every copy
+/// exists (move), credentials first so a key moved together with the
+/// credential that uses it is not detached twice.
+pub fn transfer(store: &Store, req: &KeychainTransfer) -> Result<KeychainTransferResult> {
+    if req.key_ids.is_empty() && req.identity_ids.is_empty() {
+        return Err(ClientError::invalid("nothing selected"));
+    }
+    let need = |vault: Uuid, id: Uuid| -> Result<()> {
+        if labterm_core::policy::export_to_denied(store, vault, req.vault_id)? {
+            return Err(ClientError::invalid(
+                labterm_core::policy::Denied::Export.message(),
+            ));
+        }
+        guard(store, vault, id, ItemUse::Read)?;
+        if req.mv {
+            guard(store, vault, id, ItemUse::Edit)?;
+        }
+        Ok(())
+    };
+    let mut keys = Vec::with_capacity(req.key_ids.len());
+    for id in dedup(&req.key_ids) {
+        let e = store.require::<SshKey>(id)?;
+        if e.vault_id == req.vault_id {
+            return Err(ClientError::invalid(format!(
+                "key “{}” is already in this vault",
+                e.data.label
+            )));
+        }
+        need(e.vault_id, id)?;
+        keys.push(e);
+    }
+    let mut idents = Vec::with_capacity(req.identity_ids.len());
+    for id in dedup(&req.identity_ids) {
+        let e = store.require::<Identity>(id)?;
+        if !e.data.is_visible {
+            return Err(ClientError::invalid(
+                "inline identities are managed by their host",
+            ));
+        }
+        if e.vault_id == req.vault_id {
+            return Err(ClientError::invalid(format!(
+                "credential “{}” is already in this vault",
+                e.data.label
+            )));
+        }
+        need(e.vault_id, id)?;
+        idents.push(e);
+    }
+
+    let before = target_ids(store, req.vault_id)?;
+    let copied = (|| -> Result<()> {
+        for e in &idents {
+            copy_identity_into(store, e.id, req.vault_id, None, false)?;
+        }
+        for e in &keys {
+            copy_key_into(store, e.id, req.vault_id, None, false)?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = copied {
+        for id in target_ids(store, req.vault_id)?.difference(&before) {
+            let _ = store.delete(*id);
+        }
+        return Err(err);
+    }
+
+    if req.mv {
+        for e in &idents {
+            detach_identity(store, e)?;
+            store.delete(e.id)?;
+            if let Some(k) = e.data.ssh_key_id
+                && let Some(key) = store.get::<SshKey>(k)?
+                && !key_referenced(store, &key)?
+            {
+                delete(store, k)?;
+            }
+        }
+        for e in &keys {
+            if store.get::<SshKey>(e.id)?.is_some() {
+                delete(store, e.id)?;
+            }
+        }
+    }
+    Ok(KeychainTransferResult {
+        keys: keys.len() as u32,
+        identities: idents.len() as u32,
+    })
+}
+
+fn dedup(ids: &[Uuid]) -> Vec<Uuid> {
+    let mut seen = std::collections::HashSet::new();
+    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
+}
+
+fn target_ids(store: &Store, vault_id: Uuid) -> Result<std::collections::HashSet<Uuid>> {
+    Ok(store
+        .rows(&labterm_core::store::EntityFilter {
+            vault_id: Some(vault_id),
+            ..Default::default()
+        })?
+        .into_iter()
+        .map(|r| r.id)
+        .collect())
+}
+
 pub fn delete_identity(store: &Store, id: Uuid) -> Result<()> {
     let e = store.require::<Identity>(id)?;
     guard(store, e.vault_id, id, ItemUse::Edit)?;
@@ -1444,6 +1576,144 @@ mod tests {
             },
         )
         .expect("generate")
+    }
+
+    fn other_vault(store: &Store) -> Uuid {
+        let other = Uuid::new_v4();
+        store
+            .upsert_vault(
+                other,
+                LocalVaultKind::Personal,
+                "other",
+                None,
+                VaultRole::Manager,
+                Some(&SymmetricKey::generate()),
+                1,
+            )
+            .unwrap();
+        other
+    }
+
+    fn make_identity(store: &Store, vault: Uuid, label: &str, key: Option<Uuid>) -> IdentityCard {
+        save_identity(
+            store,
+            &IdentityForm {
+                id: None,
+                vault_id: vault,
+                label: label.into(),
+                username: "root".into(),
+                password: None,
+                totp_secret: None,
+                ssh_key_id: key,
+                ssh_certificate_id: None,
+                ssh_id: false,
+                ssh_id_key_type: None,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn transfer_moves_several_keys_and_credentials_at_once() {
+        let store = store();
+        let vault = store.local_vault().unwrap().id;
+        let other = other_vault(&store);
+        let k1 = make_key(&store, vault, None, false);
+        let k2 = make_key(&store, vault, None, false);
+        let i1 = make_identity(&store, vault, "admin", Some(k1.id));
+        let i2 = make_identity(&store, vault, "web", None);
+
+        let copied = transfer(
+            &store,
+            &KeychainTransfer {
+                key_ids: vec![k2.id, k2.id],
+                identity_ids: vec![i2.id],
+                vault_id: other,
+                mv: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            copied,
+            KeychainTransferResult {
+                keys: 1,
+                identities: 1
+            }
+        );
+        assert_eq!(keys_list(&store, Some(vault)).unwrap().len(), 2);
+        assert_eq!(keys_list(&store, Some(other)).unwrap().len(), 1);
+
+        // Key 1 moves together with the credential that uses it: one copy,
+        // and the credential in the target points at it.
+        let moved = transfer(
+            &store,
+            &KeychainTransfer {
+                key_ids: vec![k1.id],
+                identity_ids: vec![i1.id],
+                vault_id: other,
+                mv: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            moved,
+            KeychainTransferResult {
+                keys: 1,
+                identities: 1
+            }
+        );
+        let left: Vec<Uuid> = keys_list(&store, Some(vault))
+            .unwrap()
+            .iter()
+            .map(|k| k.id)
+            .collect();
+        assert_eq!(left, vec![k2.id]);
+        assert_eq!(identities(&store, Some(vault)).unwrap().len(), 1);
+        let there = keys_list(&store, Some(other)).unwrap();
+        assert_eq!(there.len(), 2);
+        let admin = identities(&store, Some(other))
+            .unwrap()
+            .into_iter()
+            .find(|i| i.label == "admin")
+            .unwrap();
+        let k1_copy = there
+            .iter()
+            .find(|k| k.fingerprint == k1.fingerprint)
+            .unwrap();
+        assert_eq!(admin.ssh_key_id, Some(k1_copy.id));
+    }
+
+    #[test]
+    fn transfer_writes_nothing_when_one_item_is_refused() {
+        let store = store();
+        let vault = store.local_vault().unwrap().id;
+        let other = other_vault(&store);
+        let k1 = make_key(&store, vault, None, false);
+        let there = make_key(&store, other, None, false);
+        let err = transfer(
+            &store,
+            &KeychainTransfer {
+                key_ids: vec![k1.id, there.id],
+                identity_ids: vec![],
+                vault_id: other,
+                mv: true,
+            },
+        );
+        assert!(err.is_err());
+        assert_eq!(keys_list(&store, Some(other)).unwrap().len(), 1);
+        assert_eq!(keys_list(&store, Some(vault)).unwrap().len(), 1);
+        assert!(
+            transfer(
+                &store,
+                &KeychainTransfer {
+                    key_ids: vec![],
+                    identity_ids: vec![],
+                    vault_id: other,
+                    mv: false,
+                },
+            )
+            .is_err()
+        );
     }
 
     #[test]
