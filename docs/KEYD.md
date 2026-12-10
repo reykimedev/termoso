@@ -252,7 +252,6 @@ gains something real (its first token); K2 replaces the 0600 automation key.
 - **SOPS:** the age plugin first (K5). A CNSA key service (OpenBao transit or a transit-compatible
   endpoint in keyd) only if it turns out to be needed; until then SOPS through age is a dated CNSA
   exception.
-
 - **Runner keys** for agent host access live in keyd, planned after K2 (step K7). keyd never holds
   a key that signs command tickets: those stay with people (security key and approval in the app),
   so a compromised automation host can't approve its own commands.
