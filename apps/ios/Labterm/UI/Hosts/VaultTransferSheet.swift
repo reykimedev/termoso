@@ -51,7 +51,8 @@ struct VaultTransferSheet: View {
                     } else {
                         Section {
                             Text("Groups: \(plan.groups) · hosts: \(plan.hosts)"
-                                + (plan.clusters > 0 ? " · clusters: \(plan.clusters)" : ""))
+                                + (plan.clusters > 0 ? " · clusters: \(plan.clusters)" : "")
+                                + (plan.webLinks > 0 ? " · web links: \(plan.webLinks)" : ""))
                             if request.move { Text("The originals are removed here.").foregroundStyle(.secondary) }
                         }
                         ForEach(Self.actions, id: \.self) { action in
@@ -120,6 +121,7 @@ struct VaultTransferSheet: View {
         case "hidden": "The selection holds hosts that are hidden from you."
         case "restricted": "Items in a restricted group can't change vaults yet."
         case "cluster": "Clusters can't go into a restricted group yet."
+        case "web_link": "Web links can't go into a restricted group yet."
         default: "Nothing to move."
         }
     }

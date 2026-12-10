@@ -467,6 +467,8 @@ export interface AuditFilter {
 export interface HostCard {
   /** The host has a Docker section (menus offer its dashboard). */
   docker?: boolean;
+  /** Port of the host's RDP section, when it has one (menus offer "Open RDP"). */
+  rdpPort?: number | null;
   id: Uuid;
   vaultId: Uuid;
   label: string;
@@ -551,6 +553,48 @@ export interface HostDocker {
   project?: string | null;
 }
 
+/** A host's RDP section in the editor. */
+export interface RdpForm {
+  /** null = 3389. */
+  port: number | null;
+  username: string;
+  /** null keeps the stored password, "" clears it. */
+  password: string | null;
+  /** Windows domain of the inline login (a picked login has its own). */
+  domain: string | null;
+  identityId: Uuid | null;
+  hasPassword: boolean;
+  /** VPN network, when the host has no SSH section to name one. */
+  transportId: Uuid | null;
+  /** SSH host that connects on to this host's address. */
+  viaHostId: Uuid | null;
+  /** Through this host's own SSH section, to localhost. */
+  viaSsh: boolean;
+  /** "" (server picks), "nla" or "tls". */
+  security: string;
+  /** Fixed desktop size; both null = follow the tab. */
+  width: number | null;
+  height: number | null;
+  /** Trusted server keys (`sha256/<base64>`). */
+  certPins: string[];
+}
+
+export const emptyRdp = (): RdpForm => ({
+  port: null,
+  username: "",
+  password: null,
+  domain: null,
+  identityId: null,
+  hasPassword: false,
+  transportId: null,
+  viaHostId: null,
+  viaSsh: false,
+  security: "",
+  width: null,
+  height: null,
+  certPins: [],
+});
+
 export interface WebForm {
   /** VPN network, for a host without an SSH section to name one. */
   transportId: Uuid | null;
@@ -613,6 +657,8 @@ export interface HostForm {
   web?: WebForm | null;
   /** Docker section: needs the SSH section. */
   docker?: HostDocker | null;
+  /** RDP section: the host's remote desktop; alone = RDP-only host. */
+  rdp?: RdpForm | null;
   envVariables: [string, string][];
   keepAliveInterval: number | null;
   timeout: number | null;
@@ -750,7 +796,7 @@ export function emptyS3Form(): S3Form {
 /** Protocol of a host section. `webdav` and `s3` are file stores, not terminals. */
 /** `web`: a web-only host (only a Web section), opened in a web tab. */
 /** `none`: a host saved without any section yet; it opens its editor. */
-export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "serial" | "web" | "none";
+export type HostProtocol = "ssh" | "telnet" | "webdav" | "s3" | "serial" | "web" | "rdp" | "none";
 
 /** Terminal protocols. */
 export type TerminalProtocol = "ssh" | "telnet";
@@ -766,6 +812,7 @@ export function hostProtocols(h: Pick<HostCard, "protocol" | "telnetPort">): Ter
     h.protocol === "s3" ||
     h.protocol === "serial" ||
     h.protocol === "web" ||
+    h.protocol === "rdp" ||
     h.protocol === "none"
   )
     return [];
@@ -794,7 +841,7 @@ export function hasS3(h: Pick<HostCard, "protocol" | "s3Url">): boolean {
   return h.protocol === "s3" || h.s3Url !== null;
 }
 
-export type IpVersion = "auto" | "4" | "6";
+export type IpVersion = "auto" | "prefer4" | "prefer6" | "4" | "6";
 
 export type SerialParity = "none" | "odd" | "even";
 export type SerialFlowControl = "none" | "software" | "hardware";
@@ -1393,6 +1440,8 @@ export interface IdentityCard {
   sshIdKeyType: SshIdKeyType | null;
   /** Admin credential: used only by "Connect as admin", never by plain Connect. */
   isAdmin: boolean;
+  /** Windows domain for RDP, if set. */
+  domain?: string | null;
   /** Limit from the team's access rules; `null` = vault access. */
   access: ItemAccess | null;
   updatedAt: string;
@@ -1454,6 +1503,8 @@ export interface IdentityForm {
   sshIdKeyType: SshIdKeyType | null;
   /** `undefined`/`null` keeps the stored flag; in a team vault only managers may change it. */
   isAdmin?: boolean | null;
+  /** Windows domain for RDP; omitted keeps the stored one, "" clears it. */
+  domain?: string | null;
 }
 
 // ───────────────────────────── SSH ID ─────────────────────────────
@@ -2466,6 +2517,13 @@ export type OpenTarget =
       scheme: string;
       port: number;
       /** Shown until the page reports its title. */
+      label?: string | null;
+    }
+  /** A host's remote desktop (its RDP section); no terminal session. */
+  | {
+      kind: "rdp";
+      host_id: Uuid;
+      vault_id?: Uuid | null;
       label?: string | null;
     }
   /** A Kubernetes cluster's dashboard (see `ClusterCard`); read-only, no terminal session. */
@@ -3537,7 +3595,8 @@ export type TransferBlocker =
   | "connect_only"
   | "hidden"
   | "restricted"
-  | "cluster";
+  | "cluster"
+  | "web_link";
 
 export type TransferAction =
   "reuse" | "copy" | "leave_out" | "unlink" | "move_along" | "rewrite" | "remove" | "breaks";
@@ -3556,6 +3615,8 @@ export interface TransferPlan {
   groups: number;
   /** Clusters inside the groups that go. */
   clusters: number;
+  /** Web links inside the groups that go. */
+  webLinks?: number;
   blocked: { id: Uuid | null; label: string; reason: TransferBlocker }[];
   dependencies: TransferDependency[];
 }
@@ -3915,6 +3976,45 @@ export interface ResourceList {
   table: DashTable;
   notes: string[];
 }
+
+// ───────────────────────────── remote desktop ─────────────────────────────
+
+/** What opening an RDP tab did. */
+export interface RdpOpened {
+  /** No password is stored: ask, then open again with it. */
+  needsPassword: boolean;
+  username: string;
+  /** `LAN`, `direct`, `NetBird "home"`, `SSH`… */
+  via: string;
+  address: string;
+  port: number;
+}
+
+/** Keys and mouse sent to a remote desktop (desktop pixels, set-1 scancodes). */
+export type RdpOp =
+  | { t: "key"; code: number; down: boolean }
+  | { t: "unicode"; ch: string; down: boolean }
+  | { t: "move"; x: number; y: number }
+  | { t: "button"; button: number; down: boolean }
+  | { t: "wheel"; vertical: boolean; units: number }
+  | { t: "releaseAll" };
+
+export type RdpEvent =
+  | { kind: "certificate"; paneId: Uuid; info: CertInfo }
+  | { kind: "connected"; paneId: Uuid; width: number; height: number; security: string }
+  | { kind: "resized"; paneId: Uuid; width: number; height: number }
+  | {
+      kind: "pointer";
+      paneId: Uuid;
+      pointer: "default" | "hidden" | "bitmap";
+      width: number;
+      height: number;
+      hotspotX: number;
+      hotspotY: number;
+      rgba: string | null;
+    }
+  | { kind: "clipboard"; paneId: Uuid; text: string }
+  | { kind: "closed"; paneId: Uuid; error: string | null };
 
 // ───────────────────────────── Claude Code projects ─────────────────────────────
 

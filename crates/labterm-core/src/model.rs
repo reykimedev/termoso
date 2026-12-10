@@ -56,6 +56,7 @@ payloads! {
     AiKey => "ai_key",
     Cluster => "cluster",
     Project => "project",
+    WebLinkItem => "web_link",
 }
 
 /// Decrypted entity as handed to the UI.
@@ -186,8 +187,8 @@ impl ResolvedHost {
         self.credential_vault_id.unwrap_or(self.host.vault_id)
     }
 
-    /// `ssh` | `telnet` | `serial` | `webdav` | `s3`, from which config the
-    /// host carries.
+    /// `ssh` | `telnet` | `rdp` | `serial` | `webdav` | `s3`, from which
+    /// config the host carries.
     pub fn protocol(&self) -> &'static str {
         if self.host.data.ssh_config_id.is_some() {
             "ssh"
@@ -195,6 +196,8 @@ impl ResolvedHost {
             "none"
         } else if self.telnet.is_some() {
             "telnet"
+        } else if self.host.data.rdp.is_some() {
+            "rdp"
         } else if self.webdav.is_some() {
             "webdav"
         } else if self.s3.is_some() {

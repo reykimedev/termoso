@@ -6,7 +6,7 @@ import * as acl from "./acl";
 import { fail } from "./errors";
 import { type Ent, type Uuid, get, list, put, remove, require, s, vault } from "./state";
 import { w } from "./wasm";
-import { effective as webLinks } from "./weblinks";
+import { effective as webLinks, normalizePins } from "./weblinks";
 
 // Payloads, as in labterm-proto's `entities::payload`.
 export interface Host {
@@ -33,6 +33,8 @@ export interface Host {
   web?: HostWeb | null;
   /** The Docker section: a read-only dashboard read over the SSH connection. */
   docker?: HostDocker | null;
+  /** The RDP section (remote desktop). Edited here; the viewer is on the desktop app. */
+  rdp?: HostRdp | null;
   /** Saved without any section on purpose; without it a sectionless host is an older SSH row. */
   no_sections?: boolean;
   [k: string]: unknown;
@@ -43,6 +45,35 @@ export interface HostDocker {
   sudo?: boolean;
   project?: string | null;
 }
+export interface HostRdp {
+  port?: number | null;
+  identity_id?: Uuid | null;
+  transport_id?: Uuid | null;
+  via_host_id?: Uuid | null;
+  via_ssh?: boolean;
+  security?: string;
+  width?: number | null;
+  height?: number | null;
+  cert_pins?: string[];
+}
+/** The editor's RDP section (labterm_client::hosts::RdpForm). */
+export interface RdpFormIn {
+  port: number | null;
+  username: string;
+  password: string | null;
+  domain: string | null;
+  identityId: Uuid | null;
+  hasPassword: boolean;
+  transportId: Uuid | null;
+  viaHostId: Uuid | null;
+  viaSsh: boolean;
+  security: string;
+  width: number | null;
+  height: number | null;
+  certPins: string[];
+}
+const RDP_MIN_SIZE = 200;
+const RDP_MAX_SIZE = 8192;
 export interface HostWeb {
   transport_id?: Uuid | null;
   via_host_id?: Uuid | null;
@@ -94,6 +125,8 @@ export interface Identity {
   totp_secret?: string | null;
   /** Admin credential: used only by "Connect as admin". */
   is_admin?: boolean;
+  /** Windows domain of the login (RDP). */
+  domain?: string | null;
   [k: string]: unknown;
 }
 export interface SshKey {
@@ -218,14 +251,22 @@ export function defaultsLayers(vaultId: Uuid, groupId: Uuid | null, tagIds: Uuid
     if (!g) break;
     groupPath.push(g.data.label);
     if (g.data.ssh_config_id)
-      chain.push({ config: g.data.ssh_config_id, source: { kind: "group", id: g.id } });
+      chain.push({
+        config: g.data.ssh_config_id,
+        source: { kind: "group", id: g.id },
+      });
     cursor = g.data.parent_id ?? null;
   }
   const layers = [
     ...tags
       .flatMap((t): { config: Uuid; source: LayerSource }[] =>
         t.data.ssh_config_id
-          ? [{ config: t.data.ssh_config_id, source: { kind: "tag", id: t.id } }]
+          ? [
+              {
+                config: t.data.ssh_config_id,
+                source: { kind: "tag", id: t.id },
+              },
+            ]
           : [],
       )
       .reverse(),
@@ -303,16 +344,25 @@ export function resolve(hostId: Uuid): Resolved {
     .filter((t) => wanted.has(t.id))
     .map((t) => t.data.label)
     .sort();
-  return { host, groupPath: layers.groupPath, ssh, identity, key, certificate, tags };
+  return {
+    host,
+    groupPath: layers.groupPath,
+    ssh,
+    identity,
+    key,
+    certificate,
+    tags,
+  };
 }
 
 // ── hosts ─────────────────────────────────────────────────────────────────
 
-/** No SSH, Telnet, WebDAV, S3, serial or Web section. */
+/** No SSH, Telnet, RDP, WebDAV, S3, serial or Web section. */
 const sectionless = (h: Host) =>
   ![
     h.ssh_config_id,
     h.telnet_config_id,
+    h.rdp,
     h.webdav_config_id,
     h.s3_config_id,
     h.serial_config_id,
@@ -324,27 +374,32 @@ export const isBare = (h: Host) => !!h.no_sections && sectionless(h);
 
 function protocolOf(h: Host): string {
   if (isBare(h)) return "none";
-  if (
-    h.serial_config_id &&
-    !(h.ssh_config_id || h.telnet_config_id || h.webdav_config_id || h.s3_config_id || h.web)
-  )
-    return "serial";
-  if (h.web && !(h.ssh_config_id || h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
-    return "web";
-  if (h.ssh_config_id || !(h.telnet_config_id || h.webdav_config_id || h.s3_config_id))
+  const others = [
+    h.ssh_config_id,
+    h.telnet_config_id,
+    h.rdp,
+    h.webdav_config_id,
+    h.s3_config_id,
+  ].some(Boolean);
+  if (h.serial_config_id && !(others || h.web)) return "serial";
+  if (h.web && !others) return "web";
+  if (h.ssh_config_id || !(h.telnet_config_id || h.rdp || h.webdav_config_id || h.s3_config_id))
     return "ssh";
   if (h.telnet_config_id) return "telnet";
+  if (h.rdp) return "rdp";
   if (h.webdav_config_id) return "webdav";
   return "s3";
 }
 
-// Stored as "4", "6" or "" (Auto), as on desktop, Android and iOS. Older
-// Android builds wrote "ipv4"/"ipv6"; those and "v4"/"v6" read as the same
-// choice, so a host set on another client shows its setting here too.
-const ipVersion = (v?: string): "auto" | "4" | "6" => {
+// Stored as "4", "6", "prefer4", "prefer6" or "" (Auto), as on desktop,
+// Android and iOS. Older Android builds wrote "ipv4"/"ipv6"; those and
+// "v4"/"v6" read as the same choice, so a host set on another client shows
+// its setting here too.
+const ipVersion = (v?: string): "auto" | "prefer4" | "prefer6" | "4" | "6" => {
   const s = (v ?? "").trim().toLowerCase();
   if (s === "4" || s === "v4" || s === "ipv4") return "4";
   if (s === "6" || s === "v6" || s === "ipv6") return "6";
+  if (s === "prefer4" || s === "prefer6") return s;
   return "auto";
 };
 
@@ -383,6 +438,7 @@ export function hostCard(id: Uuid) {
       return via ? via.data.label || via.data.address : null;
     })(),
     docker: !!h.data.docker,
+    rdpPort: h.data.rdp ? (h.data.rdp.port ?? 3389) : null,
     dirty: h.dirty,
   };
 }
@@ -444,9 +500,13 @@ export function hostForm(id: Uuid) {
     // Sectionless rows edit as SSH (they live on group defaults) unless saved bare on purpose.
     ssh:
       ssh !== null ||
-      (![h.data.telnet_config_id, h.data.webdav_config_id, h.data.s3_config_id, h.data.web].some(
-        Boolean,
-      ) &&
+      (![
+        h.data.telnet_config_id,
+        h.data.rdp,
+        h.data.webdav_config_id,
+        h.data.s3_config_id,
+        h.data.web,
+      ].some(Boolean) &&
         !h.data.no_sections),
     port: ssh?.port ?? null,
     username: login.username,
@@ -486,6 +546,7 @@ export function hostForm(id: Uuid) {
         }
       : null,
     docker: h.data.docker ?? null,
+    rdp: rdpForm(h.data.rdp),
     envVariables: ssh?.env_variables ?? [],
     keepAliveInterval: ssh?.keep_alive_interval ?? null,
     timeout: ssh?.timeout ?? null,
@@ -548,6 +609,64 @@ function inlineIdentity(
   return put<Identity>("identity", vaultId, hidden?.id ?? null, data).id;
 }
 
+/** The RDP section as the editor shows it, with its login flattened. */
+function rdpForm(r: HostRdp | null | undefined): RdpFormIn | null {
+  if (!r) return null;
+  const login = flatten(r.identity_id);
+  const inline = get<Identity>(r.identity_id, "identity");
+  return {
+    port: r.port ?? null,
+    username: login.username,
+    password: null,
+    domain: inline && !inline.data.is_visible ? (inline.data.domain ?? null) : null,
+    identityId: login.identityId,
+    hasPassword: login.hasPassword,
+    transportId: r.transport_id ?? null,
+    viaHostId: r.via_host_id ?? null,
+    viaSsh: !!r.via_ssh,
+    security: r.security ?? "",
+    width: r.width ?? null,
+    height: r.height ?? null,
+    certPins: r.cert_pins ?? [],
+  };
+}
+
+/** The RDP section as saved, checked like labterm_client::hosts::clean_rdp_section. */
+function cleanRdp(
+  r: RdpFormIn,
+  f: { id: Uuid | null; vaultId: Uuid; ssh: boolean },
+): Omit<HostRdp, "identity_id"> {
+  if (r.security !== "" && r.security !== "nla" && r.security !== "tls")
+    fail("invalid", "Unknown RDP security");
+  if ((r.width === null) !== (r.height === null))
+    fail("invalid", "Set both the width and the height of the desktop, or neither");
+  for (const v of [r.width, r.height])
+    if (v !== null && (v < RDP_MIN_SIZE || v > RDP_MAX_SIZE))
+      fail("invalid", "The desktop size must be between 200 and 8192 pixels");
+  if (r.viaSsh && r.viaHostId)
+    fail("invalid", "Pick either this host's SSH or another SSH host for the remote desktop");
+  if (r.viaSsh && !f.ssh)
+    fail("invalid", "Through this host's SSH needs an SSH section; add one first");
+  if (r.viaHostId) {
+    const via = get<Host>(r.viaHostId, "host");
+    if (!via || via.id === f.id || via.vaultId !== f.vaultId || !via.data.ssh_config_id)
+      fail("invalid", "Pick an SSH host in this vault to reach the remote desktop through");
+  }
+  const out: Omit<HostRdp, "identity_id"> = {};
+  if (r.port !== null) out.port = r.port;
+  if (r.transportId) out.transport_id = r.transportId;
+  if (r.viaHostId) out.via_host_id = r.viaHostId;
+  if (r.viaSsh) out.via_ssh = true;
+  if (r.security) out.security = r.security;
+  if (r.width !== null && r.height !== null) {
+    out.width = r.width;
+    out.height = r.height;
+  }
+  const pins = normalizePins(r.certPins);
+  if (pins.length) out.cert_pins = pins;
+  return out;
+}
+
 /** The Docker section as saved, checked like the desktop does (labterm_client::docker). */
 function cleanDocker(d: HostDocker | null): HostDocker | null {
   if (!d) return null;
@@ -589,6 +708,31 @@ export function hostSave(f: HostFormIn) {
     const via = get<Host>(f.web.viaHostId, "host");
     if (!via || via.id === f.id || via.vaultId !== f.vaultId || !via.data.ssh_config_id)
       fail("invalid", "Pick an SSH host in this vault to reach the web UI through");
+  }
+  const prevRdp = prev?.data.rdp ?? null;
+  let rdp: HostRdp | null = null;
+  if (f.rdp) {
+    const section = cleanRdp(f.rdp, f);
+    const identityId = inlineIdentity(f.vaultId, prevRdp?.identity_id, `${label} (RDP)`, {
+      ...f.rdp,
+      totpSecret: null,
+      sshKeyId: null,
+      sshCertificateId: null,
+    });
+    // The Windows domain lives on the inline login.
+    const inline = get<Identity>(identityId, "identity");
+    if (inline && !inline.data.is_visible) {
+      const domain = (f.rdp.domain ?? inline.data.domain ?? "").trim() || null;
+      if ((inline.data.domain ?? null) !== domain)
+        put<Identity>("identity", f.vaultId, inline.id, {
+          ...inline.data,
+          domain,
+        });
+    }
+    rdp = { ...section, identity_id: identityId };
+  } else if (prevRdp) {
+    const i = get<Identity>(prevRdp.identity_id, "identity");
+    if (i && !i.data.is_visible) remove(i.id);
   }
   const prevSsh = get<SshConfig>(prev?.data.ssh_config_id, "ssh_config");
   let sshId: Uuid | null = prevSsh?.id ?? null;
@@ -646,6 +790,7 @@ export function hostSave(f: HostFormIn) {
     shell_integration: f.shellIntegration,
     web: f.web ? { transport_id: f.web.transportId, via_host_id: f.web.viaHostId } : null,
     docker,
+    rdp,
   };
   // A host may have no section yet; mark it so it doesn't read as an older SSH row.
   if (sectionless(data)) data.no_sections = true;
@@ -665,6 +810,8 @@ export function hostDelete(id: Uuid) {
   }
   if (h.data.serial_config_id && get(h.data.serial_config_id, "serial_config"))
     remove(h.data.serial_config_id);
+  const rdpLogin = get<Identity>(h.data.rdp?.identity_id, "identity");
+  if (rdpLogin && !rdpLogin.data.is_visible) remove(rdpLogin.id);
   for (const t of list<{ host_id: Uuid }>("tag_host", h.vaultId))
     if (t.data.host_id === id) remove(t.id);
   remove(id);
@@ -686,12 +833,18 @@ function inlinePassword(sshConfigId: Uuid | null | undefined) {
 /** Copy a host into `groupId` of its own vault; `label` defaults to the original's. */
 function copyHost(id: Uuid, groupId: Uuid | null, label?: string) {
   const f = hostForm(id);
+  const src = require<Host>(id, "host");
+  const rdpLogin = get<Identity>(src.data.rdp?.identity_id, "identity");
   return hostSave({
     ...f,
     id: null,
     groupId,
     label: label ?? f.label,
-    password: inlinePassword(require<Host>(id, "host").data.ssh_config_id),
+    password: inlinePassword(src.data.ssh_config_id),
+    rdp: f.rdp && {
+      ...f.rdp,
+      password: rdpLogin && !rdpLogin.data.is_visible ? (rdpLogin.data.password ?? null) : null,
+    },
   });
 }
 
@@ -873,7 +1026,12 @@ export function groupForm(id: Uuid) {
 }
 
 export function groupSaveForm(f: ReturnType<typeof groupForm> & DefaultsIn & { id: Uuid | null }) {
-  const node = groupSave({ vaultId: f.vaultId, id: f.id, label: f.label, parentId: f.parentId });
+  const node = groupSave({
+    vaultId: f.vaultId,
+    id: f.id,
+    label: f.label,
+    parentId: f.parentId,
+  });
   const g = require<Group>(node.id, "group");
   const sshId = saveDefaults(f.vaultId, g.data.ssh_config_id, f, f.label);
   put<Group>("group", g.vaultId, g.id, {
@@ -905,6 +1063,9 @@ function copyGroupTree(
   const clusters = list<{ group_id?: Uuid | null }>("cluster", src.vaultId).filter(
     (c) => c.data.group_id === id,
   );
+  const links = list<{ group_id?: Uuid | null }>("web_link", src.vaultId).filter(
+    (w) => w.data.group_id === id,
+  );
   const groups = list<Group>("group", src.vaultId).filter((g) => g.data.parent_id === id);
   const f = groupForm(id);
   // The form type is the editor's (an existing id, no password); a new copy needs both widened.
@@ -918,6 +1079,7 @@ function copyGroupTree(
   } as unknown as Parameters<typeof groupSaveForm>[0]);
   for (const h of hosts) copyHost(h.id, node.id);
   for (const c of clusters) put("cluster", src.vaultId, null, { ...c.data, group_id: node.id });
+  for (const w of links) put("web_link", src.vaultId, null, { ...w.data, group_id: node.id });
   for (const g of groups) if (!seen.has(g.id)) copyGroupTree(g.id, node.id, undefined, seen);
   return node.id;
 }
@@ -932,13 +1094,14 @@ export function groupDelete(id: Uuid, recursive: boolean, seen = new Set<Uuid>()
     if (recursive) hostDelete(h.id);
     else put<Host>("host", h.vaultId, h.id, { ...h.data, group_id: parent });
   }
-  // Clusters live in groups too (labterm-client `delete_group`).
-  for (const c of list<{ group_id?: Uuid | null }>("cluster", g.vaultId).filter(
-    (x) => x.data.group_id === id,
-  )) {
-    if (recursive) remove(c.id);
-    else put("cluster", c.vaultId, c.id, { ...c.data, group_id: parent });
-  }
+  // Clusters and web links live in groups too (labterm-client `delete_group`).
+  for (const kind of ["cluster", "web_link"])
+    for (const c of list<{ group_id?: Uuid | null }>(kind, g.vaultId).filter(
+      (x) => x.data.group_id === id,
+    )) {
+      if (recursive) remove(c.id);
+      else put(kind, c.vaultId, c.id, { ...c.data, group_id: parent });
+    }
   for (const c of list<Group>("group", g.vaultId).filter((x) => x.data.parent_id === id)) {
     if (!recursive) put<Group>("group", c.vaultId, c.id, { ...c.data, parent_id: parent });
     else if (!seen.has(c.id)) groupDelete(c.id, true, seen);
@@ -1059,7 +1222,10 @@ export function tagUpdate(id: Uuid, label: string, color: string | null) {
     tagsMerge([id], other.id);
     const merged = require<Tag>(other.id, "tag");
     if (colour && merged.data.color !== colour)
-      put<Tag>("tag", merged.vaultId, merged.id, { ...merged.data, color: colour });
+      put<Tag>("tag", merged.vaultId, merged.id, {
+        ...merged.data,
+        color: colour,
+      });
     return tagInfo(other.id);
   }
   if (t.data.label !== name || (t.data.color ?? null) !== colour)
@@ -1123,7 +1289,11 @@ export function tagSaveForm(f: ReturnType<typeof tagForm> & DefaultsIn) {
   const priority = Number.isFinite(f.priority)
     ? Math.max(-1000, Math.min(1000, Math.trunc(f.priority)))
     : 0;
-  put<Tag>("tag", t.vaultId, t.id, { ...t.data, ssh_config_id: sshId, priority });
+  put<Tag>("tag", t.vaultId, t.id, {
+    ...t.data,
+    ssh_config_id: sshId,
+    priority,
+  });
   return tagUpdate(f.id, label, f.color);
 }
 
@@ -1149,6 +1319,7 @@ export function identityCards(vaultId: Uuid | null) {
         sshId: !!i.data.ssh_id,
         sshIdKeyType: i.data.ssh_id_key_type ?? null,
         isAdmin: !!i.data.is_admin,
+        domain: i.data.domain ?? null,
         access: acl.itemAccess(rules, i.vaultId, i.id) ?? null,
         updatedAt: i.updatedAt,
       };
@@ -1157,7 +1328,13 @@ export function identityCards(vaultId: Uuid | null) {
 }
 
 export function identitySave(
-  f: LoginFields & { id: Uuid | null; vaultId: Uuid; label: string; isAdmin?: boolean | null },
+  f: LoginFields & {
+    id: Uuid | null;
+    vaultId: Uuid;
+    label: string;
+    domain?: string | null;
+    isAdmin?: boolean | null;
+  },
 ) {
   const prev = f.id ? require<Identity>(f.id, "identity") : null;
   if (prev) acl.checkItem(prev.vaultId, prev.id, "edit");
@@ -1180,6 +1357,11 @@ export function identitySave(
     is_visible: true,
     ssh_id: !!f.sshId,
     ssh_id_key_type: f.sshIdKeyType ?? null,
+    // `undefined` keeps the stored domain, "" clears it.
+    domain:
+      f.domain === undefined || f.domain === null
+        ? (prev?.data.domain ?? null)
+        : f.domain.trim() || null,
   };
   if (isAdmin) data.is_admin = true;
   else delete data.is_admin;
@@ -1200,7 +1382,11 @@ interface KeyInfo {
   encrypted: boolean;
   securityKey?: {
     application: string;
-    flags: { resident: boolean; userPresence: boolean; userVerification: boolean } | null;
+    flags: {
+      resident: boolean;
+      userPresence: boolean;
+      userVerification: boolean;
+    } | null;
     credentialId: string | null;
   };
 }
@@ -1253,7 +1439,10 @@ export function keyCard(id: Uuid, rules = new Map<Uuid, Map<Uuid, acl.Access>>()
   let certificateUnreadable = false;
   if (cert) {
     try {
-      certificate = { ...certificateInspect(cert.data.certificate), id: cert.id };
+      certificate = {
+        ...certificateInspect(cert.data.certificate),
+        id: cert.id,
+      };
     } catch {
       certificateUnreadable = true;
     }
@@ -1335,7 +1524,9 @@ export function keyGenerate(f: {
   rememberPassphrase: boolean;
 }) {
   if (f.algorithm !== "ed25519") fail("unsupported", "The web app generates Ed25519 keys only");
-  const g = w.generateKey(f.comment || f.label, f.passphrase) as KeyInfo & { privateKey: string };
+  const g = w.generateKey(f.comment || f.label, f.passphrase) as KeyInfo & {
+    privateKey: string;
+  };
   const e = put<SshKey>("ssh_key", f.vaultId, null, {
     label: f.label.trim() || "Ed25519 key",
     private_key: g.privateKey,
@@ -1382,7 +1573,10 @@ export function keyImport(f: {
 export function keyRename(id: Uuid, label: string) {
   const k = require<SshKey>(id, "ssh_key");
   acl.checkItem(k.vaultId, id, "edit");
-  put<SshKey>("ssh_key", k.vaultId, id, { ...k.data, label: label.trim() || k.data.label });
+  put<SshKey>("ssh_key", k.vaultId, id, {
+    ...k.data,
+    label: label.trim() || k.data.label,
+  });
   return keyCard(id);
 }
 

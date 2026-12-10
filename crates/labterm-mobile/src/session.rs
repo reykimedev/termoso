@@ -1827,7 +1827,7 @@ async fn open_mosh(
     let ip_version = resolved
         .map(|r| IpVersion::parse(&r.host.data.ip_version))
         .unwrap_or_default();
-    let ip = mosh::udp_target(&target.host, ip_version, &boot).await?;
+    let ip = mosh::udp_target(&target.host, ip_version, client.peer_addr(), &boot).await?;
     set_state(
         inner,
         SessionState::connecting(ConnectStage::MoshWaiting { port: boot.port }, None),

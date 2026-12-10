@@ -31,6 +31,7 @@ mod presence;
 mod projects;
 mod prompts;
 mod quick;
+mod rdp;
 mod rotation;
 mod s3;
 mod security;
@@ -125,6 +126,7 @@ pub fn run() {
             app.manage(UpdateHub::default());
             app.manage(tab_windows::Windows::default());
             app.manage(web::WebTabs::default());
+            app.manage(rdp::RdpTabs::default());
             app.manage(clusters::Dashboards::default());
             app.manage(projects::ProjectHosts::default());
             app.manage(docker::DockerTabs::default());
@@ -305,6 +307,12 @@ pub fn run() {
             commands_tools::oidc_provider_delete,
             vpn::vpn_available,
             vpn::vpn_networks,
+            rdp::rdp_open,
+            rdp::rdp_input,
+            rdp::rdp_resize,
+            rdp::rdp_clipboard,
+            rdp::rdp_trust,
+            rdp::rdp_close,
             web::web_open,
             web::web_bounds,
             web::web_nav,

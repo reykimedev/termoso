@@ -96,6 +96,9 @@ fn canonical_host(h: &str) -> String {
 pub struct DirectDial {
     /// Dial this address instead of resolving the name.
     pub pin: Option<IpAddr>,
+    /// Which families to try and in what order; every address the name
+    /// resolves to races with the IPv6/IPv4 fallback.
+    pub ip_version: labterm_core::ssh::IpVersion,
 }
 
 impl TransportDial for DirectDial {
@@ -111,7 +114,18 @@ impl TransportDial for DirectDial {
         Box::pin(async move {
             let s = match self.pin {
                 Some(ip) => TcpStream::connect(SocketAddr::new(ip, port)).await?,
-                None => TcpStream::connect((canonical_host(host).as_str(), port)).await?,
+                None => {
+                    let name = canonical_host(host);
+                    let resolved = tokio::net::lookup_host((name.as_str(), port)).await?;
+                    let addrs = self.ip_version.arrange(resolved.collect());
+                    if addrs.is_empty() {
+                        return Err(labterm_core::error::CoreError::Invalid(format!(
+                            "{host} has no {} address",
+                            self.ip_version.label()
+                        )));
+                    }
+                    labterm_core::net::dial_any(&addrs, |_| {}).await?.stream
+                }
             };
             let _ = s.set_nodelay(true);
             Ok(Box::new(s) as BoxStream)
@@ -174,6 +188,85 @@ impl TransportDial for SshDial {
                 .direct_tcpip(&self.to, port, ("127.0.0.1", 0))
                 .await?;
             Ok(Box::new(s) as BoxStream)
+        })
+    }
+}
+
+/// Time one route of a web link gets before the next one is tried.
+pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tries a web link's routes in order (VPN, then through SSH host A, then
+/// host B, ...) and sticks to the first that worked, so a page's many
+/// connections don't each wait out the dead routes again. If the route
+/// that worked fails later, the list is tried from the top once more.
+pub struct FallbackDial {
+    routes: Vec<Arc<dyn TransportDial>>,
+    per_route: Duration,
+    /// Index of the route that worked last; `usize::MAX` = none yet.
+    last: std::sync::atomic::AtomicUsize,
+}
+
+impl FallbackDial {
+    /// `routes` in the order the link lists them; at least one.
+    pub fn new(routes: Vec<Arc<dyn TransportDial>>) -> Self {
+        Self::with_timeout(routes, ROUTE_TIMEOUT)
+    }
+
+    pub fn with_timeout(routes: Vec<Arc<dyn TransportDial>>, per_route: Duration) -> Self {
+        Self {
+            routes,
+            per_route,
+            last: std::sync::atomic::AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    /// The route in use, for the address bar ("SSH via pve1").
+    pub fn current(&self) -> Option<String> {
+        let i = self.last.load(Ordering::Relaxed);
+        self.routes.get(i).map(|r| r.label())
+    }
+}
+
+impl TransportDial for FallbackDial {
+    fn label(&self) -> String {
+        self.current().unwrap_or_else(|| {
+            self.routes
+                .iter()
+                .map(|r| r.label())
+                .collect::<Vec<_>>()
+                .join(", then ")
+        })
+    }
+
+    fn dial<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let sticky = self.last.load(Ordering::Relaxed);
+            let order = self
+                .routes
+                .get(sticky)
+                .map(|_| sticky)
+                .into_iter()
+                .chain((0..self.routes.len()).filter(|&i| i != sticky));
+            let mut tried = Vec::new();
+            for i in order {
+                let r = &self.routes[i];
+                match tokio::time::timeout(self.per_route, r.dial(host, port)).await {
+                    Ok(Ok(s)) => {
+                        self.last.store(i, Ordering::Relaxed);
+                        return Ok(s);
+                    }
+                    Ok(Err(e)) => tried.push(format!("{}: {e}", r.label())),
+                    Err(_) => tried.push(format!("{}: timed out", r.label())),
+                }
+            }
+            if tried.is_empty() {
+                tried.push("the link has no routes".to_owned());
+            }
+            Err(std::io::Error::other(format!("no route reached it ({})", tried.join("; "))).into())
         })
     }
 }
@@ -659,10 +752,46 @@ mod route {
                 "this host is reached through a gateway, proxy or jump host: set its web links to go through SSH",
             ));
         }
+        route_dialer(store, &r).await
+    }
+
+    /// How a host's RDP section reaches it when it doesn't go through SSH:
+    /// its own VPN network, else the one the host inherits, LAN direct when
+    /// "direct at home" proves the address, else straight.
+    pub async fn rdp_dialer(store: &Arc<Store>, host_id: Uuid) -> Result<Arc<dyn TransportDial>> {
+        let mut r = store.resolve_host(host_id)?;
+        let rdp = r
+            .host
+            .data
+            .rdp
+            .clone()
+            .ok_or_else(|| ClientError::invalid("this host has no RDP section"))?;
+        if rdp.via_ssh || rdp.via_host_id.is_some() {
+            return Err(ClientError::invalid("this host's RDP goes through SSH"));
+        }
+        if let Some(tid) = rdp.transport_id {
+            r.transport = Some(store.require::<labterm_core::model::Transport>(tid)?);
+        } else if r.host.data.ssh_config_id.is_some()
+            && (r.ssh.gateway_id.is_some() || r.proxy.is_some() || !r.chain.is_empty())
+        {
+            return Err(ClientError::invalid(
+                "this host is reached through a gateway, proxy or jump host: set its RDP section to go through SSH",
+            ));
+        }
+        route_dialer(store, &r).await
+    }
+
+    async fn route_dialer(
+        store: &Arc<Store>,
+        r: &labterm_core::model::ResolvedHost,
+    ) -> Result<Arc<dyn TransportDial>> {
         let Some(transport) = r.transport.as_ref() else {
-            return Ok(Arc::new(DirectDial { pin: None }));
+            return Ok(Arc::new(DirectDial {
+                pin: None,
+                ip_version: IpVersion::parse(&r.host.data.ip_version),
+            }));
         };
-        let dial = crate::vpn::dialer(store, Some(&r))
+        let dial = crate::vpn::dialer(store, Some(r))
             .ok_or_else(|| ClientError::invalid("this host's VPN network isn't available here"))?;
         if transport.data.direct_first {
             let t = LanTarget {
@@ -675,6 +804,7 @@ mod route {
             if let LanCheck::Trusted(addr) = lan_check(&t).await {
                 return Ok(Arc::new(DirectDial {
                     pin: Some(addr.ip()),
+                    ip_version: IpVersion::Auto,
                 }));
             }
         }
@@ -683,7 +813,7 @@ mod route {
 }
 
 #[cfg(feature = "vpn")]
-pub use route::host_dialer;
+pub use route::{host_dialer, rdp_dialer};
 
 /// The SSH host a host's web links go through (its Web section's "through
 /// SSH host"), with its label for the address bar. The caller connects it
@@ -744,7 +874,69 @@ mod tests {
     }
 
     fn direct() -> Arc<dyn TransportDial> {
-        Arc::new(DirectDial { pin: None })
+        Arc::new(DirectDial {
+            pin: None,
+            ip_version: Default::default(),
+        })
+    }
+
+    /// A route that never answers.
+    struct Hang;
+    impl TransportDial for Hang {
+        fn label(&self) -> String {
+            "hang".into()
+        }
+        fn dial<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+        ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>>
+        {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A route that fails at once and counts its tries.
+    struct Refuse(AtomicU64);
+    impl TransportDial for Refuse {
+        fn label(&self) -> String {
+            "refuse".into()
+        }
+        fn dial<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+        ) -> Pin<Box<dyn Future<Output = labterm_core::error::Result<BoxStream>> + Send + 'a>>
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Err(std::io::Error::other("refused").into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn fallback_tries_routes_in_order_and_sticks() {
+        let (port, _rx) = http_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
+        let refuse = Arc::new(Refuse(AtomicU64::new(0)));
+        let f = FallbackDial::with_timeout(
+            vec![Arc::new(Hang), refuse.clone(), direct()],
+            Duration::from_millis(100),
+        );
+        assert_eq!(f.label(), "hang, then refuse, then direct");
+        f.dial("127.0.0.1", port).await.unwrap();
+        assert_eq!(f.current().as_deref(), Some("direct"));
+        assert_eq!(refuse.0.load(Ordering::Relaxed), 1);
+        // The second connection goes straight to the route that worked.
+        f.dial("127.0.0.1", port).await.unwrap();
+        assert_eq!(refuse.0.load(Ordering::Relaxed), 1);
+
+        let none = FallbackDial::with_timeout(vec![Arc::new(Hang)], Duration::from_millis(50));
+        let e = none
+            .dial("127.0.0.1", port)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("hang: timed out"), "{e}");
     }
 
     #[tokio::test]

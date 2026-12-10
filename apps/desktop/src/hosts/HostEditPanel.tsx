@@ -11,8 +11,6 @@ import {
   Stack,
   Switch,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -42,6 +40,7 @@ import { WebLinksSection } from "./WebLinksSection";
 import { WebSectionCard } from "./WebSectionCard";
 import { SerialSectionCard } from "./SerialSectionCard";
 import { DockerSectionCard, dockerSectionValid } from "./DockerSectionCard";
+import { RdpSectionCard, rdpSectionValid } from "./RdpSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
@@ -71,6 +70,7 @@ import {
 import {
   emptyHostForm,
   emptyHostSerial,
+  emptyRdp,
   emptyS3Form,
   emptyWebDavForm,
   errorMessage,
@@ -96,10 +96,14 @@ import { LocalCopiesSection } from "./LocalCopiesSection";
 import { inheritedSource } from "./inheritedSource";
 import { inheritItems } from "./inheritItems";
 
+// Auto races both families, IPv6 first; the prefer options only change which
+// family goes first; the "only" options never try the other family.
 const IP_VERSIONS: { value: IpVersion; label: string }[] = [
-  { value: "auto", label: msg("Auto") },
-  { value: "4", label: msg("IPv4") },
-  { value: "6", label: msg("IPv6") },
+  { value: "auto", label: msg("Auto (IPv6 first, IPv4 fallback)") },
+  { value: "prefer4", label: msg("Prefer IPv4") },
+  { value: "prefer6", label: msg("Prefer IPv6") },
+  { value: "4", label: msg("IPv4 only") },
+  { value: "6", label: msg("IPv6 only") },
 ];
 
 const emptyTelnet = (): TelnetForm => ({
@@ -227,13 +231,15 @@ const primaryOf = (f: HostForm): ConnectTarget | null =>
       : "ssh"
     : f.telnet
       ? "telnet"
-      : f.webdav
-        ? "webdav"
-        : f.s3
-          ? "s3"
-          : f.serial
-            ? "serial"
-            : null;
+      : f.rdp
+        ? "rdp"
+        : f.webdav
+          ? "webdav"
+          : f.s3
+            ? "s3"
+            : f.serial
+              ? "serial"
+              : null;
 
 /** Terminal sections need an address; a WebDAV-only host carries its own URL. */
 
@@ -416,7 +422,13 @@ function HostEditor({
   const readOnly = useActiveVault().readOnly;
   // A console-only device (a board on the bench) may have no network address.
   const consoleOnly =
-    form.serial !== null && !form.ssh && !form.telnet && !form.webdav && !form.s3 && !form.web;
+    form.serial !== null &&
+    !form.ssh &&
+    !form.telnet &&
+    !form.rdp &&
+    !form.webdav &&
+    !form.s3 &&
+    !form.web;
   const addressOk = form.address.trim().length > 0 || (consoleOnly && form.label.trim().length > 0);
   const webdavOk =
     form.webdav === null ||
@@ -441,6 +453,7 @@ function HostEditor({
     webdavOk &&
     s3Ok &&
     dockerSectionValid(form.docker) &&
+    (!form.rdp || rdpSectionValid(form.rdp, form.ssh)) &&
     !save.isPending &&
     !readOnly;
   const sshPortPlaceholder = String(inh?.port ?? 22);
@@ -455,15 +468,17 @@ function HostEditor({
     ? "ssh"
     : form.telnet
       ? "telnet"
-      : form.webdav
-        ? "webdav"
-        : form.s3
-          ? "s3"
-          : form.web
-            ? "web"
-            : form.serial
-              ? "serial"
-              : "none";
+      : form.rdp
+        ? "rdp"
+        : form.webdav
+          ? "webdav"
+          : form.s3
+            ? "s3"
+            : form.web
+              ? "web"
+              : form.serial
+                ? "serial"
+                : "none";
   const selectedTags = (tags.data ?? []).filter((t) => form.tagIds.includes(t.id));
   const selectedTagIds = new Set(form.tagIds);
 
@@ -674,20 +689,19 @@ function HostEditor({
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
                 {tr("IP version")}
               </Typography>
-              <ToggleButtonGroup
-                exclusive
+              <TextField
+                select
                 size="small"
                 value={form.ipVersion}
-                onChange={(_e, v: IpVersion | null) => {
-                  if (v) set("ipVersion", v);
-                }}
+                onChange={(e) => set("ipVersion", e.target.value as IpVersion)}
+                sx={{ minWidth: 260 }}
               >
                 {IP_VERSIONS.map((o) => (
-                  <ToggleButton key={o.value} value={o.value} sx={{ px: 1.5 }}>
+                  <MenuItem key={o.value} value={o.value}>
                     {tr(o.label)}
-                  </ToggleButton>
+                  </MenuItem>
                 ))}
-              </ToggleButtonGroup>
+              </TextField>
             </Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <TextField
@@ -1175,7 +1189,7 @@ function HostEditor({
               vaultId={vaultId}
               hostId={hostId}
               value={form.web}
-              webOnly={!form.ssh && !form.telnet && !form.webdav && !form.s3}
+              webOnly={!form.ssh && !form.telnet && !form.rdp && !form.webdav && !form.s3}
               inheritedTransportId={inh?.transportId}
               onChange={(w) => set("web", w)}
               onRemove={() => set("web", null)}
@@ -1252,6 +1266,20 @@ function HostEditor({
               label={tr("Add Telnet")}
               onClick={() => set("telnet", emptyTelnet())}
             />
+          )}
+
+          {form.rdp ? (
+            <RdpSectionCard
+              vaultId={vaultId}
+              hostId={hostId}
+              value={form.rdp}
+              hasSsh={form.ssh}
+              inheritedTransportId={inh?.transportId}
+              onChange={(r) => set("rdp", r)}
+              onRemove={() => set("rdp", null)}
+            />
+          ) : (
+            <AddSectionButton label={tr("Add RDP")} onClick={() => set("rdp", emptyRdp())} />
           )}
 
           {form.webdav ? (

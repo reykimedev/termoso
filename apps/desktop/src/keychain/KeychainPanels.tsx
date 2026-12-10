@@ -1500,6 +1500,7 @@ export function IdentityPanel({
 }) {
   const [label, setLabel] = useState(initial?.label ?? "");
   const [username, setUsername] = useState(initial?.username ?? "");
+  const [domain, setDomain] = useState(initial?.domain ?? "");
   const [password, setPassword] = useState<string | null>(null);
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -1615,6 +1616,7 @@ export function IdentityPanel({
                 vaultId,
                 label: label.trim(),
                 username: username.trim(),
+                domain: domain.trim(),
                 password,
                 totpSecret,
                 sshKeyId: keyId,
@@ -1653,6 +1655,14 @@ export function IdentityPanel({
             htmlInput: { "aria-label": tr("Username"), readOnly },
             input: { startAdornment: adornment(<PersonOutlineRoundedIcon fontSize="small" />) },
           }}
+        />
+        <TextField
+          {...lock}
+          value={domain}
+          onChange={(e) => setDomain(e.target.value)}
+          autoComplete="off"
+          placeholder={tr("Windows domain (optional, for remote desktops)")}
+          slotProps={{ htmlInput: { "aria-label": tr("Domain"), readOnly } }}
         />
         <TextField
           type={showPassword ? "text" : "password"}

@@ -534,6 +534,59 @@ pub fn seal_vault_key_self(private_key: &str, vault_key: &str) -> Result<String,
     sealed::seal_vault_key_self(&pair, &key).map_err(js_err)
 }
 
+/// Seal a vault key to a member in the vault's key `suite` (1: X25519
+/// sealed box; 2: ML-KEM-1024 bound to `vault_id`, needs
+/// `kem_public_key`). See `labterm_crypto::sealed::seal_vault_key_to`.
+#[wasm_bindgen]
+pub fn seal_vault_key_to(
+    public_key: &str,
+    kem_public_key: Option<String>,
+    vault_id: &str,
+    suite: u8,
+    vault_key: &str,
+) -> Result<String, WasmError> {
+    let key = symmetric(vault_key)?;
+    sealed::seal_vault_key_to(
+        sealed::MemberKeys {
+            public_key,
+            kem_public_key: kem_public_key.as_deref(),
+        },
+        vault_id,
+        suite,
+        &key,
+    )
+    .map_err(|e| match e {
+        CryptoError::Key if suite >= 2 => WasmError::new(
+            "this member needs an updated Labterm app before they can get this vault's key",
+        ),
+        e => js_err(e),
+    })
+}
+
+/// Seal a vault key to ourselves (personal vault): suite 2 when the account
+/// secret holds the seed, else the suite 1 self-authenticated box.
+#[wasm_bindgen]
+pub fn seal_vault_key_self_for(
+    private_key: &str,
+    vault_id: &str,
+    vault_key: &str,
+) -> Result<String, WasmError> {
+    let me = account_secret(private_key)?;
+    let key = symmetric(vault_key)?;
+    sealed::seal_vault_key_self_any(&me, vault_id, &key).map_err(js_err)
+}
+
+/// Our ML-KEM-1024 public key (base64), or `undefined` before the account
+/// has its suite 2 seed.
+#[wasm_bindgen]
+pub fn own_kem_public_key(private_key: &str) -> Result<Option<String>, WasmError> {
+    let me = account_secret(private_key)?;
+    match &me.seed {
+        Some(seed) => Ok(Some(b64(&seed.kem().map_err(js_err)?.public().to_bytes()))),
+        None => Ok(None),
+    }
+}
+
 /// Open a vault key sealed to us in any format (suite 1, or suite 2 bound
 /// to `vault_id`). Returns the base64 key.
 #[wasm_bindgen]

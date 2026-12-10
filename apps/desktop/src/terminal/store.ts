@@ -414,6 +414,14 @@ export function patchClusterPane(
   if (kind === "cluster" || kind === "docker") patchPane(id, patch);
 }
 
+/** A remote desktop pane reports its title and state. */
+export function patchRdpPane(
+  id: Uuid,
+  patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
+) {
+  if (terminalStore.get().panes[id]?.target.kind === "rdp") patchPane(id, patch);
+}
+
 export function patchWebPane(
   id: Uuid,
   patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
@@ -1795,6 +1803,8 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
       return { title: tr("Multiplayer"), subtitle: tr("joining…") };
     case "web":
       return { title: target.label ?? `${target.scheme} ${target.port}`, subtitle: tr("opening…") };
+    case "rdp":
+      return { title: target.label ?? tr("Remote desktop"), subtitle: tr("connecting…") };
     case "cluster":
       return { title: target.label ?? tr("Cluster"), subtitle: tr("dashboard") };
     case "docker":
@@ -1835,8 +1845,15 @@ function writeOutput(paneId: Uuid, bytes: Uint8Array) {
 function startSession(paneId: Uuid, target: OpenTarget) {
   // A web tab opens its web view itself once its pane has a place on screen
   // (see WebPane); there is no terminal session.
-  // Dashboards read the cluster themselves (see ClusterPane).
-  if (target.kind === "web" || target.kind === "cluster" || target.kind === "docker") return;
+  // Dashboards read the cluster themselves (see ClusterPane), and a remote
+  // desktop connects once its canvas has a size (see RdpPane).
+  if (
+    target.kind === "web" ||
+    target.kind === "cluster" ||
+    target.kind === "docker" ||
+    target.kind === "rdp"
+  )
+    return;
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
@@ -1927,7 +1944,10 @@ function newPane(paneId: Uuid, target: OpenTarget): Pane {
     subtitle,
     protocol: null,
     hostId:
-      target.kind === "host" || target.kind === "web" || target.kind === "docker"
+      target.kind === "host" ||
+      target.kind === "web" ||
+      target.kind === "docker" ||
+      target.kind === "rdp"
         ? target.host_id
         : null,
     algorithms: null,
@@ -1967,6 +1987,8 @@ function connectAllowed(target: OpenTarget): boolean {
             : "connect.ssh";
       return requirePerm(vaultId, perm);
     }
+    case "rdp":
+      return requirePerm(target.vault_id ?? null, "connect.rdp");
     case "serial":
       return requireAnywhere("connect.serial");
     case "local":
@@ -2768,6 +2790,7 @@ export async function closePane(paneId: Uuid) {
   if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "cluster") await ipc.clusterClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "docker") await ipc.dockerClose(paneId).catch(() => undefined);
+  else if (pane.target.kind === "rdp") await ipc.rdpClose(paneId).catch(() => undefined);
   else await ipc.terminalClose(paneId).catch(() => undefined);
 }
 

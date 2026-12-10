@@ -217,7 +217,8 @@ pub fn seal_frame(
     pt.extend_from_slice(payload);
     let aad = aad(session_id, dir);
     let out = match key.version {
-        1 => aead::encrypt(&key.key, &aad, &pt),
+        // Version 1 links talk to peers that only read v1 frames.
+        1 => aead::encrypt_v1(&key.key, &aad, &pt),
         _ => suite2::encrypt(&key.key, &aad, &pt),
     };
     pt.zeroize();

@@ -120,6 +120,7 @@ async fn setup_unpublished(s: &TestServer) -> Setup {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Ops".into(),
                 members: vec![
                     upsert(&vault_key, &owner, VaultRole::Manager),

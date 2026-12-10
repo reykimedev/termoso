@@ -776,6 +776,7 @@ async fn teams_vaults_invites_and_sharing() {
             &format!("/teams/{}/vaults", team.id),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Production".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: owner.id(),
@@ -1916,6 +1917,7 @@ async fn reseal_my_key_upgrades_own_copy_without_granting_access() {
             &format!("/teams/{}/vaults", team.id),
             Some(alice.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Shared".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: alice.id(),

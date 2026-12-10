@@ -375,6 +375,10 @@ pub struct HostDraft {
     /// Docker section (read-only dashboard over SSH); `None` = none.
     #[uniffi(default = None)]
     pub docker: Option<DockerDraft>,
+    /// RDP section (remote desktop); `None` = none. The viewer is desktop
+    /// only for now; phones edit the section.
+    #[uniffi(default = None)]
+    pub rdp: Option<RdpDraft>,
     /// Expose the SFTP / WebDAV / S3 share to the system file picker (SAF).
     pub files_provider: bool,
     /// Shell integration override: `None` follows the app setting,
@@ -451,6 +455,55 @@ pub struct WebDraft {
     pub transport_id: Option<String>,
     /// SSH host that connects on to this host's address.
     pub via_host_id: Option<String>,
+}
+
+/// RDP section of the host editor. The login is the section's own; the
+/// Windows domain is stored on that login.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct RdpDraft {
+    /// `None` = 3389.
+    pub port: Option<u16>,
+    pub username: String,
+    /// `None` keeps the stored password when editing; `Some("")` clears it.
+    pub password: Option<String>,
+    pub domain: Option<String>,
+    /// Use an existing login instead of the inline one.
+    pub identity_id: Option<String>,
+    /// Set by the core when the stored inline login has a password.
+    pub has_password: bool,
+    /// VPN network id, for a host without an SSH section to name one.
+    pub transport_id: Option<String>,
+    /// SSH host that connects on to this host's address.
+    pub via_host_id: Option<String>,
+    /// Through this host's own SSH section, to `localhost`.
+    pub via_ssh: bool,
+    /// `""` (server picks), `nla` or `tls`.
+    pub security: String,
+    /// Fixed desktop size; both `None` = follow the window.
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+    /// Trusted server keys (`sha256/<base64>`).
+    pub cert_pins: Vec<String>,
+}
+
+impl From<hosts::RdpForm> for RdpDraft {
+    fn from(r: hosts::RdpForm) -> Self {
+        RdpDraft {
+            port: r.port,
+            username: r.username,
+            password: None,
+            domain: r.domain,
+            identity_id: r.identity_id.map(|u| u.to_string()),
+            has_password: r.has_password,
+            transport_id: r.transport_id.map(|u| u.to_string()),
+            via_host_id: r.via_host_id.map(|u| u.to_string()),
+            via_ssh: r.via_ssh,
+            security: r.security,
+            width: r.width,
+            height: r.height,
+            cert_pins: r.cert_pins,
+        }
+    }
 }
 
 /// Docker section of the host editor.
@@ -623,6 +676,7 @@ impl HostDraft {
             serial: None,
             web: None,
             docker: None,
+            rdp: None,
             files_provider: false,
             shell_integration: None,
             totp_secret: None,
@@ -685,6 +739,7 @@ impl From<hosts::HostForm> for HostDraft {
                 via_host_id: w.via_host_id.map(|u| u.to_string()),
             }),
             docker: f.docker.map(Into::into),
+            rdp: f.rdp.map(Into::into),
             files_provider: f.files_provider,
             shell_integration: f.shell_integration,
         }
@@ -801,6 +856,27 @@ impl HostDraft {
             }),
         };
         base.docker = self.docker.map(Into::into);
+        base.rdp = match self.rdp {
+            None => None,
+            Some(r) => {
+                let stored = base.rdp.take().unwrap_or_default();
+                Some(hosts::RdpForm {
+                    port: r.port,
+                    username: r.username.trim().to_string(),
+                    password: r.password,
+                    domain: r.domain.map(|d| d.trim().to_string()),
+                    identity_id: parse_opt_id(&r.identity_id.filter(|t| !t.is_empty()))?,
+                    has_password: stored.has_password,
+                    transport_id: parse_opt_id(&r.transport_id.filter(|t| !t.is_empty()))?,
+                    via_host_id: parse_opt_id(&r.via_host_id.filter(|t| !t.is_empty()))?,
+                    via_ssh: r.via_ssh,
+                    security: r.security,
+                    width: r.width,
+                    height: r.height,
+                    cert_pins: r.cert_pins,
+                })
+            }
+        };
         base.s3 = match self.s3 {
             None => None,
             Some(s) => {
@@ -838,6 +914,7 @@ impl HostDraft {
 
 pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
     hosts::HostForm {
+        rdp: None,
         id: None,
         vault_id,
         label: String::new(),
@@ -1398,6 +1475,7 @@ pub struct IdentityDraft {
 impl IdentityDraft {
     pub(crate) fn into_form(self) -> Result<keychain::IdentityForm> {
         Ok(keychain::IdentityForm {
+            domain: None,
             id: parse_opt_id(&self.id)?,
             vault_id: parse_id(&self.vault_id)?,
             label: self.label,

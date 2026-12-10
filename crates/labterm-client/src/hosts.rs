@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use labterm_core::model::{
     ClientCertificate, Cluster, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy,
     S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig,
-    WebDavConfig,
+    WebDavConfig, WebLinkItem,
 };
 use labterm_core::store::Store;
 use labterm_core::webdav::client_certificate_fingerprint;
@@ -87,6 +87,10 @@ pub struct HostCard {
     /// The host has a Docker section (its menus offer the Docker dashboard).
     #[serde(default)]
     pub docker: bool,
+    /// Port of the host's RDP section, when it has one (its menus offer
+    /// "Open RDP").
+    #[serde(default)]
+    pub rdp_port: Option<u16>,
     pub dirty: bool,
 }
 
@@ -165,10 +169,124 @@ pub struct WebForm {
     pub via_host_id: Option<Uuid>,
 }
 
+/// A host's RDP section in the editor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RdpForm {
+    /// `None` = 3389.
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub username: String,
+    /// `None` keeps the stored password when editing; `Some("")` clears it.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Windows domain of the inline login (a picked login has its own).
+    #[serde(default)]
+    pub domain: Option<String>,
+    /// Reference an existing (visible) identity instead of the inline one.
+    #[serde(default)]
+    pub identity_id: Option<Uuid>,
+    #[serde(default)]
+    pub has_password: bool,
+    /// VPN network to reach the address through (when there is no SSH
+    /// section to name one).
+    #[serde(default)]
+    pub transport_id: Option<Uuid>,
+    /// SSH host that connects on to this host's address.
+    #[serde(default)]
+    pub via_host_id: Option<Uuid>,
+    /// Through this host's own SSH section, to `localhost`.
+    #[serde(default)]
+    pub via_ssh: bool,
+    /// `""` (server picks), `nla` or `tls`.
+    #[serde(default)]
+    pub security: String,
+    /// Fixed desktop size; both `None` = follow the tab.
+    #[serde(default)]
+    pub width: Option<u16>,
+    #[serde(default)]
+    pub height: Option<u16>,
+    /// Trusted server keys (`sha256/<base64>`).
+    #[serde(default)]
+    pub cert_pins: Vec<String>,
+}
+
+/// Smallest and largest desktop sizes an RDP server takes.
+pub const RDP_MIN_SIZE: u16 = 200;
+pub const RDP_MAX_SIZE: u16 = 8192;
+
+/// Check an RDP section before it is stored; the login is stored by the
+/// caller.
+fn clean_rdp_section(
+    store: &Store,
+    vault_id: Uuid,
+    host_id: Option<Uuid>,
+    has_ssh: bool,
+    r: &RdpForm,
+) -> Result<labterm_core::model::HostRdp> {
+    use labterm_core::model::{RDP_SECURITY_NLA, RDP_SECURITY_TLS};
+    let security = r.security.trim();
+    if !matches!(security, "" | RDP_SECURITY_NLA | RDP_SECURITY_TLS) {
+        return Err(ClientError::invalid(format!(
+            "RDP: unknown security `{security}`"
+        )));
+    }
+    let (width, height) = match (r.width.filter(|w| *w != 0), r.height.filter(|h| *h != 0)) {
+        (None, None) => (None, None),
+        (Some(w), Some(h)) => {
+            let ok = |v: u16| (RDP_MIN_SIZE..=RDP_MAX_SIZE).contains(&v);
+            if !ok(w) || !ok(h) {
+                return Err(ClientError::invalid(format!(
+                    "RDP: desktop size must be between {RDP_MIN_SIZE} and {RDP_MAX_SIZE} pixels"
+                )));
+            }
+            (Some(w), Some(h))
+        }
+        _ => {
+            return Err(ClientError::invalid(
+                "RDP: give both width and height, or neither to follow the tab",
+            ));
+        }
+    };
+    if r.via_ssh && r.via_host_id.is_some() {
+        return Err(ClientError::invalid(
+            "RDP: go through this host's SSH or another SSH host, not both",
+        ));
+    }
+    if r.via_ssh && !has_ssh {
+        return Err(ClientError::invalid(
+            "RDP goes through this host's SSH: add an SSH section first",
+        ));
+    }
+    crate::transports::check(store, vault_id, r.transport_id)?;
+    check_web_via(store, vault_id, host_id, r.via_host_id)?;
+    let cert_pins = crate::webcert::normalize(r.cert_pins.clone())
+        .map_err(|_| ClientError::invalid("RDP: a certificate pin is not valid"))?;
+    Ok(labterm_core::model::HostRdp {
+        port: r.port.filter(|p| *p != 0),
+        identity_id: None,
+        transport_id: r.transport_id,
+        via_host_id: r.via_host_id,
+        via_ssh: r.via_ssh,
+        security: security.to_owned(),
+        width,
+        height,
+        cert_pins,
+    })
+}
+
+/// An RDP host opens its remote desktop when clicked: it has an RDP section
+/// and no SSH or Telnet one (those keep their terminal).
+fn is_rdp_primary(h: &Host) -> bool {
+    h.rdp.is_some() && h.ssh_config_id.is_none() && h.telnet_config_id.is_none()
+}
+
 /// A web-only host has a Web section and no other: it opens in a browser
 /// tab and has no terminal.
 pub(crate) fn is_web_only(h: &Host) -> bool {
     h.web.is_some()
+        && h.rdp.is_none()
         && h.ssh_config_id.is_none()
         && h.telnet_config_id.is_none()
         && h.webdav_config_id.is_none()
@@ -266,6 +384,10 @@ pub struct HostForm {
     /// read over the SSH section's connection.
     #[serde(default)]
     pub docker: Option<labterm_core::model::HostDocker>,
+    /// RDP section: the host's remote desktop. Alone it makes an RDP-only
+    /// host.
+    #[serde(default)]
+    pub rdp: Option<RdpForm>,
     #[serde(default)]
     pub env_variables: Vec<(String, String)>,
     #[serde(default)]
@@ -610,7 +732,7 @@ pub fn serial_summary(c: &SerialConfig) -> String {
     format!("{} {}{parity}{}", l.baud_rate, l.data_bits, l.stop_bits)
 }
 
-/// Stored `ip_version` (`""`, `4`, `6`) → form value. Older Android and
+/// Stored `ip_version` (`""`, `4`, `6`, `prefer4`, `prefer6`) → form value. Older Android and
 /// Labterm Web builds wrote `ipv4`/`ipv6` and `v4`/`v6`; those read as the
 /// same choice, so the next save stores them the canonical way.
 fn ip_version_of(stored: &str) -> String {
@@ -621,11 +743,13 @@ fn ip_version_of(stored: &str) -> String {
 }
 
 /// Canonical stored `ip_version` for any spelling a client ever wrote:
-/// `4`, `6`, or `""` for Auto.
+/// `4`, `6` (only that family), `prefer4`, `prefer6`, or `""` for Auto.
 fn stored_ip_version(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "4" | "v4" | "ipv4" => "4",
         "6" | "v6" | "ipv6" => "6",
+        "prefer4" => "prefer4",
+        "prefer6" => "prefer6",
         _ => "",
     }
 }
@@ -714,6 +838,7 @@ fn is_serial_only(h: &Host) -> bool {
         && h.webdav_config_id.is_none()
         && h.s3_config_id.is_none()
         && h.web.is_none()
+        && h.rdp.is_none()
 }
 
 /// Validate the S3 section's connection fields; identity and pin are
@@ -1070,6 +1195,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         let webdav_only = is_webdav_only(&h.data);
         let s3_only = is_s3_only(&h.data);
         let serial_only = is_serial_only(&h.data);
+        let rdp_primary = is_rdp_primary(&h.data);
+        let rdp_port = h.data.rdp.as_ref().map(|d| d.port.unwrap_or(3389));
         let telnet_port = r.telnet.as_ref().map(|t| t.port.unwrap_or(23));
         let s3_url =
             r.s3.as_ref()
@@ -1081,6 +1208,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             .map(|u| u.to_string());
         let port = if telnet_only {
             telnet_port.unwrap_or(23)
+        } else if rdp_primary {
+            rdp_port.unwrap_or(3389)
         } else if webdav_only {
             webdav_url
                 .as_deref()
@@ -1096,6 +1225,14 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
         };
         let username = if h.data.is_bare() || serial_only {
             String::new()
+        } else if rdp_primary {
+            match h.data.rdp.as_ref().and_then(|d| d.identity_id) {
+                Some(i) => store
+                    .get::<Identity>(i)?
+                    .map(|i| i.data.username)
+                    .unwrap_or_default(),
+                None => String::new(),
+            }
         } else if webdav_only {
             r.webdav_identity
                 .as_ref()
@@ -1117,6 +1254,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             "web"
         } else if telnet_only {
             "telnet"
+        } else if rdp_primary {
+            "rdp"
         } else if webdav_only {
             "webdav"
         } else if s3_only {
@@ -1128,10 +1267,16 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             Some(c) => store.get::<SshConfig>(c)?.and_then(|e| e.data.transport_id),
             None => None,
         };
-        // A web-only host's own VPN network is in its Web section.
-        let web_transport = match h.data.web.as_ref().and_then(|w| w.transport_id) {
-            Some(id) if protocol == "web" => store.get::<labterm_core::model::Transport>(id)?,
+        // A web-only host's own VPN network is in its Web section, an RDP
+        // host's in its RDP section.
+        let section_transport = match protocol {
+            "web" => h.data.web.as_ref().and_then(|w| w.transport_id),
+            "rdp" => h.data.rdp.as_ref().and_then(|d| d.transport_id),
             _ => None,
+        };
+        let web_transport = match section_transport {
+            Some(id) => store.get::<labterm_core::model::Transport>(id)?,
+            None => None,
         };
         let vpn = web_transport
             .as_ref()
@@ -1201,6 +1346,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             web_links: crate::weblinks::views(&h.data.address, &r.web_links),
             web_via,
             docker: h.data.docker.is_some(),
+            rdp_port,
             dirty: h.dirty,
         });
     }
@@ -1534,6 +1680,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
                 && s3_cfg.is_none()
                 && serial.is_none()
                 && host.data.web.is_none()
+                && host.data.rdp.is_none()
                 && !host.data.no_sections),
         port: ssh.as_ref().and_then(|s| s.port),
         username: ssh_login.username,
@@ -1569,6 +1716,10 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
             via_host_id: w.via_host_id,
         }),
         docker: host.data.docker.clone(),
+        rdp: match &host.data.rdp {
+            Some(d) => Some(rdp_form(store, d)?),
+            None => None,
+        },
         env_variables: ssh
             .as_ref()
             .map(|s| s.env_variables.clone())
@@ -1584,6 +1735,30 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         has_totp: ssh_login.has_totp,
         files_provider: host.data.files_provider,
         shell_integration: host.data.shell_integration,
+    })
+}
+
+/// The editor model of a stored RDP section.
+fn rdp_form(store: &Store, d: &labterm_core::model::HostRdp) -> Result<RdpForm> {
+    let login = flatten_identity(store, d.identity_id)?;
+    let domain = match (login.identity_id, d.identity_id) {
+        (None, Some(i)) => store.get::<Identity>(i)?.and_then(|i| i.data.domain),
+        _ => None,
+    };
+    Ok(RdpForm {
+        port: d.port,
+        username: login.username,
+        password: None,
+        domain,
+        identity_id: login.identity_id,
+        has_password: login.has_password,
+        transport_id: d.transport_id,
+        via_host_id: d.via_host_id,
+        via_ssh: d.via_ssh,
+        security: d.security.clone(),
+        width: d.width,
+        height: d.height,
+        cert_pins: d.cert_pins.clone(),
     })
 }
 
@@ -1655,7 +1830,8 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         && f.webdav.is_none()
         && f.s3.is_none()
         && f.serial.is_none()
-        && f.web.is_none();
+        && f.web.is_none()
+        && f.rdp.is_none();
     let serial_section = f.serial.as_ref().map(SerialForm::to_config).transpose()?;
     // A console-only device may have no network address at all.
     let console_only = serial_section.is_some()
@@ -1663,7 +1839,8 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         && f.telnet.is_none()
         && f.webdav.is_none()
         && f.s3.is_none()
-        && f.web.is_none();
+        && f.web.is_none()
+        && f.rdp.is_none();
     let docker = f.docker.as_ref().map(crate::docker::clean).transpose()?;
     if docker.is_some() && !f.ssh {
         return Err(ClientError::invalid(
@@ -1674,6 +1851,10 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         crate::transports::check(store, f.vault_id, w.transport_id)?;
         check_web_via(store, f.vault_id, f.id, w.via_host_id)?;
     }
+    let rdp_section = match &f.rdp {
+        Some(r) => Some(clean_rdp_section(store, f.vault_id, f.id, f.ssh, r)?),
+        None => None,
+    };
     let webdav_section = match &f.webdav {
         Some(w) => Some(clean_webdav_section(w)?),
         None => None,
@@ -1877,6 +2058,59 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         None
     };
 
+    // The RDP login: a picked identity, or an inline one with its domain.
+    let existing_rdp_inline = inline_identity_of(
+        store,
+        existing
+            .as_ref()
+            .and_then(|h| h.data.rdp.as_ref())
+            .and_then(|d| d.identity_id),
+    )?;
+    let rdp_section = match (rdp_section, &f.rdp) {
+        (Some(mut section), Some(rf)) => {
+            let identity_id = upsert_identity(
+                store,
+                f.vault_id,
+                existing_rdp_inline.as_ref(),
+                &Credentials {
+                    identity_id: rf.identity_id,
+                    username: &rf.username,
+                    password: rf.password.as_deref(),
+                    totp_secret: None,
+                    ssh_key_id: None,
+                    ssh_certificate_id: None,
+                    ssh_id: false,
+                    ssh_id_key_type: None,
+                    label: identity_label,
+                    webdav: None,
+                },
+            )?;
+            if rf.identity_id.is_none()
+                && let Some(id) = identity_id
+            {
+                let mut i = store.require::<Identity>(id)?;
+                let domain = rf
+                    .domain
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_owned);
+                if i.data.domain != domain {
+                    i.data.domain = domain;
+                    store.update(id, &i.data)?;
+                }
+            }
+            section.identity_id = identity_id;
+            Some(section)
+        }
+        _ => {
+            if let Some(i) = &existing_rdp_inline {
+                store.delete(i.id)?;
+            }
+            None
+        }
+    };
+
     let webdav_config_id = if let (Some(wf), Some(section)) = (&f.webdav, webdav_section) {
         let token_mode = match wf.auth.as_str() {
             WEBDAV_AUTH_TOKEN => true,
@@ -2004,6 +2238,7 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         via_host_id: w.via_host_id,
     });
     host.docker = docker;
+    host.rdp = rdp_section;
     host.no_sections = no_sections;
     host.tag_ids = f.tag_ids.clone();
     host.notes = f.notes.clone();
@@ -2074,6 +2309,7 @@ pub fn delete(store: &Store, id: Uuid) -> Result<()> {
     {
         store.delete(cid)?;
     }
+    identity_refs.extend(host.data.rdp.as_ref().and_then(|d| d.identity_id));
     for iid in identity_refs {
         if let Some(i) = store.get::<Identity>(iid)?
             && !i.data.is_visible
@@ -2256,6 +2492,7 @@ fn upsert_identity(
         client_certificate,
         totp_secret,
         is_admin: false,
+        domain: existing_inline.and_then(|e| e.data.domain.clone()),
     };
     Ok(Some(match existing_inline {
         Some(old) => {
@@ -2600,7 +2837,7 @@ pub fn save_tag_form(store: &Store, f: &TagForm) -> Result<TagInfo> {
     tag_update(store, f.id, label, f.color.clone())
 }
 
-/// Delete a group; its hosts, clusters and sub-groups move to the parent.
+/// Delete a group; its hosts, web links, clusters and sub-groups move to the parent.
 pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2615,6 +2852,11 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
         c.data.group_id = g.data.parent_id;
         store.update(c.id, &c.data)?;
     }
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(g.vault_id))?;
+    for mut w in links.into_iter().filter(|w| w.data.group_id == Some(id)) {
+        w.data.group_id = g.data.parent_id;
+        store.update(w.id, &w.data)?;
+    }
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     for mut c in groups.into_iter().filter(|c| c.data.parent_id == Some(id)) {
         c.data.parent_id = g.data.parent_id;
@@ -2625,7 +2867,7 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Delete a group with everything inside it (hosts, clusters and sub-groups).
+/// Delete a group with everything inside it (hosts, web links, clusters and sub-groups).
 pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2633,6 +2875,7 @@ pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     let hosts: Vec<Entity<Host>> = store.list(Some(g.vault_id))?;
     let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(g.vault_id))?;
     // Children before parents, so a failure never leaves orphans.
     for gid in group_subtree(&groups, id).into_iter().rev() {
         for h in hosts.iter().filter(|h| h.data.group_id == Some(gid)) {
@@ -2640,6 +2883,9 @@ pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
         }
         for c in clusters.iter().filter(|c| c.data.group_id == Some(gid)) {
             store.delete(c.id)?;
+        }
+        for w in links.iter().filter(|w| w.data.group_id == Some(gid)) {
+            store.delete(w.id)?;
         }
         delete_group(store, gid)?;
     }
@@ -2911,6 +3157,25 @@ fn copy_host_with(
             sf.secret_key = i.data.password.clone();
         }
     }
+    let rdp_identity = src.data.rdp.as_ref().and_then(|d| d.identity_id);
+    if let Some(rf) = f.rdp.as_mut()
+        && let Some(i) = load_identity(store, rdp_identity)?
+    {
+        if i.data.is_visible && i.vault_id == vault_id {
+            rf.identity_id = Some(i.id);
+        } else {
+            rf.identity_id = None;
+            rf.username = i.data.username.clone();
+            rf.password = i.data.password.clone();
+            rf.domain = i.data.domain.clone();
+        }
+    }
+    if let Some(rf) = f.rdp.as_mut()
+        && !same_vault
+    {
+        rf.transport_id = None;
+        rf.via_host_id = None;
+    }
     if creds == CopyCredentials::Personal {
         f.username = String::new();
         f.password = None;
@@ -2932,6 +3197,12 @@ fn copy_host_with(
             sf.access_key = String::new();
             sf.secret_key = None;
             sf.identity_id = None;
+        }
+        if let Some(rf) = f.rdp.as_mut() {
+            rf.username = String::new();
+            rf.password = None;
+            rf.domain = None;
+            rf.identity_id = None;
         }
     }
     if !same_vault {
@@ -3139,6 +3410,23 @@ fn copy_group_node(
             },
         )?;
     }
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(src.vault_id))?;
+    let inside: Vec<_> = links
+        .into_iter()
+        .filter(|w| w.data.group_id == Some(id))
+        .collect();
+    if !inside.is_empty() {
+        crate::webitems::check_group(store, Some(new_id))?;
+    }
+    for w in inside {
+        store.insert(
+            src.vault_id,
+            &WebLinkItem {
+                group_id: Some(new_id),
+                ..w.data
+            },
+        )?;
+    }
     let groups: Vec<Entity<Group>> = store.list(Some(src.vault_id))?;
     for g in groups.iter().filter(|g| g.data.parent_id == Some(id)) {
         if !seen.contains(&g.id) {
@@ -3159,6 +3447,7 @@ mod tests {
 
     fn new_form(vault_id: Uuid) -> HostForm {
         HostForm {
+            rdp: None,
             charset: None,
             backspace: None,
             id: None,
@@ -3819,6 +4108,149 @@ mod tests {
         assert_eq!(save(&s, &own).unwrap().protocol, "ssh");
     }
 
+    fn rdp(username: &str) -> RdpForm {
+        RdpForm {
+            username: username.into(),
+            password: Some("pw".into()),
+            domain: Some(" EXAMPLE ".into()),
+            ..RdpForm::default()
+        }
+    }
+
+    #[test]
+    fn rdp_only_hosts_open_their_desktop() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut f = new_form(vault);
+        f.address = "192.0.2.30".into();
+        f.ssh = false;
+        f.rdp = Some(RdpForm {
+            port: Some(3390),
+            ..rdp("alice")
+        });
+        let card = save(&s, &f).unwrap();
+        assert_eq!(card.protocol, "rdp");
+        assert_eq!(card.port, 3390);
+        assert_eq!(card.rdp_port, Some(3390));
+        assert_eq!(card.username, "alice");
+        let r = s.resolve_host(card.id).unwrap();
+        assert_eq!(r.protocol(), "rdp");
+        assert!(!r.host.data.is_bare());
+
+        // The login is an inline identity with its domain on it.
+        let back = form(&s, card.id).unwrap();
+        assert!(!back.ssh);
+        let rf = back.rdp.clone().unwrap();
+        assert_eq!(rf.username, "alice");
+        assert!(rf.has_password);
+        assert_eq!(rf.password, None);
+        assert_eq!(rf.domain.as_deref(), Some("EXAMPLE"));
+        let iid = r.host.data.rdp.as_ref().unwrap().identity_id.unwrap();
+        let i = s.require::<Identity>(iid).unwrap();
+        assert!(!i.data.is_visible);
+        assert_eq!(i.data.password.as_deref(), Some("pw"));
+
+        // Saving the form again keeps the password.
+        save(&s, &back).unwrap();
+        let i = s.require::<Identity>(iid).unwrap();
+        assert_eq!(i.data.password.as_deref(), Some("pw"));
+        assert_eq!(i.data.domain.as_deref(), Some("EXAMPLE"));
+
+        // Next to SSH, SSH stays primary; the RDP port is still on the card.
+        let mut both = form(&s, card.id).unwrap();
+        both.ssh = true;
+        let c = save(&s, &both).unwrap();
+        assert_eq!(c.protocol, "ssh");
+        assert_eq!(c.rdp_port, Some(3390));
+
+        // Removing the section drops its login; the last one leaves a bare host.
+        let mut none = form(&s, card.id).unwrap();
+        none.ssh = false;
+        none.rdp = None;
+        assert_eq!(save(&s, &none).unwrap().protocol, "none");
+        assert!(s.get::<Identity>(iid).unwrap().is_none());
+    }
+
+    #[test]
+    fn rdp_section_checks_its_settings() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut f = new_form(vault);
+        f.ssh = false;
+        f.rdp = Some(RdpForm {
+            security: "kerberos".into(),
+            ..rdp("bob")
+        });
+        assert!(save(&s, &f).is_err(), "unknown security");
+        f.rdp = Some(RdpForm {
+            width: Some(1280),
+            ..rdp("bob")
+        });
+        assert!(save(&s, &f).is_err(), "width without height");
+        f.rdp = Some(RdpForm {
+            width: Some(100),
+            height: Some(100),
+            ..rdp("bob")
+        });
+        assert!(save(&s, &f).is_err(), "too small");
+        f.rdp = Some(RdpForm {
+            via_ssh: true,
+            ..rdp("bob")
+        });
+        assert!(save(&s, &f).is_err(), "through SSH needs an SSH section");
+        f.rdp = Some(RdpForm {
+            cert_pins: vec!["not a pin".into()],
+            ..rdp("bob")
+        });
+        assert!(save(&s, &f).is_err(), "bad pin");
+
+        let pin = {
+            use base64::Engine;
+            format!(
+                "sha256/{}",
+                base64::engine::general_purpose::STANDARD.encode([7u8; 32])
+            )
+        };
+        f.ssh = true;
+        f.rdp = Some(RdpForm {
+            via_ssh: true,
+            width: Some(1280),
+            height: Some(800),
+            security: "nla".into(),
+            cert_pins: vec![pin.clone(), pin.clone()],
+            ..rdp("bob")
+        });
+        let card = save(&s, &f).unwrap();
+        let d = s.require::<Host>(card.id).unwrap().data.rdp.unwrap();
+        assert_eq!((d.width, d.height), (Some(1280), Some(800)));
+        assert_eq!(d.cert_pins, vec![pin], "pins are deduplicated");
+        assert!(d.via_ssh);
+        assert_eq!(d.security, "nla");
+    }
+
+    #[test]
+    fn rdp_login_travels_with_a_copy() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut f = new_form(vault);
+        f.ssh = false;
+        f.rdp = Some(rdp("carol"));
+        let card = save(&s, &f).unwrap();
+        let copy = duplicate(&s, card.id).unwrap();
+        assert_eq!(copy.protocol, "rdp");
+        let a = s.require::<Host>(card.id).unwrap().data.rdp.unwrap();
+        let b = s.require::<Host>(copy.id).unwrap().data.rdp.unwrap();
+        assert_ne!(a.identity_id, b.identity_id, "each host has its own login");
+        let i = s.require::<Identity>(b.identity_id.unwrap()).unwrap();
+        assert_eq!(i.data.username, "carol");
+        assert_eq!(i.data.password.as_deref(), Some("pw"));
+        assert_eq!(i.data.domain.as_deref(), Some("EXAMPLE"));
+        // Deleting the copy takes its login along, not the original's.
+        delete(&s, copy.id).unwrap();
+        assert!(s.get::<Identity>(b.identity_id.unwrap()).unwrap().is_none());
+        assert!(s.get::<Identity>(a.identity_id.unwrap()).unwrap().is_some());
+    }
+
     #[test]
     fn webdav_section_lives_next_to_ssh() {
         let s = store();
@@ -4135,7 +4567,14 @@ mod tests {
     fn ip_version_legacy_spellings_keep_the_choice() {
         let s = store();
         let vault = s.local_vault().unwrap().id;
-        for (written, stored) in [("ipv4", "4"), ("IPv6", "6"), ("v4", "4"), ("v6", "6")] {
+        for (written, stored) in [
+            ("ipv4", "4"),
+            ("IPv6", "6"),
+            ("v4", "4"),
+            ("v6", "6"),
+            ("prefer4", "prefer4"),
+            ("Prefer6", "prefer6"),
+        ] {
             // As an older Android or Labterm Web build saved it.
             let id = s
                 .insert(
@@ -4810,6 +5249,37 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn group_ops_carry_web_links() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let parent = save_group(&s, vault, None, "lab", None).unwrap();
+        let child = save_group(&s, vault, None, "nas", Some(parent.id)).unwrap();
+        let link = |g| {
+            s.insert(
+                vault,
+                &WebLinkItem {
+                    label: "ui".into(),
+                    url: "https://nas.example.com/".into(),
+                    group_id: Some(g),
+                    ..WebLinkItem::default()
+                },
+            )
+            .unwrap()
+        };
+        let w = link(child.id);
+        duplicate_group(&s, child.id).unwrap();
+        let all: Vec<Entity<WebLinkItem>> = s.list(Some(vault)).unwrap();
+        assert_eq!(all.len(), 2);
+        delete_group(&s, child.id).unwrap();
+        assert_eq!(
+            s.require::<WebLinkItem>(w).unwrap().data.group_id,
+            Some(parent.id)
+        );
+        delete_group_recursive(&s, parent.id).unwrap();
+        assert!(s.get::<WebLinkItem>(w).unwrap().is_none());
     }
 
     #[test]

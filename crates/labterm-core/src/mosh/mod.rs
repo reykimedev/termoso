@@ -218,12 +218,21 @@ fn failure_detail(stderr: &str, stdout: &str) -> Option<String> {
     Some(seen.join(" "))
 }
 
-/// Where to send the datagrams: the address the client itself resolves for
-/// `host` — the same path the SSH leg just took. The address `mosh-server`
-/// reports (`MOSH IP`, taken from `SSH_CONNECTION`) is the server's own view
-/// of its interface, which is wrong behind NAT or a port forward, so it only
-/// serves as a fallback when local resolution fails.
-pub async fn udp_target(host: &str, ip_version: IpVersion, boot: &Bootstrap) -> Result<String> {
+/// Where to send the datagrams: the address the SSH leg reached (`peer`,
+/// see [`SshClient::peer_addr`]), else the address the client itself
+/// resolves for `host`. The address `mosh-server` reports (`MOSH IP`, taken
+/// from `SSH_CONNECTION`) is the server's own view of its interface, which
+/// is wrong behind NAT or a port forward, so it only serves as a fallback
+/// when local resolution fails.
+pub async fn udp_target(
+    host: &str,
+    ip_version: IpVersion,
+    peer: Option<std::net::SocketAddr>,
+    boot: &Bootstrap,
+) -> Result<String> {
+    if let Some(p) = peer {
+        return Ok(p.ip().to_string());
+    }
     match resolve_ip(host, ip_version).await {
         Ok(ip) => Ok(ip),
         Err(e) => boot.ip.clone().ok_or(e),
@@ -235,7 +244,7 @@ pub async fn resolve_ip(host: &str, ip_version: IpVersion) -> Result<String> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(ip.to_string());
     }
-    let addrs = ip_version.filter(tokio::net::lookup_host((host, 0)).await?.collect());
+    let addrs = ip_version.arrange(tokio::net::lookup_host((host, 0)).await?.collect());
     addrs.first().map(|a| a.ip().to_string()).ok_or_else(|| {
         MoshError::Resolve {
             host: host.to_string(),

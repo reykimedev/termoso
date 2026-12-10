@@ -24,6 +24,8 @@ pub mod overlays;
 pub mod pins;
 pub mod policy_view;
 pub mod projects;
+#[cfg(feature = "rdp")]
+pub mod rdp;
 #[cfg(feature = "vpn")]
 pub mod reach;
 pub mod snippets;
@@ -33,6 +35,7 @@ pub mod vaultmove;
 #[cfg(feature = "vpn")]
 pub mod vpn;
 pub mod webcert;
+pub mod webitems;
 pub mod weblinks;
 #[cfg(feature = "webproxy")]
 pub mod webproxy;

@@ -76,6 +76,7 @@ export const blockerText = (b: TransferBlocker): string =>
     hidden: tr("The selection holds hosts that are hidden from you."),
     restricted: tr("Items in a restricted group can't change vaults yet."),
     cluster: tr("Clusters can't go into a restricted group yet."),
+    web_link: tr("Web links can't go into a restricted group yet."),
   })[b];
 
 const actionText = (a: TransferAction): string =>
@@ -267,6 +268,7 @@ function Body({
                 p.groups ? trn(p.groups, "{count} group", "{count} groups") : "",
                 p.hosts ? trn(p.hosts, "{count} host", "{count} hosts") : "",
                 p.clusters ? trn(p.clusters, "{count} cluster", "{count} clusters") : "",
+                p.webLinks ? trn(p.webLinks, "{count} web link", "{count} web links") : "",
               ]
                 .filter(Boolean)
                 .join(tr(" and "))}

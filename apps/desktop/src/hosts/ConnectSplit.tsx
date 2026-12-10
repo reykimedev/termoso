@@ -12,6 +12,7 @@ import { openTerminal } from "@/terminal/store";
 import type { ConnectProtocol, HostCard, HostSerial, Uuid } from "@/ipc/types";
 import { tr } from "@/i18n";
 import { openConsole } from "./console";
+import { openRdp } from "./open";
 
 /** The bits of a saved host an open needs: its id, the vault it came from, a title. */
 export type HostRef = Pick<HostCard, "id" | "vaultId" | "label">;
@@ -23,7 +24,7 @@ export const PROTOCOL_NAME: Record<ConnectProtocol, string> = {
 };
 
 /** What the primary Connect opens: a terminal protocol, the share in Files, or the console. */
-export type ConnectTarget = ConnectProtocol | "webdav" | "s3" | "serial";
+export type ConnectTarget = ConnectProtocol | "webdav" | "s3" | "serial" | "rdp";
 
 /** Opens the host's S3 bucket in the files view. */
 export function openS3(h: HostRef) {
@@ -41,7 +42,8 @@ export function openWebDav(h: HostRef) {
 export function connectTo(h: HostRef, target: ConnectTarget | null, serial?: HostSerial | null) {
   if (target === "serial") {
     if (serial) void openConsole(h, serial);
-  } else if (target === "webdav") openWebDav(h);
+  } else if (target === "rdp") openRdp(h);
+  else if (target === "webdav") openWebDav(h);
   else if (target === "s3") openS3(h);
   else openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId, protocol: target });
 }

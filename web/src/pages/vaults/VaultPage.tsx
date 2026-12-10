@@ -334,12 +334,14 @@ function MembersSection({
     mutationFn: ({
       user_id,
       public_key,
+      kem_public_key,
       role,
     }: {
       user_id: string;
       public_key: string;
+      kem_public_key?: string | null;
       role: VaultRole;
-    }) => upsertMemberWithKey(vault, { user_id, public_key }, role),
+    }) => upsertMemberWithKey(vault, { user_id, public_key, kem_public_key }, role),
     onSuccess: async () => {
       setAddOpen(false);
       setAddUser("");
@@ -449,6 +451,7 @@ function MembersSection({
                               upsert.mutate({
                                 user_id: m.user_id,
                                 public_key: m.public_key,
+                                kem_public_key: m.kem_public_key,
                                 role: e.target.value,
                               })
                             }
@@ -473,6 +476,7 @@ function MembersSection({
                                 upsert.mutate({
                                   user_id: m.user_id,
                                   public_key: m.public_key,
+                                  kem_public_key: m.kem_public_key,
                                   role: m.role,
                                 })
                               }
@@ -530,6 +534,7 @@ function MembersSection({
               upsert.mutate({
                 user_id: selected.user_id,
                 public_key: selected.public_key,
+                kem_public_key: selected.kem_public_key,
                 role: addRole,
               });
           }}

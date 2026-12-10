@@ -2469,6 +2469,11 @@ impl LabtermApp {
                     "this host has no connection yet: add SSH or Telnet in its settings",
                 ));
             }
+            "rdp" => {
+                return Err(MobileError::invalid(
+                    "this host's remote desktop opens in Labterm on desktop for now",
+                ));
+            }
             other => {
                 return Err(MobileError::invalid(format!(
                     "{other} hosts are not supported on mobile yet"

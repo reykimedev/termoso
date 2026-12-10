@@ -219,6 +219,58 @@ pub fn open_vault_key_for(
     }
 }
 
+/// A member's public keys as the server lists them.
+#[derive(Debug, Clone, Copy)]
+pub struct MemberKeys<'a> {
+    /// X25519 account key (base64).
+    pub public_key: &'a str,
+    /// ML-KEM-1024 account key (base64), once the account has suite 2 keys.
+    pub kem_public_key: Option<&'a str>,
+}
+
+/// The suite a vault key for `members` should use: 2 when every member has
+/// a suite 2 key, else 1 (the vault moves to suite 2 at a later rotation).
+pub fn suite_for<'a>(members: impl IntoIterator<Item = MemberKeys<'a>>) -> u8 {
+    if members.into_iter().all(|m| m.kem_public_key.is_some()) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Seal `vault_key` to `member` in `suite`: suite 1 is the X25519 sealed
+/// box, suite 2 the ML-KEM-1024 sealed key bound to `vault_id`. Suite 2
+/// fails with [`CryptoError::Key`] for a member without a suite 2 key.
+pub fn seal_vault_key_to(
+    member: MemberKeys<'_>,
+    vault_id: &str,
+    suite: u8,
+    vault_key: &SymmetricKey,
+) -> Result<String, CryptoError> {
+    if suite >= 2 {
+        let kem = member.kem_public_key.ok_or(CryptoError::Key)?;
+        let kem = crate::suite2::KemPublicKey::from_bytes(&unb64(kem)?)?;
+        seal_vault_key_v2(&kem, vault_id, vault_key)
+    } else {
+        let pk = crate::keys::public_key_from_b64(member.public_key)?;
+        seal_vault_key(&pk, vault_key)
+    }
+}
+
+/// Seal `vault_key` to ourselves (personal vault): suite 2 when the account
+/// has its seed, else the suite 1 self-authenticated box.
+pub fn seal_vault_key_self_any(
+    me: &crate::suite2::AccountSecret,
+    vault_id: &str,
+    vault_key: &SymmetricKey,
+) -> Result<String, CryptoError> {
+    if me.seed.is_some() {
+        seal_vault_key_self_v2(me, vault_id, vault_key)
+    } else {
+        seal_vault_key_self(&me.key_pair, vault_key)
+    }
+}
+
 /// Authenticated (non-anonymous) box between two parties — used later for
 /// multiplayer / device-to-device messages. Returns `nonce ‖ ciphertext` base64.
 pub fn box_b64(
@@ -385,6 +437,43 @@ mod tests {
         assert_eq!(
             open_vault_key_for(&me, "v", &selfb).unwrap().1,
             SealedKeyFormat::V1SelfAuthenticated
+        );
+    }
+
+    #[test]
+    fn seal_to_picks_the_suite() {
+        let me = suite2_secret();
+        let pk = me.key_pair.public_b64();
+        let kem = b64(&me.seed.as_ref().unwrap().kem().unwrap().public().to_bytes());
+        let with = MemberKeys {
+            public_key: &pk,
+            kem_public_key: Some(&kem),
+        };
+        let without = MemberKeys {
+            public_key: &pk,
+            kem_public_key: None,
+        };
+        assert_eq!(suite_for([with, with]), 2);
+        assert_eq!(suite_for([with, without]), 1);
+        let vk = SymmetricKey::generate();
+        let s2 = seal_vault_key_to(with, "v", 2, &vk).unwrap();
+        assert_eq!(
+            open_vault_key_for(&me, "v", &s2).unwrap().1,
+            SealedKeyFormat::V2Sealed
+        );
+        let s1 = seal_vault_key_to(with, "v", 1, &vk).unwrap();
+        assert_eq!(
+            open_vault_key_for(&me, "v", &s1).unwrap().1,
+            SealedKeyFormat::V1Anonymous
+        );
+        assert!(matches!(
+            seal_vault_key_to(without, "v", 2, &vk),
+            Err(CryptoError::Key)
+        ));
+        let own = seal_vault_key_self_any(&me, "v", &vk).unwrap();
+        assert_eq!(
+            open_vault_key_for(&me, "v", &own).unwrap().1,
+            SealedKeyFormat::V2SelfAuthenticated
         );
     }
 

@@ -20,6 +20,7 @@ pub mod x11;
 
 use std::borrow::Cow;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,7 +31,6 @@ use russh::client::{Config, Handle, Msg};
 use russh::{ChannelMsg, Preferred};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 
 use crate::error::{CoreError, Result};
@@ -157,13 +157,18 @@ pub struct ConnectOptions {
     pub ip_version: IpVersion,
 }
 
-/// Which resolved addresses to try for the direct TCP leg.
+/// Which resolved addresses to try for the direct TCP leg, and in what
+/// order (see [`IpVersion::arrange`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IpVersion {
-    /// Resolver order (usually IPv6 first when the network has it).
+    /// Both families, IPv6 first (RFC 8305).
     #[default]
     Auto,
+    /// Both families, IPv4 first.
+    Prefer4,
+    /// Both families, IPv6 first, whatever Auto does.
+    Prefer6,
     /// IPv4 only.
     V4,
     /// IPv6 only.
@@ -171,11 +176,15 @@ pub enum IpVersion {
 }
 
 impl IpVersion {
-    /// Parse the stored host setting (`""`/`auto`, `4`/`ipv4`, `6`/`ipv6`).
+    /// Parse the stored host setting (`""`/`auto`, `prefer4`, `prefer6`,
+    /// `4`/`ipv4`, `6`/`ipv6`). Anything else is Auto, so a value a newer
+    /// client wrote still connects.
     pub fn parse(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
             "4" | "v4" | "ipv4" => Self::V4,
             "6" | "v6" | "ipv6" => Self::V6,
+            "prefer4" => Self::Prefer4,
+            "prefer6" => Self::Prefer6,
             _ => Self::Auto,
         }
     }
@@ -183,16 +192,44 @@ impl IpVersion {
     /// Keep the addresses this preference allows, in resolver order.
     pub fn filter(self, addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAddr> {
         match self {
-            Self::Auto => addrs,
+            Self::Auto | Self::Prefer4 | Self::Prefer6 => addrs,
             Self::V4 => addrs.into_iter().filter(|a| a.is_ipv4()).collect(),
             Self::V6 => addrs.into_iter().filter(|a| a.is_ipv6()).collect(),
         }
     }
 
+    /// The addresses to dial, in order: [`IpVersion::filter`], duplicates
+    /// dropped, then the families interleaved starting with the preferred
+    /// one (IPv6 unless Prefer IPv4), each family in resolver order. This is
+    /// the list [`crate::net::dial_any`] races.
+    pub fn arrange(self, addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAddr> {
+        let mut seen = std::collections::HashSet::new();
+        let addrs: Vec<_> = self
+            .filter(addrs)
+            .into_iter()
+            .filter(|a| seen.insert(*a))
+            .collect();
+        let (v6, v4): (Vec<_>, Vec<_>) = addrs.into_iter().partition(|a| a.is_ipv6());
+        let (first, second) = if self == Self::Prefer4 {
+            (v4, v6)
+        } else {
+            (v6, v4)
+        };
+        let mut out = Vec::with_capacity(first.len() + second.len());
+        let (mut a, mut b) = (first.into_iter(), second.into_iter());
+        loop {
+            match (a.next(), b.next()) {
+                (None, None) => break,
+                (x, y) => out.extend(x.into_iter().chain(y)),
+            }
+        }
+        out
+    }
+
     /// Human name for error messages (`any`, `IPv4`, `IPv6`).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "any",
+            Self::Auto | Self::Prefer4 | Self::Prefer6 => "any",
             Self::V4 => "IPv4",
             Self::V6 => "IPv6",
         }
@@ -282,6 +319,7 @@ pub struct SshClient {
     env: Vec<(String, String)>,
     agent_forwarding: bool,
     x11: Option<Arc<X11Forward>>,
+    peer: Option<SocketAddr>,
 }
 
 impl std::fmt::Debug for SshClient {
@@ -466,7 +504,7 @@ impl SshClient {
                 None => {
                     opts.report(ConnectPhase::Resolving);
                     let resolving = Instant::now();
-                    let addrs = opts.ip_version.filter(
+                    let addrs = opts.ip_version.arrange(
                         tokio::net::lookup_host((opts.target.host.as_str(), opts.target.port))
                             .await?
                             .collect(),
@@ -477,29 +515,28 @@ impl SshClient {
                         ms = resolving.elapsed().as_millis(),
                         "ssh: resolved"
                     );
-                    let Some(first) = addrs.first() else {
+                    if addrs.is_empty() {
                         return Err(CoreError::Ssh(format!(
                             "{} did not resolve to any {} address",
                             opts.target.host,
                             opts.ip_version.label()
                         )));
-                    };
-                    opts.report(ConnectPhase::Connecting {
-                        via: first.to_string(),
-                    });
-                    let mut last: Option<std::io::Error> = None;
-                    for addr in &addrs {
-                        match TcpStream::connect(addr).await {
-                            Ok(s) => return Ok(proxy::ProxyStream::Tcp(s)),
-                            Err(e) => {
-                                tracing::debug!(%addr, "ssh: tcp connect failed: {e}");
-                                last = Some(e);
-                            }
-                        }
                     }
-                    Err(last
-                        .map(CoreError::from)
-                        .unwrap_or_else(|| CoreError::Ssh("no address to connect to".into())))
+                    let dialed = crate::net::dial_any(&addrs, |addr| {
+                        opts.report(ConnectPhase::Connecting {
+                            via: addr.to_string(),
+                        });
+                    })
+                    .await
+                    .map_err(CoreError::from)?;
+                    if dialed.attempts.len() > 1 {
+                        tracing::info!(
+                            host = %opts.target.host,
+                            "ssh: {}",
+                            crate::net::describe(&dialed.attempts)
+                        );
+                    }
+                    Ok(proxy::ProxyStream::Tcp(dialed.stream))
                 }
             }
         })
@@ -520,7 +557,17 @@ impl SshClient {
             ms = started.elapsed().as_millis(),
             "ssh: transport open"
         );
-        Self::connect_stream(stream, opts).await
+        // A plain TCP stream is the host itself (direct, or its LAN address),
+        // except through a SOCKS/HTTP proxy, where it is the proxy.
+        let peer = match &stream {
+            proxy::ProxyStream::Tcp(s) if opts.proxy.is_none() || opts.transport.is_some() => {
+                s.peer_addr().ok()
+            }
+            _ => None,
+        };
+        let mut client = Self::connect_stream(stream, opts).await?;
+        client.peer = peer;
+        Ok(client)
     }
 
     /// Connect to `opts.target` through an already-connected jump host.
@@ -633,7 +680,16 @@ impl SshClient {
             env: opts.env,
             agent_forwarding: opts.agent_forwarding,
             x11: opts.x11,
+            peer: None,
         })
+    }
+
+    /// The address this connection reached when it went straight to the
+    /// host over TCP (the one that won the IPv6/IPv4 race, or the LAN
+    /// address); `None` through a jump host, proxy, gateway or VPN network.
+    /// Mosh sends its datagrams there, so they take the path SSH just took.
+    pub fn peer_addr(&self) -> Option<SocketAddr> {
+        self.peer
     }
 
     /// Destination.
@@ -949,5 +1005,46 @@ mod tests {
         assert_eq!(IpVersion::Auto.filter(addrs.clone()), addrs);
         assert_eq!(IpVersion::V4.filter(addrs.clone()), vec![addrs[1]]);
         assert_eq!(IpVersion::V6.filter(addrs.clone()), vec![addrs[0]]);
+    }
+
+    #[test]
+    fn ip_version_arranges_families() {
+        let p = |s: &str| -> std::net::SocketAddr { s.parse().unwrap() };
+        // As a resolver that puts IPv4 first might return them.
+        let addrs = vec![
+            p("192.0.2.1:22"),
+            p("192.0.2.2:22"),
+            p("[2001:db8::1]:22"),
+            p("192.0.2.1:22"),
+            p("[2001:db8::2]:22"),
+        ];
+        assert_eq!(IpVersion::parse("prefer4"), IpVersion::Prefer4);
+        assert_eq!(IpVersion::parse("PREFER6"), IpVersion::Prefer6);
+        assert_eq!(IpVersion::parse("something-newer"), IpVersion::Auto);
+        let six_first = vec![
+            p("[2001:db8::1]:22"),
+            p("192.0.2.1:22"),
+            p("[2001:db8::2]:22"),
+            p("192.0.2.2:22"),
+        ];
+        assert_eq!(IpVersion::Auto.arrange(addrs.clone()), six_first);
+        assert_eq!(IpVersion::Prefer6.arrange(addrs.clone()), six_first);
+        assert_eq!(
+            IpVersion::Prefer4.arrange(addrs.clone()),
+            vec![
+                p("192.0.2.1:22"),
+                p("[2001:db8::1]:22"),
+                p("192.0.2.2:22"),
+                p("[2001:db8::2]:22"),
+            ]
+        );
+        assert_eq!(
+            IpVersion::V4.arrange(addrs.clone()),
+            vec![p("192.0.2.1:22"), p("192.0.2.2:22")]
+        );
+        assert_eq!(
+            IpVersion::V6.arrange(addrs),
+            vec![p("[2001:db8::1]:22"), p("[2001:db8::2]:22")]
+        );
     }
 }

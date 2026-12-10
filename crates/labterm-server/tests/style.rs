@@ -64,6 +64,7 @@ async fn vault_and_team_style_round_trip() {
             &format!("/teams/{}/vaults", team.id),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Prod".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: owner.id(),

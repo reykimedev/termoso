@@ -52,6 +52,7 @@ pub mod live;
 pub mod loginlog;
 pub mod memberlog;
 pub mod opaque;
+pub mod password;
 pub mod recovery;
 pub mod sealed;
 pub mod signing;

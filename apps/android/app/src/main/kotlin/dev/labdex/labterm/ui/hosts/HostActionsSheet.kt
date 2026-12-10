@@ -72,6 +72,7 @@ fun hostSubtitle(h: HostItem): String {
         webdavOnly -> "$target · WebDAV"
         s3Only -> "${h.s3Url ?: target} · S3"
         h.protocol.equals("web", true) -> "${h.address} · Web"
+        h.protocol.equals("rdp", true) -> "$target · RDP"
         h.protocol.equals("serial", true) -> listOfNotNull(h.address.ifBlank { null }, h.consoleSummary, "Serial").joinToString(" · ")
         h.protocol.equals("none", true) -> h.address
         ssh && h.port == 22.toUShort() -> target

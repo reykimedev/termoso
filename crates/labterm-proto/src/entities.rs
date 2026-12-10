@@ -46,6 +46,7 @@ pub const KINDS: &[&str] = &[
     "ai_key",
     "cluster",
     "project",
+    "web_link",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -122,6 +123,14 @@ pub const WEB_LINK_HTTPS: &str = "https";
 
 /// [`payload::WebLink::scheme`] of a plain HTTP web UI.
 pub const WEB_LINK_HTTP: &str = "http";
+
+/// [`payload::WebRoute::kind`]: straight from this device.
+pub const WEB_ROUTE_DIRECT: &str = "direct";
+/// [`payload::WebRoute::kind`]: through a VPN network ([`payload::WebRoute::transport_id`]).
+pub const WEB_ROUTE_VPN: &str = "vpn";
+/// [`payload::WebRoute::kind`]: through an SSH host ([`payload::WebRoute::host_id`]),
+/// which connects on with `direct-tcpip`.
+pub const WEB_ROUTE_SSH: &str = "ssh";
 
 /// Stored in a reference field of [`payload::SshConfig`] (`proxy_id`,
 /// `host_chain_id`, `transport_id`, `oidc_key_id`, `port_knocking_id`,
@@ -348,6 +357,11 @@ pub mod payload {
             /// count as having a section.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub docker: Option<HostDocker>,
+            /// The host's RDP section: a remote desktop shown in a Labterm
+            /// tab. A host with only this section is an RDP-only host (a
+            /// Windows box): it opens its desktop and has no terminal.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub rdp: Option<HostRdp>,
             /// Saved on purpose without any connection section yet (an
             /// address and notes; SSH, Telnet and the rest get added later).
             /// Without this flag a host with no section is an older row that
@@ -363,7 +377,8 @@ pub mod payload {
     }
 
     impl Host {
-        /// The host carries no SSH, Telnet, WebDAV, S3, serial or Web section.
+        /// The host carries no SSH, Telnet, WebDAV, S3, serial, Web or RDP
+        /// section.
         pub fn has_no_section(&self) -> bool {
             self.ssh_config_id.is_none()
                 && self.telnet_config_id.is_none()
@@ -371,6 +386,7 @@ pub mod payload {
                 && self.s3_config_id.is_none()
                 && self.serial_config_id.is_none()
                 && self.web.is_none()
+                && self.rdp.is_none()
         }
 
         /// A host with no connection at all: saved without sections on
@@ -419,6 +435,55 @@ pub mod payload {
             /// (`direct-tcpip`), for a UI only that machine can reach.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub via_host_id: Option<Uuid>,
+        }
+    }
+
+    /// [`HostRdp::security`]: NLA (CredSSP) only; the login is checked before
+    /// a session starts.
+    pub const RDP_SECURITY_NLA: &str = "nla";
+    /// [`HostRdp::security`]: TLS with the server's own login screen, for
+    /// servers without NLA (older xrdp). The password still goes inside TLS.
+    pub const RDP_SECURITY_TLS: &str = "tls";
+
+    schema! {
+        /// A host's RDP section: how its remote desktop is reached and shown.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct HostRdp {
+            /// Port (default 3389).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub port: Option<u16>,
+            /// Login (username, password and Windows domain).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub identity_id: Option<Uuid>,
+            /// VPN network ([`Transport`]) to reach the address through,
+            /// when the host has no SSH section to name one.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// SSH host to go through: it connects on to this host's address
+            /// (`direct-tcpip`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub via_host_id: Option<Uuid>,
+            /// Go through this host's own SSH section to `localhost` (an RDP
+            /// server that only listens on loopback, or a host behind jump
+            /// hosts, a proxy or a gateway).
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub via_ssh: bool,
+            /// Empty: let the server pick NLA or TLS (NLA when it can);
+            /// [`RDP_SECURITY_NLA`] or [`RDP_SECURITY_TLS`] to insist.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub security: String,
+            /// Fixed desktop width; `None` follows the tab's size.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub width: Option<u16>,
+            /// Fixed desktop height; `None` follows the tab's size.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub height: Option<u16>,
+            /// Server keys trusted for this host's RDP port
+            /// (`sha256/<base64>` of the certificate's public key, as web
+            /// link pins). Pasted, or confirmed by fingerprint on the first
+            /// connect; a certificate whose key isn't listed stops the session.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub cert_pins: Vec<String>,
         }
     }
 
@@ -732,6 +797,10 @@ pub mod payload {
             /// so repeated syncs update instead of duplicating.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub external_id: Option<String>,
+            /// Windows domain the login belongs to (RDP); reused on every
+            /// host this login is used on.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub domain: Option<String>,
         }
     }
 
@@ -869,6 +938,66 @@ pub mod payload {
 
     /// [`AiKey::provider`] of the Claude API.
     pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
+
+    schema! {
+        /// A web UI as an item of its own (docs/WEB_LINKS.md): a URL, the ways to reach it,
+        /// tried in order, and the certificates it may present. It lives in groups like hosts
+        /// and clusters and belongs to no host.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct WebLinkItem {
+            /// Label.
+            pub label: String,
+            /// What the browser tab opens (`https://pve.example.com:8006/`). `http` or
+            /// `https`, a host, no user or password.
+            pub url: String,
+            /// Ways in, tried in order; the first that connects is used. Empty = direct.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub routes: Vec<WebRoute>,
+            /// Server keys the tab trusts although the device doesn't, as on
+            /// [`WebLink::cert_pins`]. They hold on every route, so no route can bring
+            /// another certificate.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub cert_pins: Vec<String>,
+            /// Group.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub group_id: Option<Uuid>,
+            /// Tags.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub tag_ids: Vec<Uuid>,
+            /// Icon (`custom:data:…`); `None` = the globe.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub icon: Option<String>,
+            /// Colour (`#rrggbb`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub color: Option<String>,
+            /// Free-form notes.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
+
+    schema! {
+        /// One way to reach a [`WebLinkItem`].
+        #[derive(Default, PartialEq, Eq)]
+        pub struct WebRoute {
+            /// [`super::WEB_ROUTE_DIRECT`], [`super::WEB_ROUTE_VPN`] or [`super::WEB_ROUTE_SSH`].
+            pub kind: String,
+            /// The VPN network, for [`super::WEB_ROUTE_VPN`].
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// The SSH host to go through, for [`super::WEB_ROUTE_SSH`].
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub host_id: Option<Uuid>,
+            /// Where the SSH host connects on to, when not the URL's host: `localhost` for a
+            /// UI that listens on the SSH host's loopback only. The tab still shows and
+            /// checks the URL's name.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub target: Option<String>,
+        }
+    }
 
     schema! {
         /// A Kubernetes cluster shown as a dashboard (docs/DASHBOARDS.md). Read-only: Labterm

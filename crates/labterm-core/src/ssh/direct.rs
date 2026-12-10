@@ -114,17 +114,18 @@ pub async fn lan_report(t: &LanTarget) -> LanReport {
 }
 
 async fn probe_addrs(addrs: Vec<SocketAddr>, t: &LanTarget) -> LanCheck {
-    for addr in addrs {
-        let Ok(Ok(probe)) = tokio::time::timeout(LAN_TIMEOUT, TcpStream::connect(addr)).await
-        else {
-            continue;
-        };
-        if !trusted_key_at(probe, t).await {
-            return LanCheck::Untrusted;
-        }
-        return LanCheck::Trusted(addr);
+    // The addresses race with the usual stagger; the last one started still
+    // gets the full LAN timeout.
+    let stagger = crate::net::ATTEMPT_DELAY * u32::try_from(addrs.len() - 1).unwrap_or(u32::MAX);
+    let Ok(Ok(probe)) =
+        tokio::time::timeout(LAN_TIMEOUT + stagger, crate::net::dial_any(&addrs, |_| {})).await
+    else {
+        return LanCheck::NoAnswer;
+    };
+    if !trusted_key_at(probe.stream, t).await {
+        return LanCheck::Untrusted;
     }
-    LanCheck::NoAnswer
+    LanCheck::Trusted(probe.addr)
 }
 
 /// What `host` resolves to right now (after the IP version filter), and
@@ -143,7 +144,7 @@ pub async fn lan_addresses(host: &str, ip_version: super::IpVersion) -> (Vec<IpA
 /// segment's answer.
 async fn resolve(host: &str, port: u16, ip: super::IpVersion) -> Vec<SocketAddr> {
     match tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((host, port))).await {
-        Ok(Ok(addrs)) => ip.filter(addrs.collect()),
+        Ok(Ok(addrs)) => ip.arrange(addrs.collect()),
         _ => Vec::new(),
     }
 }

@@ -600,6 +600,9 @@ fun MainShell(
                 // No connection yet: open the editor to add SSH or another section.
                 shell.notify(str(R.string.host_no_connection))
                 nav.navigate(Routes.hostEdit(hostId))
+            } else if (host != null && host.protocol.equals("rdp", true)) {
+                // The remote desktop viewer is on the desktop app for now.
+                shell.notify(str(R.string.rdp_open_on_desktop))
             } else if (host != null && host.protocol.equals("web", true)) {
                 // A web-only host has no terminal: "Connect" opens its first web UI.
                 val link = runCatching { shell.repo.read { webLinks(hostId) } }.getOrDefault(emptyList()).firstOrNull()

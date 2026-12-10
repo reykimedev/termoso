@@ -33,6 +33,7 @@
 pub mod account;
 pub mod acl;
 pub mod agent;
+pub mod agent_rules;
 pub mod agent_server;
 pub mod api;
 pub mod autocomplete;
@@ -52,6 +53,7 @@ pub mod localfs;
 pub mod mdns;
 pub mod model;
 pub mod mosh;
+pub mod net;
 pub mod offline_fs;
 pub mod osdetect;
 pub mod policy;
@@ -67,6 +69,7 @@ pub mod sync;
 pub mod telnet;
 pub mod terminal;
 pub mod transport;
+pub mod vault_seal;
 pub mod webdav;
 pub mod wol;
 

@@ -1284,6 +1284,7 @@ mod tests {
             &s,
             &crate::hosts::HostForm {
                 admin_identity_id: None,
+                rdp: None,
                 charset: None,
                 backspace: None,
                 id: None,

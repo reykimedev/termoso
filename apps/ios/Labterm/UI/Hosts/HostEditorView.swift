@@ -114,9 +114,11 @@ struct HostEditorView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("hostEditor.address")
                 Picker("IP version", selection: binding.ipVersion) {
-                    Text("Auto").tag("auto")
-                    Text("IPv4").tag("4")
-                    Text("IPv6").tag("6")
+                    Text("Auto (IPv6 first, IPv4 fallback)").tag("auto")
+                    Text("Prefer IPv4").tag("prefer4")
+                    Text("Prefer IPv6").tag("prefer6")
+                    Text("IPv4 only").tag("4")
+                    Text("IPv6 only").tag("6")
                 }
                 if current.id == nil { vaultPicker(binding) }
                 if (draft ?? current).vaultId == model.selectedVaultId { groupPicker(binding) }
@@ -200,6 +202,8 @@ struct HostEditorView: View {
             }
 
             if current.ssh { dockerSection(binding) }
+
+            rdpSection(binding)
 
             tagsSection(binding)
 
@@ -326,6 +330,83 @@ struct HostEditorView: View {
         } footer: {
             if docker != nil {
                 Text("Read-only: containers, Compose stacks and disk use, read through this host's SSH section.")
+            }
+        }
+    }
+
+    /// The remote desktop (RDP) section. Edited here; the viewer is on the desktop app for now.
+    @ViewBuilder
+    private func rdpSection(_ binding: Binding<HostDraft>) -> some View {
+        let enabled = Binding(
+            get: { binding.wrappedValue.rdp != nil },
+            set: { on in
+                binding.wrappedValue.rdp = on
+                    ? RdpDraft(
+                        port: nil, username: "", password: nil, domain: nil, identityId: nil,
+                        hasPassword: false, transportId: nil, viaHostId: nil, viaSsh: false,
+                        security: "", width: nil, height: nil, certPins: []
+                    )
+                    : nil
+            }
+        )
+        let rdp = binding.wrappedValue.rdp
+        Section {
+            Toggle("RDP", isOn: enabled)
+                .accessibilityIdentifier("hostEditor.rdp")
+            if let rdp {
+                OptionalNumberField("Port", value: Binding(
+                    get: { rdp.port },
+                    set: { binding.wrappedValue.rdp?.port = $0 }
+                ), placeholder: "3389")
+                TextField("Username", text: Binding(
+                    get: { rdp.username },
+                    set: { binding.wrappedValue.rdp?.username = $0 }
+                ))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                SecureField(rdp.hasPassword ? "Password saved; type to replace" : "Password", text: Binding(
+                    get: { rdp.password ?? "" },
+                    // Empty keeps the stored password.
+                    set: { binding.wrappedValue.rdp?.password = $0.isEmpty ? nil : $0 }
+                ))
+                .textContentType(.password)
+                TextField("Domain", text: Binding(
+                    get: { rdp.domain ?? "" },
+                    set: { binding.wrappedValue.rdp?.domain = $0 }
+                ), prompt: Text("None"))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                Picker("Security", selection: Binding(
+                    get: { rdp.security },
+                    set: { binding.wrappedValue.rdp?.security = $0 }
+                )) {
+                    Text("Automatic").tag("")
+                    Text("NLA").tag("nla")
+                    Text("TLS only").tag("tls")
+                }
+                OptionalNumberField("Width", value: Binding(
+                    get: { rdp.width },
+                    set: { binding.wrappedValue.rdp?.width = $0 }
+                ), placeholder: "fit")
+                OptionalNumberField("Height", value: Binding(
+                    get: { rdp.height },
+                    set: { binding.wrappedValue.rdp?.height = $0 }
+                ), placeholder: "fit")
+                if binding.wrappedValue.ssh {
+                    Toggle("Through this host's SSH", isOn: Binding(
+                        get: { rdp.viaSsh },
+                        set: { on in
+                            binding.wrappedValue.rdp?.viaSsh = on
+                            if on { binding.wrappedValue.rdp?.viaHostId = nil }
+                        }
+                    ))
+                }
+            }
+        } header: {
+            Text("RDP")
+        } footer: {
+            if rdp != nil {
+                Text("Remote desktops open in Labterm on your computer for now. The first connection there asks to confirm the server's certificate.")
             }
         }
     }
@@ -549,6 +630,8 @@ struct HostEditorView: View {
         }
         // The Docker section reads through SSH; it goes with it.
         if !out.ssh { out.docker = nil }
+        // Through its own SSH needs the SSH section.
+        if !out.ssh { out.rdp?.viaSsh = false }
         do {
             try model.saveHost(out)
             dismiss()

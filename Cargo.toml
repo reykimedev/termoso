@@ -87,6 +87,7 @@ ml-kem = { version = "0.3.7", default-features = false, features = ["alloc", "ha
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 crypto_box = { version = "0.9", features = ["seal"] }
 hkdf = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 aws-lc-rs = "1"
 aws-lc-sys = "0.47"
@@ -147,6 +148,10 @@ opt-level = 3
 # labterm-crypto and runs unoptimised there (a 64 MiB session log took ~25 s to seal and
 # open in a debug test, 0.5 s with this). Release builds are unaffected.
 [profile.dev.package.labterm-crypto]
+opt-level = 3
+# PBKDF2-HMAC-SHA-512 runs 210,000+ rounds per password key; SHA-512's compression
+# function lives in sha2 and is not monomorphised into labterm-crypto.
+[profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.chacha20]
 opt-level = 3

@@ -724,6 +724,7 @@ pub fn apply(
         let password = h.password.clone().filter(|p| !p.is_empty());
         let form = HostForm {
             admin_identity_id: None,
+            rdp: None,
             charset: None,
             backspace: None,
             id: None,
@@ -1143,6 +1144,7 @@ fn ensure_proxy(
             vault_id,
             &Identity {
                 is_admin: false,
+                domain: None,
                 external_id: None,
                 label: format!("{}:{} proxy", p.host, p.port),
                 username: p.username.trim().to_string(),
@@ -1215,6 +1217,7 @@ fn build_chain(
             None => {
                 let form = HostForm {
                     admin_identity_id: None,
+                    rdp: None,
                     charset: None,
                     backspace: None,
                     id: None,
