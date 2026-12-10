@@ -542,9 +542,13 @@ pub async fn email_verify_confirm(
         &req.code,
     )
     .await?;
-    let res = sqlx::query("UPDATE users SET email_verified = true, updated_at = now() WHERE id = $1 AND lower(email) = $2")
+    // A bootstrap admin address gets the admin role here, once the mailbox is
+    // proven, never at sign-up (see `register`).
+    let bootstrap_admin = state.is_bootstrap_admin(&email.to_lowercase());
+    let res = sqlx::query("UPDATE users SET email_verified = true, is_admin = is_admin OR $3, updated_at = now() WHERE id = $1 AND lower(email) = $2")
         .bind(auth.user_id())
         .bind(email.to_lowercase())
+        .bind(bootstrap_admin)
         .execute(&state.db)
         .await?;
     if res.rows_affected() == 0 {

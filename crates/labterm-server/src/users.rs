@@ -112,6 +112,17 @@ where
 /// a password manager or cloud keychain, not only inside one hardware key).
 pub const SYNCED_SQL: &str = "COALESCE((credential->'cred'->>'backup_eligible')::boolean, false)";
 
+/// Whether any account holds the admin role.
+pub async fn any_admin<'e, E>(db: E) -> ApiResult<bool>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let (any,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM users WHERE is_admin)")
+        .fetch_one(db)
+        .await?;
+    Ok(any)
+}
+
 /// Hardware security keys (not synced passkeys) the account has.
 pub async fn hardware_key_count<'e, E>(db: E, user_id: Uuid) -> ApiResult<i64>
 where
