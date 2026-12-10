@@ -14,11 +14,12 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 | Claim | Status |
 | --- | --- |
 | Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4), API bridges made since 4c, restricted groups once their log switched and the key was rotated (5a) |
-| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Restricted-group logs and key grants after their switch (5a); SSH login grants, key lists and host helper (5b), relay tickets and releases (steps 7, 8) planned. Entries from before a log's switch keep their Ed25519 signatures. |
+| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Restricted-group logs and key grants (5a) and SSH login grant logs, key lists and checkpoints (5b), each after its log's switch; relay tickets and releases planned (steps 7, 8). Entries from before a log's switch keep their Ed25519 signatures. |
 | SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
 | Passkeys, security keys, opkssh, SSO | No: authenticators and identity providers fix the algorithms |
 | VPN networks (NetBird, Tailscale) | No: WireGuard |
+| SOPS through keyd's age plugin | No: age wraps with X25519 or ML-KEM-768 + X25519 and ChaCha20-Poly1305 (dated exception until a CNSA key service, [KEYD.md](KEYD.md) section 4) |
 | keyd's enrolment at rest (systemd-creds, TPM) | No: AES-256-GCM, but SHA-256 key derivation and the TPM's own storage key algorithms ([KEYD.md](KEYD.md), K4a) |
 | Certified for US national security systems | No |
 
@@ -33,9 +34,9 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
    - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client, and the personal vault of new accounts starts in suite 2. *Done, see [Upgrading old vaults](#upgrading-old-vaults).* Bridges get ML-KEM-1024 keys. *Done, see [API bridges](#api-bridges).*
 5. Signed logs and grants move to ML-DSA-87. Each existing log gets one switch entry signed with both keys; after it only ML-DSA-87 counts (decided 2026-12-10).
    - 5a: restricted-group membership logs and collection key grants. *Done, see [Restricted groups](#restricted-groups).*
-   - 5b: the SSH login grant log, signed key lists and the host helper.
-   - 5c: signed checkpoints for fast replay.
-6. Vault locks v2.
+   - 5b: the SSH login grant log, signed key lists and the host helper. *Done, see [SSH login grants](#ssh-login-grants).*
+   - 5c: fast replay. *Done, see [Fast replay](#fast-replay).*
+6. Vault locks v2: the lock key is ML-KEM-1024 and a locked copy needs the account's and the lock's secret at once. *Done, see [Vault locks](#vault-locks).*
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
 8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
 9. SSH CNSA mode, once a server implementation exists to test against.
@@ -211,6 +212,82 @@ key envelope from a manager (`labterm_crypto::grant`).
   step 2 or later, so an app between steps 2 and 5a still can't read it).
 - **Clients.** All of this is in the shared core, so desktop, Android and
   iOS get it without screen changes. Labterm Web has no restricted groups.
+
+### SSH login grants
+
+The login grant log of a vault (`labterm_crypto::loginlog`), the key lists
+members sign and the checkpoints managers sign follow the same rule:
+
+- **Switch entry.** `SwitchToSuite2` signed with both keys, then ML-DSA-87
+  only (`pq_signature`, context `labterm/v2/login-grant-log`), each
+  signature covering the SHA-384 hash of the entry before. Host owners who
+  approve requests need suite 2 keys in the log too. `SetSuite2Keys` names a
+  member's keys; a re-key clears them.
+- **Key lists** serve every vault of the account, switched or not, so once
+  the account has suite 2 keys a list carries both signatures: Ed25519 as
+  before and ML-DSA-87 over the list and the signer's ML-DSA-87 key
+  (`labterm/v2/sshid-key-list`). The server requires the ML-DSA-87 one from
+  an account that published suite 2 keys, checked against those keys. A
+  switched log takes only the ML-DSA-87 signature, by the key the log names
+  for the member, so a member whose keys a manager hasn't confirmed yet gets
+  no `authorized_keys` lines there.
+- **Checkpoints** of a switched log name the SHA-384 head as well and are
+  signed with ML-DSA-87 (`labterm/v2/login-checkpoint`); an Ed25519
+  checkpoint doesn't count there. A host compares both head hashes, so a
+  fork shows up in either.
+- **Hosts** keep their pin (first entry and last head, SHA-256), so a host
+  enrolled before the switch replays the longer log unchanged. The host
+  helper (`labterm-keys`) needs this release to read a switched log; an
+  older one denies every login there until it is updated.
+- **Not yet:** no app signs login grant entries, key lists or checkpoints
+  yet (the client side of SSH login grants is still to come), so nothing
+  switches a log by itself. The client work signs with both keys from the
+  start (`LogSigner`, `KeyList::sign_with`, `Checkpoint::sign_with`).
+
+### Fast replay
+
+An ML-DSA-87 check costs far more than an Ed25519 one, and devices replay
+a group's log often while hosts replay the login grant log at every login.
+So `memberlog::verify_log` (with the device's known head) and
+`LoginState::replay` (with the host's pin) skip the signature check of
+entries up to the head they verified before. Every other rule still runs,
+and the replay still requires the log to contain that head unchanged. The
+hash of each entry covers its signatures and the entry before, so a changed
+entry or signature before the head makes the replay fail. Entries after the
+head are checked in full. For 1,000 suite 2 entries this takes a replay
+from about 340 ms to about 45 ms (release build, x86-64).
+
+No new signed format was needed: the earlier plan of manager-signed
+snapshots would let a new device skip history it never saw, at the cost of
+another format to trust. That is left until logs grow long enough to need
+it.
+
+### Vault locks
+
+Vault locks ([VAULT_LOCKS.md](VAULT_LOCKS.md)) were never wired in suite 1,
+so step 6 moves the design to suite 2 before anything uses it
+(`labterm_crypto::vault_lock`). There is no suite 1 lock format to read.
+
+- The **lock key** is an ML-KEM-1024 key pair, kept as its 64-byte seed.
+  The seed is wrapped once per security key and once under the recovery
+  code in envelope v2, under HKDF-SHA-384 of the wrapper secret
+  (`labterm/v2/vault-lock-kek`), bound to vault, member, entry, kind and
+  salt. The recovery code's secret is `labterm/v2/vault-lock-recovery`.
+- The **lock public key** carries the member's ML-DSA-87 signature, bound to
+  vault and member (`VaultLock::public_key_signature`). Whoever seals to it
+  checks the signature against the member's verified suite 2 key first, so
+  the server can't swap in a lock key of its own (audit finding N4).
+- A **locked copy** needs both secrets at once: the AES-256-GCM key that
+  wraps the vault key comes from HKDF-SHA-384 over the account side's
+  secret and the lock key's shared secret, bound to both ciphertexts, both
+  public keys, the vault and the member.
+  - Team copy: `0x04 ‖ ML-KEM ct to the account key ‖ ML-KEM ct to the
+    lock key ‖ AES-GCM(VK)`, 3185 bytes.
+  - Personal copy: `0x05 ‖ salt ‖ ML-KEM ct to the lock key ‖ AES-GCM(VK)`,
+    1649 bytes. The account side is the account's self-seal key, so only
+    the account can make one.
+- Clients without vault locks see a length they don't open and fail closed.
+  Locking a vault needs suite 2 account keys.
 
 ### API bridges
 

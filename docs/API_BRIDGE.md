@@ -43,6 +43,13 @@ that vault answer `409 vault_key_pending` until the owner re-seals it in the
 cabinet. The bridge cannot read entities encrypted under a key version it does
 not hold; the owner's client re-encrypts them on rotation.
 
+A bridge token works for a year (servers before this change issued twenty-year
+tokens; those now end a year after the upgrade). The cabinet shows when each
+token ends and warns 30 days before. **New token** (`POST
+/account/bridges/{id}/token`, owner only, with step-up) issues a fresh token and
+ends the old one at once: put it in the `token` field of the credentials file
+and restart the bridge. `GET /bridge/me` returns `token_expires_at` too.
+
 Revoking the bridge in the cabinet kills its token immediately. The bridge
 never receives the account password, recovery key or any other vault's key.
 

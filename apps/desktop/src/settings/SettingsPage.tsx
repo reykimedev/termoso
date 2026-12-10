@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Box,
   Button,
-  Dialog,
   IconButton,
   List,
   ListItemButton,
@@ -12,6 +11,7 @@ import {
   MenuItem,
   Switch,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
@@ -34,15 +34,25 @@ import {
   closeSettings,
   setSettingsPage,
   setSettingsTeam,
+  setSettingsVault,
   useNav,
 } from "@/app/navigation";
+import { vaultName } from "@/app/vault";
 import { EmptyState } from "@/components/EmptyState";
 import { Page, PageBody } from "@/components/PageHeader";
 import { useSnackbar } from "@/components/Snackbar";
 import { Loading, Mono, SectionCard, SettingRow } from "@/components/ui";
 import * as ipc from "@/ipc/commands";
-import { useAccount, useAppInfo, useSaveSettings, useSettings, useTeams } from "@/ipc/hooks";
-import { TeamTile } from "@/team/VaultTile";
+import {
+  useAccount,
+  useAppInfo,
+  useSaveSettings,
+  useServerInfo,
+  useSettings,
+  useTeams,
+  useVaults,
+} from "@/ipc/hooks";
+import { TeamTile, VaultTile } from "@/team/VaultTile";
 import { useUpdatesEnabled } from "@/update/store";
 import { UpdatesCard } from "@/update/UpdatesCard";
 import { DebugLogCard } from "./DebugLogCard";
@@ -56,6 +66,7 @@ import { VaultsPage } from "@/team/VaultsPage";
 import { IS_MAC } from "@/lib/platform";
 import { SshIdPage } from "@/sshid/SshIdPage";
 import { ThemeGallery } from "./ThemeGallery";
+import { SETTINGS_MAX_WIDTH } from "./layout";
 import {
   errorMessage,
   TERM_TYPES,
@@ -70,6 +81,9 @@ import {
 } from "@/ipc/types";
 import { tr, trn, msg } from "@/i18n";
 import { fmtBytes } from "@/hosts/LocalCopiesSection";
+
+/** Marks the settings page so native web views (web tabs) hide under it, as under a dialog. */
+export const SETTINGS_PAGE_CLASS = "labterm-settings-page";
 
 interface NavGroup {
   title: string;
@@ -107,27 +121,52 @@ const GROUPS: NavGroup[] = [
 
 const ITEM_SX = { "& .MuiListItemIcon-root": { minWidth: 32, "& svg": { fontSize: 18 } } } as const;
 
+/** Every page's title, for the header above it. */
+function pageTitle(page: PageId): string {
+  for (const g of GROUPS) {
+    const p = g.pages.find((x) => x.id === page);
+    if (p) return tr(p.label);
+  }
+  return tr("Settings");
+}
+
 export function SettingsPage() {
   const page = useNav((s) => s.settingsPage);
   const teamId = useNav((s) => s.settingsTeamId);
+  const vaultId = useNav((s) => s.settingsVaultId);
   const updatesEnabled = useUpdatesEnabled();
   const account = useAccount();
   const teams = useTeams(Boolean(account.data?.account)).data ?? [];
+  const serverInfo = useServerInfo();
+  const personalHidden = serverInfo.data?.features.personal_vaults === false;
+  const vaults = (useVaults().data ?? []).filter((v) => !(personalHidden && v.kind === "personal"));
   // Without an explicit pick, the Team page shows the first team.
-  const shownTeam = teams.find((t) => t.id === teamId)?.id ?? teams[0]?.id ?? null;
+  const shownTeam = teams.find((t) => t.id === teamId) ?? teams[0] ?? null;
+  const shownVault = page === "vaults" ? vaults.find((v) => v.id === vaultId) : undefined;
+  const title =
+    page === "team" && shownTeam
+      ? shownTeam.name
+      : shownVault
+        ? vaultName(shownVault)
+        : pageTitle(page);
   return (
     <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
       <Box
+        component="nav"
+        aria-label={tr("Settings")}
         sx={{
-          width: 200,
+          width: 248,
           flexShrink: 0,
           borderRight: 1,
           borderColor: "border.light",
-          py: 1,
+          py: 1.5,
           px: 1,
           overflowY: "auto",
         }}
       >
+        <Typography variant="subtitle1" component="h1" sx={{ px: 1, pb: 0.5, fontWeight: 600 }}>
+          {tr("Settings")}
+        </Typography>
         <List dense disablePadding>
           {GROUPS.map((g) => (
             <Box component="li" key={g.title} sx={{ listStyle: "none" }}>
@@ -145,7 +184,7 @@ export function SettingsPage() {
                     return teams.map((t) => (
                       <ListItemButton
                         key={`team-${t.id}`}
-                        selected={page === "team" && shownTeam === t.id}
+                        selected={page === "team" && shownTeam?.id === t.id}
                         onClick={() => {
                           setSettingsTeam(t.id);
                           setSettingsPage("team");
@@ -158,6 +197,36 @@ export function SettingsPage() {
                         <ListItemText primary={t.name} slotProps={{ primary: { noWrap: true } }} />
                       </ListItemButton>
                     ));
+                  }
+                  // "All vaults" (list, add) first, then one page per vault.
+                  if (p.id === "vaults") {
+                    return [
+                      <ListItemButton
+                        key="vaults"
+                        selected={page === "vaults" && !shownVault}
+                        onClick={() => setSettingsVault(null)}
+                        sx={ITEM_SX}
+                      >
+                        <ListItemIcon>{p.icon}</ListItemIcon>
+                        <ListItemText primary={tr(p.label)} />
+                      </ListItemButton>,
+                      ...vaults.map((v) => (
+                        <ListItemButton
+                          key={`vault-${v.id}`}
+                          selected={shownVault?.id === v.id}
+                          onClick={() => setSettingsVault(v.id)}
+                          sx={ITEM_SX}
+                        >
+                          <ListItemIcon>
+                            <VaultTile vault={v} size={20} />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary={vaultName(v)}
+                            slotProps={{ primary: { noWrap: true } }}
+                          />
+                        </ListItemButton>
+                      )),
+                    ];
                   }
                   return [
                     <ListItemButton
@@ -176,17 +245,40 @@ export function SettingsPage() {
           ))}
         </List>
       </Box>
-      {/* The top strip keeps the page's own buttons clear of the dialog's close button. */}
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", pt: 4 }}>
-        {page === "team" ? (
-          <TeamPage />
-        ) : page === "vaults" ? (
-          <VaultsPage />
-        ) : page === "sshid" ? (
-          <SshIdPage />
-        ) : (
-          <Page>{page === "account" ? <AccountPage /> : <PreferencesPage page={page} />}</Page>
-        )}
+      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        {/* Own header row, so page buttons and side panels never sit under the close button. */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            minHeight: 48,
+            px: 2,
+            borderBottom: 1,
+            borderColor: "border.light",
+            flexShrink: 0,
+          }}
+        >
+          <Typography variant="subtitle1" component="h2" noWrap sx={{ flex: 1, fontWeight: 600 }}>
+            {title}
+          </Typography>
+          <Tooltip title={tr("Close settings (Esc)")}>
+            <IconButton onClick={closeSettings} aria-label={tr("Close settings")} size="small">
+              <CloseRoundedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex" }}>
+          {page === "team" ? (
+            <TeamPage />
+          ) : page === "vaults" ? (
+            <VaultsPage />
+          ) : page === "sshid" ? (
+            <SshIdPage />
+          ) : (
+            <Page>{page === "account" ? <AccountPage /> : <PreferencesPage page={page} />}</Page>
+          )}
+        </Box>
       </Box>
     </Box>
   );
@@ -220,7 +312,16 @@ function PreferencesPage({
 
   return (
     <PageBody scrollKey={`settings:${page}`}>
-      <Box sx={{ maxWidth: 760, display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Box
+        sx={{
+          maxWidth: SETTINGS_MAX_WIDTH,
+          width: "100%",
+          mx: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.5,
+        }}
+      >
         {page === "security" && <SecurityPage s={s} update={update} />}
         {page === "general" && <General s={s} update={update} />}
         {page === "terminal" && <Terminal s={s} update={update} />}
@@ -1078,54 +1179,46 @@ function Value({ children }: { children: ReactNode }) {
 }
 
 /**
- * Settings as a window over whatever is open (Termius style): the sidebar
- * item, Ctrl+, and every "open Settings" link land here; Esc / × close it.
+ * Settings as a full page over the content area, right of the vault rail and the
+ * sidebar: the sidebar item, Ctrl+, and every "open Settings" link land here. Esc, ×,
+ * another sidebar section or another tab leave it. Tabs and terminals stay mounted
+ * underneath, so nothing reconnects.
  */
-export function SettingsDialog() {
+export function SettingsView() {
   const open = useNav((s) => s.settingsOpen);
+  if (!open) return null;
+  return <SettingsFrame />;
+}
+
+function SettingsFrame() {
+  const ref = useRef<HTMLDivElement>(null);
+  // Take focus from the terminal underneath, so typing goes to the page, not the shell.
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
+  }, []);
   return (
-    <Dialog
-      open={open}
-      onClose={closeSettings}
-      maxWidth={false}
-      slotProps={{
-        paper: {
-          sx: {
-            width: "min(1040px, 94vw)",
-            height: "min(720px, 90vh)",
-            display: "flex",
-            flexDirection: "column",
-            bgcolor: "surface.base",
-            backgroundImage: "none",
-            borderRadius: 3,
-            overflow: "hidden",
-          },
-        },
+    <Box
+      ref={ref}
+      tabIndex={-1}
+      className={SETTINGS_PAGE_CLASS}
+      role="region"
+      aria-label={tr("Settings")}
+      onKeyDown={(e) => {
+        // A dialog or menu inside handles its own Esc and stops it first.
+        if (e.key === "Escape" && !e.defaultPrevented) closeSettings();
+      }}
+      sx={{
+        position: "absolute",
+        inset: 0,
+        zIndex: 10,
+        display: "flex",
+        bgcolor: "surface.base",
+        outline: "none",
       }}
     >
-      <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          position: "relative",
-          // A side panel (e.g. New vault) brings its own close button: showing ours too
-          // stacked two X's in the corner.
-          "&:has(aside) .settings-close": { display: "none" },
-        }}
-      >
-        <SettingsPage />
-        <IconButton
-          className="settings-close"
-          onClick={closeSettings}
-          aria-label={tr("Close settings")}
-          size="small"
-          sx={{ position: "absolute", top: 4, right: 6 }}
-        >
-          <CloseRoundedIcon fontSize="small" />
-        </IconButton>
-      </Box>
-    </Dialog>
+      <SettingsPage />
+    </Box>
   );
 }
 

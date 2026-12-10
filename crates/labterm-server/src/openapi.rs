@@ -89,6 +89,7 @@ impl Modify for BearerAuth {
         crate::routes::bridges::create,
         crate::routes::bridges::set_vaults,
         crate::routes::bridges::revoke,
+        crate::routes::bridges::renew_token,
         crate::routes::bridges::me,
         crate::routes::ai::status,
         crate::routes::ai::put_settings,

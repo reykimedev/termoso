@@ -49,16 +49,48 @@ fn check_url_kind(kind: &str, url: &str) -> ApiResult<()> {
     }
 }
 
+fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("labterm-server/", env!("CARGO_PKG_VERSION")))
+}
+
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("labterm-server/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("reqwest client")
-    })
+    CLIENT.get_or_init(|| client_builder().build().expect("reqwest client"))
+}
+
+/// The address a delivery may connect to. The URL was checked when it was
+/// saved, but DNS can change since (or answer differently each time), so the
+/// host is resolved again here and every answer checked. The caller connects
+/// to the returned address only, never resolves again. `None`: private
+/// destinations are allowed, use normal resolution.
+async fn delivery_addr(
+    state: &AppState,
+    url: &url::Url,
+    default_port: u16,
+) -> anyhow::Result<Option<std::net::SocketAddr>> {
+    if state.cfg.webhooks_allow_private {
+        return Ok(None);
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("no host"))?
+        .trim_matches(['[', ']']);
+    let port = url.port().unwrap_or(default_port);
+    let addrs: Vec<std::net::SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![(ip, port).into()],
+        Err(_) => tokio::net::lookup_host((host, port)).await?.collect(),
+    };
+    if host.eq_ignore_ascii_case("localhost") || addrs.iter().any(|a| is_private(a.ip())) {
+        anyhow::bail!("destination resolves to a private or loopback address");
+    }
+    addrs
+        .into_iter()
+        .next()
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("host does not resolve"))
 }
 
 /// HMAC-SHA256 (RFC 2104) over `msg`.
@@ -133,20 +165,36 @@ fn hex(b: &[u8]) -> String {
 fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let o = v4.octets();
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])
+                || v4.is_multicast()
+                || o[0] == 0
+                || o[0] == 100 && (64..128).contains(&o[1])
+                // IETF protocol assignments (192.0.0.0/24), benchmarking
+                // (198.18.0.0/15), reserved (240.0.0.0/4)
+                || o[0] == 192 && o[1] == 0 && o[2] == 0
+                || o[0] == 198 && (o[1] & 0xfe) == 18
+                || o[0] >= 240
         }
         IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            // NAT64 (64:ff9b::/96) reaches the IPv4 address in the last 32 bits.
+            let nat64 = (seg[0] == 0x64 && seg[1] == 0xff9b && seg[2..6] == [0, 0, 0, 0])
+                .then(|| std::net::Ipv4Addr::from(((seg[6] as u32) << 16) | seg[7] as u32));
             v6.is_loopback()
                 || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.is_multicast()
+                || (seg[0] & 0xfe00) == 0xfc00
+                || (seg[0] & 0xffc0) == 0xfe80
+                // local-use NAT64 (64:ff9b:1::/48)
+                || seg[0] == 0x64 && seg[1] == 0xff9b && seg[2] == 1
                 || v6
                     .to_ipv4_mapped()
+                    .or(nat64)
                     .is_some_and(|v4| is_private(IpAddr::V4(v4)))
         }
     }
@@ -752,11 +800,35 @@ async fn send_batch(
     let (status, snippet, ok) = if kind == "syslog_tls" {
         send_syslog(state, &url, &body).await
     } else {
-        let mut req = client().post(&url).body(body);
-        for (k, v) in headers {
-            req = req.header(k, v);
-        }
-        match req.send().await {
+        let pinned = match url::Url::parse(&url) {
+            Ok(u) => {
+                delivery_addr(state, &u, 443)
+                    .await
+                    .and_then(|addr| match (addr, u.domain()) {
+                        // Connect only to the address just checked.
+                        (Some(addr), Some(domain)) => {
+                            Ok(Some(client_builder().resolve(domain, addr).build()?))
+                        }
+                        _ => Ok(None),
+                    })
+            }
+            Err(e) => Err(e.into()),
+        };
+        let sent = match pinned {
+            Ok(pinned) => {
+                let mut req = pinned
+                    .as_ref()
+                    .unwrap_or_else(|| client())
+                    .post(&url)
+                    .body(body);
+                for (k, v) in headers {
+                    req = req.header(k, v);
+                }
+                req.send().await.map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        match sent {
             Ok(resp) => {
                 let status = resp.status().as_u16() as i32;
                 let ok = resp.status().is_success();
@@ -764,7 +836,7 @@ async fn send_batch(
                 let snippet: String = text.chars().take(1024).collect();
                 (Some(status), snippet, ok)
             }
-            Err(e) => (None, e.to_string().chars().take(1024).collect(), false),
+            Err(e) => (None, e.chars().take(1024).collect(), false),
         }
     };
     if ok {
@@ -1046,7 +1118,10 @@ async fn send_syslog(state: &AppState, url: &str, body: &[u8]) -> (Option<i32>, 
         let port = u.port().unwrap_or(SYSLOG_PORT);
         let connector = tls_connector(state)?;
         let server_name = rustls_pki_types::ServerName::try_from(host.clone())?;
-        let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
+        let tcp = match delivery_addr(state, &u, SYSLOG_PORT).await? {
+            Some(addr) => tokio::net::TcpStream::connect(addr).await?,
+            None => tokio::net::TcpStream::connect((host.as_str(), port)).await?,
+        };
         let mut tls = connector.connect(server_name, tcp).await?;
         tls.write_all(body).await?;
         tls.flush().await?;
@@ -1106,10 +1181,26 @@ mod tests {
             "fc00::1",
             "fe80::1",
             "::ffff:10.0.0.1",
+            "0.1.2.3",
+            "192.0.0.8",
+            "198.18.0.1",
+            "198.19.255.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "64:ff9b::a00:1",
+            "64:ff9b::7f00:1",
+            "64:ff9b:1::1",
+            "ff02::1",
         ] {
             assert!(is_private(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["1.1.1.1", "8.8.8.8", "2606:4700::1111"] {
+        for ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "2606:4700::1111",
+            "198.20.0.1",
+            "64:ff9b::101:101",
+        ] {
             assert!(!is_private(ip.parse().unwrap()), "{ip}");
         }
     }

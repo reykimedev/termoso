@@ -155,6 +155,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/bridges", get(bridges::list).post(bridges::create))
         .route("/account/bridges/{id}", delete(bridges::revoke))
         .route("/account/bridges/{id}/vaults", put(bridges::set_vaults))
+        .route("/account/bridges/{id}/token", post(bridges::renew_token))
         .route("/bridge/me", get(bridges::me))
         .route(
             "/account/sshid",

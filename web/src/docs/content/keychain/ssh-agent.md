@@ -25,7 +25,8 @@ Every private key in an unlocked vault that Labterm can decrypt:
 
 - plain keys, and encrypted keys whose passphrase is **remembered** in the keychain (*key → Change passphrase → Remember*);
 - **not** FIDO2 / `sk-*` keys — the token signs only inside Labterm's own connections;
-- **not** keys imported *from* another agent (there is no private half in the vault).
+- **not** keys imported *from* another agent (there is no private half in the vault);
+- **not** keys in a team vault whose team turned *Export* off: the team keeps those keys inside Labterm, where its other rules (jump host, forwarded ports) apply.
 
 Keys you cannot use through the agent are listed under the toggle with the reason. The list follows the keychain: add, import or delete a key and the agent picks it up.
 

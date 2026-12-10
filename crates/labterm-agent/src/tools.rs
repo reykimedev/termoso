@@ -143,6 +143,8 @@ impl Call {
                     .unwrap_or_default();
                 helper(format!(
                     "grep -rnI --color=never --exclude-dir=.git --exclude-dir=node_modules \
+                     --exclude-dir=.ssh --exclude-dir=.gnupg --exclude=.env --exclude='.env.*' \
+                     --exclude='*.pem' --exclude='*.key' --exclude='id_*' \
                      -m 50 {mode}{include} -e {} -- {} 2>/dev/null | head -n 300",
                     quote(pattern),
                     quote(&resolve(place, path)),

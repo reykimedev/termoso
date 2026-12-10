@@ -20,7 +20,9 @@ import { closePane, patchWebPane, setActivePane, useTerminal } from "./store";
 // screen or while one of the app's dialogs or menus would sit under it.
 
 /** Elements that would end up behind the native web view. */
-const OVERLAYS = ".MuiModal-root, .MuiPopover-root, .MuiPopper-root[role=tooltip]";
+// Settings is a page over the content area, not a dialog, but covers the pane just the same.
+const OVERLAYS =
+  ".MuiModal-root, .MuiPopover-root, .MuiPopper-root[role=tooltip], .labterm-settings-page";
 
 function boundsOf(el: HTMLElement): WebBounds | null {
   if (!el.isConnected) return null;

@@ -11,10 +11,10 @@ index 2e98867..9c7c030 100644
    </body>
  </html>
 diff --git a/apps/desktop/src/app/AppShell.tsx b/apps/desktop/src/app/AppShell.tsx
-index 2c07ec0..ee37c3b 100644
+index 304aa7e..6eeb669 100644
 --- a/apps/desktop/src/app/AppShell.tsx
 +++ b/apps/desktop/src/app/AppShell.tsx
-@@ -49,6 +49,7 @@ import { applyShortcutOverrides } from "./shortcuts";
+@@ -60,6 +60,7 @@ import { applyShortcutOverrides } from "./shortcuts";
  import { CommandPalette } from "./CommandPalette";
  import { startDeepLinks } from "./deepLinks";
  import { startNotifications } from "./notifications";
@@ -22,7 +22,7 @@ index 2c07ec0..ee37c3b 100644
  import { startTray } from "./tray";
  import { tr } from "@/i18n";
  import { usePermsSync } from "@/team/perms";
-@@ -118,6 +119,7 @@ function UnlockedShell() {
+@@ -131,6 +132,7 @@ function UnlockedShell() {
    const serial = isSerialTab(activeTabId);
    const account = useAccount();
    const settings = useSettings();
@@ -30,7 +30,7 @@ index 2c07ec0..ee37c3b 100644
  
    useSyncNotices();
    useCloudSyncEvents();
-@@ -163,8 +165,8 @@ function UnlockedShell() {
+@@ -190,8 +192,8 @@ function UnlockedShell() {
      >
        <TopBar />
        <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -41,8 +41,8 @@ index 2c07ec0..ee37c3b 100644
          <Box
            sx={{
              flex: 1,
-@@ -224,6 +226,8 @@ function UnlockedShell() {
-           </Box>
+@@ -254,6 +256,8 @@ function UnlockedShell() {
+           <SettingsView />
          </Box>
        </Box>
 +      {phone && (home || sftp) && <PhoneNav />}
@@ -51,7 +51,7 @@ index 2c07ec0..ee37c3b 100644
        <PaneLayer />
        <DockPreviewLayer />
 diff --git a/apps/desktop/src/app/TopBar.tsx b/apps/desktop/src/app/TopBar.tsx
-index 25864ab..1410c5d 100644
+index 75551c4..bd8bf9e 100644
 --- a/apps/desktop/src/app/TopBar.tsx
 +++ b/apps/desktop/src/app/TopBar.tsx
 @@ -1,4 +1,5 @@
@@ -60,7 +60,7 @@ index 25864ab..1410c5d 100644
  import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
  import AddRoundedIcon from "@mui/icons-material/AddRounded";
  import AddBoxRoundedIcon from "@mui/icons-material/AddBoxRounded";
-@@ -78,7 +79,7 @@ import { TeamBlock } from "./TeamBlock";
+@@ -92,7 +93,7 @@ import { TeamBlock } from "./TeamBlock";
  import { WindowControls } from "./WindowControls";
  import { useActiveVault, vaultName } from "./vault";
  import { RailTile } from "./VaultRail";
@@ -69,7 +69,7 @@ index 25864ab..1410c5d 100644
  import { withHint } from "./shortcuts";
  import { useEffect, useState } from "react";
  import { tr, trn } from "@/i18n";
-@@ -139,6 +140,7 @@ export function TopBar() {
+@@ -153,6 +154,7 @@ export function TopBar() {
    );
    const [newWorkspaceOver, mountNewWorkspaceDrop] = useHostDropNewWorkspace();
    const vault = useActiveVault();
@@ -77,7 +77,7 @@ index 25864ab..1410c5d 100644
  
    return (
      <Box
-@@ -151,7 +153,7 @@ export function TopBar() {
+@@ -165,7 +167,7 @@ export function TopBar() {
          bgcolor: "surface.lowest",
          borderBottom: 1,
          borderColor: "border.light",
@@ -86,7 +86,7 @@ index 25864ab..1410c5d 100644
          userSelect: "none",
        }}
      >
-@@ -263,12 +265,14 @@ export function TopBar() {
+@@ -271,12 +273,14 @@ export function TopBar() {
            </Tooltip>
          </Box>
        </Box>
@@ -130,10 +130,10 @@ index c040919..ed6a8ad 100644
  
    useEffect(() => {
 diff --git a/apps/desktop/src/components/ui.tsx b/apps/desktop/src/components/ui.tsx
-index 1c49e53..a85f7cb 100644
+index fa3bda2..d3a4a8a 100644
 --- a/apps/desktop/src/components/ui.tsx
 +++ b/apps/desktop/src/components/ui.tsx
-@@ -953,6 +953,7 @@ export function SidePanel({
+@@ -964,6 +964,7 @@ export function SidePanel({
            boxShadow: 0,
          }),
          ...(dragging && { userSelect: "none" }),
@@ -142,10 +142,10 @@ index 1c49e53..a85f7cb 100644
      >
        {!full && !phone && (
 diff --git a/apps/desktop/src/hosts/HostsPage.tsx b/apps/desktop/src/hosts/HostsPage.tsx
-index f593605..c35963c 100644
+index 7c639d9..81e1424 100644
 --- a/apps/desktop/src/hosts/HostsPage.tsx
 +++ b/apps/desktop/src/hosts/HostsPage.tsx
-@@ -135,7 +135,7 @@ import { TeamSteps } from "@/team/TeamSteps";
+@@ -147,7 +147,7 @@ import { TeamSteps } from "@/team/TeamSteps";
  import { TagChip, tagColorMap } from "./TagChip";
  import { connectActions } from "./ConnectSplit";
  import { useHostDnd } from "./dnd";
@@ -154,7 +154,7 @@ index f593605..c35963c 100644
  import {
    hostLink,
    looksLikeTarget,
-@@ -1248,16 +1248,21 @@ export function HostsPage() {
+@@ -1259,16 +1259,21 @@ export function HostsPage() {
                ]}
              />
            )}
@@ -198,7 +198,7 @@ index a24b6bc..b9a54d7 100644
 +/** The browser build (Hatch): no Tauri, SSH in wasm through the relay. */
 +export const IS_WEB: boolean = import.meta.env.VITE_LABTERM_WEB === "1";
 diff --git a/apps/desktop/src/prompts/PromptHost.tsx b/apps/desktop/src/prompts/PromptHost.tsx
-index 6ce1df4..c3827a7 100644
+index 19e3e26..c4f7926 100644
 --- a/apps/desktop/src/prompts/PromptHost.tsx
 +++ b/apps/desktop/src/prompts/PromptHost.tsx
 @@ -20,6 +20,7 @@ import { useTerminal } from "@/terminal/store";
@@ -209,7 +209,7 @@ index 6ce1df4..c3827a7 100644
  
  /**
   * Shows prompts as dialogs — except those of a terminal pane that is still on
-@@ -317,6 +318,51 @@ function HostKeyPrompt({
+@@ -357,6 +358,51 @@ function HostKeyPrompt({
    const [verified, setVerified] = useState(false);
    const decide = (decision: "reject" | "accept_once" | "accept_and_save") =>
      onAnswer({ kind: "host_key", decision });

@@ -318,7 +318,7 @@ impl Agent {
                         Ok(call) => {
                             p.summary = call.summary();
                             p.kind = Some(call.kind());
-                            p.decision = self.gate.decide(&call);
+                            p.decision = self.gate.decide(&call, &self.config.place);
                             p.plan = Some(call.plan(&self.config.place));
                             if let Decision::Deny { reason } = &p.decision {
                                 p.result = Some(ToolResult {

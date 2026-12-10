@@ -46,7 +46,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -129,7 +129,7 @@ jobs:
   publish:
     name: sign + publish devel release (desktop)
     needs: [plan, desktop]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: desktop-dev
     permissions:
       contents: write
@@ -235,7 +235,7 @@ jobs:
     name: sign + publish (macOS)
     needs: [plan, desktop-macos, publish]
     if: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: desktop-dev
     permissions:
       contents: write

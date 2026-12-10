@@ -62,6 +62,7 @@ import {
 import { copyToClipboard } from "@/lib/clipboard";
 import { tr, trx } from "@/i18n";
 import { HelpTip } from "@/components/HelpTip";
+import { SETTINGS_MAX_WIDTH } from "@/settings/layout";
 
 /** Settings → SSH ID: the account's device-bound passkeys, published under
  *  `<sshid base>/<handle>` so `curl … >> authorized_keys` provisions a box.
@@ -87,7 +88,16 @@ export function SshIdPage() {
   return (
     <Page>
       <PageBody scrollKey="settings:sshid">
-        <Box sx={{ maxWidth: 760, display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box
+          sx={{
+            maxWidth: SETTINGS_MAX_WIDTH,
+            mx: "auto",
+            width: "100%",
+            display: "flex",
+            flexDirection: "column",
+            gap: 1.5,
+          }}
+        >
           {!v.signedIn ? (
             <SignedOut />
           ) : v.profile === null ? (

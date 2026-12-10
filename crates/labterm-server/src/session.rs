@@ -51,8 +51,9 @@ impl SessionInfo {
     }
 }
 
-/// Bridge sessions do not slide: they live until revoked from the cabinet.
-const BRIDGE_TTL: time::Duration = time::Duration::days(365 * 20);
+/// Bridge sessions do not slide: they live a year, or until revoked or
+/// renewed from the cabinet (`POST /account/bridges/{id}/token`).
+pub const BRIDGE_TTL: time::Duration = time::Duration::days(365);
 
 fn cache_key(token_hash: &str) -> String {
     format!("sess:{token_hash}")
@@ -445,6 +446,34 @@ pub async fn revoke_device(state: &AppState, user_id: Uuid, device_id: Uuid) -> 
     .await?;
     crate::routes::sshid::forget_device(state, device_id).await?;
     crate::routes::ca::forget_device(state, device_id).await?;
+    for (session_id, h) in rows {
+        state.cache.del(&cache_key(&h)).await?;
+        events::publish(
+            state,
+            events::Event::SessionRevoked {
+                user_id,
+                session_id,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// End every live session of one bridge, leaving its device, keys and vaults
+/// alone (a token renewal, unlike [`revoke_device`]).
+pub async fn revoke_bridge_sessions(
+    state: &AppState,
+    user_id: Uuid,
+    bridge_id: Uuid,
+) -> ApiResult<()> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "UPDATE sessions SET revoked_at = now() WHERE bridge_id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id, token_hash",
+    )
+    .bind(bridge_id)
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?;
     for (session_id, h) in rows {
         state.cache.del(&cache_key(&h)).await?;
         events::publish(

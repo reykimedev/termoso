@@ -84,13 +84,13 @@ impl Suite2Keys {
         VerifyingKey::from_bytes(&self.sign)
     }
 
-    fn check(&self) -> Result<(), CryptoError> {
+    pub(crate) fn check(&self) -> Result<(), CryptoError> {
         self.kem_public()?;
         self.verifying_key()?;
         Ok(())
     }
 
-    fn encode(&self, c: &mut Canon) {
+    pub(crate) fn encode(&self, c: &mut Canon) {
         c.bytes(&self.kem).bytes(&self.sign);
     }
 }
@@ -356,7 +356,7 @@ pub struct LogEntry {
     pub pq_signature: Option<Vec<u8>>,
 }
 
-mod serde_b64_opt {
+pub(crate) mod serde_b64_opt {
     use serde::{Deserialize, Deserializer, Serializer};
 
     use crate::encoding::{b64, unb64};
@@ -645,6 +645,13 @@ impl LogState {
     /// Check `entry` against the state and apply it. Leaves the state as it
     /// was when the entry is rejected.
     pub fn apply(&mut self, entry: &LogEntry) -> Result<(), CryptoError> {
+        self.apply_inner(entry, true)
+    }
+
+    /// [`LogState::apply`], optionally without the signature check: only for
+    /// entries up to a head this device verified before, which the caller
+    /// then requires the log to contain unchanged ([`verify_log`]).
+    fn apply_inner(&mut self, entry: &LogEntry, verify: bool) -> Result<(), CryptoError> {
         if entry.scope != self.scope {
             return Err(CryptoError::Log("entry belongs to another collection"));
         }
@@ -665,7 +672,9 @@ impl LogState {
                 .filter(|m| m.manager)
                 .ok_or(CryptoError::Log("entry isn't signed by a manager"))?
         };
-        self.check_signature(author, entry)?;
+        if verify {
+            self.check_signature(author, entry)?;
+        }
 
         let mut next = self.clone();
         if matches!(entry.body, LogBody::TakeOver) {
@@ -943,6 +952,13 @@ impl LogState {
 /// Replay a whole log. `pinned_creator` is the creator identity this account
 /// pinned (none the first time); `known_head` is the last head this device
 /// saw, which the log has to contain unchanged.
+///
+/// Entries up to `known_head` were verified when this device saw them, and
+/// their hash chain ends in that head, so their signatures aren't checked
+/// again (an ML-DSA-87 check per entry adds up on long logs): if any of them
+/// differs, the head doesn't match and the replay fails. Every rule except
+/// the signature still runs on them, and entries after the head are checked
+/// in full.
 pub fn verify_log(
     scope: &KeyScope,
     entries: &[LogEntry],
@@ -954,8 +970,9 @@ pub fn verify_log(
         .ok_or(CryptoError::Log("the log is empty"))?;
     let mut state = LogState::genesis(scope, first, pinned_creator)?;
     let mut seen_known = known_head.is_none_or(|k| k == &state.head);
+    let verified_up_to = known_head.map(|k| k.seq);
     for e in rest {
-        state.apply(e)?;
+        state.apply_inner(e, verified_up_to.is_none_or(|n| e.seq > n))?;
         if known_head.is_some_and(|k| k == &state.head) {
             seen_known = true;
         }
@@ -1475,6 +1492,36 @@ mod tests {
             .unwrap();
             assert!(st.apply(&forged).is_err());
             assert_eq!(st, before);
+        }
+
+        #[test]
+        fn a_known_head_skips_old_signatures_but_not_their_bytes() {
+            let (log, st, alice, _) = switched();
+            let head = log[2].hash();
+            let known = LogHead { seq: 2, hash: head };
+            // Same result as a full replay.
+            assert_eq!(verify_log(&scope(), &log, None, Some(&known)).unwrap(), st);
+            // A changed signature before the head changes its hash: refused.
+            let mut bad = log.clone();
+            bad[1].signature[0] ^= 1;
+            assert!(verify_log(&scope(), &bad, None, Some(&known)).is_err());
+            let mut bad = log.clone();
+            if let Some(sig) = bad[2].pq_signature.as_mut() {
+                sig[0] ^= 1;
+            }
+            assert!(verify_log(&scope(), &bad, None, Some(&known)).is_err());
+            // After the head, signatures are checked in full.
+            let mut bad = log.clone();
+            if let Some(sig) = bad[3].pq_signature.as_mut() {
+                sig[0] ^= 1;
+            }
+            assert!(verify_log(&scope(), &bad, None, Some(&known)).is_err());
+            // And the pinned creator is still checked.
+            let other = Account::new();
+            assert!(
+                verify_log(&scope(), &log, Some(other.suite1.identity()), Some(&known)).is_err()
+            );
+            let _ = alice;
         }
 
         #[test]

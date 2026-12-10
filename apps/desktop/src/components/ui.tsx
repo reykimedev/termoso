@@ -232,7 +232,10 @@ export function EntityCard({
       role="button"
       tabIndex={0}
       className={className}
-      onClick={onClick}
+      onClick={(e) => {
+        // Finishing a text selection on the card is not a click on it.
+        if (!selectionInside(e.currentTarget)) onClick?.(e);
+      }}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       {...drag}
@@ -272,7 +275,11 @@ export function EntityCard({
       ]}
     >
       {tile}
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Box
+        className="labterm-card-text"
+        sx={{ flex: 1, minWidth: 0 }}
+        onPointerDown={drag?.draggable ? pauseCardDrag : undefined}
+      >
         <Typography variant="body1" noWrap sx={{ fontWeight: 500, lineHeight: 1.35 }}>
           {title}
         </Typography>
@@ -307,6 +314,31 @@ export function EntityCard({
       )}
     </Box>
   );
+}
+
+/** A non-empty text selection that starts or ends inside `el`. */
+function selectionInside(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) return false;
+  return el.contains(sel.anchorNode) || el.contains(sel.focusNode);
+}
+
+/**
+ * A press on a draggable card's text selects the text instead of dragging the card. The card
+ * still drags from its tile and the empty space around the text.
+ */
+function pauseCardDrag(e: PointerEvent<HTMLElement>) {
+  if (e.button !== 0) return;
+  const card = e.currentTarget.closest<HTMLElement>("[draggable='true']");
+  if (!card) return;
+  card.draggable = false;
+  const restore = () => {
+    card.draggable = true;
+    window.removeEventListener("pointerup", restore, true);
+    window.removeEventListener("pointercancel", restore, true);
+  };
+  window.addEventListener("pointerup", restore, true);
+  window.addEventListener("pointercancel", restore, true);
 }
 
 /** Subset of the native drag events a card may forward to its root element. */

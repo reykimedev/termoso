@@ -19,8 +19,10 @@
 //!   never content.
 //!
 //! On Android every app, and on a shared computer every local user, can
-//! reach loopback ports. The scope keeps that to "this host's web ports
-//! while its tab is open".
+//! reach loopback ports. So every request must carry the proxy's own
+//! random password (`Proxy-Authorization: Basic`, see [`ProxyAuth`]); the
+//! app answers the 407 challenge of its own web view only. The scope keeps
+//! the rest to "this host's web ports while its tab is open".
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -294,10 +296,85 @@ pub struct StatsView {
     pub down: u64,
 }
 
+/// The proxy's own credential: random per proxy, held only by this process
+/// and handed to the web view when it asks (a 407 challenge). The realm is
+/// random too, so the app can tell this proxy's challenge from a 401 that a
+/// web page sends and never gives the password to a page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProxyAuth {
+    pub user: String,
+    pub password: String,
+    pub realm: String,
+}
+
+impl std::fmt::Debug for ProxyAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyAuth")
+            .field("user", &self.user)
+            .field("realm", &self.realm)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProxyAuth {
+    fn new() -> Self {
+        use base64::Engine as _;
+        let mut pw = [0u8; 32];
+        labterm_crypto::random_bytes(&mut pw);
+        let mut realm = [0u8; 12];
+        labterm_crypto::random_bytes(&mut realm);
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        Self {
+            user: "labterm".to_owned(),
+            password: b64.encode(pw),
+            realm: format!("Labterm web tab {}", b64.encode(realm)),
+        }
+    }
+
+    /// The `Proxy-Authorization` value a client sends.
+    fn header_value(&self) -> String {
+        use base64::Engine as _;
+        let token = base64::engine::general_purpose::STANDARD
+            .encode(format!("{}:{}", self.user, self.password));
+        format!("Basic {token}")
+    }
+
+    /// Whether a challenge with `realm` from `host:port` is this proxy's.
+    /// Apps answer only these, so a page's own 401 never gets the password.
+    pub fn is_challenge(&self, host: &str, port: u16, realm: &str, addr: SocketAddr) -> bool {
+        realm == self.realm
+            && port == addr.port()
+            && host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip == addr.ip())
+    }
+}
+
+/// Byte compare that takes the same time wherever the first difference is.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether the head carries the proxy's credential.
+fn authorized(head: &[u8], expected: &str) -> bool {
+    let Ok(text) = std::str::from_utf8(head) else {
+        return false;
+    };
+    text.split("\r\n")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(n, _)| n.trim().eq_ignore_ascii_case("proxy-authorization"))
+        .any(|(_, v)| same(v.trim().as_bytes(), expected.as_bytes()))
+}
+
 /// A running proxy for one host. Dropping it stops the listener and closes
 /// every connection through it.
 pub struct WebProxy {
     addr: SocketAddr,
+    auth: ProxyAuth,
     stats: Arc<Stats>,
     task: JoinHandle<()>,
 }
@@ -312,9 +389,26 @@ impl WebProxy {
             .local_addr()
             .map_err(|e| ClientError::new("io", format!("web proxy: {e}")))?;
         let stats = Arc::new(Stats::default());
-        let task = tokio::spawn(serve(listener, Arc::new(target), stats.clone()));
+        let auth = ProxyAuth::new();
+        let gate = Arc::new(Gate {
+            target,
+            expected: auth.header_value(),
+            challenge: format!("Basic realm=\"{}\"", auth.realm),
+        });
+        let task = tokio::spawn(serve(listener, gate, stats.clone()));
         tracing::info!(target: "labterm::webproxy", %addr, "web proxy: listening");
-        Ok(Self { addr, stats, task })
+        Ok(Self {
+            addr,
+            auth,
+            stats,
+            task,
+        })
+    }
+
+    /// The credential the web view must send; give it only to this
+    /// proxy's own challenge ([`ProxyAuth::is_challenge`]).
+    pub fn auth(&self) -> &ProxyAuth {
+        &self.auth
     }
 
     /// Where the web view's proxy setting points (`127.0.0.1:<port>`).
@@ -350,7 +444,16 @@ impl Drop for WebProxy {
     }
 }
 
-async fn serve(listener: TcpListener, target: Arc<Target>, stats: Arc<Stats>) {
+/// What each connection is checked against.
+struct Gate {
+    target: Target,
+    /// The full `Proxy-Authorization` value.
+    expected: String,
+    /// The `Proxy-Authenticate` value of a 407.
+    challenge: String,
+}
+
+async fn serve(listener: TcpListener, gate: Arc<Gate>, stats: Arc<Stats>) {
     let mut conns = JoinSet::new();
     loop {
         while conns.try_join_next().is_some() {}
@@ -363,7 +466,7 @@ async fn serve(listener: TcpListener, target: Arc<Target>, stats: Arc<Stats>) {
             continue;
         }
         let _ = sock.set_nodelay(true);
-        conns.spawn(handle(sock, target.clone(), stats.clone()));
+        conns.spawn(handle(sock, gate.clone(), stats.clone()));
     }
 }
 
@@ -479,9 +582,13 @@ fn find_head_end(buf: &[u8]) -> Option<usize> {
 }
 
 async fn refuse(sock: &mut TcpStream, r: &Refusal, detail: &str) {
+    refuse_with(sock, r, detail, "").await;
+}
+
+async fn refuse_with(sock: &mut TcpStream, r: &Refusal, detail: &str, extra: &str) {
     let body = if detail.is_empty() { r.1 } else { detail };
     let msg = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {} {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{}",
         r.0,
         r.1,
         body.len(),
@@ -491,7 +598,8 @@ async fn refuse(sock: &mut TcpStream, r: &Refusal, detail: &str) {
     let _ = sock.shutdown().await;
 }
 
-async fn handle(mut sock: TcpStream, target: Arc<Target>, stats: Arc<Stats>) {
+async fn handle(mut sock: TcpStream, gate: Arc<Gate>, stats: Arc<Stats>) {
+    let target = &gate.target;
     stats.connections.fetch_add(1, Ordering::Relaxed);
     let started = Instant::now();
 
@@ -530,6 +638,20 @@ async fn handle(mut sock: TcpStream, target: Arc<Target>, stats: Arc<Stats>) {
             return;
         }
     };
+    // Before the scope check, so a stranger can't even learn which ports
+    // are open.
+    if !authorized(&buf, &gate.expected) {
+        stats.refused.fetch_add(1, Ordering::Relaxed);
+        tracing::debug!(target: "labterm::webproxy", "web proxy: no or wrong proxy credential");
+        refuse_with(
+            &mut sock,
+            &Refusal(407, "Proxy Authentication Required"),
+            "",
+            &format!("Proxy-Authenticate: {}\r\n", gate.challenge),
+        )
+        .await;
+        return;
+    }
     let (host, port) = match &req {
         Request::Connect { host, port } | Request::Http { host, port, .. } => (host.clone(), *port),
     };
@@ -901,7 +1023,17 @@ mod tests {
         (port, rx)
     }
 
-    async fn ask(proxy: SocketAddr, req: &str) -> String {
+    /// Send `req` with the proxy's credential added after the request line.
+    async fn ask(p: &WebProxy, req: &str) -> String {
+        let (line, rest) = req.split_once("\r\n").unwrap();
+        let req = format!(
+            "{line}\r\nProxy-Authorization: {}\r\n{rest}",
+            p.auth().header_value()
+        );
+        ask_raw(p.addr(), &req).await
+    }
+
+    async fn ask_raw(proxy: SocketAddr, req: &str) -> String {
         let mut s = TcpStream::connect(proxy).await.unwrap();
         s.write_all(req.as_bytes()).await.unwrap();
         let mut out = Vec::new();
@@ -981,8 +1113,7 @@ mod tests {
         let p = WebProxy::start(Target::new("127.0.0.1").allow(port, direct()))
             .await
             .unwrap();
-        let got = ask(
-            p.addr(),
+        let got = ask(&p,
             &format!(
                 "GET http://127.0.0.1:{port}/a?b=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic eDp5\r\nConnection: keep-alive\r\n\r\n"
             ),
@@ -1004,7 +1135,7 @@ mod tests {
             .await
             .unwrap();
         let got = ask(
-            p.addr(),
+            &p,
             &format!(
                 "CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\nping\r\n\r\n"
             ),
@@ -1022,31 +1153,23 @@ mod tests {
             .unwrap();
         // Another port of the same host.
         let other = if port == 65535 { 1 } else { port + 1 };
-        let got = ask(
-            p.addr(),
-            &format!("CONNECT 127.0.0.1:{other} HTTP/1.1\r\n\r\n"),
-        )
-        .await;
+        let got = ask(&p, &format!("CONNECT 127.0.0.1:{other} HTTP/1.1\r\n\r\n")).await;
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         // Another host on the allowed port.
-        let got = ask(
-            p.addr(),
-            &format!("CONNECT localhost:{port} HTTP/1.1\r\n\r\n"),
-        )
-        .await;
+        let got = ask(&p, &format!("CONNECT localhost:{port} HTTP/1.1\r\n\r\n")).await;
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         let got = ask(
-            p.addr(),
+            &p,
             &format!("GET http://192.0.2.10:{port}/ HTTP/1.1\r\n\r\n"),
         )
         .await;
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         // What a web page's fetch to the proxy port sends.
-        let got = ask(p.addr(), "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
+        let got = ask(&p, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
         assert!(got.starts_with("HTTP/1.1 400"), "{got}");
         // Credentials in the URL.
         let got = ask(
-            p.addr(),
+            &p,
             &format!("GET http://u:p@127.0.0.1:{port}/ HTTP/1.1\r\n\r\n"),
         )
         .await;
@@ -1064,8 +1187,55 @@ mod tests {
             "GET http://127.0.0.1:{port}/ HTTP/1.1\r\nX: {}\r\n\r\n",
             "a".repeat(MAX_HEAD)
         );
-        let got = ask(p.addr(), &big).await;
+        let got = ask(&p, &big).await;
         assert!(got.starts_with("HTTP/1.1 400"), "{got}");
+    }
+
+    #[tokio::test]
+    async fn needs_its_credential() {
+        let (port, _seen) = http_server(b"HTTP/1.1 200 OK\r\n\r\n").await;
+        let p = WebProxy::start(Target::new("127.0.0.1").allow(port, direct()))
+            .await
+            .unwrap();
+        let realm = &p.auth().realm;
+        // Another app on the device, without the password: nothing, not
+        // even whether the port is in scope.
+        for req in [
+            format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n"),
+            format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n"),
+            "CONNECT 192.0.2.10:443 HTTP/1.1\r\n\r\n".to_owned(),
+            format!(
+                "CONNECT 127.0.0.1:{port} HTTP/1.1\r\nProxy-Authorization: Basic bGFidGVybTp3cm9uZw==\r\n\r\n"
+            ),
+        ] {
+            let got = ask_raw(p.addr(), &req).await;
+            assert!(got.starts_with("HTTP/1.1 407"), "{got}");
+            assert!(
+                got.contains(&format!("Proxy-Authenticate: Basic realm=\"{realm}\"\r\n")),
+                "{got}"
+            );
+        }
+        assert_eq!(p.stats().refused, 4);
+        // With it, the same request goes through.
+        let got = ask(&p, &format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n")).await;
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        // Each proxy has its own.
+        let other = WebProxy::start(Target::new("127.0.0.1")).await.unwrap();
+        assert_ne!(other.auth().password, p.auth().password);
+        assert_ne!(other.auth().realm, p.auth().realm);
+        assert!(!format!("{:?}", p.auth()).contains(&p.auth().password));
+    }
+
+    #[test]
+    fn knows_its_own_challenge() {
+        let auth = ProxyAuth::new();
+        let addr: SocketAddr = "127.0.0.1:41234".parse().unwrap();
+        assert!(auth.is_challenge("127.0.0.1", 41234, &auth.realm, addr));
+        // A page's own 401, or a host that is itself 127.0.0.1 on the
+        // remote side but on another port, or with another realm.
+        assert!(!auth.is_challenge("127.0.0.1", 41234, "Labterm web tab", addr));
+        assert!(!auth.is_challenge("127.0.0.1", 8080, &auth.realm, addr));
+        assert!(!auth.is_challenge("pve.example.com", 41234, &auth.realm, addr));
     }
 
     #[tokio::test]

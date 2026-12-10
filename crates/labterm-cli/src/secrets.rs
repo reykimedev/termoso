@@ -67,6 +67,7 @@ pub struct SecretRule {
 }
 
 /// A secret value keyd holds. `Debug` never shows the value.
+#[derive(Clone)]
 pub struct SecretValue {
     /// Name.
     pub name: String,
@@ -92,6 +93,11 @@ impl SecretValue {
             value: Zeroizing::new(value),
             expires_on,
         }
+    }
+
+    /// Something derived from the value, without handing the value out.
+    pub fn with_value<T>(&self, f: impl FnOnce(&str) -> T) -> T {
+        f(&self.value)
     }
 
     /// Days until it expires (negative once expired), from `today`.
@@ -159,6 +165,7 @@ pub struct SecretPolicy {
     values: RwLock<HashMap<String, SecretValue>>,
     uses: Mutex<HashMap<String, VecDeque<Instant>>>,
     warned: Mutex<HashSet<String>>,
+    events: (AuditEvent, AuditEvent),
 }
 
 impl std::fmt::Debug for SecretPolicy {
@@ -226,7 +233,15 @@ impl SecretPolicy {
             values: RwLock::default(),
             uses: Mutex::default(),
             warned: Mutex::default(),
+            events: (AuditEvent::Read, AuditEvent::ReadRefused),
         })
+    }
+
+    /// Audit handouts as age unwraps (`[[age]]` rules) instead of secret
+    /// reads.
+    pub fn for_age(mut self) -> Self {
+        self.events = (AuditEvent::Unwrap, AuditEvent::UnwrapRefused);
+        self
     }
 
     /// Whether a rule names `name`.
@@ -305,7 +320,7 @@ impl SecretPolicy {
         let refuse = |reason: &str| {
             let _ = self
                 .sink
-                .record(&audit(AuditEvent::ReadRefused, format!("denied:{reason}")));
+                .record(&audit(self.events.1, format!("denied:{reason}")));
             Err(format!("refused: {reason}"))
         };
         if self.denied() {
@@ -344,7 +359,7 @@ impl SecretPolicy {
             }
             q.push_back(now);
         }
-        if let Err(e) = self.sink.record(&audit(AuditEvent::Read, "ok".into())) {
+        if let Err(e) = self.sink.record(&audit(self.events.0, "ok".into())) {
             tracing::warn!(error = %e, "audit failed; refusing the read");
             return Err("refused: audit failed".into());
         }
@@ -389,6 +404,13 @@ impl Drop for SecretServer {
     }
 }
 
+/// Bind a Unix socket at `path` with `mode`, replacing a stale socket but
+/// never another kind of file.
+#[cfg(unix)]
+pub(crate) fn bind_socket(path: &Path, mode: u32) -> Result<tokio::net::UnixListener> {
+    bind(path, mode)
+}
+
 #[cfg(unix)]
 fn bind(path: &Path, mode: u32) -> Result<tokio::net::UnixListener> {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -405,8 +427,18 @@ fn bind(path: &Path, mode: u32) -> Result<tokio::net::UnixListener> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let listener = tokio::net::UnixListener::bind(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    // Bound under a temporary name and moved into place once its mode is
+    // set, so nobody can connect while it still has the umask's mode.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let listener = tokio::net::UnixListener::bind(&tmp)?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(listener)
 }
 

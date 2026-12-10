@@ -294,7 +294,7 @@ schema! {
         /// answers differ with and without).
         #[serde(default)]
         pub uv: bool,
-        /// The lock private key, wrapped (`labterm_crypto::vault_lock`).
+        /// The lock key's seed, wrapped (`labterm_crypto::vault_lock`).
         pub wrapped: String,
         /// When it was added.
         #[serde(with = "crate::timestamp::serde")]
@@ -311,8 +311,12 @@ schema! {
         pub vault_id: Uuid,
         /// Member.
         pub user_id: Uuid,
-        /// Lock public key (X25519, base64).
+        /// Lock public key (ML-KEM-1024, base64).
         pub public_key: String,
+        /// The member's ML-DSA-87 signature over the lock public key, bound
+        /// to vault and member (`labterm_crypto::vault_lock::sign_lock_public`).
+        /// Sealers check it before sealing to `public_key`.
+        pub public_key_signature: String,
         /// Wrappers of the lock private key; at least one.
         pub wrappers: Vec<VaultLockWrapper>,
         /// Last change.

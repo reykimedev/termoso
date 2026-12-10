@@ -80,6 +80,9 @@ TODO: there is no `.pre-commit-config.yaml` yet, so `pre-commit run --all-files`
 - **Merged by hand, no auto-merge:** PRs that touch keys, signing, sign-in, crypto
   (`crates/labterm-crypto`), the relay, `apps/web` security paths, `.github/workflows/` or release
   and updater config. Say so in the PR.
+- **Security review paths** ([docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)): `crates/labterm-crypto`,
+  vault key handling in `labterm-core` and `labterm-server/src/saml`. The **Security review** check
+  stays red until the maintainer adds the `security-reviewed` label. Agents never add that label.
 - **Releases** follow [docs/RELEASING.md](docs/RELEASING.md): a `v*` tag starts `release.yml`, and every
   commit on `main` gets a devel build. Agents never bump the version (`scripts/bump-version.sh`) or push a tag.
 - **Decisions** that only this repo follows go in `docs/decisions/` (Labterm Web: `docs/web/decisions/`).

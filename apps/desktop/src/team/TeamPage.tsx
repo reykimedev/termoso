@@ -103,6 +103,7 @@ import { InviteDialog, InviteResultRow } from "./InviteDialog";
 import { PersonAvatar, initialsOf } from "./PersonAvatar";
 import { teamRoleHint, teamRoleLabel, vaultRoleLabel, can, canManageMembers } from "./roles";
 import { tr, trn } from "@/i18n";
+import { SETTINGS_MAX_WIDTH } from "@/settings/layout";
 
 /**
  * Settings → Team, laid out like Termius: a compact "My Team" card (Member /
@@ -416,7 +417,7 @@ function TeamView({
 
   if (activity) {
     return (
-      <Stack spacing={1.5} sx={{ maxWidth: 760, mx: "auto", width: "100%" }}>
+      <Stack spacing={1.5} sx={{ maxWidth: SETTINGS_MAX_WIDTH, mx: "auto", width: "100%" }}>
         <Button
           startIcon={<ArrowBackRoundedIcon />}
           onClick={() => setActivity(false)}

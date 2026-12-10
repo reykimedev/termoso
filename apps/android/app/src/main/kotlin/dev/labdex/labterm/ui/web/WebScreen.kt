@@ -8,6 +8,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -277,6 +278,9 @@ private fun openOutside(context: Context, url: String) {
     }
 }
 
+/** The tab's proxy, as WebView names the challenger (no port given). */
+private const val PROXY_HOST = "127.0.0.1"
+
 /** Schemes a page may use for its own content without a network request. */
 private val LOCAL_SCHEMES = setOf("data", "blob", "about")
 
@@ -338,6 +342,18 @@ private fun newWebView(context: Context, tab: WebTabHandle): WebView = WebView(c
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) tab.pageError.value = error.description?.toString() ?: str(R.string.web_open_failed)
+        }
+
+        // The tab's proxy asks for its own password (other apps can reach
+        // its loopback port too). Answer only its challenge: its address and
+        // random realm; a page's own 401 is cancelled as before.
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+            val r = tab.state.value as? WebTabState.Ready
+            if (r != null && realm == r.proxyRealm && host == PROXY_HOST) {
+                handler.proceed(r.proxyUser, r.proxyPassword)
+                return
+            }
+            handler.cancel()
         }
 
         // No "proceed anyway": a certificate the device does not trust is

@@ -1,5 +1,9 @@
 # Relay allowlist: deny by default. Checked on the resolved address.
 # Loopback, link-local (cloud metadata), unspecified and multicast are always denied.
+# CGNAT (100.64.0.0/10, also Tailscale and NetBird) and NAT64 (64:ff9b::/96, 64:ff9b:1::/48) are
+# never covered by a broad rule such as 0.0.0.0/0: allow them with a rule whose cidr lies inside them,
+# for example `- cidr: 100.64.0.0/10`. Behind NAT64 the embedded IPv4 address is checked against the
+# always-denied ranges too.
 deny:
   - 192.0.2.224/28   # the cluster's pod range (example)
   - 192.0.2.240/28   # the cluster's service range (example)

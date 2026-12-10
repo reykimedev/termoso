@@ -23,7 +23,7 @@ permissions:
 jobs:
   android:
     name: android screenshots (emulator)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: write # pushes the pictures to "<branch>-android-shots"

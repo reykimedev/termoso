@@ -292,7 +292,7 @@ list; the source of truth is
 | `LABTERM_DATABASE_URL` | `postgres://labterm:labterm@localhost:5432/labterm` | PostgreSQL |
 | `LABTERM_DATABASE_MAX_CONNECTIONS` | `20` | pool size per replica |
 | `LABTERM_REDIS_URL` / `LABTERM_REDIS_PREFIX` | `redis://127.0.0.1:6379` / `labterm:` | Redis; the prefix lets deployments share one instance |
-| `LABTERM_ADMIN_EMAILS` | empty | comma-separated e-mails granted the admin role on sign-up / sign-in |
+| `LABTERM_ADMIN_EMAILS` | empty | comma-separated e-mails granted the admin role once the address is verified (email code, SSO or a matching invite; without SMTP only while no admin exists) |
 | `LABTERM_OWNER_EMAIL` | empty | the server owner — the only account that can grant or revoke admin and cannot be disabled, demoted or deleted; empty = the first registered account |
 | `LABTERM_TURNSTILE__SITE_KEY` / `LABTERM_TURNSTILE__SECRET_KEY` | empty | Cloudflare Turnstile; when both are set a captcha is required on sign-up, start over, account recovery and on login after 3 failed attempts from one IP. Unset = no captcha |
 | `LABTERM_SERVER_NAME` | `Labterm` | name shown in e-mails and server info |

@@ -32,6 +32,15 @@ pub struct SecretStatus {
     pub expired: bool,
 }
 
+/// One age identity keyd unwraps with. Only its public recipient.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgeStatus {
+    /// Item name.
+    pub name: String,
+    /// `age1...` / `age1pq1...`, or `None` if the item is no age identity.
+    pub recipient: Option<String>,
+}
+
 /// The whole file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -59,6 +68,12 @@ pub struct Status {
     /// `[[secret]]` rules whose secret the vault does not hold.
     #[serde(default)]
     pub missing_secrets: Vec<String>,
+    /// age identities keyd unwraps with.
+    #[serde(default)]
+    pub age: Vec<AgeStatus>,
+    /// `[[age]]` rules whose item the vault does not hold.
+    #[serde(default)]
+    pub missing_age: Vec<String>,
     /// Last refresh, RFC 3339.
     pub updated_at: String,
     /// Why the last refresh failed, if it did.
@@ -118,6 +133,18 @@ impl Status {
         }
         for m in &self.missing_secrets {
             out.push_str(&format!("secret not in the vault: {m}\n"));
+        }
+        if !self.age.is_empty() {
+            out.push_str("age identities:\n");
+            for a in &self.age {
+                match &a.recipient {
+                    Some(r) => out.push_str(&format!("  {}  {r}\n", a.name)),
+                    None => out.push_str(&format!("  {}  NOT AN AGE IDENTITY\n", a.name)),
+                }
+            }
+        }
+        for m in &self.missing_age {
+            out.push_str(&format!("age identity not in the vault: {m}\n"));
         }
         out
     }

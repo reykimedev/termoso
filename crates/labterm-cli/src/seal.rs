@@ -36,9 +36,11 @@ pub const CREDENTIAL_NAME: &str = "enrolment";
 /// What `systemd-creds` seals the enrolment with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seal {
-    /// The TPM alone (the default; a Proxmox VM gets a vTPM).
+    /// The TPM alone (the default on hardware).
     Tpm2,
-    /// The TPM and the host's credential secret: both are needed.
+    /// The TPM and the host's credential secret: both are needed. The
+    /// default in a VM, where the vTPM state is a file on the hypervisor
+    /// that can be copied apart from the disk.
     HostTpm2,
     /// Only `/var/lib/systemd/credential.secret`, on the same disk. A copy
     /// of the disk opens it; use only where there is no TPM.
@@ -75,6 +77,16 @@ impl Seal {
         }
     }
 
+    /// The default `--seal` for a VM (`host+tpm2`) or for hardware (`tpm2`).
+    pub fn default_for(vm: bool) -> Self {
+        if vm { Self::HostTpm2 } else { Self::Tpm2 }
+    }
+
+    /// The default `--seal` on this machine.
+    pub fn for_this_host() -> Self {
+        Self::default_for(is_vm())
+    }
+
     /// A line to print when the choice is weaker than the TPM.
     pub fn warning(self) -> Option<&'static str> {
         match self {
@@ -88,6 +100,22 @@ impl Seal {
         }
     }
 }
+
+/// Whether this is a virtual machine, as `systemd-detect-virt --vm` sees it.
+/// Without the tool, it answers no and the default stays `tpm2`.
+pub fn is_vm() -> bool {
+    Command::new("systemd-detect-virt")
+        .args(["--vm", "--quiet"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Printed after sealing in a VM: the seal can't tell a restored copy from
+/// the original (docs/KEYD.md, "VMs and hypervisor backups").
+pub const VM_BACKUP_NOTE: &str = "note: this is a VM. A hypervisor backup (Proxmox vzdump or PBS) holds both its disk and its vTPM state, and a restored copy opens this enrolment like the original. Encrypt those backups and limit who can restore them; see \"VMs and hypervisor backups\" in docs/KEYD.md.";
 
 /// Runs `systemd-creds`. The path is fixed outside tests.
 #[derive(Debug, Clone)]
@@ -176,6 +204,8 @@ pub struct Paths {
     pub plain: PathBuf,
     /// Sealed credential (`enrolment.cred`).
     pub sealed: PathBuf,
+    /// Recovery copy (`enrolment.recovery`), see [`crate::recovery`].
+    pub recovery: PathBuf,
 }
 
 impl Paths {
@@ -184,6 +214,7 @@ impl Paths {
         Self {
             plain: dir.join("enrolment.json"),
             sealed: dir.join("enrolment.cred"),
+            recovery: dir.join("enrolment.recovery"),
         }
     }
 }
