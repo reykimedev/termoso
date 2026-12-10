@@ -6,10 +6,13 @@ their own Unix users on a host instead of riding on a person's login:
 | Unix user | Mode | What it may do |
 | --- | --- | --- |
 | `agent` | `read` | Any command as this unprivileged user (no sudo). Logs, status, configs it can read. |
-| `agent-adm` | `write` | Root commands through `sudo`, each only with a **command ticket** a configured signer signed for that exact command, host and user. Each ticket runs once. |
+| `agent-adm` | `write` | Root commands through `sudo`, each only with a **command ticket** a configured signer signed for that exact command, host, user and runner key. Each ticket runs once. |
 
 A third mode, `checks`, allows only scripts from `/usr/local/lib/labterm-checks/`
-(run directly, no shell, plain-word arguments).
+(run directly, no shell, plain-word arguments). The folder and every script
+in it must be owned by root and not writable by others, or the shell refuses
+them. Arguments may start with `-`, so a check must treat them as data and
+never pass them on as options.
 
 The users are generic: every agent logs in as `agent` / `agent-adm`. Who acted
 is in the key (`labterm:<account>`) and the ticket (`<agent>/<runner>`, signer),
@@ -99,7 +102,7 @@ ticket_signers = ["<your account id>"]
 # The agent's account id: its keys are never given to any other Unix user.
 accounts = ["<agent account id>"]
 EOF
-chmod 0644 /etc/labterm/host.toml
+chown root:root /etc/labterm/host.toml && chmod 0644 /etc/labterm/host.toml
 
 # Host token (one-time code from the manager's setup snippet)
 install -o labterm -m 0600 /dev/null /etc/labterm/host.token
@@ -125,11 +128,17 @@ Match Group labterm-agent
     DisableForwarding yes
     PermitTTY no
     PermitUserRC no
+    ExposeAuthInfo yes
 ```
 
 The `Match` block goes at the end of `sshd_config`. It keeps the agent shell
 even if a key lands in `~agent-adm/.ssh/authorized_keys` or the user drops
 out of `host.toml`; `ForceCommand` still passes `SSH_ORIGINAL_COMMAND`.
+`ExposeAuthInfo` tells the agent shell which key the session used, which a
+write ticket must name. Don't list `SSH_USER_AUTH` in `AcceptEnv`.
+
+Both tools refuse to start unless `/etc/labterm/host.toml` and `/etc/labterm`
+are owned by root and not writable by others.
 
 Check with `sshd -t` and reload sshd. Keep an existing way in (your own key in
 `authorized_keys`) until a Labterm login works.
@@ -145,14 +154,29 @@ labterm-ticket <base64url ticket JSON> <command>
 as the SSH command for `agent-adm`. The shell checks, in order: a recent
 verified login log in the cache (fetched within `agent.max_answer_age`, with
 a manager checkpoint within `agent.max_checkpoint_age`), the signer is listed and pinned in the log,
-the Ed25519 signature, vault, host, Unix user, the SHA-256 of `<command>`, the
+the Ed25519 signature, vault, host, Unix user, the runner key (the
+`SHA256:` fingerprint the session logged in with, from `ExposeAuthInfo`), the
+SHA-256 of `<command>`, the
 time window (at most 5 minutes, 60 s skew), and that the nonce is unused. Then
 it runs `sudo -n -- /bin/sh -c <command>` with stdin closed and logs the exit
 code. The ticket covers the command text only, so the command gets no input
 from the session.
 
+A ticket's command is at most 8 KiB and holds no control characters except
+newline and tab, so the approver sees all of it. Long commands are logged in
+numbered parts (`cmd[1/3]=…`).
+
 `checks` and `read` commands run with the kernel's no-new-privileges flag:
 `sudo`, `su` and other setuid programs can't raise their rights.
+
+## Cache
+
+`labterm-keys` keeps the last verified answer in `/var/lib/labterm/cache.json`
+and takes a lock on `/var/lib/labterm/.lock` while it works. An answer younger
+than 30 seconds is reused without asking the server. After the first good
+answer it writes `/var/lib/labterm/.initialized`; from then on a missing or
+broken cache means no logins (instead of trusting the server from genesis
+again) until an admin deletes that file.
 
 ## Logs
 
@@ -177,6 +201,7 @@ and ticket nonce, then the exit code. Refusals are logged with the reason.
 
 ## Limits
 
+- One write user per host: `nonce_dir` belongs to it.
 - Anything `agent-adm` runs is root. The ticket, not a command list, is the
   protection.
 - The ticket signs the command text, not the files it reads. A command that
