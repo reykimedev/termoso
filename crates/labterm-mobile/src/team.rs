@@ -1266,6 +1266,42 @@ impl AccountRuntime {
         rotate_with(&api, self.store(), parse_id(&vault_id)?).await?;
         self.refresh_vaults().await
     }
+
+    /// Our suite 1 vaults that can move to CNSA 2.0 keys (`docs/CNSA2.md`).
+    pub async fn vault_upgrades(self: &Arc<Self>) -> Result<Vec<VaultUpgrade>> {
+        let api = self.api().await?;
+        Ok(vault_seal::upgrades(&api, self.store())
+            .await?
+            .into_iter()
+            .map(|u| VaultUpgrade {
+                vault_id: u.vault_id.to_string(),
+                name: u.name,
+                personal: u.personal,
+                waiting_for: u.waiting_for,
+            })
+            .collect())
+    }
+
+    /// Move a vault to suite 2: pull first so every item is here to be
+    /// re-encrypted, rotate, then the refresh re-encrypts and pushes.
+    pub async fn upgrade_vault(self: &Arc<Self>, vault_id: String) -> Result<()> {
+        let id = parse_id(&vault_id)?;
+        self.sync_now().await?;
+        let api = self.api().await?;
+        vault_seal::upgrade(&api, self.store(), id).await?;
+        self.refresh_vaults().await
+    }
+}
+
+/// A suite 1 vault of ours that can move to CNSA 2.0 keys.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VaultUpgrade {
+    pub vault_id: String,
+    pub name: String,
+    /// The personal vault (else a team vault we manage).
+    pub personal: bool,
+    /// Members still without CNSA 2.0 keys; the upgrade waits for them.
+    pub waiting_for: Vec<String>,
 }
 
 /// One periodic access review (`members.view` to see, `members.remove` to decide).

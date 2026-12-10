@@ -28,6 +28,33 @@ final class SettingsModel {
         suite2 = try? repository.app.suite2Status()
     }
 
+    /// Our vaults still on classic keys that can move to CNSA 2.0.
+    private(set) var upgrades: [VaultUpgrade] = []
+    private(set) var upgrading: String?
+    private(set) var notice: String?
+
+    func loadUpgrades() async {
+        let app = repository.app
+        upgrades = await Task.detached { (try? app.vaultUpgrades()) ?? [] }.value
+    }
+
+    /// New vault key sealed with ML-KEM-1024; every item is re-encrypted.
+    func upgrade(_ v: VaultUpgrade) async {
+        let app = repository.app
+        let id = v.vaultId
+        upgrading = id
+        let r: Result<Void, Error> = await Task.detached { Result { try app.upgradeVault(vaultId: id) } }.value
+        upgrading = nil
+        switch r {
+        case .success:
+            notice = "\(v.name) now uses CNSA 2.0 keys"
+            error = nil
+        case .failure(let e):
+            error = userMessage(for: e)
+        }
+        await loadUpgrades()
+    }
+
     func dismissSuite2Nudge() {
         do {
             try repository.app.suite2DismissNudge()

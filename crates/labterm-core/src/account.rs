@@ -484,6 +484,8 @@ pub async fn register(
     // New accounts get their suite 2 seed from the start, in both copies.
     let mut secret = AccountSecret::from_bytes(&pair.secret_bytes())?;
     secret.ensure_seed();
+    // ...and a suite 2 personal vault, whose key is bound to its id.
+    let personal_vault_id = uuid::Uuid::new_v4();
 
     let keys = AccountKeysUpload {
         wrapped_private_key2: kek2
@@ -494,7 +496,12 @@ pub async fn register(
         wrapped_private_key: secret.wrap(&kek, &Aad::account_private_key())?,
         recovery_wrapped_private_key: secret.wrap(&recovery_kek, &Aad::recovery_private_key())?,
         recovery_verifier: recovery.verifier_b64()?,
-        personal_vault_sealed_key: sealed::seal_vault_key_self(&pair, &personal_vault_key)?,
+        personal_vault_sealed_key: sealed::seal_vault_key_self_v2(
+            &secret,
+            &personal_vault_id.to_string(),
+            &personal_vault_key,
+        )?,
+        personal_vault_id: Some(personal_vault_id),
     };
 
     let resp = api

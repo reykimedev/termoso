@@ -343,7 +343,7 @@ export async function register(input: RegisterInput): Promise<RegisterOutput> {
     input.turnstileToken,
   );
   const reg = step.finish(start.opaque_response, start.opaque_response_v2);
-  const keys = createAccountKeys(reg.exportKey);
+  const keys = createAccountKeys(reg.exportKey, crypto.randomUUID());
   const displayName = input.displayName?.trim();
   const resp = await authApi.registerFinish({
     email: input.email,
@@ -360,6 +360,7 @@ export async function register(input: RegisterInput): Promise<RegisterOutput> {
       recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
       recovery_verifier: keys.recoveryVerifier,
       personal_vault_sealed_key: keys.personalVaultSealedKey,
+      personal_vault_id: keys.personalVaultId,
     },
     invite_token: input.inviteToken,
     sso_session: input.ssoSession,
@@ -386,7 +387,7 @@ export async function startOverFinish(
   const step = beginRegistration(password, email);
   const start = await authApi.startOverPasswordStart(token, step.request, step.request2);
   const reg = step.finish(start.opaque_response, start.opaque_response_v2);
-  const keys = createAccountKeys(reg.exportKey);
+  const keys = createAccountKeys(reg.exportKey, crypto.randomUUID());
   const resp = await authApi.startOverFinish({
     token,
     opaque_upload: reg.upload,
@@ -401,6 +402,7 @@ export async function startOverFinish(
       recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
       recovery_verifier: keys.recoveryVerifier,
       personal_vault_sealed_key: keys.personalVaultSealedKey,
+      personal_vault_id: keys.personalVaultId,
     },
   });
   if (resp.status !== "authenticated") {

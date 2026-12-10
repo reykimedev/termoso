@@ -2397,6 +2397,16 @@ export interface Suite2Status {
   recoveryNudge: boolean;
 }
 
+/** A suite 1 vault of ours that can move to CNSA 2.0 keys. */
+export interface VaultUpgrade {
+  vaultId: Uuid;
+  name: string;
+  /** The personal vault (else a team vault we manage). */
+  personal: boolean;
+  /** Members still without CNSA 2.0 keys; the upgrade waits for them. */
+  waitingFor: string[];
+}
+
 export interface MfaStatus {
   totp_enabled: boolean;
   webauthn_credentials: WebauthnCredentialInfo[];

@@ -115,6 +115,7 @@ function VaultDetail({ vault }: { vault: Vault }) {
           )}
         </Alert>
       )}
+      <UpgradeAlert vault={vault} manager={manager} />
       {vault.kind === "personal" ? (
         <Section
           title={tr("Personal vault")}
@@ -140,6 +141,66 @@ function VaultDetail({ vault }: { vault: Vault }) {
         </>
       )}
     </>
+  );
+}
+
+/**
+ * A suite 1 vault we may upgrade: a new key sealed with ML-KEM-1024 (CNSA 2.0, docs/CNSA2.md).
+ * The members' apps re-encrypt every item under it as they sync.
+ */
+function UpgradeAlert({ vault, manager }: { vault: Vault; manager: boolean }) {
+  const qc = useQueryClient();
+  const snack = useSnackbar();
+  const may =
+    (vault.suite ?? 1) < 2 && Boolean(vault.sealed_key) && (manager || vault.kind === "personal");
+  const members = useQuery({
+    queryKey: queryKeys.vaultMembers(vault.id),
+    queryFn: () => vaultsApi.members(vault.id),
+    enabled: may,
+  });
+  const upgrade = useMutation({
+    mutationFn: () => rotateVaultKey(vault, members.data?.members ?? []),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: queryKeys.vaults });
+      await qc.invalidateQueries({ queryKey: queryKeys.vault(vault.id) });
+      await qc.invalidateQueries({ queryKey: queryKeys.vaultMembers(vault.id) });
+      snack.notify(tr("{name} now uses CNSA 2.0 keys", { name: vault.name }));
+    },
+    onError: (e) => {
+      if (!(e instanceof UnlockCancelled)) snack.error(errorMessage(e));
+    },
+  });
+  if (!may || !members.data) return null;
+  const waiting =
+    vault.kind === "personal"
+      ? []
+      : members.data.members
+          .filter((m) => !m.pending && !m.kem_public_key)
+          .map((m) => (m.display_name?.trim() ? m.display_name : m.email));
+  return (
+    <Alert
+      severity="warning"
+      sx={{ mb: 2.5 }}
+      action={
+        <Button
+          color="inherit"
+          size="small"
+          disabled={waiting.length > 0 || upgrade.isPending}
+          onClick={() => upgrade.mutate()}
+        >
+          {upgrade.isPending ? tr("Upgrading…") : tr("Upgrade")}
+        </Button>
+      }
+    >
+      {waiting.length > 0
+        ? tr(
+            "This vault still uses classic keys. It can move to CNSA 2.0 keys once these members have an updated Labterm app: {names}",
+            { names: waiting.join(", ") },
+          )
+        : tr(
+            "This vault still uses classic keys, which a future quantum computer could break from today's copies. Upgrade to CNSA 2.0: a new vault key, and your apps re-encrypt every item as they sync.",
+          )}
+    </Alert>
   );
 }
 

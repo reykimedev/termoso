@@ -89,6 +89,7 @@ async fn register_old(s: &common::TestServer, email: &str) -> (KeyPair, Symmetri
                 &SymmetricKey::generate(),
             )
             .unwrap(),
+            personal_vault_id: None,
         },
         invite_token: None,
         sso_session: None,

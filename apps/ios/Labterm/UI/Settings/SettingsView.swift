@@ -55,7 +55,10 @@ struct SettingsView: View {
                     .navigationTitle(page.title)
                     .navigationBarTitleDisplayMode(.inline)
             }
-            .task { model.load() }
+            .task {
+                model.load()
+                await model.loadUpgrades()
+            }
         }
     }
 
@@ -132,8 +135,9 @@ struct SettingsView: View {
         }
     }
 
-    /// CNSA 2.0 fingerprint, and the suggestion to make a new recovery key
-    /// after this phone gave the account its suite 2 keys.
+    /// CNSA 2.0 fingerprint, the suggestion to make a new recovery key
+    /// after this phone gave the account its suite 2 keys, and the vaults
+    /// still on classic keys with an Upgrade button.
     @ViewBuilder
     private var suite2Section: some View {
         if let s = model.suite2 {
@@ -144,6 +148,30 @@ struct SettingsView: View {
                             .font(.footnote)
                         Button("Done") { model.dismissSuite2Nudge() }
                     }
+                }
+                if model.upgrades.contains(where: { $0.waitingFor.isEmpty }) {
+                    Text("Some of your vaults still use classic keys, which a future quantum computer could break from today's copies. Upgrade them to CNSA 2.0: Labterm makes a new vault key and re-encrypts every item.")
+                        .font(.footnote)
+                }
+                ForEach(model.upgrades, id: \.vaultId) { v in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(v.personal ? "Personal vault" : v.name)
+                            Text(v.waitingFor.isEmpty
+                                 ? "Classic keys (X25519)"
+                                 : "Waiting for an updated Labterm app: \(v.waitingFor.joined(separator: ", "))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(model.upgrading == v.vaultId ? "Upgrading…" : "Upgrade") {
+                            Task { await model.upgrade(v) }
+                        }
+                        .disabled(!v.waitingFor.isEmpty || model.upgrading != nil)
+                    }
+                }
+                if let n = model.notice {
+                    Text(n).font(.footnote).foregroundStyle(.secondary)
                 }
                 LabeledContent("Account fingerprint") {
                     Text(s.shortFingerprint)

@@ -6,4 +6,11 @@
     <string name="suite2_fingerprint_hint">Covers your classic and your CNSA 2.0 (ML-KEM-1024, ML-DSA-87) account keys. Teammates can compare it with what their app shows for you.</string>
     <string name="suite2_recovery_nudge">Your account now has CNSA 2.0 keys. Your recovery key was made before them and cannot restore them: make a new recovery key in your web account.</string>
     <string name="suite2_open_web_account">Open web account</string>
+    <string name="suite2_upgrade_prompt">Some of your vaults still use classic keys, which a future quantum computer could break from today\'s copies. Upgrade them to CNSA 2.0: Labterm makes a new vault key and re-encrypts every item.</string>
+    <string name="suite2_personal_vault">Personal vault</string>
+    <string name="suite2_classic_keys">Classic keys (X25519)</string>
+    <string name="suite2_waiting_for">Waiting for an updated Labterm app: %1$s</string>
+    <string name="suite2_upgrade">Upgrade</string>
+    <string name="suite2_upgrading">Upgrading…</string>
+    <string name="suite2_upgraded">%1$s now uses CNSA 2.0 keys</string>
 </resources>

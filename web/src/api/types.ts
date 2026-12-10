@@ -147,6 +147,8 @@ export interface AccountKeysUpload {
   recovery_wrapped_private_key: string;
   recovery_verifier: string;
   personal_vault_sealed_key: string;
+  /** Client-chosen id; the suite 2 sealed key is bound to it. */
+  personal_vault_id?: string;
   wrapped_private_key2?: string;
 }
 
