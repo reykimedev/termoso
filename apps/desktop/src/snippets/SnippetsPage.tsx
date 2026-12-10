@@ -1100,7 +1100,9 @@ export function SnippetsPage() {
             op.mutate(async () => {
               const saved = await ipc.snippetSave(form);
               setSelectedId(saved.id);
-              return null;
+              return form.id
+                ? tr("Snippet saved")
+                : tr("Snippet “{label}” created", { label: saved.label });
             })
           }
         />
@@ -1124,7 +1126,7 @@ export function SnippetsPage() {
             const id = dialog.snippet.id;
             op.mutate(async () => {
               await ipc.snippetSetTargets(id, hostIds);
-              return null;
+              return tr("Targets saved");
             });
           }}
         />
@@ -1188,7 +1190,7 @@ export function SnippetsPage() {
                 label,
                 parentId: pkg?.parentId ?? null,
               });
-              return null;
+              return pkg ? tr("Package renamed") : tr("Package created");
             });
           }}
         />

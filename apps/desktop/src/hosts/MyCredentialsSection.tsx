@@ -4,7 +4,9 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   FormControlLabel,
+  ListSubheader,
   MenuItem,
   Switch,
   TextField,
@@ -26,11 +28,14 @@ export function MyCredentialsSection({
   vaultId,
   scope,
   targetId,
+  teamUsername,
 }: {
   /** The team vault the host, group or tag is in. */
   vaultId: Uuid;
   scope: OverlayScope;
   targetId: Uuid | null;
+  /** The login the team set (prefills the username when you pick a bare key). */
+  teamUsername?: string;
 }) {
   const vaults = useVaults();
   const team = vaults.data?.find((v) => v.id === vaultId);
@@ -46,6 +51,7 @@ export function MyCredentialsSection({
       teamVaultId={vaultId}
       scope={scope}
       targetId={targetId}
+      teamUsername={teamUsername ?? ""}
       current={overlay.data ?? null}
     />
   );
@@ -56,12 +62,14 @@ function OverlayEditor({
   teamVaultId,
   scope,
   targetId,
+  teamUsername,
   current,
 }: {
   ownVaultId: Uuid;
   teamVaultId: Uuid;
   scope: OverlayScope;
   targetId: Uuid | null;
+  teamUsername: string;
   current: OverlayCard | null;
 }) {
   const qc = useQueryClient();
@@ -69,6 +77,9 @@ function OverlayEditor({
   const identities = useIdentities(ownVaultId);
   const sshKeys = useSshKeys(ownVaultId);
   const [identityId, setIdentityId] = useState<Uuid | null>(current?.identityId ?? null);
+  /** A bare personal key picked instead of a credential: saved as a credential on Save. */
+  const [keyId, setKeyId] = useState<Uuid | null>(null);
+  const [username, setUsername] = useState(teamUsername);
   const [oidcKeyId, setOidcKeyId] = useState<Uuid | null>(current?.oidcKeyId ?? null);
   const [agentForwarding, setAgentForwarding] = useState(current?.agentForwarding ?? false);
   const [forwardX11, setForwardX11] = useState(current?.forwardX11 ?? false);
@@ -79,7 +90,13 @@ function OverlayEditor({
     (i) => !keysOnly || i.sshKeyId !== null || i.hasCertificate || i.sshId,
   );
   const opkssh = (sshKeys.data ?? []).filter((k) => k.opkssh);
+  // Plain keys of yours that no credential wraps yet: offered too, so your keys show up here.
+  const wrapped = new Set((identities.data ?? []).map((i) => i.sshKeyId));
+  const bareKeys = (sshKeys.data ?? []).filter((k) => !k.opkssh && !wrapped.has(k.id));
+  const pickedKey = bareKeys.find((k) => k.id === keyId) ?? null;
+  const nothingOwn = choices.length === 0 && bareKeys.length === 0 && opkssh.length === 0;
   const dirty =
+    keyId !== null ||
     identityId !== (current?.identityId ?? null) ||
     oidcKeyId !== (current?.oidcKeyId ?? null) ||
     agentForwarding !== (current?.agentForwarding ?? false) ||
@@ -101,21 +118,40 @@ function OverlayEditor({
     }
   };
   const save = () =>
-    run(
-      () =>
-        ipc.overlaySave({
-          id: current?.id ?? null,
+    run(async () => {
+      let useIdentity = identityId;
+      if (pickedKey) {
+        // Wrap the key in a credential of your own vault; the overlay links credentials.
+        const user = username.trim();
+        const made = await ipc.identitySave({
+          id: null,
           vaultId: ownVaultId,
-          targetVaultId: teamVaultId,
-          scope,
-          targetId,
-          identityId,
-          oidcKeyId,
-          agentForwarding,
-          forwardX11,
-        }),
-      tr("Your own credentials are linked"),
-    );
+          label: user ? `${pickedKey.label} (${user})` : pickedKey.label,
+          username: user,
+          password: null,
+          totpSecret: null,
+          sshKeyId: pickedKey.id,
+          sshCertificateId: null,
+          sshId: false,
+          sshIdKeyType: null,
+        });
+        void qc.invalidateQueries({ queryKey: ["identities"] });
+        useIdentity = made.id;
+        setIdentityId(made.id);
+        setKeyId(null);
+      }
+      return ipc.overlaySave({
+        id: current?.id ?? null,
+        vaultId: ownVaultId,
+        targetVaultId: teamVaultId,
+        scope,
+        targetId,
+        identityId: useIdentity,
+        oidcKeyId,
+        agentForwarding,
+        forwardX11,
+      });
+    }, tr("Your own credentials are linked"));
   const remove = () =>
     current && run(() => ipc.overlayDelete(current.id), tr("Back to the team's credentials"));
   const confirm = () =>
@@ -133,6 +169,20 @@ function OverlayEditor({
       title={tr("My own credentials")}
       description={description}
       tone={current?.paused ? "warning" : undefined}
+      action={
+        <Chip
+          size="small"
+          color={current?.paused ? "warning" : current ? "primary" : "default"}
+          variant={current ? "filled" : "outlined"}
+          label={
+            current?.paused
+              ? tr("Paused")
+              : current
+                ? tr("Yours in use")
+                : tr("Team credentials in use")
+          }
+        />
+      }
     >
       {current?.paused && (
         <Alert
@@ -149,30 +199,69 @@ function OverlayEditor({
           )}
         </Alert>
       )}
-      <Field
-        label={tr("Credentials")}
-        hint={
-          keysOnly
-            ? tr("Only credentials with a key are offered: the team decides which hosts are in it.")
-            : tr("From your personal vault. Team admins can't see or change them.")
-        }
-      >
-        <TextField
-          select
-          value={identityId ?? ""}
-          onChange={(e) => setIdentityId(e.target.value === "" ? null : e.target.value)}
+      {nothingOwn ? (
+        <Typography variant="body2" color="text.secondary">
+          {tr(
+            "Your personal vault has no keys or credentials yet. Add one in the Keychain of your personal vault, then pick it here.",
+          )}
+        </Typography>
+      ) : (
+        <Field
+          label={tr("Credentials")}
+          hint={
+            keysOnly
+              ? tr(
+                  "Only credentials with a key are offered: the team decides which hosts are in it.",
+                )
+              : tr("From your personal vault. Team admins can't see or change them.")
+          }
         >
-          <MenuItem value="">
-            <em>{tr("None")}</em>
-          </MenuItem>
-          {choices.map((i) => (
-            <MenuItem key={i.id} value={i.id}>
-              {i.label}
-              {i.username ? ` (${i.username})` : ""}
+          <TextField
+            select
+            value={keyId ? `key:${keyId}` : (identityId ?? "")}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith("key:")) {
+                setKeyId(v.slice(4));
+                setIdentityId(null);
+              } else {
+                setKeyId(null);
+                setIdentityId(v === "" ? null : v);
+              }
+            }}
+            slotProps={{ select: { displayEmpty: true } }}
+          >
+            <MenuItem value="">
+              <em>{tr("None (use the team's)")}</em>
             </MenuItem>
-          ))}
-        </TextField>
-      </Field>
+            {choices.length > 0 && <ListSubheader>{tr("Your credentials")}</ListSubheader>}
+            {choices.map((i) => (
+              <MenuItem key={i.id} value={i.id}>
+                {i.label}
+                {i.username ? ` (${i.username})` : ""}
+              </MenuItem>
+            ))}
+            {bareKeys.length > 0 && <ListSubheader>{tr("Your keys")}</ListSubheader>}
+            {bareKeys.map((k) => (
+              <MenuItem key={k.id} value={`key:${k.id}`}>
+                {k.label}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Field>
+      )}
+      {pickedKey && (
+        <Field
+          label={tr("Username")}
+          hint={tr("Saved with the key as a new credential in your personal vault.")}
+        >
+          <TextField
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder={teamUsername || "root"}
+          />
+        </Field>
+      )}
       {opkssh.length > 0 && (
         <Field label={tr("OpenID key (opkssh)")}>
           <TextField
@@ -212,7 +301,7 @@ function OverlayEditor({
         )}
         <Button
           variant="contained"
-          disabled={busy || !dirty || (identityId === null && oidcKeyId === null)}
+          disabled={busy || !dirty || (identityId === null && keyId === null && oidcKeyId === null)}
           onClick={save}
         >
           {current ? tr("Save") : tr("Use my credentials")}

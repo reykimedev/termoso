@@ -92,6 +92,32 @@ export const navStore = createStore<NavState>({
 
 export const useNav = <S>(selector: (s: NavState) => S) => useStore(navStore, selector);
 
+// On terminal tabs the sidebar shrinks to an icon strip; Ctrl+Shift+B (or the strip's
+// expand button) shows the full sidebar there. Remembered per device.
+const NAV_EXPANDED_KEY = "labterm.navExpanded";
+const navExpandedStore = createStore<{ expanded: boolean }>({
+  expanded: (() => {
+    try {
+      return localStorage.getItem(NAV_EXPANDED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })(),
+});
+
+/** Full sidebar on terminal tabs instead of the icon strip. */
+export const useNavExpanded = () => useStore(navExpandedStore, (s) => s.expanded);
+
+export function toggleNavExpanded() {
+  const expanded = !navExpandedStore.get().expanded;
+  navExpandedStore.set({ expanded });
+  try {
+    localStorage.setItem(NAV_EXPANDED_KEY, expanded ? "1" : "0");
+  } catch {
+    // Private mode or storage off: the choice lasts for this window only.
+  }
+}
+
 export function goToSection(section: Section) {
   navStore.set((s) => (s.section === section ? s : { ...s, section }));
   setActiveTab(HOME_TAB);

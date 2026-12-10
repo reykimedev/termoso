@@ -10,6 +10,9 @@ import type {
   ClusterCard,
   ClusterForm,
   Dashboard,
+  PolicyDirection,
+  PolicySource,
+  PolicySourceOptions,
   KubeCandidate,
   FoundTools,
   KubeKind,
@@ -677,6 +680,13 @@ export const overlayConfirm = (id: Uuid) => invoke<OverlayCard>("overlay_confirm
 export const overlayDelete = (id: Uuid) => invoke<null>("overlay_delete", { id });
 export const identityCopyToVault = (id: Uuid, vaultId: Uuid, moveIdentity: boolean) =>
   invoke<IdentityCard>("identity_copy_to_vault", { id, vaultId, moveIdentity });
+/** Move or copy several keys and credentials into one vault at once. */
+export const keychainTransfer = (request: {
+  keyIds: Uuid[];
+  identityIds: Uuid[];
+  vaultId: Uuid;
+  move: boolean;
+}) => invoke<{ keys: number; identities: number }>("keychain_transfer", { request });
 
 export const masterKeyMigrate = () => invoke<MasterKeySource>("master_key_migrate");
 
@@ -1095,6 +1105,15 @@ export const onRdpEvent = (cb: (e: RdpEvent) => void): Promise<UnlistenFn> =>
   listen<RdpEvent>("rdp://event", (ev) => cb(ev.payload));
 export const clusterPolicies = (paneId: Uuid, clusterId: Uuid) =>
   invoke<Dashboard>("cluster_policies", { paneId, clusterId });
+/** Namespaces, pods and labels from the Policies view's last read. */
+export const clusterPolicySources = (paneId: Uuid) =>
+  invoke<PolicySourceOptions>("cluster_policy_sources", { paneId });
+/** What a source may reach (or what may reach it), from the Policies view's last read. */
+export const clusterPolicyReach = (
+  paneId: Uuid,
+  source: PolicySource,
+  direction: PolicyDirection,
+) => invoke<Dashboard>("cluster_policy_reach", { paneId, source, direction });
 export const clusterAlerts = (paneId: Uuid, clusterId: Uuid, tool: ToolRef) =>
   invoke<Dashboard>("cluster_alerts", { paneId, clusterId, tool });
 export const clusterLogs = (
