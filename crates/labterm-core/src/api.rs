@@ -1183,6 +1183,22 @@ impl ApiClient {
         self.put_empty("account/signing-key", req).await
     }
 
+    /// `POST /account/opaque-suite2/start` (needs a fresh step-up).
+    pub async fn opaque_suite2_start(
+        &self,
+        req: &labterm_proto::account::OpaqueSuite2StartRequest,
+    ) -> Result<labterm_proto::account::OpaqueSuite2StartResponse> {
+        self.post("account/opaque-suite2/start", req).await
+    }
+
+    /// `POST /account/opaque-suite2/finish`.
+    pub async fn opaque_suite2_finish(
+        &self,
+        req: &labterm_proto::account::OpaqueSuite2FinishRequest,
+    ) -> Result<()> {
+        self.post_empty("account/opaque-suite2/finish", req).await
+    }
+
     /// `PUT /account/suite2-keys`.
     pub async fn put_suite2_keys(
         &self,
