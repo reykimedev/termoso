@@ -46,6 +46,8 @@ import type {
   AiCommandResponse,
   AiKeyCard,
   AiKeyForm,
+  SecretCard,
+  SecretForm,
   AiStatus,
   AppInfo,
   DebugLogFile,
@@ -1046,6 +1048,10 @@ export const onAiAgentEvent = (cb: (e: AgentEvent) => void): Promise<UnlistenFn>
 export const aiKeysList = () => invoke<AiKeyCard[]>("ai_keys_list");
 export const aiKeysSave = (form: AiKeyForm) => invoke<AiKeyCard>("ai_keys_save", { form });
 export const aiKeysDelete = (id: Uuid) => invoke<null>("ai_keys_delete", { id });
+export const secretsList = (vaultId: Uuid) => invoke<SecretCard[]>("secrets_list", { vaultId });
+export const secretsSave = (form: SecretForm) => invoke<SecretCard>("secrets_save", { form });
+export const secretsDelete = (id: Uuid) => invoke<null>("secrets_delete", { id });
+export const secretsReveal = (id: Uuid) => invoke<string>("secrets_reveal", { id });
 
 // Kubernetes clusters and their dashboards (src-tauri/src/clusters.rs).
 export const clustersList = (vaultId?: Uuid | null) =>

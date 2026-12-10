@@ -2324,6 +2324,33 @@ pub fn ai_keys_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
 }
 
 #[tauri::command]
+pub fn secrets_list(
+    state: State<'_, AppState>,
+    vault_id: Uuid,
+) -> Result<Vec<labterm_client::secrets::SecretCard>> {
+    labterm_client::secrets::list(&*state.store()?, vault_id)
+}
+
+#[tauri::command]
+pub fn secrets_save(
+    state: State<'_, AppState>,
+    form: labterm_client::secrets::SecretForm,
+) -> Result<labterm_client::secrets::SecretCard> {
+    labterm_client::secrets::save(&*state.store()?, form)
+}
+
+#[tauri::command]
+pub fn secrets_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    labterm_client::secrets::delete(&*state.store()?, id)
+}
+
+/// The value, only for copying to the clipboard.
+#[tauri::command]
+pub fn secrets_reveal(state: State<'_, AppState>, id: Uuid) -> Result<String> {
+    labterm_client::secrets::reveal(&*state.store()?, id)
+}
+
+#[tauri::command]
 pub async fn team_vault_create<R: Runtime>(
     app: AppHandle<R>,
     team_id: Uuid,
