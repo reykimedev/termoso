@@ -1385,6 +1385,28 @@ impl From<keychain::KeyPreview> for KeyPreview {
     }
 }
 
+/// The team's member credential a connect waits for a link for.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct UnlinkedCredentialItem {
+    /// The member credential (team vault).
+    pub id: String,
+    pub vault_id: String,
+    pub label: String,
+    /// An admin login: only admin credentials can be linked to it.
+    pub is_admin: bool,
+}
+
+impl From<labterm_client::overlays::UnlinkedCredential> for UnlinkedCredentialItem {
+    fn from(u: labterm_client::overlays::UnlinkedCredential) -> Self {
+        Self {
+            id: u.id.to_string(),
+            vault_id: u.vault_id.to_string(),
+            label: u.label,
+            is_admin: u.is_admin,
+        }
+    }
+}
+
 /// The member's own credentials for a team host, group, tag or whole team
 /// vault (a personal overlay), kept in their personal or local vault.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1522,6 +1544,10 @@ pub struct IdentityDraft {
     /// `None` keeps the stored flag; changing it in a team vault needs the
     /// manager role.
     pub is_admin: Option<bool>,
+    /// Member credential (team vaults only, no secrets); `None` keeps the
+    /// stored flag.
+    #[uniffi(default = None)]
+    pub per_member: Option<bool>,
 }
 
 impl IdentityDraft {
@@ -1539,7 +1565,7 @@ impl IdentityDraft {
             ssh_id: self.ssh_id,
             ssh_id_key_type: self.ssh_id_key_type.map(Into::into),
             is_admin: self.is_admin,
-            per_member: None,
+            per_member: self.per_member,
         })
     }
 }

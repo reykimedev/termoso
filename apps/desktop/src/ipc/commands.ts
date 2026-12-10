@@ -102,6 +102,7 @@ import type {
   IdentityForm,
   OverlayCard,
   OverlayForm,
+  UnlinkedCredential,
   OverlayScope,
   ImportApplyReport,
   ImportKeyFileForm,
@@ -686,6 +687,9 @@ export const overlaysList = () => invoke<OverlayCard[]>("overlays_list");
 export const overlayForTarget = (targetVaultId: Uuid, scope: OverlayScope, targetId: Uuid | null) =>
   invoke<OverlayCard | null>("overlay_for_target", { targetVaultId, scope, targetId });
 export const overlaySave = (form: OverlayForm) => invoke<OverlayCard>("overlay_save", { form });
+/** The team's member credential connecting to a host still needs a link for. */
+export const overlayUnlinkedForHost = (hostId: Uuid, admin: boolean) =>
+  invoke<UnlinkedCredential | null>("overlay_unlinked_for_host", { hostId, admin });
 export const overlayConfirm = (id: Uuid) => invoke<OverlayCard>("overlay_confirm", { id });
 export const overlayDelete = (id: Uuid) => invoke<null>("overlay_delete", { id });
 export const identityCopyToVault = (id: Uuid, vaultId: Uuid, moveIdentity: boolean) =>

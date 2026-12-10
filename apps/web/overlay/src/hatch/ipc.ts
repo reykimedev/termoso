@@ -480,6 +480,7 @@ const commands: Record<string, Handler> = {
   overlays_list: () => overlays.overlayCards(),
   overlay_for_target: (a) => overlays.overlayFor(a.targetVaultId, a.scope, a.targetId ?? null),
   overlay_save: (a) => overlays.overlaySave(a.form),
+  overlay_unlinked_for_host: (a) => overlays.unlinkedForHost(a.hostId, a.admin === true),
   overlay_confirm: (a) => overlays.overlayConfirm(a.id),
   overlay_delete: (a) => overlays.overlayDelete(a.id),
   keys_list: (a) => m.keyCards(a.vaultId ?? null),

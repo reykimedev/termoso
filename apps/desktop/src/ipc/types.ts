@@ -1515,6 +1515,15 @@ export interface IdentityCard {
 export type OverlayScope = "host" | "group" | "tag" | "vault" | "credential";
 
 /** The member's own credentials for team hosts, kept in their personal or local vault. */
+/** The team's member credential a connect waits for a link for. */
+export interface UnlinkedCredential {
+  id: Uuid;
+  vaultId: Uuid;
+  label: string;
+  /** An admin login: only admin credentials can be linked to it. */
+  isAdmin: boolean;
+}
+
 export interface OverlayCard {
   id: Uuid;
   vaultId: Uuid;
@@ -1567,6 +1576,8 @@ export interface IdentityForm {
   sshIdKeyType: SshIdKeyType | null;
   /** `undefined`/`null` keeps the stored flag; in a team vault only managers may change it. */
   isAdmin?: boolean | null;
+  /** Member credential (team vaults only, no secrets); omitted keeps the stored flag. */
+  perMember?: boolean | null;
   /** Windows domain for RDP; omitted keeps the stored one, "" clears it. */
   domain?: string | null;
 }
