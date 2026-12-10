@@ -2200,6 +2200,7 @@
     <string name="failure_timeout">Timed out</string>
     <string name="failure_host_key">Host key</string>
     <string name="failure_auth">Sign-in refused</string>
+    <string name="failure_vpn">VPN network problem</string>
     <string name="failure_closed">Closed by server</string>
     <string name="failure_cancelled">Cancelled</string>
     <string name="failure_other">Failed</string>

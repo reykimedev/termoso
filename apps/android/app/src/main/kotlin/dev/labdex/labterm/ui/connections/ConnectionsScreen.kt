@@ -779,7 +779,7 @@ fun failureLabel(reason: String): String = when (reason) {
     "timeout" -> str(R.string.failure_timeout)
     "host_key" -> str(R.string.failure_host_key)
     "auth" -> str(R.string.failure_auth)
-    "vpn" -> str(R.string.reach_path_vpn)
+    "vpn" -> str(R.string.failure_vpn)
     "closed" -> str(R.string.failure_closed)
     "cancelled" -> str(R.string.failure_cancelled)
     else -> str(R.string.failure_other)
