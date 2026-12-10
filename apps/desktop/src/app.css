@@ -6,12 +6,33 @@ body,
   overflow: hidden;
 }
 
+/* Text people read can be selected and copied (Ctrl+C or right click → Copy). Controls
+   stay unselectable, so clicking and dragging them never highlights their labels. */
 body {
-  user-select: none;
-  -webkit-user-select: none;
+  user-select: text;
+  -webkit-user-select: text;
   cursor: default;
   background: transparent;
   clip-path: inset(0 round var(--window-radius, 10px));
+}
+
+button,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+[role="slider"],
+[role="switch"],
+[draggable="true"],
+.MuiButtonBase-root,
+.MuiChip-root,
+.MuiFormControlLabel-root,
+.MuiInputLabel-root,
+.MuiBackdrop-root,
+svg,
+img {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 input,
