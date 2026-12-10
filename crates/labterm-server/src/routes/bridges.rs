@@ -202,11 +202,13 @@ type BridgeRow = (
     OffsetDateTime,
     Option<OffsetDateTime>,
     Option<String>,
+    Option<OffsetDateTime>,
 );
 
 const SELECT_BRIDGE: &str = "SELECT b.id, b.name, b.kind, b.device_id, b.public_key, b.kem_public_key, b.created_at,
         (SELECT max(s.last_used_at) FROM sessions s WHERE s.bridge_id = b.id AND s.last_used_at > s.created_at),
-        d.last_ip
+        d.last_ip,
+        (SELECT max(s.expires_at) FROM sessions s WHERE s.bridge_id = b.id AND s.revoked_at IS NULL)
      FROM bridges b JOIN devices d ON d.id = b.device_id";
 
 async fn load_all(state: &AppState, user_id: Uuid) -> ApiResult<Vec<Bridge>> {
@@ -231,6 +233,7 @@ async fn load_all(state: &AppState, user_id: Uuid) -> ApiResult<Vec<Bridge>> {
                 created_at,
                 last_used_at,
                 last_ip,
+                token_expires_at,
             )| Bridge {
                 id,
                 name,
@@ -246,6 +249,7 @@ async fn load_all(state: &AppState, user_id: Uuid) -> ApiResult<Vec<Bridge>> {
                 created_at,
                 last_used_at,
                 last_ip,
+                token_expires_at,
             },
         )
         .collect())
@@ -505,6 +509,50 @@ pub async fn revoke(
     Ok(NoContent)
 }
 
+/// Give an API bridge a new token and end its old ones, for example before
+/// the old one expires. A keyd device can't take a new token (it is sealed
+/// into its enrolment); enrol a new device instead (docs/KEYD.md).
+#[utoipa::path(post, path = "/api/v1/account/bridges/{id}/token", tag = "bridges",
+    params(("id" = Uuid, Path)), responses((status = 200, body = RenewBridgeTokenResponse)))]
+pub async fn renew_token(
+    State(state): State<AppState>,
+    StepUp(auth): StepUp,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<RenewBridgeTokenResponse>> {
+    enabled(&state)?;
+    let bridge = load_one(&state, auth.user_id(), id).await?;
+    if bridge.kind == BridgeKind::Keyd {
+        return Err(Error::bad_request(
+            "A keyd device can't take a new token: enrol a new device and revoke this one",
+        ));
+    }
+    session::revoke_bridge_sessions(&state, auth.user_id(), id).await?;
+    let token = session::issue_bridge(&state, auth.user_id(), bridge.device_id, id).await?;
+    users::security_event(
+        &state,
+        auth.user_id(),
+        "bridge_token_renewed",
+        Some(auth.device_id()),
+        auth.ip.as_deref(),
+        auth.user_agent.as_deref(),
+        Some(serde_json::json!({ "bridge_id": id, "name": bridge.name })),
+    )
+    .await?;
+    for v in &bridge.vaults {
+        if let Some(team_id) = v.team_id {
+            audit::record(
+                &state.db,
+                audit::Entry::new(team_id, &auth, "bridge.token_renewed")
+                    .vault(v.vault_id)
+                    .details(serde_json::json!({ "bridge_id": id, "name": bridge.name })),
+            )
+            .await;
+        }
+    }
+    let bridge = load_one(&state, auth.user_id(), id).await?;
+    Ok(Json(RenewBridgeTokenResponse { bridge, token }))
+}
+
 /// What a bridge learns about itself with its own token.
 #[utoipa::path(get, path = "/api/v1/bridge/me", tag = "bridges",
     responses((status = 200, body = BridgeSelf)))]
@@ -521,5 +569,6 @@ pub async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Bri
         user_id: auth.user_id(),
         device_id: b.device_id,
         vaults: b.vaults,
+        token_expires_at: Some(auth.session.expires_at),
     }))
 }

@@ -32,6 +32,7 @@ import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import HubOutlinedIcon from "@mui/icons-material/HubOutlined";
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorMessage } from "@/api/client";
 import { bridgesApi, vaultsApi } from "@/api/endpoints";
@@ -332,6 +333,63 @@ function CredentialsDialog({
   );
 }
 
+const TOKEN_WARNING_DAYS = 30;
+
+function tokenExpiresSoon(b: Bridge): boolean {
+  if (!b.token_expires_at) return false;
+  return Date.parse(b.token_expires_at) - Date.now() < TOKEN_WARNING_DAYS * 24 * 3600 * 1000;
+}
+
+/** Shows a renewed bridge token once; the old token already stopped working. */
+function RenewedTokenDialog({
+  token,
+  bridge,
+  onClose,
+}: {
+  token: string;
+  bridge: Bridge;
+  onClose: () => void;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const file = credentialsFileName(bridge);
+  return (
+    <Dialog open maxWidth="sm" fullWidth>
+      <DialogTitle>{tr("New bridge token")}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Alert severity="warning">
+            {trx(
+              "This token is shown {v1}, and the old one has stopped working. Put it in the {v2} field of {v3} and restart the bridge.",
+              {
+                v1: <strong>{tr("once")}</strong>,
+                v2: <code>{tr("token")}</code>,
+                v3: <code>{file}</code>,
+              },
+            )}
+          </Alert>
+          <CopyField value={token} />
+          {bridge.token_expires_at && (
+            <Typography variant="body2" color="text.secondary">
+              {tr("Valid until {v1}", { v1: formatDateTime(bridge.token_expires_at) })}
+            </Typography>
+          )}
+          <FormControlLabel
+            control={
+              <Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            }
+            label={tr("I have updated the bridge")}
+          />
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button variant="contained" onClick={onClose} disabled={!confirmed}>
+          {tr("Done")}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 /** Add/remove vaults or re-seal after a rotation; every kept vault is re-sealed with its current key. */
 function EditVaultsDialog({
   bridge,
@@ -410,6 +468,7 @@ export function BridgesPage() {
   const [issued, setIssued] = useState<{ creds: BridgeCredentials; bridge: Bridge } | null>(null);
   const [editing, setEditing] = useState<Bridge | null>(null);
   const [revoking, setRevoking] = useState<Bridge | null>(null);
+  const [renewed, setRenewed] = useState<{ token: string; bridge: Bridge } | null>(null);
   const [creatingKeyd, setCreatingKeyd] = useState(false);
   const [enrolment, setEnrolment] = useState<{ enrolment: KeydEnrolment; bridge: Bridge } | null>(
     null,
@@ -423,6 +482,17 @@ export function BridgesPage() {
       setRevoking(null);
       await refresh();
       snack.notify(tr("Bridge revoked"));
+    },
+    onError: (e) => {
+      if (!(e instanceof UnlockCancelled)) snack.error(errorMessage(e));
+    },
+  });
+
+  const renew = useMutation({
+    mutationFn: (id: string) => withStepUp(() => bridgesApi.renewToken(id)),
+    onSuccess: async (r) => {
+      setRenewed({ token: r.token, bridge: r.bridge });
+      await refresh();
     },
     onError: (e) => {
       if (!(e instanceof UnlockCancelled)) snack.error(errorMessage(e));
@@ -503,6 +573,17 @@ export function BridgesPage() {
                               </IconButton>
                             </Tooltip>
                           )}
+                          {!keyd && (
+                            <Tooltip title={tr("New token")}>
+                              <IconButton
+                                onClick={() => renew.mutate(b.id)}
+                                disabled={renew.isPending}
+                                aria-label={tr("New token")}
+                              >
+                                <AutorenewRoundedIcon />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title={tr("Revoke bridge")}>
                             <IconButton
                               edge="end"
@@ -559,6 +640,22 @@ export function BridgesPage() {
                                 />
                               </Tooltip>
                             )}
+                            {tokenExpiresSoon(b) && (
+                              <Chip
+                                size="small"
+                                color="warning"
+                                label={
+                                  keyd
+                                    ? tr("Token expires {v1}: enrol a new device", {
+                                        v1: formatRelative(b.token_expires_at),
+                                      })
+                                    : tr("Token expires {v1}", {
+                                        v1: formatRelative(b.token_expires_at),
+                                      })
+                                }
+                                onClick={keyd ? undefined : () => renew.mutate(b.id)}
+                              />
+                            )}
                             {!keyd && pending.length > 0 && (
                               <Chip
                                 size="small"
@@ -587,6 +684,10 @@ export function BridgesPage() {
                                 v2: " · ",
                                 v3: formatDateTime(b.created_at),
                               })}
+                              {b.token_expires_at &&
+                                tr(" · Token valid until {v1}", {
+                                  v1: formatDateTime(b.token_expires_at),
+                                })}
                             </Typography>
                             <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", mt: 1 }}>
                               {b.vaults.length === 0 && (
@@ -642,7 +743,7 @@ export function BridgesPage() {
             </li>
             <li>
               {tr(
-                "Revoking a bridge kills its token at once. After a vault key rotation the bridge pauses writes to that vault until you re-seal the new key here.",
+                "A bridge token works for a year; take a new one here before it ends. Revoking a bridge kills its token at once. After a vault key rotation the bridge pauses writes to that vault until you re-seal the new key here.",
               )}
             </li>
           </ol>
@@ -654,6 +755,13 @@ export function BridgesPage() {
         </Typography>
       </Section>
 
+      {renewed && (
+        <RenewedTokenDialog
+          token={renewed.token}
+          bridge={renewed.bridge}
+          onClose={() => setRenewed(null)}
+        />
+      )}
       {creating && (
         <CreateBridgeDialog
           vaults={eligible}

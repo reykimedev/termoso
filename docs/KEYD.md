@@ -337,6 +337,9 @@ alive and what it did.
 ## 7. Revocation and rotation
 
 - **Revoke the device** in the cabinet: the token dies at once.
+- **Token expiry:** a keyd token works for a year, like a bridge token. It is sealed into the
+  enrolment, so it can't be swapped for a new one: the cabinet warns 30 days before the end, and
+  you enrol a new device and revoke the old one.
 - **Rotate the vault key** (any manager): keyd can no longer read new items. keyd sees the new key
   version, stops serving and says "enrol a new keyd device"; the cabinet marks the device the same
   way. A device is never re-sealed to a new key: enrol a new one and revoke the old one.
