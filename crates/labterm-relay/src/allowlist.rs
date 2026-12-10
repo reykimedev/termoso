@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 /// Never dialled, whatever the allowlist says: the relay's own host, link-local (cloud metadata
 /// lives there), unspecified and multicast. The cluster's pod and service ranges are added from config.
+/// See also [`EXPLICIT_ONLY`].
 const ALWAYS_DENIED: &[&str] = &[
     "127.0.0.0/8",
     "::1/128",
@@ -16,6 +17,14 @@ const ALWAYS_DENIED: &[&str] = &[
     "224.0.0.0/4",
     "ff00::/8",
 ];
+
+/// Shared address space (CGNAT, also Tailscale and NetBird) and NAT64 prefixes. These can lead
+/// into another network than the one the allowlist was written for, so a broad rule such as
+/// `0.0.0.0/0` or `::/0` never covers them: only a rule whose `cidr` lies inside one of them does.
+const EXPLICIT_ONLY: &[&str] = &["100.64.0.0/10", "64:ff9b::/96", "64:ff9b:1::/48"];
+
+/// The well-known NAT64 prefix (RFC 6052), whose last 32 bits are the IPv4 address dialled.
+const NAT64_WELL_KNOWN: &str = "64:ff9b::/96";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +68,7 @@ pub enum Verdict {
 
 pub struct Allowlist {
     deny: Vec<IpNet>,
+    explicit_only: Vec<IpNet>,
     allow: Vec<Rule>,
 }
 
@@ -73,8 +83,13 @@ impl Allowlist {
             .map(|s| s.parse().expect("static range"))
             .collect();
         deny.extend(file.deny);
+        let explicit_only = EXPLICIT_ONLY
+            .iter()
+            .map(|s| s.parse().expect("static range"))
+            .collect();
         Ok(Self {
             deny,
+            explicit_only,
             allow: file.allow,
         })
     }
@@ -100,8 +115,17 @@ impl Allowlist {
         if self.deny.iter().any(|n| n.contains(&ip)) {
             return Verdict::Denied;
         }
+        // A NAT64 gateway dials the IPv4 address in the low 32 bits, so that address must pass
+        // the deny list too (`64:ff9b::7f00:1` is 127.0.0.1 behind the gateway).
+        if let Some(v4) = nat64_target(ip)
+            && self.deny.iter().any(|n| n.contains(&IpAddr::V4(v4)))
+        {
+            return Verdict::Denied;
+        }
+        let special = self.explicit_only.iter().find(|n| n.contains(&ip));
         let ok = self.allow.iter().any(|r| {
             r.cidr.contains(&ip)
+                && special.is_none_or(|s| s.contains(&r.cidr))
                 && r.ports.contains(&port)
                 && (r.groups.is_empty() || r.groups.iter().any(|g| groups.contains(g)))
         });
@@ -111,6 +135,16 @@ impl Allowlist {
             Verdict::NotListed
         }
     }
+}
+
+fn nat64_target(ip: IpAddr) -> Option<std::net::Ipv4Addr> {
+    let IpAddr::V6(v6) = ip else { return None };
+    let prefix: IpNet = NAT64_WELL_KNOWN.parse().expect("static range");
+    if !prefix.contains(&ip) {
+        return None;
+    }
+    let o = v6.octets();
+    Some(std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]))
 }
 
 #[cfg(test)]
@@ -176,6 +210,36 @@ allow:
             assert_eq!(wide.check(ip(a), 22, &[]), Verdict::Denied, "{a}");
         }
         assert_eq!(wide.check(ip("192.0.2.1"), 22, &[]), Verdict::Allowed);
+    }
+
+    #[test]
+    fn cgnat_and_nat64_need_a_rule_that_names_them() {
+        let wide = Allowlist::from_yaml("allow:\n  - cidr: 0.0.0.0/0\n  - cidr: ::/0\n").unwrap();
+        for a in [
+            "100.64.0.1",
+            "100.127.255.254",
+            "64:ff9b::c000:201",
+            "64:ff9b:1::1",
+        ] {
+            assert_eq!(wide.check(ip(a), 22, &[]), Verdict::NotListed, "{a}");
+        }
+        let named =
+            Allowlist::from_yaml("allow:\n  - cidr: 100.100.0.0/16\n  - cidr: 64:ff9b::/96\n")
+                .unwrap();
+        assert_eq!(named.check(ip("100.100.1.2"), 22, &[]), Verdict::Allowed);
+        assert_eq!(named.check(ip("100.64.0.1"), 22, &[]), Verdict::NotListed);
+        assert_eq!(
+            named.check(ip("64:ff9b::c000:201"), 22, &[]),
+            Verdict::Allowed
+        );
+    }
+
+    #[test]
+    fn nat64_cannot_reach_always_denied_ipv4() {
+        let named = Allowlist::from_yaml("allow:\n  - cidr: 64:ff9b::/96\n").unwrap();
+        for a in ["64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::e000:1"] {
+            assert_eq!(named.check(ip(a), 22, &[]), Verdict::Denied, "{a}");
+        }
     }
 
     #[test]
