@@ -71,8 +71,8 @@ TODO: there is no `.pre-commit-config.yaml` yet, so `pre-commit run --all-files`
   in `deploy/.env.example` and the README table.
 - **Database changes** are new numbered files in `crates/labterm-server/migrations/`; never edit an applied one.
 - **UI text is English only**, through `tr()` / `trn()` / `trx()` or `values/strings.xml`. No locale
-  files or language picker. This differs from the handbook's "German and English from day one":
-  Labterm keeps Termoso's rule.
+  files or language picker. This differs from the handbook's "German and English from day one"
+  on purpose: Labterm keeps Termoso's rule (Mike, 2026-12-10).
 - **Logs** never hold passwords, tokens, key material or host addresses.
 - **Examples** in code, tests, docs and screenshots use `example.com` and `192.0.2.0/24`. Labterm's own
   public names (`labdex.dev`, `term.labdex.dev`, `sync.labdex.dev`) and Termoso's (`termoso.dev`) are
