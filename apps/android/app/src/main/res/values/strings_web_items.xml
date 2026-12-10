@@ -18,4 +18,5 @@
     <string name="web_item_remove">Remove</string>
     <string name="web_item_delete_title">Delete web link?</string>
     <string name="web_item_delete_body">%1$s will be removed from the vault.</string>
+    <string name="web_item_gone">This web link is no longer in the vault.</string>
 </resources>
