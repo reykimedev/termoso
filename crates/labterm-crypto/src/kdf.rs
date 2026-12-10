@@ -1,4 +1,6 @@
-//! HKDF-SHA256 based key derivation with domain-separated labels.
+//! HKDF-SHA256 based key derivation with domain-separated labels, and the
+//! HKDF-SHA-384 `labterm/v2/...` labels that replace some of them
+//! (decision 0003, [`LabelV2`]).
 
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -50,6 +52,45 @@ impl Label {
         };
         format!("{PROTOCOL_VERSION}/{name}").into_bytes()
     }
+}
+
+/// Suite 2 labels (CNSA 2.0, decision 0003): HKDF-SHA-384 with an empty salt
+/// and `info = labterm/v2/<name>[/<context>]`. Each replaces the [`Label`] of
+/// the same name when the thing it wraps is next written. Envelopes under the
+/// old labels are already v2 (AES-256-GCM) too, so the envelope does not say
+/// which label made its key: readers try the v2 key, then the v1 one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelV2 {
+    /// KEK derived from the recovery mnemonic (`recovery_wrapped_private_key`).
+    RecoveryKek,
+    /// Key that wraps the device master key under an unlock factor's secret.
+    UnlockFactorKek,
+}
+
+impl LabelV2 {
+    fn name(self) -> &'static str {
+        match self {
+            LabelV2::RecoveryKek => "recovery-kek",
+            LabelV2::UnlockFactorKek => "unlock-factor-kek",
+        }
+    }
+}
+
+/// Derive a 32-byte suite 2 key from `ikm` for `label`, with an optional
+/// context appended to the info string as in [`derive_key_with_context`].
+pub fn derive_key_v2(
+    ikm: &[u8],
+    label: LabelV2,
+    context: &[u8],
+) -> Result<SymmetricKey, CryptoError> {
+    let mut info = format!("{}/{}", crate::suite2::NAMESPACE, label.name()).into_bytes();
+    if !context.is_empty() {
+        info.push(b'/');
+        info.extend_from_slice(context);
+    }
+    let mut out = zeroize::Zeroizing::new([0u8; 32]);
+    crate::suite2::hkdf(ikm, &[], &info, out.as_mut_slice())?;
+    Ok(SymmetricKey::from_bytes(*out))
 }
 
 /// Argon2id parameters for password-derived keys (portable backups).
@@ -132,6 +173,25 @@ mod tests {
         assert_ne!(a.as_bytes(), b.as_bytes());
         let c = derive_key_with_context(&ikm, Label::AccountKek, b"x").unwrap();
         assert_ne!(a.as_bytes(), c.as_bytes());
+    }
+
+    #[test]
+    fn v2_labels_are_hkdf_sha384_and_differ_from_v1() {
+        let ikm = [7u8; 32];
+        let v2 = derive_key_v2(&ikm, LabelV2::RecoveryKek, &[]).unwrap();
+        let mut want = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha384>::new(Some(&[]), &ikm)
+            .expand(b"labterm/v2/recovery-kek", &mut want)
+            .unwrap();
+        assert_eq!(v2.as_bytes(), &want);
+        let v1 = derive_key(&ikm, Label::RecoveryKek).unwrap();
+        assert_ne!(v1.as_bytes(), v2.as_bytes());
+        let f = derive_key_v2(&ikm, LabelV2::UnlockFactorKek, b"x").unwrap();
+        let mut want = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha384>::new(Some(&[]), &ikm)
+            .expand(b"labterm/v2/unlock-factor-kek/x", &mut want)
+            .unwrap();
+        assert_eq!(f.as_bytes(), &want);
     }
 
     #[test]
