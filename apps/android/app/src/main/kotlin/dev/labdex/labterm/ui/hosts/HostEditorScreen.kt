@@ -162,6 +162,7 @@ fun HostEditorScreen(
     }
     LaunchedEffect(state.saved) {
         if (!state.saved) return@LaunchedEffect
+        state.savedMessage?.let(shell::notify)
         onClose()
         val id = state.savedId
         val next = afterSave
@@ -397,7 +398,7 @@ private fun HostForm(
             SshSection(state, draft, vm, inherited, identity)
             draft.id?.let { id ->
                 Spacer(Modifier.height(16.dp))
-                MyCredentialsCard(shell, draft.vaultId, OVERLAY_SCOPE_HOST, id)
+                MyCredentialsCard(shell, draft.vaultId, OVERLAY_SCOPE_HOST, id, teamUsername = draft.username.ifBlank { inherited?.username.orEmpty() })
             }
         }
 

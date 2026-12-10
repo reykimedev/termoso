@@ -78,7 +78,7 @@ class KeyDetailViewModel(private val repo: VaultRepository, private val id: Stri
         }
     }
 
-    fun rename(label: String) = mutate(null) { repo.write { renameKey(id, label.trim()) } }
+    fun rename(label: String) = mutate(str(R.string.feedback_key_renamed)) { repo.write { renameKey(id, label.trim()) } }
 
     fun changePassphrase(current: String?, next: String?, remember: Boolean) =
         mutate(if (next == null) str(R.string.passphrase_removed) else str(R.string.passphrase_changed)) {

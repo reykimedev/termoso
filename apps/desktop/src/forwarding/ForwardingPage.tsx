@@ -226,6 +226,7 @@ export function ForwardingPage() {
       invalidate();
       setSelectedId(card.id);
       setPanel({ mode: "edit", id: card.id, form: ruleToForm(card) });
+      snackbar.saved(tr("Rule saved"));
     },
     onError: (e) => snackbar.error(errorMessage(e)),
   });

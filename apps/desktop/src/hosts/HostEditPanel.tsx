@@ -1148,7 +1148,12 @@ function HostEditor({
           )}
 
           {form.ssh && hostId && (
-            <MyCredentialsSection vaultId={vaultId} scope="host" targetId={hostId} />
+            <MyCredentialsSection
+              vaultId={vaultId}
+              scope="host"
+              targetId={hostId}
+              teamUsername={form.username !== "" ? form.username : (inh?.username ?? "")}
+            />
           )}
 
           {form.ssh &&

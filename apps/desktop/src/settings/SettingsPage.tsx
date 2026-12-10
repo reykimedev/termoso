@@ -207,7 +207,7 @@ function PreferencesPage({
     if (!settings.data) return;
     save.mutate(
       { ...settings.data, ...patch },
-      { onError: (e) => snackbar.error(errorMessage(e)) },
+      { onSuccess: () => snackbar.saved(), onError: (e) => snackbar.error(errorMessage(e)) },
     );
   };
 

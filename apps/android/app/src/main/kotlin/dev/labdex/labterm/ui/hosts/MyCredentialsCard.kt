@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +29,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.userMessage
+import dev.labdex.labterm.ui.components.FormField
 import dev.labdex.labterm.ui.components.SectionCard
+import dev.labdex.labterm.core.IdentityDraft
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.core.IdentityItem
 import dev.labdex.labterm.core.KeyItem
@@ -47,6 +51,8 @@ private data class OverlayLoad(
     val current: OverlayItem?,
     val identities: List<IdentityItem>,
     val openIdKeys: List<KeyItem>,
+    /** Plain keys of yours no credential wraps yet; picking one makes a credential on save. */
+    val bareKeys: List<KeyItem>,
 )
 
 /**
@@ -60,12 +66,16 @@ fun MyCredentialsCard(
     teamVaultId: String,
     scope: String,
     targetId: String?,
+    /** The login the team set; prefills the username when you pick a bare key. */
+    teamUsername: String = "",
 ) {
     val coroutines = rememberCoroutineScope()
     var load by remember(teamVaultId, scope, targetId) { mutableStateOf<OverlayLoad?>(null) }
     var identityId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
     var adminId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
     var openIdKeyId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
+    var keyId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
+    var username by remember(teamVaultId, scope, targetId) { mutableStateOf(teamUsername) }
     var agentForwarding by remember(teamVaultId, scope, targetId) { mutableStateOf(false) }
     var forwardX11 by remember(teamVaultId, scope, targetId) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -84,17 +94,22 @@ fun MyCredentialsCard(
                     ?: vaults.firstOrNull { it.kind == VaultKind.PERSONAL }?.id
                     ?: vaults.firstOrNull { it.kind == VaultKind.LOCAL }?.id
                     ?: return@read null
+                val ids = identities(own)
+                val keys = keys(own)
+                val wrapped = ids.mapNotNull { it.sshKeyId }.toSet()
                 OverlayLoad(
                     ownVaultId = own,
                     current = current,
-                    identities = identities(own),
-                    openIdKeys = keys(own).filter { it.keyType == "opkssh" },
+                    identities = ids,
+                    openIdKeys = keys.filter { it.keyType == "opkssh" },
+                    bareKeys = keys.filter { it.keyType != "opkssh" && it.id !in wrapped },
                 )
             }
         }.onSuccess { l ->
             load = l
             identityId = l?.current?.identityId
             adminId = l?.current?.adminIdentityId
+            keyId = null
             openIdKeyId = l?.current?.oidcKeyId
             agentForwarding = l?.current?.agentForwarding ?: false
             forwardX11 = l?.current?.forwardX11 ?: false
@@ -122,7 +137,23 @@ fun MyCredentialsCard(
 
     SectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.overlay_title), style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.overlay_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                AssistChip(
+                    onClick = {},
+                    label = {
+                        Text(
+                            stringResource(
+                                when {
+                                    current?.paused == true -> R.string.overlay_status_paused
+                                    current != null -> R.string.overlay_status_mine
+                                    else -> R.string.overlay_status_team
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
             Text(
                 stringResource(
                     when (scope) {
@@ -146,19 +177,38 @@ fun MyCredentialsCard(
                     onClick = { run({ shell.repo.write { confirmOverlay(current.id) } }, linkedMessage) },
                 ) { Text(stringResource(R.string.overlay_use_again)) }
             }
-            Picker(
-                label = stringResource(R.string.overlay_credentials),
-                selected = choices.firstOrNull { it.id == identityId }?.let { i ->
-                    if (i.username.isBlank()) i.label else "${i.label} (${i.username})"
-                },
-                options = choices.map { it.id to if (it.username.isBlank()) it.label else "${it.label} (${it.username})" },
-                onPick = { identityId = it },
-            )
-            Text(
-                stringResource(if (keysOnly) R.string.overlay_keys_only else R.string.overlay_private),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            val pickedKey = l.bareKeys.firstOrNull { it.id == keyId }
+            if (choices.isEmpty() && adminChoices.isEmpty() && l.bareKeys.isEmpty() && l.openIdKeys.isEmpty()) {
+                Text(
+                    stringResource(R.string.overlay_nothing_own),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                CredentialPicker(
+                    label = stringResource(R.string.overlay_credentials),
+                    selected = pickedKey?.label ?: choices.firstOrNull { it.id == identityId }?.let { i ->
+                        if (i.username.isBlank()) i.label else "${i.label} (${i.username})"
+                    },
+                    credentials = choices.map { it.id to if (it.username.isBlank()) it.label else "${it.label} (${it.username})" },
+                    keys = l.bareKeys.map { it.id to it.label },
+                    onPickCredential = { identityId = it; keyId = null },
+                    onPickKey = { keyId = it; identityId = null },
+                )
+                Text(
+                    stringResource(if (keysOnly) R.string.overlay_keys_only else R.string.overlay_private),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (pickedKey != null) {
+                FormField(username, { username = it }, stringResource(R.string.username), placeholder = teamUsername.ifBlank { "root" })
+                Text(
+                    stringResource(R.string.overlay_key_username_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (adminChoices.isNotEmpty() || adminId != null) {
                 Picker(
                     label = stringResource(R.string.admin_credential),
@@ -192,8 +242,10 @@ fun MyCredentialsCard(
                     ) { Text(stringResource(R.string.overlay_use_team)) }
                 }
                 Button(
-                    enabled = !busy && (identityId != null || openIdKeyId != null || adminId != null),
+                    enabled = !busy && (identityId != null || keyId != null || openIdKeyId != null || adminId != null),
                     onClick = {
+                        val key = l.bareKeys.firstOrNull { it.id == keyId }
+                        val user = username.trim()
                         val draft = OverlayDraft(
                             id = current?.id,
                             vaultId = l.ownVaultId,
@@ -206,7 +258,27 @@ fun MyCredentialsCard(
                             agentForwarding = agentForwarding,
                             forwardX11 = forwardX11,
                         )
-                        run({ shell.repo.write { saveOverlay(draft) } }, linkedMessage)
+                        run({
+                            shell.repo.write {
+                                // A bare key becomes a credential of your own vault first.
+                                val ident = key?.let {
+                                    saveIdentity(
+                                        IdentityDraft(
+                                            id = null,
+                                            vaultId = l.ownVaultId,
+                                            label = if (user.isEmpty()) it.label else "${it.label} ($user)",
+                                            username = user,
+                                            password = null,
+                                            totpSecret = null,
+                                            sshKeyId = it.id,
+                                            sshId = false,
+                                            sshIdKeyType = null,
+                                        ),
+                                    ).id
+                                }
+                                saveOverlay(if (ident != null) draft.copy(identityId = ident) else draft)
+                            }
+                        }, linkedMessage)
                     },
                 ) { Text(stringResource(if (current == null) R.string.overlay_use_mine else R.string.save)) }
             }
@@ -247,4 +319,55 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         Text(label, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+/** Picker with your credentials, then your plain keys, each under its own heading. */
+@Composable
+private fun CredentialPicker(
+    label: String,
+    selected: String?,
+    credentials: List<Pair<String, String>>,
+    keys: List<Pair<String, String>>,
+    onPickCredential: (String?) -> Unit,
+    onPickKey: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        Box {
+            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(selected ?: stringResource(R.string.overlay_none_team))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.overlay_none_team)) },
+                    onClick = { onPickCredential(null); open = false },
+                )
+                if (credentials.isNotEmpty()) {
+                    HorizontalDivider()
+                    MenuHeading(stringResource(R.string.overlay_your_credentials))
+                    credentials.forEach { (id, name) ->
+                        DropdownMenuItem(text = { Text(name) }, onClick = { onPickCredential(id); open = false })
+                    }
+                }
+                if (keys.isNotEmpty()) {
+                    HorizontalDivider()
+                    MenuHeading(stringResource(R.string.overlay_your_keys))
+                    keys.forEach { (id, name) ->
+                        DropdownMenuItem(text = { Text(name) }, onClick = { onPickKey(id); open = false })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuHeading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }

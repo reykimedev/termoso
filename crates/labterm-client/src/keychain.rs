@@ -1598,6 +1598,7 @@ mod tests {
         save_identity(
             store,
             &IdentityForm {
+                is_admin: None,
                 id: None,
                 vault_id: vault,
                 label: label.into(),
