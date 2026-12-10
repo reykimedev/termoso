@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -130,27 +131,39 @@ func peerDomain(fqdn string) string {
 }
 
 // tunnelLookup asks servers for name's A and AAAA records over dial (UDP
-// through the tunnel). IPv4 answers come first.
+// through the tunnel), both at once. IPv4 answers come first; the dial
+// puts them in the order the host's IP version setting wants.
 func tunnelLookup(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), name string, servers []netip.AddrPort) ([]netip.Addr, netip.AddrPort, error) {
 	fq := dns.Fqdn(name)
 	var lastErr error
 	for _, s := range servers {
-		var v4, v6 []netip.Addr
+		type answer struct {
+			addrs []netip.Addr
+			err   error
+		}
+		qtypes := []uint16{dns.TypeA, dns.TypeAAAA}
+		answers := make([]answer, len(qtypes))
+		var wg sync.WaitGroup
+		for i, qt := range qtypes {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				addrs, err := exchange(ctx, dial, s, fq, qt)
+				answers[i] = answer{addrs, err}
+			}()
+		}
+		wg.Wait()
 		ok := false
-		for _, qt := range []uint16{dns.TypeA, dns.TypeAAAA} {
-			addrs, err := exchange(ctx, dial, s, fq, qt)
-			if err != nil {
-				lastErr = err
+		var all []netip.Addr
+		for _, a := range answers {
+			if a.err != nil {
+				lastErr = a.err
 				continue
 			}
 			ok = true
-			if qt == dns.TypeA {
-				v4 = addrs
-			} else {
-				v6 = addrs
-			}
+			all = append(all, a.addrs...)
 		}
-		if all := append(v4, v6...); len(all) > 0 {
+		if len(all) > 0 {
 			return all, s, nil
 		}
 		if ok {
@@ -379,18 +392,22 @@ func dialName(ctx context.Context, b nbNode, network, host, port string, tr *dia
 		return conn, nil
 	}
 	tr.set(host, "nameserver", server.String())
-	for _, ip := range ips {
-		target := net.JoinHostPort(ip.String(), port)
-		conn, derr := connect(ctx, c.Dial, network, target)
-		if derr == nil {
-			return conn, nil
-		}
-		err = explainDial(c, target, derr)
-		if ctx.Err() != nil {
-			break
-		}
+	ips = arrange(ips, familyOf(ctx))
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("%s has no address of the IP version this host is set to", host)
 	}
-	return nil, err
+	targets := make([]string, len(ips))
+	for i, ip := range ips {
+		targets[i] = net.JoinHostPort(ip.String(), port)
+	}
+	conn, won, derr := race(ctx, c.Dial, network, targets)
+	if derr == nil {
+		if len(targets) > 1 {
+			log.Debugf("labterm dial: %s answered on address %d of %d", host, won+1, len(targets))
+		}
+		return conn, nil
+	}
+	return nil, explainDial(c, targets[len(targets)-1], derr)
 }
 
 func joinServers(s []netip.AddrPort) string {

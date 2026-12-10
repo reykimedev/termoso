@@ -808,7 +808,42 @@ mod route {
                 }));
             }
         }
-        Ok(dial)
+        Ok(Arc::new(WithFamily {
+            inner: dial,
+            ip_version: IpVersion::parse(&r.host.data.ip_version),
+        }))
+    }
+
+    /// A VPN network's dialer with the host's IP version setting applied
+    /// to every dial (the network resolves names itself).
+    struct WithFamily {
+        inner: Arc<dyn TransportDial>,
+        ip_version: IpVersion,
+    }
+
+    impl TransportDial for WithFamily {
+        fn label(&self) -> String {
+            self.inner.label()
+        }
+
+        fn direct_first(&self) -> bool {
+            self.inner.direct_first()
+        }
+
+        fn dial<'a>(
+            &'a self,
+            host: &'a str,
+            port: u16,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = labterm_core::error::Result<labterm_core::transport::BoxStream>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            self.inner.dial_family(host, port, self.ip_version)
+        }
     }
 }
 

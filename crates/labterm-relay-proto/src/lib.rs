@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 /// Ticket format version; bump when the claims change shape.
-pub const TICKET_VERSION: u8 = 1;
+/// 2: `ip` became `ips`, the allowed addresses in dial order.
+pub const TICKET_VERSION: u8 = 2;
+/// Most addresses one ticket may allow; the relay races them in order.
+pub const MAX_TICKET_IPS: usize = 8;
 /// Longest lifetime a ticket may have, whatever the relay is configured with.
 pub const MAX_TICKET_SECONDS: u64 = 60;
 /// Upper bound on an encoded ticket, checked before any decoding.
@@ -27,8 +30,9 @@ pub struct Claims {
     pub groups: Vec<String>,
     /// What the client asked for, `host:port`.
     pub target: String,
-    /// The address the relay resolved and allowed; the connection goes there and nowhere else.
-    pub ip: IpAddr,
+    /// The addresses the relay resolved and allowed, in dial order (1 to [`MAX_TICKET_IPS`]).
+    /// The connection goes to one of them and nowhere else.
+    pub ips: Vec<IpAddr>,
     pub port: u16,
     /// The web app's origin the ticket was issued to.
     pub origin: String,
@@ -86,6 +90,9 @@ pub fn verify(
     if claims.v != TICKET_VERSION {
         return Err(TicketError::Version(claims.v));
     }
+    if claims.ips.is_empty() || claims.ips.len() > MAX_TICKET_IPS {
+        return Err(TicketError::Malformed);
+    }
     if claims.exp <= now {
         return Err(TicketError::Expired);
     }
@@ -116,7 +123,10 @@ mod tests {
             sub: "mike".into(),
             groups: vec!["ssh-users".into()],
             target: "nas.lan.example.com:22".into(),
-            ip: "192.0.2.10".parse().unwrap(),
+            ips: vec![
+                "2001:db8::10".parse().unwrap(),
+                "192.0.2.10".parse().unwrap(),
+            ],
             port: 22,
             origin: "https://hatch.example.com".into(),
             exp,
@@ -152,7 +162,7 @@ mod tests {
         let t = sign(&key, &claims(1_030));
         let (_, sig) = t.split_once('.').unwrap();
         let mut forged = claims(1_030);
-        forged.ip = "192.0.2.99".parse().unwrap();
+        forged.ips.push("192.0.2.99".parse().unwrap());
         let body = B64.encode(serde_json::to_vec(&forged).unwrap());
         let t2 = format!("{body}.{sig}");
         assert_eq!(
@@ -181,6 +191,41 @@ mod tests {
                 1_000
             ),
             Err(TicketError::WrongOrigin)
+        );
+    }
+
+    #[test]
+    fn address_count_is_bounded() {
+        let key = new_key();
+        let vk = key.verifying_key();
+        let mut none = claims(1_030);
+        none.ips.clear();
+        assert_eq!(
+            verify(&vk, &sign(&key, &none), ORIGIN, 1_000),
+            Err(TicketError::Malformed)
+        );
+        let mut full = claims(1_030);
+        full.ips = (0..MAX_TICKET_IPS)
+            .map(|i| format!("2001:db8::{:x}", 0xffff - i).parse().unwrap())
+            .collect();
+        let t = sign(&key, &full);
+        assert!(t.len() <= MAX_TICKET_LEN, "a full ticket fits: {}", t.len());
+        assert_eq!(verify(&vk, &t, ORIGIN, 1_000), Ok(full.clone()));
+        full.ips.push("192.0.2.1".parse().unwrap());
+        assert_eq!(
+            verify(&vk, &sign(&key, &full), ORIGIN, 1_000),
+            Err(TicketError::Malformed)
+        );
+    }
+
+    #[test]
+    fn rejects_old_version() {
+        let key = new_key();
+        let mut old = claims(1_030);
+        old.v = 1;
+        assert_eq!(
+            verify(&key.verifying_key(), &sign(&key, &old), ORIGIN, 1_000),
+            Err(TicketError::Version(1))
         );
     }
 

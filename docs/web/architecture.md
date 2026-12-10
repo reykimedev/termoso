@@ -18,8 +18,8 @@ Browser (work PC)                         cluster                        home ne
    both ways.
 3. On the first connect of a browser session the user signs in to Authentik once. The ID token
    gets a relay ticket (`POST /v1/tickets`) and, for opkssh hosts, an SSH certificate.
-4. The browser opens `GET /v1/connect?ticket=…`; the relay checks the ticket, dials the resolved
-   address and pipes bytes. The browser checks the host key against the known hosts before it
+4. The browser opens `GET /v1/connect?ticket=…`; the relay checks the ticket, dials the allowed
+   addresses (IPv6 and IPv4 with fallback, up to 8) and pipes bytes. The browser checks the host key against the known hosts before it
    authenticates.
 5. A host with jump hosts: the ticket is for the first jump host only, so that is all the relay
    dials and the allowlist has to permit. Each next leg runs inside a `direct-tcpip` channel of

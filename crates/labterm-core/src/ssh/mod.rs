@@ -226,6 +226,18 @@ impl IpVersion {
         out
     }
 
+    /// The number the embedded VPN library takes for this setting
+    /// (`labterm-netbird/go/family.go`).
+    pub fn wire(self) -> i32 {
+        match self {
+            Self::Auto => 0,
+            Self::Prefer4 => 1,
+            Self::Prefer6 => 2,
+            Self::V4 => 4,
+            Self::V6 => 6,
+        }
+    }
+
     /// Human name for error messages (`any`, `IPv4`, `IPv6`).
     pub fn label(self) -> &'static str {
         match self {
@@ -474,7 +486,7 @@ impl SshClient {
                 }
                 opts.report(ConnectPhase::Connecting { via: t.label() });
                 return t
-                    .dial(&opts.target.host, opts.target.port)
+                    .dial_family(&opts.target.host, opts.target.port, opts.ip_version)
                     .await
                     .map(proxy::ProxyStream::Transport);
             }
@@ -530,11 +542,7 @@ impl SshClient {
                     .await
                     .map_err(CoreError::from)?;
                     if dialed.attempts.len() > 1 {
-                        tracing::info!(
-                            host = %opts.target.host,
-                            "ssh: {}",
-                            crate::net::describe(&dialed.attempts)
-                        );
+                        tracing::info!("ssh: {}", crate::net::summary(&dialed.attempts));
                     }
                     Ok(proxy::ProxyStream::Tcp(dialed.stream))
                 }
