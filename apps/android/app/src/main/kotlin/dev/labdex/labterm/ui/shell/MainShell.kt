@@ -11,6 +11,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -618,6 +621,41 @@ fun MainShell(
                 openTerminal()
             }
         }
+    }
+
+    // A connect stopped at a team member credential: link one of yours, then connect again.
+    shell.linkRequest.collectAsStateWithLifecycle().value?.let { req ->
+        AlertDialog(
+            onDismissRequest = { shell.dismissLinkRequest() },
+            title = { Text(stringResource(R.string.link_your_credential)) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.link_credential_explain, req.credential.label),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    dev.labdex.labterm.ui.hosts.MyCredentialsCard(
+                        shell = shell,
+                        teamVaultId = req.credential.vaultId,
+                        scope = dev.labdex.labterm.ui.hosts.OVERLAY_SCOPE_CREDENTIAL,
+                        targetId = req.credential.id,
+                        memberAdmin = req.credential.isAdmin,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    shell.dismissLinkRequest()
+                    connectHost(req.hostId, req.transport, newSession = true, admin = req.admin)
+                }) { Text(stringResource(R.string.connect)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { shell.dismissLinkRequest() }) { Text(stringResource(R.string.close)) }
+            },
+        )
     }
 
     /**

@@ -1442,6 +1442,20 @@ impl LabtermApp {
         Ok(labterm_client::overlays::save(&self.store, &form)?.into())
     }
 
+    /// The team's member credential connecting to `host_id` (as admin when
+    /// `admin`) still waits for a link for, after a `credential_not_linked`
+    /// error.
+    pub fn unlinked_for_host(
+        &self,
+        host_id: String,
+        admin: bool,
+    ) -> Result<Option<UnlinkedCredentialItem>> {
+        Ok(
+            labterm_client::overlays::unlinked_for_host(&self.store, parse_id(&host_id)?, admin)?
+                .map(Into::into),
+        )
+    }
+
     /// Use a paused host link again after the team changed the address.
     pub fn confirm_overlay(&self, id: String) -> Result<OverlayItem> {
         Ok(labterm_client::overlays::confirm(&self.store, parse_id(&id)?)?.into())

@@ -371,6 +371,7 @@ pub fn run() {
             commands_tools::overlays_list,
             commands_tools::overlay_for_target,
             commands_tools::overlay_save,
+            commands_tools::overlay_unlinked_for_host,
             commands_tools::overlay_confirm,
             commands_tools::overlay_delete,
             commands_tools::master_key_migrate,

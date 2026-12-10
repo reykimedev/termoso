@@ -43,6 +43,9 @@ import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.hosts.ConfirmDialog
+import dev.labdex.labterm.ui.hosts.MyCredentialsCard
+import dev.labdex.labterm.ui.hosts.OVERLAY_SCOPE_CREDENTIAL
+import androidx.compose.material3.MaterialTheme
 import dev.labdex.labterm.ui.shell.ShellViewModel
 import dev.labdex.labterm.ui.vault.vaultLabel
 import dev.labdex.labterm.core.IdentityDraft
@@ -75,6 +78,8 @@ data class IdentityEditorState(
     val sshIdKeyType: SshIdKeyKind? = null,
     /** Admin credential: only "Connect as admin" uses it. */
     val isAdmin: Boolean = false,
+    /** Member credential (team vaults): no secret, each member links their own. */
+    val perMember: Boolean = false,
     val working: Boolean = false,
     val done: Boolean = false,
     /** Toast once the editor closes. */
@@ -87,7 +92,9 @@ data class IdentityEditorState(
     /** Team vaults: only managers may set or clear the Admin flag. */
     val canMarkAdmin get() = vaults.firstOrNull { it.id == vaultId }
         ?.let { it.kind != VaultKind.TEAM || it.access == VaultAccess.MANAGE } ?: false
-    val canSave get() = !working && !limited && vaultId != null && (label.isNotBlank() || username.isNotBlank() || sshId)
+    val teamVault get() = vaults.firstOrNull { it.id == vaultId }?.kind == VaultKind.TEAM
+    val canSave get() = !working && !limited && vaultId != null &&
+        (label.isNotBlank() || username.isNotBlank() || sshId || perMember)
 }
 
 class IdentityEditorViewModel(
@@ -120,6 +127,7 @@ class IdentityEditorViewModel(
                     sshId = existing?.sshId ?: false,
                     sshIdKeyType = existing?.sshIdKeyType,
                     isAdmin = existing?.isAdmin ?: false,
+                    perMember = existing?.perMember ?: false,
                 )
             }
         }.onSuccess { _state.value = it }
@@ -149,15 +157,18 @@ class IdentityEditorViewModel(
                         IdentityDraft(
                             id = s.existing?.id,
                             vaultId = vault,
-                            label = s.label.trim().ifBlank { s.username.trim() }.ifBlank { str(R.string.ssh_id) },
+                            label = s.label.trim().ifBlank { s.username.trim() }
+                                .ifBlank { str(if (s.perMember) R.string.member_credential else R.string.ssh_id) },
                             username = s.username.trim(),
-                            password = s.password,
-                            totpSecret = s.totpSecret,
-                            sshKeyId = s.sshKeyId,
-                            sshId = s.sshId,
-                            sshIdKeyType = s.sshIdKeyType.takeIf { s.sshId },
+                            // A member credential holds no secret: clear anything stored.
+                            password = if (s.perMember) "".takeIf { s.existing?.hasPassword == true } else s.password,
+                            totpSecret = if (s.perMember) "".takeIf { s.existing?.hasTotp == true } else s.totpSecret,
+                            sshKeyId = s.sshKeyId.takeIf { !s.perMember },
+                            sshId = s.sshId && !s.perMember,
+                            sshIdKeyType = s.sshIdKeyType.takeIf { s.sshId && !s.perMember },
                             // Only sent when changed, so editors can still save the rest.
                             isAdmin = s.isAdmin.takeIf { it != (s.existing?.isAdmin ?: false) },
+                            perMember = s.perMember.takeIf { it != (s.existing?.perMember ?: false) },
                         ),
                     )
                 }
@@ -236,6 +247,13 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormField(s.label, { v -> vm.update { it.copy(label = v) } }, stringResource(R.string.label), placeholder = s.username.ifBlank { stringResource(R.string.work_account) })
                     FormField(s.username, { v -> vm.update { it.copy(username = v) } }, stringResource(R.string.username))
+                    if (s.perMember) {
+                        Text(
+                            stringResource(R.string.member_username_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
@@ -247,55 +265,78 @@ fun IdentityEditorScreen(shell: ShellViewModel, identityId: String?, onClose: ()
                     enabled = s.canMarkAdmin && !s.limited,
                     onCheckedChange = { v -> vm.update { it.copy(isAdmin = v) } },
                 )
-            }
-
-            SectionLabel(stringResource(R.string.credentials))
-            SectionCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SshIdRows(
-                        sshId = s.sshId,
-                        keyType = s.sshIdKeyType,
-                        onSshId = { v -> vm.update { it.copy(sshId = v) } },
-                        onKeyType = { v -> vm.update { it.copy(sshIdKeyType = v) } },
-                        usernameHint = s.username.isBlank(),
-                    )
-                    val keepStored = s.password == null && s.existing?.hasPassword == true
-                    SecretField(
-                        value = s.password ?: "",
-                        onChange = { v -> vm.update { it.copy(password = v) } },
-                        label = stringResource(R.string.password),
-                        placeholder = if (keepStored) stringResource(R.string.saved) else null,
-                        leadingActions = if (keepStored) {
-                            { TextButton(onClick = { vm.update { it.copy(password = "") } }) { Text(stringResource(R.string.clear)) } }
-                        } else {
-                            null
-                        },
-                    )
-                    val keepTotp = s.totpSecret == null && s.existing?.hasTotp == true
-                    SecretField(
-                        value = s.totpSecret ?: "",
-                        onChange = { v -> vm.update { it.copy(totpSecret = v) } },
-                        label = stringResource(R.string.totp_secret),
-                        placeholder = if (keepTotp) stringResource(R.string.saved) else stringResource(R.string.totp_secret_hint),
-                        leadingActions = if (keepTotp) {
-                            { TextButton(onClick = { vm.update { it.copy(totpSecret = "") } }) { Text(stringResource(R.string.clear)) } }
-                        } else {
-                            null
-                        },
-                    )
-                    val keyLabel = s.keys.firstOrNull { it.id == s.sshKeyId }?.label ?: stringResource(R.string.none)
-                    PickerRow(
-                        label = stringResource(R.string.ssh_key),
-                        value = keyLabel,
-                        options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) + s.keys.map { it.id to it.label },
-                        selected = s.sshKeyId,
-                        onPick = { id -> vm.update { it.copy(sshKeyId = id) } },
-                        empty = stringResource(R.string.no_keys_in_this_vault_yet),
+                if (s.teamVault) {
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.member_credential),
+                        subtitle = stringResource(R.string.member_credential_hint),
+                        checked = s.perMember,
+                        enabled = !s.limited,
+                        onCheckedChange = { v -> vm.update { it.copy(perMember = v) } },
                     )
                 }
-                if (s.existing?.hasCertificate == true) {
-                    RowDivider()
-                    ListRow(title = stringResource(R.string.certificate), subtitle = stringResource(R.string.attached_on_desktop_kept_as_is))
+            }
+
+            val saved = s.existing
+            if (s.teamVault && saved != null && saved.perMember) {
+                MyCredentialsCard(
+                    shell = shell,
+                    teamVaultId = saved.vaultId,
+                    scope = OVERLAY_SCOPE_CREDENTIAL,
+                    targetId = saved.id,
+                    memberAdmin = saved.isAdmin,
+                )
+            }
+
+            if (!s.perMember) {
+                SectionLabel(stringResource(R.string.credentials))
+                SectionCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SshIdRows(
+                            sshId = s.sshId,
+                            keyType = s.sshIdKeyType,
+                            onSshId = { v -> vm.update { it.copy(sshId = v) } },
+                            onKeyType = { v -> vm.update { it.copy(sshIdKeyType = v) } },
+                            usernameHint = s.username.isBlank(),
+                        )
+                        val keepStored = s.password == null && s.existing?.hasPassword == true
+                        SecretField(
+                            value = s.password ?: "",
+                            onChange = { v -> vm.update { it.copy(password = v) } },
+                            label = stringResource(R.string.password),
+                            placeholder = if (keepStored) stringResource(R.string.saved) else null,
+                            leadingActions = if (keepStored) {
+                                { TextButton(onClick = { vm.update { it.copy(password = "") } }) { Text(stringResource(R.string.clear)) } }
+                            } else {
+                                null
+                            },
+                        )
+                        val keepTotp = s.totpSecret == null && s.existing?.hasTotp == true
+                        SecretField(
+                            value = s.totpSecret ?: "",
+                            onChange = { v -> vm.update { it.copy(totpSecret = v) } },
+                            label = stringResource(R.string.totp_secret),
+                            placeholder = if (keepTotp) stringResource(R.string.saved) else stringResource(R.string.totp_secret_hint),
+                            leadingActions = if (keepTotp) {
+                                { TextButton(onClick = { vm.update { it.copy(totpSecret = "") } }) { Text(stringResource(R.string.clear)) } }
+                            } else {
+                                null
+                            },
+                        )
+                        val keyLabel = s.keys.firstOrNull { it.id == s.sshKeyId }?.label ?: stringResource(R.string.none)
+                        PickerRow(
+                            label = stringResource(R.string.ssh_key),
+                            value = keyLabel,
+                            options = listOf<Pair<String?, String>>(null to stringResource(R.string.none)) + s.keys.map { it.id to it.label },
+                            selected = s.sshKeyId,
+                            onPick = { id -> vm.update { it.copy(sshKeyId = id) } },
+                            empty = stringResource(R.string.no_keys_in_this_vault_yet),
+                        )
+                    }
+                    if (s.existing?.hasCertificate == true) {
+                        RowDivider()
+                        ListRow(title = stringResource(R.string.certificate), subtitle = stringResource(R.string.attached_on_desktop_kept_as_is))
+                    }
                 }
             }
 

@@ -89,6 +89,7 @@ import {
   labelFromPath,
 } from "./model";
 import { tr, trn, trx } from "@/i18n";
+import { MyCredentialsSection } from "@/hosts/MyCredentialsSection";
 
 /* ---------------------------------------------------------------- tiles */
 
@@ -1476,6 +1477,7 @@ export function IdentityPanel({
   busy,
   readOnly = false,
   canMarkAdmin = true,
+  teamVault = false,
   error,
   menu,
   onSave,
@@ -1486,6 +1488,8 @@ export function IdentityPanel({
   vaultId: Uuid;
   vaultName: string;
   initial: IdentityCard | null;
+  /** Team vaults offer "Member credential": each member links their own key. */
+  teamVault?: boolean;
   keys: KeyCard[];
   busy: boolean;
   readOnly?: boolean;
@@ -1509,6 +1513,7 @@ export function IdentityPanel({
   const [sshId, setSshId] = useState(initial?.sshId ?? false);
   const [sshIdType, setSshIdType] = useState<SshIdKeyType | null>(initial?.sshIdKeyType ?? null);
   const [isAdmin, setIsAdmin] = useState(initial?.isAdmin ?? false);
+  const [perMember, setPerMember] = useState(initial?.perMember ?? false);
   const [rows, setRows] = useState<AuthRow[]>(() => {
     const r: AuthRow[] = [];
     if (initial?.sshId) r.push("sshid");
@@ -1571,16 +1576,17 @@ export function IdentityPanel({
     }
   };
 
-  const missing = readOnly
-    ? []
-    : (["sshid", "key", "certificate", "fido2"] as AuthRow[]).filter(
-        (r) =>
-          !rows.includes(r) &&
-          // one of Key / FIDO2 at a time
-          !(r === "key" && rows.includes("fido2")) &&
-          !(r === "fido2" && rows.includes("key")),
-      );
-  const valid = label.trim().length > 0 && (sshId || username.trim().length > 0);
+  const missing =
+    readOnly || perMember
+      ? []
+      : (["sshid", "key", "certificate", "fido2"] as AuthRow[]).filter(
+          (r) =>
+            !rows.includes(r) &&
+            // one of Key / FIDO2 at a time
+            !(r === "key" && rows.includes("fido2")) &&
+            !(r === "fido2" && rows.includes("key")),
+        );
+  const valid = label.trim().length > 0 && (perMember || sshId || username.trim().length > 0);
   const lock = { readOnly, disabled: readOnly };
 
   const rowTitle: Record<AuthRow, string> = {
@@ -1617,14 +1623,16 @@ export function IdentityPanel({
                 label: label.trim(),
                 username: username.trim(),
                 domain: domain.trim(),
-                password,
-                totpSecret,
-                sshKeyId: keyId,
-                sshCertificateId: certId,
-                sshId,
-                sshIdKeyType: sshId ? sshIdType : null,
-                // Only send the flag when it changed, so editors can still save.
+                // A member credential holds no secret: clear anything stored.
+                password: perMember ? (initial?.hasPassword ? "" : null) : password,
+                totpSecret: perMember ? (initial?.hasTotp ? "" : null) : totpSecret,
+                sshKeyId: perMember ? null : keyId,
+                sshCertificateId: perMember ? null : certId,
+                sshId: perMember ? false : sshId,
+                sshIdKeyType: sshId && !perMember ? sshIdType : null,
+                // Only send the flags when they changed, so editors can still save.
                 isAdmin: isAdmin === (initial?.isAdmin ?? false) ? null : isAdmin,
+                perMember: perMember === (initial?.perMember ?? false) ? null : perMember,
               })
             }
           >
@@ -1649,8 +1657,14 @@ export function IdentityPanel({
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           autoComplete="off"
-          required={!sshId}
-          placeholder={sshId ? tr("Username (defaults to your SSH ID handle)") : tr("Username *")}
+          required={!sshId && !perMember}
+          placeholder={
+            perMember
+              ? tr("Username (empty: each member's own; {handle}: their SSH ID handle)")
+              : sshId
+                ? tr("Username (defaults to your SSH ID handle)")
+                : tr("Username *")
+          }
           slotProps={{
             htmlInput: { "aria-label": tr("Username"), readOnly },
             input: { startAdornment: adornment(<PersonOutlineRoundedIcon fontSize="small" />) },
@@ -1664,78 +1678,86 @@ export function IdentityPanel({
           placeholder={tr("Windows domain (optional, for remote desktops)")}
           slotProps={{ htmlInput: { "aria-label": tr("Domain"), readOnly } }}
         />
-        <TextField
-          type={showPassword ? "text" : "password"}
-          value={password ?? ""}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="new-password"
-          placeholder={initial?.hasPassword && password === null ? "••••••••••••" : tr("Password")}
-          helperText={
-            initial?.hasPassword && password === null
-              ? readOnly
-                ? tr("A password is stored.")
-                : tr("A password is stored. Type to replace it or clear it to remove.")
-              : undefined
-          }
-          slotProps={{
-            htmlInput: { "aria-label": tr("Password"), readOnly },
-            input: {
-              startAdornment: adornment(<PasswordRoundedIcon fontSize="small" />),
-              endAdornment: (
-                <InputAdornment position="end">
-                  {initial?.hasPassword && password === null && !readOnly && (
-                    <Button size="small" color="inherit" onClick={() => setPassword("")}>
-                      {tr("Clear")}
-                    </Button>
-                  )}
-                  <IconButton
-                    size="small"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={tr("Toggle password visibility")}
-                    disabled={readOnly}
-                  >
-                    {showPassword ? (
-                      <VisibilityOffRoundedIcon fontSize="small" />
-                    ) : (
-                      <VisibilityRoundedIcon fontSize="small" />
-                    )}
-                  </IconButton>
-                </InputAdornment>
-              ),
-            },
-          }}
-        />
+        {!perMember && (
+          <>
+            <TextField
+              type={showPassword ? "text" : "password"}
+              value={password ?? ""}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              placeholder={
+                initial?.hasPassword && password === null ? "••••••••••••" : tr("Password")
+              }
+              helperText={
+                initial?.hasPassword && password === null
+                  ? readOnly
+                    ? tr("A password is stored.")
+                    : tr("A password is stored. Type to replace it or clear it to remove.")
+                  : undefined
+              }
+              slotProps={{
+                htmlInput: { "aria-label": tr("Password"), readOnly },
+                input: {
+                  startAdornment: adornment(<PasswordRoundedIcon fontSize="small" />),
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      {initial?.hasPassword && password === null && !readOnly && (
+                        <Button size="small" color="inherit" onClick={() => setPassword("")}>
+                          {tr("Clear")}
+                        </Button>
+                      )}
+                      <IconButton
+                        size="small"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={tr("Toggle password visibility")}
+                        disabled={readOnly}
+                      >
+                        {showPassword ? (
+                          <VisibilityOffRoundedIcon fontSize="small" />
+                        ) : (
+                          <VisibilityRoundedIcon fontSize="small" />
+                        )}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
 
-        <TextField
-          {...lock}
-          value={totpSecret ?? ""}
-          onChange={(e) => setTotpSecret(e.target.value)}
-          autoComplete="off"
-          placeholder={
-            initial?.hasTotp && totpSecret === null ? "••••••••••••" : tr("TOTP secret (optional)")
-          }
-          helperText={
-            initial?.hasTotp && totpSecret === null
-              ? tr(
-                  "A TOTP secret is stored: one-time codes are typed for you. Type to replace it or clear it to remove.",
-                )
-              : tr(
-                  "otpauth:// URI or base32 secret from the server's authenticator setup. The current code is typed into the verification-code prompt.",
-                )
-          }
-          slotProps={{
-            input: {
-              endAdornment:
-                initial?.hasTotp && totpSecret === null && !readOnly ? (
-                  <InputAdornment position="end">
-                    <Button size="small" color="inherit" onClick={() => setTotpSecret("")}>
-                      {tr("Clear")}
-                    </Button>
-                  </InputAdornment>
-                ) : undefined,
-            },
-          }}
-        />
+            <TextField
+              {...lock}
+              value={totpSecret ?? ""}
+              onChange={(e) => setTotpSecret(e.target.value)}
+              autoComplete="off"
+              placeholder={
+                initial?.hasTotp && totpSecret === null
+                  ? "••••••••••••"
+                  : tr("TOTP secret (optional)")
+              }
+              helperText={
+                initial?.hasTotp && totpSecret === null
+                  ? tr(
+                      "A TOTP secret is stored: one-time codes are typed for you. Type to replace it or clear it to remove.",
+                    )
+                  : tr(
+                      "otpauth:// URI or base32 secret from the server's authenticator setup. The current code is typed into the verification-code prompt.",
+                    )
+              }
+              slotProps={{
+                input: {
+                  endAdornment:
+                    initial?.hasTotp && totpSecret === null && !readOnly ? (
+                      <InputAdornment position="end">
+                        <Button size="small" color="inherit" onClick={() => setTotpSecret("")}>
+                          {tr("Clear")}
+                        </Button>
+                      </InputAdornment>
+                    ) : undefined,
+                },
+              }}
+            />
+          </>
+        )}
 
         <FormControlLabel
           control={
@@ -1760,7 +1782,29 @@ export function IdentityPanel({
           }
         />
 
-        {rows.includes("sshid") && (
+        {teamVault && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={perMember}
+                disabled={readOnly}
+                onChange={(e) => setPerMember(e.target.checked)}
+              />
+            }
+            label={
+              <Stack sx={{ py: 0.5 }}>
+                <Typography variant="body2">{tr("Member credential")}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {tr(
+                    "Holds no password or key: each member links a credential of their own to it. Members who haven't are asked to when they connect.",
+                  )}
+                </Typography>
+              </Stack>
+            }
+          />
+        )}
+
+        {!perMember && rows.includes("sshid") && (
           <TextField
             select
             {...lock}
@@ -1812,7 +1856,7 @@ export function IdentityPanel({
           </TextField>
         )}
 
-        {rows.includes("key") && (
+        {!perMember && rows.includes("key") && (
           <TextField
             select
             {...lock}
@@ -1875,7 +1919,7 @@ export function IdentityPanel({
           </TextField>
         )}
 
-        {rows.includes("certificate") && (
+        {!perMember && rows.includes("certificate") && (
           <TextField
             select
             {...lock}
@@ -1926,7 +1970,7 @@ export function IdentityPanel({
           </TextField>
         )}
 
-        {rows.includes("fido2") && (
+        {!perMember && rows.includes("fido2") && (
           <TextField
             select
             {...lock}
@@ -2018,6 +2062,14 @@ export function IdentityPanel({
           </Alert>
         )}
       </SectionCard>
+      {teamVault && initial?.perMember && (
+        <MyCredentialsSection
+          vaultId={vaultId}
+          scope="credential"
+          targetId={initial.id}
+          memberAdmin={initial.isAdmin}
+        />
+      )}
     </SidePanel>
   );
 }
