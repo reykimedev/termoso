@@ -1356,6 +1356,44 @@ export interface ExportToHostResult {
   target: string;
 }
 
+/** A private key found in `~/.ssh` on a host (public data only). */
+export interface HostKeyCandidate {
+  /** File name inside `~/.ssh`; also the handle for the import. */
+  name: string;
+  /** Empty when the format hides it until the passphrase is known. */
+  keyType: string;
+  bits: number;
+  fingerprint: string;
+  comment: string;
+  encrypted: boolean;
+  /** A `<name>-cert.pub` was found and is imported with the key. */
+  hasCertificate: boolean;
+  /** Label of the same key already in the vault. */
+  existingLabel: string | null;
+  /** Why the file cannot be imported. */
+  error: string | null;
+}
+
+export interface HostKeyScan {
+  scanId: Uuid;
+  hostLabel: string;
+  /** `user@host:port` that was read. */
+  target: string;
+  keys: HostKeyCandidate[];
+}
+
+export interface HostKeyPick {
+  name: string;
+  label: string;
+  passphrase: string | null;
+  rememberPassphrase: boolean;
+}
+
+export interface HostKeyImportResult {
+  imported: KeyCard[];
+  failed: { name: string; error: string }[];
+}
+
 /** A key held by the system SSH agent (public half only). */
 export interface AgentKey {
   keyType: string;

@@ -94,7 +94,10 @@ import type {
   HistoryItem,
   HostCard,
   HostForm,
+  HostKeyImportResult,
+  HostKeyPick,
   HostKeyPin,
+  HostKeyScan,
   IdentityCard,
   IdentityForm,
   OverlayCard,
@@ -658,6 +661,13 @@ export const keyExportFile = (args: {
 /** ssh-copy-id: append the public key to ~/.ssh/authorized_keys on a saved host. */
 export const keyExportToHost = (id: Uuid, hostId: Uuid) =>
   invoke<ExportToHostResult>("key_export_to_host", { id, hostId });
+/** Read the private keys in ~/.ssh on a saved host (public data comes back). */
+export const keyHostScan = (hostId: Uuid, vaultId: Uuid) =>
+  invoke<HostKeyScan>("key_host_scan", { hostId, vaultId });
+export const keyHostImport = (scanId: Uuid, picks: HostKeyPick[]) =>
+  invoke<HostKeyImportResult>("key_host_import", { scanId, picks });
+export const keyHostScanDiscard = (scanId: Uuid) =>
+  invoke<null>("key_host_scan_discard", { scanId });
 export const agentKeys = () => invoke<AgentKeys>("agent_keys");
 /** Our own agent (serves vault keys to local tools). */
 export const agentServerStatus = () => invoke<AgentServerStatus>("agent_server_status");

@@ -108,6 +108,7 @@ async fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     crate::agent_server::stop(app).await;
     crate::vpn::stop_all().await;
     app.state::<AppState>().edits.close_all();
+    crate::host_keys::clear_all();
     crate::account::suspend(app).await;
 }
 

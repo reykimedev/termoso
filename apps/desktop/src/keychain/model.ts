@@ -1,4 +1,10 @@
-import type { CertificateCard, IdentityCard, KeyCard } from "@/ipc/types";
+import type {
+  CertificateCard,
+  HostKeyCandidate,
+  HostKeyPick,
+  IdentityCard,
+  KeyCard,
+} from "@/ipc/types";
 import { tr } from "@/i18n";
 
 /** Card subtitle as Termius prints it: `Type ED25519`, `Type RSA 4096`. */
@@ -137,4 +143,36 @@ export function isBrowserDevice(d: { path: string } | null | undefined): boolean
  *  way to list resident keys. */
 export function isSystemDialog(d: { path: string } | null | undefined): boolean {
   return isWindowsDialog(d) || isBrowserDevice(d);
+}
+
+/** One row of the "Import from host" list: the scan result plus the user's choices. */
+export interface HostKeyRow {
+  key: HostKeyCandidate;
+  checked: boolean;
+  label: string;
+  passphrase: string;
+  remember: boolean;
+}
+
+/** Rows for a fresh scan: keys already in the vault or unreadable start unchecked. */
+export function hostKeyRows(keys: HostKeyCandidate[], hostLabel: string): HostKeyRow[] {
+  return keys.map((key) => ({
+    key,
+    checked: !key.error && !key.existingLabel,
+    label: `${key.name} (${hostLabel})`,
+    passphrase: "",
+    remember: false,
+  }));
+}
+
+/** What gets sent for import: checked rows, passphrase only for encrypted keys. */
+export function hostKeyPicks(rows: HostKeyRow[]): HostKeyPick[] {
+  return rows
+    .filter((r) => r.checked && !r.key.error)
+    .map((r) => ({
+      name: r.key.name,
+      label: r.label.trim() || r.key.name,
+      passphrase: r.key.encrypted && r.passphrase ? r.passphrase : null,
+      rememberPassphrase: r.key.encrypted && r.remember,
+    }));
 }

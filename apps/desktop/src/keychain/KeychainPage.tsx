@@ -14,6 +14,7 @@ import {
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import AutoFixHighRoundedIcon from "@mui/icons-material/AutoFixHighRounded";
+import DnsOutlinedIcon from "@mui/icons-material/DnsOutlined";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
 import WorkspacePremiumOutlinedIcon from "@mui/icons-material/WorkspacePremiumOutlined";
 import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
@@ -59,6 +60,7 @@ import {
 } from "@/components/ui";
 import { useSnackbar } from "@/components/Snackbar";
 import * as ipc from "@/ipc/commands";
+import { ImportFromHostDialog } from "./ImportFromHostDialog";
 import { useHosts, useIdentities, useSaveSettings, useSettings, useSshKeys } from "@/ipc/hooks";
 import { goToSettings } from "@/app/navigation";
 import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
@@ -115,6 +117,7 @@ type Dialog =
   | { kind: "passphrase"; card: KeyCard }
   | { kind: "export"; card: KeyCard }
   | { kind: "exportToHost"; card: KeyCard }
+  | { kind: "importFromHost" }
   | { kind: "setupOpkssh"; card: KeyCard }
   | { kind: "deleteKey"; card: KeyCard }
   | { kind: "deleteIdentity"; card: IdentityCard };
@@ -535,6 +538,14 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       label: tr("From SSH agent"),
       icon: <VpnKeyOutlinedIcon fontSize="small" />,
       onClick: () => openPanel({ kind: "agent" }),
+    },
+    {
+      label: tr("From a host (~/.ssh)"),
+      icon: <DnsOutlinedIcon fontSize="small" />,
+      onClick: () => {
+        if (!requirePerm(vaultId, "keys.generate")) return;
+        setDialog({ kind: "importFromHost" });
+      },
     },
     {
       label: tr("OpenID key (opkssh)"),
@@ -1066,6 +1077,18 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 principal: r.principal,
               });
             });
+          }}
+        />
+      )}
+      {vaultId && dialog.kind === "importFromHost" && (
+        <ImportFromHostDialog
+          vaultId={vaultId}
+          vaultName={vaultName}
+          hosts={hosts.data ?? []}
+          onClose={closeDialog}
+          onImported={(msg) => {
+            refresh();
+            snackbar.notify(msg);
           }}
         />
       )}

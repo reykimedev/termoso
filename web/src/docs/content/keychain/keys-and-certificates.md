@@ -12,6 +12,7 @@ Open **Keychain** and use the **New key ▾** menu:
 - **Generate key** — an Ed25519 (recommended), ECDSA (P-256, P-384, P-521) or RSA (2048–4096) key, with an optional passphrase and a comment that ends up in the public key line.
 - **New key** — paste or import an existing private key file (OpenSSH, PEM, PuTTY `.ppk`), with its passphrase if it has one; the public key is derived.
 - **From SSH agent** — add a **public-only** key whose private half stays in your system agent (see below).
+- **From a host (~/.ssh)** — pick a saved SSH host. Labterm logs in with that host's credentials and lists the private keys in `~/.ssh` there: type, fingerprint, passphrase, matching `-cert.pub`, and whether the vault already has the key. Tick the ones you want, give each a label and its passphrase, and import. It only reads; nothing on the host changes. Desktop only for now.
 - **Generate FIDO2 key** — a key on a security token; see [FIDO2 security keys](/docs/keychain/security-keys).
 
 ![Generating a key](/docs/img/desktop-generate-key.png)

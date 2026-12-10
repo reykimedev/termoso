@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CertificateCard, IdentityCard, KeyCard } from "@/ipc/types";
+import type { CertificateCard, HostKeyCandidate, IdentityCard, KeyCard } from "@/ipc/types";
 import {
   certificateState,
   certificateName,
@@ -7,6 +7,8 @@ import {
   droppedKind,
   filterIdentities,
   filterKeys,
+  hostKeyPicks,
+  hostKeyRows,
   identitySubtitle,
   keyTypeLabel,
   labelFromPath,
@@ -182,5 +184,52 @@ describe("identitySubtitle", () => {
     expect(
       identitySubtitle(identity({ sshKeyLabel: "ci", hasCertificate: true, hasPassword: true })),
     ).toBe("root · Certificate · ci + Password");
+  });
+});
+
+describe("import from host", () => {
+  const found = (over: Partial<HostKeyCandidate> = {}): HostKeyCandidate => ({
+    name: "id_ed25519",
+    keyType: "ssh-ed25519",
+    bits: 256,
+    fingerprint: "SHA256:abc",
+    comment: "me@box",
+    encrypted: false,
+    hasCertificate: false,
+    existingLabel: null,
+    error: null,
+    ...over,
+  });
+
+  it("pre-checks only new, readable keys and labels them with the host", () => {
+    const rows = hostKeyRows(
+      [
+        found(),
+        found({ name: "old", existingLabel: "laptop" }),
+        found({ name: "bad", error: "x" }),
+      ],
+      "auto-01",
+    );
+    expect(rows.map((r) => r.checked)).toEqual([true, false, false]);
+    expect(rows.map((r) => r.label)).toEqual([
+      "id_ed25519 (auto-01)",
+      "old (auto-01)",
+      "bad (auto-01)",
+    ]);
+  });
+
+  it("sends passphrases only for encrypted keys and never for unreadable ones", () => {
+    const rows = hostKeyRows(
+      [found(), found({ name: "locked", encrypted: true }), found({ name: "bad", error: "x" })],
+      "h",
+    ).map((r) => {
+      if (r.key.name === "id_ed25519") return { ...r, passphrase: "ignored" };
+      if (r.key.name === "locked") return { ...r, passphrase: "pw", remember: true };
+      return { ...r, checked: true };
+    });
+    expect(hostKeyPicks(rows)).toEqual([
+      { name: "id_ed25519", label: "id_ed25519 (h)", passphrase: null, rememberPassphrase: false },
+      { name: "locked", label: "locked (h)", passphrase: "pw", rememberPassphrase: true },
+    ]);
   });
 });
