@@ -456,19 +456,21 @@ fn unix_peer(stream: &tokio::net::UnixStream) -> Peer {
     }
 }
 
-/// The systemd unit in a `/proc/<pid>/cgroup` file: the deepest path part
-/// with a unit suffix on the cgroup v2 line (`0::/system.slice/x.service`).
-/// cgroup v1 hosts have no `0::` line and get `None`.
+/// The system unit in a `/proc/<pid>/cgroup` file: on the cgroup v2 line
+/// (`0::/system.slice/x.service`), the first part with a unit suffix below
+/// `/system.slice` (and any nested `.slice`). Everything else is `None`:
+/// units under `/user.slice` can be named freely by their user
+/// (`systemd-run --user --unit=x`), and a sub-cgroup inside a delegated
+/// unit is named by that unit's own processes, so only the first unit part
+/// is the one systemd made. cgroup v1 hosts have no `0::` line.
 pub fn unit_from_cgroup(cgroup: &str) -> Option<String> {
     let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
-    path.split('/')
-        .rev()
-        .find(|part| {
-            [".service", ".scope", ".socket", ".timer"]
-                .iter()
-                .any(|suffix| part.len() > suffix.len() && part.ends_with(suffix))
-        })
-        .map(str::to_string)
+    let mut parts = path.trim_end().strip_prefix("/system.slice/")?.split('/');
+    let unit = parts.find(|part| !part.ends_with(".slice"))?;
+    [".service", ".scope", ".socket"]
+        .iter()
+        .any(|suffix| unit.len() > suffix.len() && unit.ends_with(suffix))
+        .then(|| unit.to_string())
 }
 
 /// Per-connection state: the session bindings the client has sent.
@@ -1274,6 +1276,17 @@ mod tests {
             );
             assert_eq!(t.sink.results().last().unwrap(), "refuse:denied:caller");
 
+            // `unbound` covers signing that is not a sign-in; a sign-in
+            // without a binding stays refused, so `hosts` always holds.
+            let t = setup(|r| r.unbound = true, Recorder::default()).await;
+            let user = t.user.public_key();
+            let mut c = connect(&t).await;
+            assert_eq!(
+                ask(&mut c, &sign_msg(user, &userauth(SID, user, None))).await,
+                FAILURE
+            );
+            assert_eq!(t.sink.results().last().unwrap(), "refuse:denied:unbound");
+
             // Rate limit and unbound signing.
             let t = setup(
                 |r| {
@@ -1388,13 +1401,25 @@ mod tests {
                 unit_from_cgroup("0::/system.slice/ansible-pull.service\n").as_deref(),
                 Some("ansible-pull.service")
             );
+            // A user names their own units: never trusted.
             assert_eq!(
-                unit_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope").as_deref(),
-                Some("session-3.scope")
+                unit_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope"),
+                None
             );
             assert_eq!(
-                unit_from_cgroup("0::/system.slice/labdex.service/worker").as_deref(),
+                unit_from_cgroup(
+                    "0::/user.slice/user-1000.slice/user@1000.service/app.slice/ansible-pull.service"
+                ),
+                None
+            );
+            // Inside a delegated unit only the unit itself counts.
+            assert_eq!(
+                unit_from_cgroup("0::/system.slice/labdex.service/ansible-pull.service").as_deref(),
                 Some("labdex.service")
+            );
+            assert_eq!(
+                unit_from_cgroup("0::/system.slice/runners.slice/gitsync.service").as_deref(),
+                Some("gitsync.service")
             );
             assert_eq!(unit_from_cgroup("12:pids:/system.slice/x.service"), None);
             assert_eq!(unit_from_cgroup("0::/"), None);

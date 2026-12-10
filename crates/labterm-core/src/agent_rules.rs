@@ -28,7 +28,9 @@ use russh::keys::PublicKey;
 use russh::keys::ssh_key::public::KeyData;
 use serde::Deserialize;
 
-use crate::agent_server::{AgentEvent, AgentPolicy, Peer, Refusal, ServedKey, SignRequest};
+use crate::agent_server::{
+    AgentEvent, AgentPolicy, Peer, Refusal, ServedKey, SignPurpose, SignRequest,
+};
 use crate::error::{CoreError, Result};
 
 /// Signatures per minute when a rule sets no limit.
@@ -46,14 +48,17 @@ pub struct KeyRule {
     pub units: Vec<String>,
     /// Users (name or number) who may use the key. A caller passes when its
     /// unit is in `units` or its uid is in `uids`; with both empty nobody
-    /// does.
+    /// does. Only system units count (see
+    /// [`crate::agent_server::unit_from_cgroup`]).
     #[serde(default)]
     pub uids: Vec<UserSpec>,
     /// Hosts the key may sign in to.
     #[serde(default)]
     pub hosts: Hosts,
-    /// Allow requests without a session binding (`git` commit signing, SSH
-    /// clients that don't send `session-bind@openssh.com`). Off by default.
+    /// Allow signing that is not an SSH sign-in (`git` commit signing,
+    /// `ssh-keygen -Y sign`). Off by default. A sign-in always needs a
+    /// session binding (OpenSSH 8.9+), so `hosts` holds for every sign-in;
+    /// clients that don't send `session-bind@openssh.com` can't sign in.
     #[serde(default)]
     pub unbound: bool,
     /// Rate limit; [`DEFAULT_SIGNS_PER_MINUTE`] when not set. `0` stops the
@@ -374,10 +379,12 @@ impl RulePolicy {
         if request.forwarded() {
             return Err(Refusal::Forwarded);
         }
-        match request.bound_host() {
-            None if !rule.unbound => return Err(Refusal::Unbound),
-            Some(host) if !self.host_allowed(rule, host) => return Err(Refusal::Host),
-            _ => {}
+        match (request.bound_host(), &request.purpose) {
+            (Some(host), _) if !self.host_allowed(rule, host) => return Err(Refusal::Host),
+            (Some(_), _) => {}
+            (None, SignPurpose::UserAuth { .. }) => return Err(Refusal::Unbound),
+            (None, SignPurpose::Other) if !rule.unbound => return Err(Refusal::Unbound),
+            (None, SignPurpose::Other) => {}
         }
         self.take_rate(rule)
     }
