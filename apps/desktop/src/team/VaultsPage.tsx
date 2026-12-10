@@ -66,6 +66,8 @@ import {
   goToSettings,
   goToSettingsWith,
   openTeamSettings,
+  setSettingsVault,
+  useNav,
   useSettingsIntent,
 } from "@/app/navigation";
 import { selectVault, usePinnedVaults, vaultHint, vaultIcon, vaultName } from "@/app/vault";
@@ -84,7 +86,10 @@ import { SecurityRow } from "./TeamPage";
 import { VAULT_ROLES, vaultRoleHint, vaultRoleLabel, can } from "./roles";
 import { tr, trn } from "@/i18n";
 
-type Panel = { kind: "vault"; id: Uuid } | { kind: "new"; teamId: Uuid | null };
+interface Panel {
+  kind: "new";
+  teamId: Uuid | null;
+}
 
 /**
  * Settings → Vaults, after Termius: one compact card listing the vaults on
@@ -99,9 +104,10 @@ export function VaultsPage() {
   const teams = useTeams(signedIn);
   const [panel, setPanel] = useState<Panel | null>(null);
 
-  useSettingsIntent(["vault", "newVault"], (intent) => {
-    if (intent.kind === "vault") setPanel({ kind: "vault", id: intent.id });
-    else if (intent.kind === "newVault") setPanel({ kind: "new", teamId: intent.teamId ?? null });
+  // Each vault is its own settings page; the nav store says which one shows.
+  const openId = useNav((s) => s.settingsVaultId);
+  useSettingsIntent(["newVault"], (intent) => {
+    if (intent.kind === "newVault") setPanel({ kind: "new", teamId: intent.teamId ?? null });
   });
 
   const serverInfo = useServerInfo();
@@ -111,7 +117,7 @@ export function VaultsPage() {
     () => (teams.data ?? []).filter((t) => can(t, "vaults.create")),
     [teams.data],
   );
-  const open = panel?.kind === "vault" ? list.find((v) => v.id === panel.id) : undefined;
+  const open = openId ? list.find((v) => v.id === openId) : undefined;
 
   if (open) {
     return (
@@ -120,7 +126,7 @@ export function VaultsPage() {
         v={open}
         team={(teams.data ?? []).find((t) => t.id === open.team_id) ?? null}
         myId={myId}
-        onClose={() => setPanel(null)}
+        onClose={() => setSettingsVault(null)}
       />
     );
   }
@@ -134,7 +140,7 @@ export function VaultsPage() {
           ) : vaults.error ? (
             <Alert severity="error">{errorMessage(vaults.error)}</Alert>
           ) : (
-            <Stack spacing={1.5} sx={{ maxWidth: 640, mx: "auto", width: "100%" }}>
+            <Stack spacing={1.5} sx={{ maxWidth: 880, mx: "auto", width: "100%" }}>
               <SectionCard sx={{ p: 1, gap: 0 }}>
                 {list.map((v) => (
                   <VaultRow
@@ -142,7 +148,7 @@ export function VaultsPage() {
                     v={v}
                     team={(teams.data ?? []).find((t) => t.id === v.team_id) ?? null}
                     selected={false}
-                    onClick={() => setPanel({ kind: "vault", id: v.id })}
+                    onClick={() => setSettingsVault(v.id)}
                   />
                 ))}
                 {panel?.kind === "new" && (
@@ -723,7 +729,7 @@ function VaultSettingsFrame({
       <PageBody>
         <Box
           sx={{
-            maxWidth: 1080,
+            maxWidth: 1400,
             mx: "auto",
             width: "100%",
             display: "flex",
@@ -766,7 +772,7 @@ function VaultSettingsFrame({
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fill, minmax(420px, 1fr))",
               gap: 1.5,
               alignItems: "start",
             }}

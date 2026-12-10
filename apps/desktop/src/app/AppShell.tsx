@@ -1,11 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Box } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sidebar } from "./Sidebar";
 import { VaultRail } from "./VaultRail";
 import { TopBar } from "./TopBar";
 import { HostsPage } from "@/hosts/HostsPage";
-import { SettingsDialog } from "@/settings/SettingsPage";
+import { SettingsView } from "@/settings/SettingsPage";
 import { SftpPage } from "@/sftp/SftpPage";
 import { ForwardingPage } from "@/forwarding/ForwardingPage";
 import { SnippetsPage } from "@/snippets/SnippetsPage";
@@ -44,6 +44,7 @@ import { LockScreen } from "./LockScreen";
 import { WelcomeScreen } from "@/welcome/WelcomeScreen";
 import { RecoveryPrompt } from "@/account/SignIn";
 import {
+  closeSettings,
   goToSettings,
   isHomeTab,
   isNewTab,
@@ -133,6 +134,7 @@ function UnlockedShell() {
 
   useSyncNotices();
   useCloudSyncEvents();
+  useCloseSettingsOnTabSwitch(activeTabId);
   // Vault rail + sections on every tab. Collapsed (Ctrl+Shift+B) they shrink to icons,
   // on pages and next to terminals alike, so the choice holds when switching tabs.
   const navExpanded = useNavExpanded();
@@ -249,23 +251,36 @@ function UnlockedShell() {
             {section === "vpnNetworks" && <VpnNetworksPage />}
             {section === "logs" && <LogsPage />}
           </Box>
+          <SettingsView />
         </Box>
       </Box>
       <TerminalOverlays />
       <PaneLayer />
       <DockPreviewLayer />
       <CommandPalette />
-      <SettingsDialog />
       <PromptHost />
       <RecoveryPrompt />
     </Box>
   );
 }
 
+/** Settings covers the content area: switching to another tab leaves it. */
+function useCloseSettingsOnTabSwitch(activeTabId: string | null) {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    closeSettings();
+  }, [activeTabId]);
+}
+
 /** A window holding tabs moved out of the main one: just the terminals. */
 function TabWindowShell() {
   const tabs = useTerminal((s) => s.tabs);
   const activeTabId = useTerminal((s) => s.activeTabId);
+  useCloseSettingsOnTabSwitch(activeTabId);
   // Home, SFTP and new-tab pages live in the main window; stay on a terminal tab here.
   const first = tabs[0]?.id;
   const offTab = !tabs.some((t) => t.id === activeTabId);
@@ -306,12 +321,12 @@ function TabWindowShell() {
           </Box>
         ))}
         {tabs.some((t) => t.id === activeTabId) && <CommandWindow />}
+        <SettingsView />
       </Box>
       <TerminalOverlays />
       <PaneLayer />
       <DockPreviewLayer />
       <CommandPalette />
-      <SettingsDialog />
       <PromptHost />
     </Box>
   );

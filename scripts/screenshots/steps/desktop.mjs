@@ -46,8 +46,9 @@ export const desktopShots = {
   "desktop-hosts": { run: async () => {} },
   "desktop-vault-settings": {
     run: async (page) => {
-      await settings(page, "All vaults");
-      await page.getByRole("button", { name: /Homelab/ }).first().click();
+      // Each vault has its own entry in the settings sidebar.
+      await nav(page, "Settings");
+      await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /Homelab/ }).click();
       await page.getByRole("button", { name: "Open vault" }).waitFor();
     },
   },
