@@ -1,0 +1,256 @@
+# `labterm keyd`: vault keys for automation hosts
+
+Status: **design, proposed** ([decision 0002](decisions/0002-labterm-keyd.md)). Nothing here is
+built yet. Needs a security review and Mike's approval before any code.
+
+An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
+key and a few tokens. Today they sit in files with mode 0600. `labterm keyd` keeps them in a
+Labterm vault instead and hands them out one use at a time, under a policy, with an audit line
+for each use.
+
+## Goals and non-goals
+
+Goals:
+
+- No automation private key on disk in plain form. The SSH key never leaves keyd; it only signs.
+- A small number of automation values (an API token, a vault unlock key) come from the vault and
+  reach the one service that needs them.
+- Every signature and every handout is checked against a local policy and logged.
+- Revoking the host in the cabinet stops it at once, without a visit to the host.
+- Built on what exists: bridge enrolment, collections, `agent_server.rs`, suite 2.
+
+Not goals:
+
+- **Not a secrets manager.** Static infrastructure secrets stay in git with SOPS. Dynamic
+  secrets (database users per run, short cloud credentials) would be OpenBao's job if they are
+  ever needed. Labdex holds references only. keyd serves a handful of values, not hundreds.
+- **Not a host agent that runs commands.** Signed command tickets for agent users are
+  [Agent host access](AGENT_HOST_ACCESS.md). keyd only signs and hands out.
+- **Not protection against root on the automation host** while keyd is unlocked. Root can talk
+  to the socket, read process memory and read what a service received. See
+  [Threat model](#threat-model).
+
+## Where it fits
+
+```text
+ cabinet (browser) ──seals collection key──▶ Labterm server ◀──sync (ciphertext)── labterm keyd
+                                              (sees blobs)                          │ automation host
+                                                                                     ├─ SSH agent socket ──▶ ansible / ssh / git
+                                                                                     ├─ credential socket ──▶ systemd units (LoadCredential=)
+                                                                                     ├─ age plugin ─────────▶ sops
+                                                                                     └─ journald ───────────▶ VictoriaLogs
+```
+
+keyd is a headless device, like the [API Bridge](API_BRIDGE.md): its own token, its own key pair,
+and vault keys sealed to it. It reuses the bridge's sync and vault code. The bridge stays what it
+is (REST and MCP for host lists); keyd is a separate binary because it has a different job and a
+smaller attack surface: no HTTP listener, only local Unix sockets.
+
+Binary: `labterm` in a new crate `labterm-cli`, with the subcommands `keyd`, `secret get`,
+`keyd status` and the multi-call name `age-plugin-labterm`. It depends on `labterm-bridge` (made a
+library for sync and credentials), `labterm-core` (agent server) and `labterm-crypto`.
+
+## 1. Enrolment
+
+1. A manager makes a **restricted group** (a collection, [decision 0001](decisions/0001-collection-keys.md))
+   in a team vault, for example `automation`. It holds only what automation needs: the automation
+   SSH key, the few secret items and the `known_host` pins of the hosts it may reach.
+2. In the cabinet the manager creates a keyd device, the same way as a bridge, and grants it that
+   collection only. The browser makes the device's key pair, seals the collection key to it with a
+   bound envelope from the manager's key, and adds the grant to the signed membership log. The
+   server never sees a private key.
+3. The cabinet shows a **one-time enrolment file**. On the host, `labterm keyd enrol <file>`
+   reads it, seals it at rest (see [Unlock](#5-unlock-at-boot)) and deletes the plain copy.
+4. keyd pins the collection's creator identity from the enrolment file, verifies the membership
+   log on every sync, and refuses any key that the log does not back.
+
+The keyd token can call `/sync/*` and `/bridge/me` only, like a bridge token. The device has
+`viewer` rights on the collection: it can read items, never write them. The cabinet lists keyd
+devices with their last use and IP, and revokes them.
+
+With suite 2 (CNSA 2.0 step 4b), the device key pair is ML-KEM-1024 + ML-DSA-87 and the collection
+key reaches it as a sealed key v2. Until then it is X25519 like a bridge. keyd should not ship
+before step 4b, so it starts on suite 2 and never needs a migration.
+
+## 2. SSH agent
+
+keyd serves the collection's SSH keys with `labterm_core::agent_server`: list and sign only; add,
+remove and lock answer `SSH_AGENT_FAILURE`. The socket is `/run/labterm/keyd/agent.sock`, mode
+0660, group `labterm-keyd`. Ansible, `ssh` and `git` point `SSH_AUTH_SOCK` at it.
+
+What keyd adds to the agent:
+
+- **`session-bind@openssh.com`.** OpenSSH 8.9 and later send this extension before using the
+  agent for a connection: the server's host key, the session id, the server's signature over it,
+  and whether the agent is being forwarded. keyd verifies the signature, records the binding for
+  that agent connection, and checks that each sign request's session id matches a bound session.
+  Today `agent_server.rs` answers failure to every extension, which `ssh` ignores.
+- **Host policy.** A key signs only for host keys on its allow list. The list comes from the
+  collection's `known_host` pins, so it is signed vault data, not local config. A request with no
+  binding is refused unless the key allows it (for example `git` commit signing). A forwarded
+  binding is always refused: an automation key is never forwarded.
+- **Caller policy.** `Peer` already reports the pid and exe name. keyd adds the uid
+  (`SO_PEERCRED`) and the systemd unit (from `/proc/<pid>/cgroup`). A key lists the units or
+  uids that may use it.
+- **Key types.** ECDSA P-384 (CNSA 1.0, interim) for SSH user keys. OpenSSH has no ML-DSA-87 key
+  type yet; Labterm's SSH CNSA mode is CNSA 2.0 step 9.
+
+Policy lives in `/etc/labterm/keyd.toml`, owned by root, and only narrows what the vault allows:
+
+```toml
+[[key]]
+item = "automation-ecdsa-p384"           # vault item label
+units = ["ansible-pull.service", "labdex-runner.service"]
+uids = ["sv-ansible"]
+hosts = "pins"                           # only host keys pinned in the collection
+unbound = false                          # refuse requests without session-bind
+max_signs_per_minute = 120
+```
+
+## 3. Secrets: `labterm secret get`
+
+A secret is a vault item of kind `secret` (name, value, optional expiry date and notes) inside the
+collection. Expected count: under ten. Examples: a Git hosting project token for a sync job,
+and the Labdex key vault unlock key.
+
+Preferred delivery is **systemd credentials**. systemd's `LoadCredential=` can name an
+`AF_UNIX` stream socket. systemd connects to it when the unit starts, from an abstract socket
+whose name carries the unit and credential name, and puts what it reads into
+`$CREDENTIALS_DIRECTORY`, a private, non-swappable directory only that unit can read:
+
+```ini
+# gitsync.service (example)
+[Service]
+LoadCredential=gitlab-token:/run/labterm/keyd/cred.sock
+Environment=GITLAB_TOKEN_FILE=%d/gitlab-token
+```
+
+keyd reads the unit name from the peer address, checks that the peer is PID 1 (`SO_PEERCRED`,
+uid 0), looks the pair up in policy, and writes the value. This fits the handbook rule that
+secrets come in through `*_FILE`. The value is gone when the unit stops.
+
+For scripts there is `labterm secret get <name>`, which talks to `/run/labterm/keyd/secret.sock`
+and prints the value to stdout. It is checked against the same caller policy and rate limit. It
+is the fallback, not the main path, because a value in a shell variable is easy to leak.
+
+```toml
+[[secret]]
+item = "gitsync-token"
+units = ["gitsync.service"]       # LoadCredential callers
+uids = []                                # `labterm secret get` callers
+```
+
+keyd keeps no copy of a value outside the unlocked vault in memory. Values are never logged.
+An item's expiry date raises a warning in `labterm keyd status` and the audit log 14 days ahead.
+
+## 4. age plugin for SOPS
+
+SOPS supports age plugins (getsops/sops#1641). keyd can act as the plugin
+`age-plugin-labterm`, so the host's age identity lives in the collection, not in a `keys.txt`:
+
+- The identity item holds a normal age identity. The recipients in `.sops.yaml` stay normal age
+  recipients, so people and CI encrypt as before.
+- `SOPS_AGE_KEY_FILE` points to a stub that names the plugin
+  (`AGE-PLUGIN-LABTERM-1...`); the plugin asks keyd to unwrap the file key and never sees the
+  identity itself.
+
+**CNSA note.** age's own wrapping is X25519 or ML-KEM-768 + X25519 with ChaCha20-Poly1305 and a
+128-bit file key. That is not CNSA 2.0, whatever keyd does. The plugin removes the key file, not
+the algorithm gap. The CNSA route for SOPS is a key service with AES-256: OpenBao transit
+(`hc_vault_transit_uri`) or, later, a transit-compatible endpoint in keyd. That is an open
+question below, not part of the first version.
+
+## 5. Unlock at boot
+
+keyd's enrolment secret (its token and private key) must survive a reboot without a person.
+Options, best first:
+
+| Option | Unattended | What a stolen disk image gets | Notes |
+| --- | --- | --- | --- |
+| **A. TPM 2.0** | Yes | Nothing | Seal with `systemd-creds encrypt --with-key=tpm2` (or `host+tpm2`). A VM without a TPM gets a virtual one: Proxmox VE can add a TPM state disk (swtpm). The swtpm state lives on the Proxmox host, so root on Proxmox can still read it. |
+| **B. Network-bound (Tang/Clevis)** | Yes, on the home LAN | Nothing, off the LAN | Opens only while a Tang server answers. Good with A, or alone where A is impossible. |
+| **C. Remote unlock** | No | Nothing | keyd starts sealed and waits. A manager unlocks it from the Labterm app: the app seals the unlock key to keyd's public key over sync, with a fresh nonce. After every reboot. |
+| **D. systemd host key** | Yes | Everything (key file is on the same disk) | `systemd-creds --with-key=host`. Barely better than today's 0600 file; only keeps the secret out of backups that skip `/var/lib/systemd`. |
+
+systemd-creds encrypts with AES-256-GCM. Its key derivation uses SHA-256, so it is CNSA 2.0 for the
+payload cipher only. Per-user credentials (`--user`) need systemd 256; Ubuntu 24.04 ships 255, so
+keyd runs as a system service with its own user `labterm-keyd`.
+
+Recommendation for a VM like our automation host: **A with a Proxmox vTPM**, and **C** as the fallback when the TPM
+answer fails (for example after the VM moves). B can be added later.
+
+Until keyd exists, the automation key stays a 0600 file (Mike's decision, 2026-12-09).
+
+## 6. Audit
+
+Every list, sign, refusal and handout is one structured journald entry from the `labterm-keyd`
+unit:
+
+| Field | Example |
+| --- | --- |
+| `MESSAGE_ID` | fixed per event type (`sign`, `refuse`, `secret`, `unlock`, `sync`) |
+| `LABTERM_ITEM` | `automation-ecdsa-p384` |
+| `LABTERM_UNIT` / `LABTERM_UID` / `LABTERM_EXE` | `ansible-pull.service` / `sv-ansible` / `ssh` |
+| `LABTERM_HOSTKEY` | `SHA256:...` of the bound host key |
+| `LABTERM_RESULT` | `ok` / `denied:unbound` / `denied:host` / `denied:rate` |
+
+The host's log shipper sends the journal to VictoriaLogs, where a rule can alert on refusals or on
+use outside the usual hours. keyd also posts a summary event (counts per item and result, no
+values, no host keys) to the team audit log once an hour, so the cabinet shows that a device is
+alive and what it did.
+
+## 7. Revocation and rotation
+
+- **Revoke the device** in the cabinet: the token dies, and the next membership log entry ends its
+  grant, which marks the collection as owing a rotation.
+- **Rotate the collection key** (any manager): keyd can no longer read new items.
+- **What is not undone:** values keyd already handed out. Rotate them at the source (new GitLab
+  token, new SSH key on the hosts). The design keeps this list short on purpose.
+- `/etc/labterm/keyd.deny` stops keyd at once without the server, like `/etc/labterm/deny` for
+  host access.
+
+## Threat model
+
+| Attacker | Gets today (0600 file) | Gets with keyd |
+| --- | --- | --- |
+| Copy of the VM disk or a backup | The key | Nothing (option A/B/C) |
+| Non-root user on the host | Nothing unless in the group | Signatures for allowed hosts while in `labterm-keyd`, all logged |
+| Root on the host | The key, for ever | Signatures and values while keyd runs; stops at revocation |
+| Labterm server or its database | Nothing | Ciphertext only; cannot add a key (signed membership log) |
+| A stolen enrolment file | n/a | Deleted after enrolment; if kept, revoke the device |
+
+The main gain is that root on the automation host no longer gets a key it can take away and use
+for ever, and every use leaves a line in the logs. The main new risk is a bug in keyd's policy
+code; it is small, local-only and covered by the same review rule as `labterm-host`.
+
+The handbook asks for one threat model page per app (`docs/threat-model.md`). Labterm has one for
+Labterm Web only ([docs/web/threat-model.md](web/threat-model.md)); the first implementation PR adds
+keyd to a repo-wide `docs/threat-model.md`.
+
+## Steps and size
+
+Each step is its own PR. Crypto, sync and host-side code merge by hand after a second look.
+
+| Step | What | Size |
+| --- | --- | --- |
+| K0 | This design and decision 0002 | done when merged |
+| K1 | `labterm-cli` crate, keyd device type in server and cabinet, enrolment, sync of one collection, `keyd status` | 1-1.5 weeks |
+| K2 | Agent: session-bind, host and caller policy, rate limit, audit to journald | 1 week |
+| K3 | Secrets: `secret` item kind on all clients, credential socket, `secret get` | 1 week |
+| K4 | Unlock: TPM2 via systemd-creds, remote unlock from the app | 1 week |
+| K5 | age plugin | 0.5-1 week |
+| K6 | Packaging (deb, systemd units, Ansible role `labterm_keyd`), docs, threat model | 0.5 week |
+
+About 5-6 weeks for one person. K1 waits for CNSA 2.0 step 4b. K3 is the first point where the automation host
+gains something real (its first token); K2 replaces the 0600 automation key.
+
+## Open questions for Mike
+
+1. **Unlock on the automation host:** add a Proxmox vTPM to the VM (recommended), use Tang on the home LAN,
+   or unlock by hand after each reboot?
+2. **SOPS:** is the age plugin (no key file, still not CNSA) worth doing, or go straight to a
+   CNSA key service (OpenBao transit, or a transit-compatible endpoint in keyd)?
+3. **Where command tickets meet keyd:** agent runner keys (Agent host access, phase 2) could live in
+   keyd on the runner host. Plan it now or after K2?
+4. **Labdex:** should the Labdex container get its git sync token from keyd on its own host too, which
+   means a second keyd device there?
