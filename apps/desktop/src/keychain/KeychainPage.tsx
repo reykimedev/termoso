@@ -877,7 +877,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           onRename={(label) =>
             runPanel(async () => {
               await ipc.keyRename(editing.id, label);
-              return { msg: null, next: panel };
+              return { msg: tr("Key renamed"), next: panel };
             })
           }
           onSaveOidc={(oidc) =>
@@ -903,7 +903,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           onRename={(label) =>
             runPanel(async () => {
               await ipc.keyRename(editing.id, label);
-              return { msg: null, next: panel };
+              return { msg: tr("Key renamed"), next: panel };
             })
           }
           onSetCertificate={(text) =>
@@ -948,7 +948,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             runPanel(async () => {
               const saved = await ipc.identitySave(form);
               return {
-                msg: form.id ? null : tr("Credential {label} created", { label: saved.label }),
+                msg: form.id
+                  ? tr("Credential saved")
+                  : tr("Credential {label} created", { label: saved.label }),
                 next: { kind: "identity", id: saved.id },
               };
             })

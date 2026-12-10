@@ -43,12 +43,16 @@ export function ServerKeyField({
       await invalidate();
       setPaste(false);
       setLine("");
+      snackbar.saved(tr("Server key pinned"));
     },
     onError: (e) => snackbar.error(errorMessage(e)),
   });
   const unpin = useMutation({
     mutationFn: (id: Uuid) => ipc.hostKeyUnpin(id),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      await invalidate();
+      snackbar.saved(tr("Pinned key removed"));
+    },
     onError: (e) => snackbar.error(errorMessage(e)),
   });
 

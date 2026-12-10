@@ -435,11 +435,17 @@ function VaultDetails({
             <IconPicker
               value={v.icon ?? null}
               onChange={(icon) =>
-                op.mutate(() => ipc.vaultStyleSet(v.id, v.color ?? null, icon).then(() => null))
+                op.mutate(() =>
+                  ipc.vaultStyleSet(v.id, v.color ?? null, icon).then(() => tr("Vault icon saved")),
+                )
               }
               color={v.color ?? null}
               onColorChange={(color) =>
-                op.mutate(() => ipc.vaultStyleSet(v.id, color, v.icon ?? null).then(() => null))
+                op.mutate(() =>
+                  ipc
+                    .vaultStyleSet(v.id, color, v.icon ?? null)
+                    .then(() => tr("Vault colour saved")),
+                )
               }
               autoLabel={tr("Default")}
               fallback={vaultGlyph({ ...v, icon: null, color: null })}
