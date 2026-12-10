@@ -172,8 +172,9 @@ clicking) one opens its details:
   refused the saved peer), *Error* (with the reason) or *Not available here*
   (Windows on Arm and Labterm Web for now). Host badges use the same states and
   colours.
-- **This device:** its address and DNS name in the network, the account it
-  signs in as, and whether the management and signal servers are reachable.
+- **This device:** its address and DNS name in the network, whether the login
+  renews by itself, the account it signs in as, and whether the management and
+  signal servers are reachable.
 - **Hosts using this network:** the hosts of the vault that connect through
   it, by their own choice or their group's.
 - **Routes:** the LAN ranges and exit nodes this device reaches, and the
@@ -260,8 +261,10 @@ in the device store next to the peer key and never synced. With it:
   first renews the login with a fresh token and then joins as usual.
 
 Only when the provider no longer accepts the refresh token (revoked, expired,
-user disabled) does the network show *Sign-in needed*; signing in again keeps
-the same peer and stores a new token. Signing out forgets the token too.
+user disabled) does the network show *Sign-in needed*. Connecting to a host
+then opens the sign-in by itself and goes on once it is done; signing in again
+keeps the same peer and stores a new token. Signing out forgets the token too.
+The details page shows under **Login** whether the login renews by itself.
 
 The app asks for the `offline_access` scope, which is what makes most
 providers (Authentik, Keycloak, Zitadel, Entra ID, Dex) hand out a refresh

@@ -1105,6 +1105,16 @@ impl Netbird {
         keys.load(&config.peer_slot()).is_some()
     }
 
+    /// Whether this device keeps a sign-in that renews `config`'s login by
+    /// itself (the identity provider's refresh token). Without one, the
+    /// user signs in again once the server's login expiry runs out.
+    pub fn renews_login(&self, config: &NetworkConfig, keys: &dyn PeerKeys) -> bool {
+        config.provider == TRANSPORT_NETBIRD
+            && config.setup_key.is_none()
+            && self.has_peer(config, keys)
+            && load_session(keys, config).is_some()
+    }
+
     /// Start an SSO sign-in to `config`'s network. Open
     /// [`SignIn::auth_url`] in a browser, then call [`Self::finish_sign_in`].
     /// Signing in again keeps this device's peer (the saved key). With an

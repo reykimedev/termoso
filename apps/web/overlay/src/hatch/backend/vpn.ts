@@ -46,6 +46,7 @@ function card(e: Ent<Transport>) {
     team,
     signedIn: false,
     account: null,
+    renews: false,
     directFirst: e.data.direct_first ?? false,
     idleSecs: e.data.idle_secs ?? null,
   };
