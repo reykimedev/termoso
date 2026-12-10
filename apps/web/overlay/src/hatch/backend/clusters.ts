@@ -46,6 +46,7 @@ interface ClusterTool {
   port?: string;
   scheme?: string;
   path?: string;
+  web_link_id?: Uuid | null;
   host_id?: Uuid | null;
   link_scheme?: string;
   link_port?: number | null;
@@ -105,7 +106,12 @@ interface ClusterForm {
   notes?: string;
   alertmanager?: string | null;
   victorialogs?: string | null;
-  grafana?: { host_id: Uuid | null; scheme: string; port: number } | null;
+  grafana?: {
+    web_link_id?: Uuid | null;
+    host_id: Uuid | null;
+    scheme: string;
+    port: number;
+  } | null;
 }
 
 type KubeAuth =
@@ -159,6 +165,7 @@ function card(e: Ent<Cluster>) {
     victorialogs: specOf(d.tools, "victorialogs"),
     grafana: (() => {
       const g = d.tools?.find((t) => t.kind === "grafana" && !t.off);
+      if (g?.web_link_id) return { web_link_id: g.web_link_id, host_id: null, scheme: "", port: 0 };
       return g?.host_id && g.link_port
         ? { host_id: g.host_id, scheme: g.link_scheme ?? "https", port: g.link_port }
         : null;
@@ -239,7 +246,9 @@ export async function save(form: ClusterForm) {
   }
   if (form.grafana) {
     tools = tools.filter((t) => t.kind !== "grafana");
-    if (form.grafana.host_id)
+    if (form.grafana.web_link_id)
+      tools.push({ kind: "grafana", web_link_id: form.grafana.web_link_id });
+    else if (form.grafana.host_id)
       tools.push({
         kind: "grafana",
         host_id: form.grafana.host_id,

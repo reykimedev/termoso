@@ -264,6 +264,19 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
 }
 
 /**
+ * The team's member credential connecting to `hostId` (as admin when `admin`) still waits for
+ * your link for, or null (labterm-client `overlays::unlinked_for_host`).
+ */
+export function unlinkedForHost(hostId: Uuid, admin: boolean) {
+  const r = applyOverlays(hostId);
+  const i = admin ? adminIdentityFor(r) : r.identity;
+  const m = i?.vaultId === r.host.vaultId ? memberCredential(i.id, r.host.vaultId) : null;
+  return m
+    ? { id: m.id, vaultId: m.vaultId, label: m.data.label, isAdmin: m.data.is_admin === true }
+    : null;
+}
+
+/**
  * `resolveToConnect` without refusing an unlinked member credential (labterm-core
  * `apply_overlays`): for badges and the access overview, which show what would be used.
  */

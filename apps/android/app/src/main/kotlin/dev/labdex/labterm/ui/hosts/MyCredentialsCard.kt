@@ -45,6 +45,8 @@ const val OVERLAY_SCOPE_HOST = "host"
 const val OVERLAY_SCOPE_GROUP = "group"
 const val OVERLAY_SCOPE_TAG = "tag"
 const val OVERLAY_SCOPE_VAULT = "vault"
+/** A link to a team member credential: fills in that login wherever the team uses it. */
+const val OVERLAY_SCOPE_CREDENTIAL = "credential"
 
 private data class OverlayLoad(
     val ownVaultId: String,
@@ -68,6 +70,8 @@ fun MyCredentialsCard(
     targetId: String?,
     /** The login the team set; prefills the username when you pick a bare key. */
     teamUsername: String = "",
+    /** Scope `credential`: the member credential is an admin login. */
+    memberAdmin: Boolean = false,
 ) {
     val coroutines = rememberCoroutineScope()
     var load by remember(teamVaultId, scope, targetId) { mutableStateOf<OverlayLoad?>(null) }
@@ -80,8 +84,10 @@ fun MyCredentialsCard(
     var forwardX11 by remember(teamVaultId, scope, targetId) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
-    val linkedMessage = stringResource(R.string.overlay_linked)
-    val removedMessage = stringResource(R.string.overlay_removed)
+    // A link fills in one team login: an admin login takes only admin credentials.
+    val link = scope == OVERLAY_SCOPE_CREDENTIAL
+    val linkedMessage = stringResource(if (link) R.string.overlay_link_saved else R.string.overlay_linked)
+    val removedMessage = stringResource(if (link) R.string.overlay_unlinked else R.string.overlay_removed)
 
     LaunchedEffect(teamVaultId, scope, targetId, reload) {
         runCatching {
@@ -122,8 +128,9 @@ fun MyCredentialsCard(
     val keysOnly = scope != OVERLAY_SCOPE_HOST
     val usable = l.identities.filter { !keysOnly || it.sshKeyId != null || it.hasCertificate || it.sshId }
     // Plain Connect never logs in as admin, so admin credentials get their own picker.
-    val choices = usable.filter { !it.isAdmin || it.id == identityId }
-    val adminChoices = usable.filter { it.isAdmin }
+    val choices = if (link) usable.filter { it.isAdmin == memberAdmin } else usable.filter { !it.isAdmin || it.id == identityId }
+    val adminChoices = if (link) emptyList() else usable.filter { it.isAdmin }
+    val bareKeys = if (link && memberAdmin) emptyList() else l.bareKeys
 
     fun run(block: suspend () -> Unit, done: String) {
         busy = true
@@ -138,7 +145,7 @@ fun MyCredentialsCard(
     SectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.overlay_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(stringResource(if (link) R.string.overlay_link_title else R.string.overlay_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 AssistChip(
                     onClick = {},
                     label = {
@@ -146,6 +153,8 @@ fun MyCredentialsCard(
                             stringResource(
                                 when {
                                     current?.paused == true -> R.string.overlay_status_paused
+                                    link && current != null -> R.string.overlay_status_linked
+                                    link -> R.string.overlay_status_not_linked
                                     current != null -> R.string.overlay_status_mine
                                     else -> R.string.overlay_status_team
                                 },
@@ -160,6 +169,7 @@ fun MyCredentialsCard(
                         OVERLAY_SCOPE_HOST -> R.string.overlay_hint_host
                         OVERLAY_SCOPE_GROUP -> R.string.overlay_hint_group
                         OVERLAY_SCOPE_TAG -> R.string.overlay_hint_tag
+                        OVERLAY_SCOPE_CREDENTIAL -> R.string.overlay_hint_credential
                         else -> R.string.overlay_hint_vault
                     },
                 ),
@@ -177,8 +187,8 @@ fun MyCredentialsCard(
                     onClick = { run({ shell.repo.write { confirmOverlay(current.id) } }, linkedMessage) },
                 ) { Text(stringResource(R.string.overlay_use_again)) }
             }
-            val pickedKey = l.bareKeys.firstOrNull { it.id == keyId }
-            if (choices.isEmpty() && adminChoices.isEmpty() && l.bareKeys.isEmpty() && l.openIdKeys.isEmpty()) {
+            val pickedKey = bareKeys.firstOrNull { it.id == keyId }
+            if (choices.isEmpty() && adminChoices.isEmpty() && bareKeys.isEmpty() && l.openIdKeys.isEmpty()) {
                 Text(
                     stringResource(R.string.overlay_nothing_own),
                     style = MaterialTheme.typography.bodySmall,
@@ -191,12 +201,19 @@ fun MyCredentialsCard(
                         if (i.username.isBlank()) i.label else "${i.label} (${i.username})"
                     },
                     credentials = choices.map { it.id to if (it.username.isBlank()) it.label else "${it.label} (${it.username})" },
-                    keys = l.bareKeys.map { it.id to it.label },
+                    keys = bareKeys.map { it.id to it.label },
                     onPickCredential = { identityId = it; keyId = null },
                     onPickKey = { keyId = it; identityId = null },
+                    noneLabel = stringResource(if (link) R.string.overlay_none_link else R.string.overlay_none_team),
                 )
                 Text(
-                    stringResource(if (keysOnly) R.string.overlay_keys_only else R.string.overlay_private),
+                    stringResource(
+                        when {
+                            link && memberAdmin -> R.string.overlay_admin_link_hint
+                            keysOnly -> R.string.overlay_keys_only
+                            else -> R.string.overlay_private
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -204,7 +221,7 @@ fun MyCredentialsCard(
             if (pickedKey != null) {
                 FormField(username, { username = it }, stringResource(R.string.username), placeholder = teamUsername.ifBlank { "root" })
                 Text(
-                    stringResource(R.string.overlay_key_username_hint),
+                    stringResource(if (link) R.string.overlay_link_username_hint else R.string.overlay_key_username_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -239,12 +256,12 @@ fun MyCredentialsCard(
                     TextButton(
                         enabled = !busy,
                         onClick = { run({ shell.repo.write { deleteOverlay(current.id) } }, removedMessage) },
-                    ) { Text(stringResource(R.string.overlay_use_team)) }
+                    ) { Text(stringResource(if (link) R.string.overlay_unlink else R.string.overlay_use_team)) }
                 }
                 Button(
                     enabled = !busy && (identityId != null || keyId != null || openIdKeyId != null || adminId != null),
                     onClick = {
-                        val key = l.bareKeys.firstOrNull { it.id == keyId }
+                        val key = bareKeys.firstOrNull { it.id == keyId }
                         val user = username.trim()
                         val draft = OverlayDraft(
                             id = current?.id,
@@ -281,7 +298,17 @@ fun MyCredentialsCard(
                             }
                         }, linkedMessage)
                     },
-                ) { Text(stringResource(if (current == null) R.string.overlay_use_mine else R.string.save)) }
+                ) {
+                    Text(
+                        stringResource(
+                            when {
+                                current != null -> R.string.save
+                                link -> R.string.overlay_link
+                                else -> R.string.overlay_use_mine
+                            },
+                        ),
+                    )
+                }
             }
         }
     }
@@ -331,17 +358,18 @@ private fun CredentialPicker(
     keys: List<Pair<String, String>>,
     onPickCredential: (String?) -> Unit,
     onPickKey: (String) -> Unit,
+    noneLabel: String,
 ) {
     var open by remember { mutableStateOf(false) }
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(selected ?: stringResource(R.string.overlay_none_team))
+                Text(selected ?: noneLabel)
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.overlay_none_team)) },
+                    text = { Text(noneLabel) },
                     onClick = { onPickCredential(null); open = false },
                 )
                 if (credentials.isNotEmpty()) {

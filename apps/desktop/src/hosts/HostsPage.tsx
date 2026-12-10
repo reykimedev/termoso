@@ -427,16 +427,6 @@ export function HostsPage() {
     return [...scoped].sort(comparators[sort]);
   }, [hosts.data, groupId, q, targetNeedle, tagFilter, filtering, sort, scope]);
 
-  /** The Web links view: every host under the open group (or the search's scope), tag-filtered. */
-  const webHosts = useMemo(() => {
-    const all = hosts.data ?? [];
-    const under = filtering ? scope : subtree;
-    const scoped = under ? all.filter((h) => h.groupId !== null && under.has(h.groupId)) : all;
-    return tagFilter.length
-      ? scoped.filter((h) => tagFilter.every((t) => h.tags.includes(t)))
-      : scoped;
-  }, [hosts.data, filtering, scope, subtree, tagFilter]);
-
   /* ------------------------------------------------------------ selection */
 
   // Only hosts currently on screen count as selected, so bulk actions never hit stale ids.
@@ -1561,7 +1551,14 @@ export function HostsPage() {
               description={errorMessage(loadError)}
             />
           ) : show === "web" ? (
-            <WebLinksList hosts={webHosts} query={deferredSearch} />
+            <WebLinksList
+              vaultId={vaultId}
+              groups={filtering ? scope : subtree}
+              groupId={groupId}
+              tagIds={[...tagFilterIds]}
+              query={deferredSearch}
+              readOnly={readOnly}
+            />
           ) : show === "clusters" ? (
             <ClustersList query={deferredSearch} vaultId={vaultId} />
           ) : childGroups.length === 0 && visibleHosts.length === 0 ? (

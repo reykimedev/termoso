@@ -1948,7 +1948,7 @@ function newPane(paneId: Uuid, target: OpenTarget): Pane {
       target.kind === "web" ||
       target.kind === "docker" ||
       target.kind === "rdp"
-        ? target.host_id
+        ? (target.host_id ?? null)
         : null,
     algorithms: null,
     via: [],

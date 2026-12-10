@@ -13,6 +13,8 @@ import { goToSection, requestEditHost } from "@/app/navigation";
 import { monoFontFamily } from "@/theme/theme";
 import { closePane, copyText, reconnectPane, type Pane } from "./store";
 import { InlinePrompt } from "@/prompts/PromptHost";
+import { LinkCredentialDialog } from "@/hosts/LinkCredentialDialog";
+import { isAdminTarget } from "@/components/AdminChip";
 import { promptForSession, usePrompts } from "@/prompts/store";
 import { tr, msg } from "@/i18n";
 
@@ -128,6 +130,8 @@ export function ConnectionView({ pane }: { pane: Pane }) {
   const host = pane.hostId ? hosts.data?.find((h) => h.id === pane.hostId) : undefined;
   const failed = pane.status === "error" || pane.status === "closed";
   const [logPref, setLogPref] = useState<boolean | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const notLinked = pane.errorKind === "credential_not_linked" && pane.hostId !== null;
   const logOpen = logPref ?? failed;
   const prompt = usePrompts((s) => promptForSession(s, pane.id));
 
@@ -313,9 +317,15 @@ export function ConnectionView({ pane }: { pane: Pane }) {
                 <Button variant="tonal" onClick={() => void closePane(pane.id)}>
                   {tr("Close")}
                 </Button>
-                <Button variant="contained" onClick={() => void reconnectPane(pane.id)}>
-                  {tr("Start over")}
-                </Button>
+                {notLinked ? (
+                  <Button variant="contained" onClick={() => setLinkOpen(true)}>
+                    {tr("Link your credential")}
+                  </Button>
+                ) : (
+                  <Button variant="contained" onClick={() => void reconnectPane(pane.id)}>
+                    {tr("Start over")}
+                  </Button>
+                )}
                 {pane.hostId && (
                   <Button
                     variant="text"
@@ -392,6 +402,18 @@ export function ConnectionView({ pane }: { pane: Pane }) {
           </Collapse>
         </Stack>
       </Stack>
+      {notLinked && pane.hostId && (
+        <LinkCredentialDialog
+          hostId={pane.hostId}
+          admin={isAdminTarget(pane.target)}
+          open={linkOpen}
+          onClose={() => setLinkOpen(false)}
+          onConnect={() => {
+            setLinkOpen(false);
+            void reconnectPane(pane.id);
+          }}
+        />
+      )}
     </Box>
   );
 }

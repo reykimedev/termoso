@@ -279,6 +279,8 @@ struct TerminalScreen: View {
         switch kind {
         case "auth_failed": "Authentication failed"
         case "host_key_rejected": "Host key rejected"
+        // iOS has no Keychain yet: link it on another device, it syncs here.
+        case "credential_not_linked": "Link your credential on another device"
         case "io", "network": "Could not connect"
         case "ssh": "SSH error"
         case "cancelled": "Cancelled"

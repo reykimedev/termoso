@@ -11,6 +11,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -197,6 +200,7 @@ object Routes {
     const val PROJECT = "project/{id}"
     const val DOCKER = "docker/{id}"
     const val CLUSTER_NEW = "clusterNew"
+    const val WEB_ITEM_EDIT = "webItemEdit?id={id}&group={group}"
     const val CLUSTER_EDIT = "clusterEdit/{id}"
     const val SFTP_PICK = "sftpPick"
     const val FORWARDING = "forwarding"
@@ -243,6 +247,7 @@ object Routes {
     fun project(id: String) = "project/$id"
     fun docker(id: String) = "docker/$id"
     fun clusterEdit(id: String) = "clusterEdit/$id"
+    fun webItemEdit(id: String?, group: String?) = "webItemEdit?id=${id ?: ""}&group=${group ?: ""}"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
     fun pfEdit(id: String) = "pfEdit/$id"
@@ -557,6 +562,15 @@ fun MainShell(
         }
     }
 
+    /** A web link item in a web tab; its routes are tried in order. */
+    fun openWebItem(itemId: String) {
+        shell.launch {
+            runCatching { shell.web.openItem(itemId) }
+                .onSuccess { nav.navigate(Routes.web(it.id)) { launchSingleTop = true } }
+                .onFailure { shell.notify(it.userMessage()) }
+        }
+    }
+
     /** SFTP for SSH hosts; a WebDAV-only host has no other browser, so it gets its share. */
     fun sftpHost(hostId: String) {
         shell.launch { shell.openSftpHost(hostId)?.let { openSftp(it.id) } }
@@ -618,6 +632,41 @@ fun MainShell(
                 openTerminal()
             }
         }
+    }
+
+    // A connect stopped at a team member credential: link one of yours, then connect again.
+    shell.linkRequest.collectAsStateWithLifecycle().value?.let { req ->
+        AlertDialog(
+            onDismissRequest = { shell.dismissLinkRequest() },
+            title = { Text(stringResource(R.string.link_your_credential)) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.link_credential_explain, req.credential.label),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    dev.labdex.labterm.ui.hosts.MyCredentialsCard(
+                        shell = shell,
+                        teamVaultId = req.credential.vaultId,
+                        scope = dev.labdex.labterm.ui.hosts.OVERLAY_SCOPE_CREDENTIAL,
+                        targetId = req.credential.id,
+                        memberAdmin = req.credential.isAdmin,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    shell.dismissLinkRequest()
+                    connectHost(req.hostId, req.transport, newSession = true, admin = req.admin)
+                }) { Text(stringResource(R.string.connect)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { shell.dismissLinkRequest() }) { Text(stringResource(R.string.close)) }
+            },
+        )
     }
 
     /**
@@ -984,6 +1033,8 @@ fun MainShell(
                         onOpenCluster = { nav.navigate(Routes.cluster(it)) { launchSingleTop = true } },
                         onOpenDocker = { nav.navigate(Routes.docker(it)) { launchSingleTop = true } },
                         onNewCluster = { nav.navigate(Routes.CLUSTER_NEW) },
+                        onOpenWebItem = ::openWebItem,
+                        onEditWebItem = { id, g -> nav.navigate(Routes.webItemEdit(id, g)) },
                         onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
                         onOpenProject = { nav.navigate(Routes.project(it)) { launchSingleTop = true } },
                     )
@@ -1003,8 +1054,8 @@ fun MainShell(
                     clusterId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.clusterEdit(it)) },
-                    onOpenGrafana = { hostId, scheme, port ->
-                        shell.launch {
+                    onOpenGrafana = { webLinkId, hostId, scheme, port ->
+                        if (webLinkId != null) openWebItem(webLinkId) else if (hostId != null) shell.launch {
                             runCatching { shell.repo.read { this.host(hostId) } }
                                 .onSuccess { h ->
                                     val link = h.webLinks.firstOrNull { it.scheme == scheme && it.port == port }
@@ -1021,6 +1072,20 @@ fun MainShell(
                     projectId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onRun = ::runOnHost,
+                )
+            }
+            composable(
+                Routes.WEB_ITEM_EDIT,
+                arguments = listOf(
+                    navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("group") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                dev.labdex.labterm.ui.web.WebItemEditScreen(
+                    shell = shell,
+                    itemId = entry.arguments?.getString("id")?.ifEmpty { null },
+                    groupId = entry.arguments?.getString("group")?.ifEmpty { null },
+                    onClose = { nav.popBackStack() },
                 )
             }
             composable(Routes.CLUSTER_NEW) {

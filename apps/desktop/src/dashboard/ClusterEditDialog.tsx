@@ -26,6 +26,7 @@ import {
 } from "@/ipc/types";
 import { Field } from "@/components/ui";
 import { NewItemVaultField } from "@/hosts/NewItemVaultField";
+import { webItemsKey } from "@/hosts/WebItemEditDialog";
 import { tr } from "@/i18n";
 
 const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
@@ -63,9 +64,11 @@ export function ClusterEditDialog({
   const [alertmanager, setAlertmanager] = useState(cluster?.alertmanager ?? "");
   const [victorialogs, setVictorialogs] = useState(cluster?.victorialogs ?? "");
   const [grafana, setGrafana] = useState(
-    cluster?.grafana?.host_id
-      ? `${cluster.grafana.host_id} ${cluster.grafana.scheme} ${cluster.grafana.port}`
-      : "",
+    cluster?.grafana?.web_link_id
+      ? `item ${cluster.grafana.web_link_id}`
+      : cluster?.grafana?.host_id
+        ? `${cluster.grafana.host_id} ${cluster.grafana.scheme} ${cluster.grafana.port}`
+        : "",
   );
   const [caHost, setCaHost] = useState<Uuid>(cluster?.host_id ?? "");
   const [busy, setBusy] = useState(false);
@@ -88,16 +91,23 @@ export function ClusterEditDialog({
     [hosts.data],
   );
 
-  // Every host web link, for the Grafana picker.
+  // Every web link of the vault (and any still on a host), for the Grafana picker.
+  const items = useQuery({
+    queryKey: [...webItemsKey, vault || null],
+    queryFn: () => ipc.webItemsList(vault || null),
+    enabled: open,
+  });
   const webLinks = useMemo(
-    () =>
-      (hosts.data ?? []).flatMap((h) =>
+    () => [
+      ...(items.data ?? []).map((w) => ({ value: `item ${w.id}`, label: w.label })),
+      ...(hosts.data ?? []).flatMap((h) =>
         (h.webLinks ?? []).map((l) => ({
           value: `${h.id} ${l.scheme} ${l.port}`,
           label: `${h.label || h.address} · ${l.label || `${l.scheme} ${l.port}`}`,
         })),
       ),
-    [hosts.data],
+    ],
+    [items.data, hosts.data],
   );
 
   const readCa = async () => {
@@ -144,6 +154,8 @@ export function ClusterEditDialog({
       victorialogs,
       grafana: (() => {
         const [host, scheme, port] = grafana.split(" ");
+        if (host === "item" && scheme)
+          return { web_link_id: scheme, host_id: null, scheme: "", port: 0 };
         return host && scheme && port
           ? { host_id: host, scheme, port: Number(port) }
           : { host_id: null, scheme: "", port: 0 };
@@ -369,7 +381,7 @@ export function ClusterEditDialog({
               select
               value={grafana}
               onChange={(e) => setGrafana(e.target.value)}
-              helperText={tr("A host's web link; opens in a browser tab.")}
+              helperText={tr("A web link; opens in a browser tab.")}
               slotProps={{ select: { displayEmpty: true } }}
             >
               <MenuItem value="">{tr("None")}</MenuItem>

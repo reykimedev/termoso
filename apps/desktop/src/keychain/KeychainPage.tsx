@@ -1201,6 +1201,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           busy={panelOp.isPending}
           readOnly={readOnly || !!editingIdentity?.access}
           canMarkAdmin={vault.data?.kind !== "team" || vault.data.role === "manager"}
+          teamVault={vault.data?.kind === "team"}
           error={panelError}
           menu={editingIdentity ? identityMenu(editingIdentity, true) : []}
           onClose={closePanel}

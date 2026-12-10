@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Usb
@@ -82,6 +83,7 @@ import dev.labdex.labterm.core.KeyGroupBy
 import dev.labdex.labterm.core.KeyOrganizeDraft
 import dev.labdex.labterm.core.KeychainViewItem
 import dev.labdex.labterm.ui.components.TileColors
+import dev.labdex.labterm.core.SecretItem
 import kotlinx.coroutines.launch
 
 /** Keys and identities of the selected vault; `+` offers Generate / Paste key / FIDO2 / New identity. */
@@ -105,6 +107,11 @@ fun KeychainScreen(
     var useFilter by remember { mutableStateOf<String?>(null) }
     var organize by remember { mutableStateOf<KeyItem?>(null) }
     var identities by remember { mutableStateOf<List<IdentityItem>>(emptyList()) }
+    var secrets by remember { mutableStateOf<List<SecretItem>>(emptyList()) }
+    var secretMenu by remember { mutableStateOf<SecretItem?>(null) }
+    // A secret being edited; `null` inside = a new one.
+    var editSecret by remember { mutableStateOf<Pair<SecretItem?, Boolean>?>(null) }
+    var confirmSecretDelete by remember { mutableStateOf<SecretItem?>(null) }
     var menu by remember { mutableStateOf(false) }
     var openid by remember { mutableStateOf<String?>(null) }
     var keyMenu by remember { mutableStateOf<KeyItem?>(null) }
@@ -124,6 +131,10 @@ fun KeychainScreen(
     LaunchedEffect(vaultId, revision, groupBy) {
         runCatching { shell.repo.read { Triple(keys(vaultId), identities(vaultId), keychainView(vaultId, "", groupBy)) } }
             .onSuccess { (k, i, v) -> keys = k; identities = i; view = v }
+            .onFailure { shell.notify(it.userMessage()) }
+        val v = vaultId
+        runCatching { if (v == null) emptyList() else shell.repo.read { secrets(v) } }
+            .onSuccess { secrets = it }
             .onFailure { shell.notify(it.userMessage()) }
     }
 
@@ -190,6 +201,12 @@ fun KeychainScreen(
                         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                         onClick = { menu = false; onNewIdentity() },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.secret_new)) },
+                        leadingIcon = { Icon(Icons.Filled.Password, contentDescription = null) },
+                        enabled = vaultId != null,
+                        onClick = { menu = false; editSecret = null to true },
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.openid_providers)) },
@@ -201,7 +218,7 @@ fun KeychainScreen(
             }
         },
     ) { padding ->
-        if (keys.isEmpty() && identities.isEmpty()) {
+        if (keys.isEmpty() && identities.isEmpty() && secrets.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(
                     title = stringResource(R.string.add_credentials),
@@ -315,6 +332,26 @@ fun KeychainScreen(
                     }
                 }
             }
+            if (secrets.isNotEmpty() && !selecting) {
+                item { SectionLabel(stringResource(R.string.secrets)) }
+                item {
+                    SectionCard {
+                        secrets.forEachIndexed { i, sec ->
+                            if (i > 0) RowDivider()
+                            ListRow(
+                                title = sec.name,
+                                subtitle = secretSubtitle(sec).ifBlank { null },
+                                leading = { IconTile(Icons.Filled.Password) },
+                                titleColor = if (sec.expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.itemClicks(
+                                    onClick = { secretMenu = sec },
+                                    onMenu = { secretMenu = sec },
+                                ),
+                            ) { ItemMoreButton({ secretMenu = sec }) }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -409,6 +446,55 @@ fun KeychainScreen(
             ),
             onClose = { identityMenu = null },
         )
+    }
+    secretMenu?.let { sec ->
+        ItemActionsSheet(
+            title = sec.name,
+            subtitle = secretSubtitle(sec),
+            leading = { IconTile(Icons.Filled.Password) },
+            sections = listOf(
+                SheetSection(
+                    stringResource(R.string.secret),
+                    listOf(
+                        SheetAction(Icons.Filled.ContentCopy, stringResource(R.string.secret_copy_value)) {
+                            scope.launch {
+                                runCatching { shell.repo.read { revealSecret(sec.id) } }
+                                    .onSuccess { copyText(context, str(R.string.secret), it, sensitive = true); shell.notify(str(R.string.copied, sec.name)) }
+                                    .onFailure { shell.notify(it.userMessage()) }
+                            }
+                        },
+                        SheetAction(Icons.Filled.Edit, stringResource(R.string.edit)) { editSecret = sec to true },
+                    ),
+                ),
+                SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmSecretDelete = sec })),
+            ),
+            onClose = { secretMenu = null },
+        )
+    }
+    confirmSecretDelete?.let { sec ->
+        ConfirmDialog(
+            title = stringResource(R.string.secret_delete_title),
+            text = stringResource(R.string.secret_delete_text, sec.name),
+            confirm = stringResource(R.string.delete),
+            onConfirm = {
+                confirmSecretDelete = null
+                scope.launch { runCatching { shell.repo.write { deleteSecret(sec.id) } }.onFailure { shell.notify(it.userMessage()) } }
+            },
+            onDismiss = { confirmSecretDelete = null },
+        )
+    }
+    editSecret?.let { (sec, _) ->
+        val v = sec?.vaultId ?: vaultId
+        if (v != null) {
+            SecretEditorDialog(
+                repo = shell.repo,
+                vaultId = v,
+                secret = sec,
+                onNotify = shell::notify,
+                onDone = { editSecret = null },
+                onDismiss = { editSecret = null },
+            )
+        }
     }
     confirmKeyDelete?.let { k ->
         ConfirmDialog(

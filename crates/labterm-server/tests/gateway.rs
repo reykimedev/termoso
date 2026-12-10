@@ -67,6 +67,7 @@ async fn gateway_relays_for_vault_members_only() {
                 kind: BridgeKind::Bridge,
                 name: "lab-gw".into(),
                 public_key: kp.public_b64(),
+                kem_public_key: None,
                 vaults: vec![BridgeVaultKey {
                     vault_id,
                     sealed_key: sealed::seal_vault_key(kp.public(), &key).unwrap(),

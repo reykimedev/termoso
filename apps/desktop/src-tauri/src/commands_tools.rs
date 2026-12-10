@@ -673,6 +673,17 @@ pub async fn overlay_save(
     labterm_client::overlays::save(&*state.store()?, &form)
 }
 
+/// The team's member credential connecting to a host still waits for a
+/// link for, if any (after a `credential_not_linked` error).
+#[tauri::command]
+pub async fn overlay_unlinked_for_host(
+    state: State<'_, AppState>,
+    host_id: Uuid,
+    admin: bool,
+) -> Result<Option<labterm_client::overlays::UnlinkedCredential>> {
+    labterm_client::overlays::unlinked_for_host(&*state.store()?, host_id, admin)
+}
+
 /// Use a paused host overlay again after the team changed the address.
 #[tauri::command]
 pub async fn overlay_confirm(
