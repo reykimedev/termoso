@@ -85,7 +85,7 @@ impl RecoveryKey {
     /// Secret for a vault lock recovery code (`vault_lock`); unrelated to
     /// [`Self::kek`], so the same words can't open the account key.
     pub fn vault_lock_secret(&self) -> Result<SymmetricKey, CryptoError> {
-        derive_key(&self.entropy(), Label::VaultLockKek)
+        derive_key_v2(&self.entropy(), LabelV2::VaultLockRecovery, &[])
     }
 
     /// Verifier presented to the server during recovery.

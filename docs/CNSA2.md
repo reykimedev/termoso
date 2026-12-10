@@ -35,7 +35,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
    - 5a: restricted-group membership logs and collection key grants. *Done, see [Restricted groups](#restricted-groups).*
    - 5b: the SSH login grant log, signed key lists and the host helper. *Done, see [SSH login grants](#ssh-login-grants).*
    - 5c: fast replay. *Done, see [Fast replay](#fast-replay).*
-6. Vault locks v2.
+6. Vault locks v2: the lock key is ML-KEM-1024 and a locked copy needs the account's and the lock's secret at once. *Done, see [Vault locks](#vault-locks).*
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
 8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
 9. SSH CNSA mode, once a server implementation exists to test against.
@@ -260,6 +260,33 @@ No new signed format was needed: the earlier plan of manager-signed
 snapshots would let a new device skip history it never saw, at the cost of
 another format to trust. That is left until logs grow long enough to need
 it.
+
+### Vault locks
+
+Vault locks ([VAULT_LOCKS.md](VAULT_LOCKS.md)) were never wired in suite 1,
+so step 6 moves the design to suite 2 before anything uses it
+(`labterm_crypto::vault_lock`). There is no suite 1 lock format to read.
+
+- The **lock key** is an ML-KEM-1024 key pair, kept as its 64-byte seed.
+  The seed is wrapped once per security key and once under the recovery
+  code in envelope v2, under HKDF-SHA-384 of the wrapper secret
+  (`labterm/v2/vault-lock-kek`), bound to vault, member, entry, kind and
+  salt. The recovery code's secret is `labterm/v2/vault-lock-recovery`.
+- The **lock public key** carries the member's ML-DSA-87 signature, bound to
+  vault and member (`VaultLock::public_key_signature`). Whoever seals to it
+  checks the signature against the member's verified suite 2 key first, so
+  the server can't swap in a lock key of its own (audit finding N4).
+- A **locked copy** needs both secrets at once: the AES-256-GCM key that
+  wraps the vault key comes from HKDF-SHA-384 over the account side's
+  secret and the lock key's shared secret, bound to both ciphertexts, both
+  public keys, the vault and the member.
+  - Team copy: `0x04 ‖ ML-KEM ct to the account key ‖ ML-KEM ct to the
+    lock key ‖ AES-GCM(VK)`, 3185 bytes.
+  - Personal copy: `0x05 ‖ salt ‖ ML-KEM ct to the lock key ‖ AES-GCM(VK)`,
+    1649 bytes. The account side is the account's self-seal key, so only
+    the account can make one.
+- Clients without vault locks see a length they don't open and fail closed.
+  Locking a vault needs suite 2 account keys.
 
 ### API bridges
 

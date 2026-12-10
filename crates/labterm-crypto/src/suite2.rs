@@ -115,7 +115,11 @@ fn envelope_key(key: &SymmetricKey, salt: &[u8]) -> Result<Zeroizing<[u8; 44]>, 
     Ok(okm)
 }
 
-fn gcm_seal(okm: &[u8; 44], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub(crate) fn gcm_seal(
+    okm: &[u8; 44],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(&okm[..32]).map_err(|_| CryptoError::Key)?;
     cipher
         .encrypt(
@@ -128,7 +132,11 @@ fn gcm_seal(okm: &[u8; 44], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, Cry
         .map_err(|_| CryptoError::Encrypt)
 }
 
-fn gcm_open(okm: &[u8; 44], ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub(crate) fn gcm_open(
+    okm: &[u8; 44],
+    ciphertext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(&okm[..32]).map_err(|_| CryptoError::Key)?;
     cipher
         .decrypt(
