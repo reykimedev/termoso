@@ -122,3 +122,56 @@ export function identityCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
     fail("not_found", "Not found: {kind}", { kind: "identity" })
   );
 }
+
+/** keychain.rs `transfer`: several keys and credentials into one vault, checked as a whole first. */
+export function keychainTransfer(req: {
+  keyIds?: Uuid[];
+  identityIds?: Uuid[];
+  vaultId: Uuid;
+  move: boolean;
+}) {
+  const { vaultId, move: mv } = req;
+  const keyIds = [...new Set(req.keyIds ?? [])];
+  const identityIds = [...new Set(req.identityIds ?? [])];
+  if (keyIds.length === 0 && identityIds.length === 0) fail("invalid", "nothing selected");
+  const keys = keyIds.map((id) => require<SshKey>(id, "ssh_key"));
+  const idents = identityIds.map((id) => require<Identity>(id, "identity"));
+  for (const e of keys) {
+    if (e.vaultId === vaultId) fail("invalid", "key is already in this vault");
+    policy.denyExportTo(e.vaultId, vaultId);
+    acl.checkItem(e.vaultId, e.id, mv ? "edit" : "read");
+  }
+  for (const e of idents) {
+    if (!e.data.is_visible) fail("invalid", "inline credentials are managed by their host");
+    if (e.vaultId === vaultId) fail("invalid", "credential is already in this vault");
+    policy.denyExportTo(e.vaultId, vaultId);
+    acl.checkItem(e.vaultId, e.id, mv ? "edit" : "read");
+  }
+  writableTarget(vaultId);
+  const kinds = ["ssh_key", "ssh_certificate", "identity"];
+  const inTarget = () => new Set(kinds.flatMap((k) => list(k, vaultId).map((e) => e.id)));
+  const before = inTarget();
+  try {
+    for (const e of idents) identityCopyToVault(e.id, vaultId, false);
+    for (const e of keys) keyCopyToVault(e.id, vaultId, false);
+  } catch (err) {
+    for (const id of inTarget()) if (!before.has(id)) remove(id);
+    throw err;
+  }
+  if (mv) {
+    // Credentials first, so a key moved along with its credential is detached once.
+    for (const e of idents) {
+      detachIdentity(e);
+      remove(e.id);
+      const k = e.data.ssh_key_id;
+      if (
+        k &&
+        list<SshKey>("ssh_key", e.vaultId).some((x) => x.id === k) &&
+        !list<Identity>("identity", e.vaultId).some((i) => i.data.ssh_key_id === k)
+      )
+        keyDelete(k);
+    }
+    for (const e of keys) keyDelete(e.id);
+  }
+  return { keys: keys.length, identities: idents.length };
+}

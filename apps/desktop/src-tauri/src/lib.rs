@@ -352,6 +352,7 @@ pub fn run() {
             commands_tools::identity_save,
             commands_tools::identity_delete,
             commands_tools::identity_copy_to_vault,
+            commands_tools::keychain_transfer,
             commands_tools::vault_pins,
             commands_tools::vault_pin_toggle,
             commands_tools::vault_pins_reorder,

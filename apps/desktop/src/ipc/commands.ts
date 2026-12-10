@@ -674,6 +674,13 @@ export const overlayConfirm = (id: Uuid) => invoke<OverlayCard>("overlay_confirm
 export const overlayDelete = (id: Uuid) => invoke<null>("overlay_delete", { id });
 export const identityCopyToVault = (id: Uuid, vaultId: Uuid, moveIdentity: boolean) =>
   invoke<IdentityCard>("identity_copy_to_vault", { id, vaultId, moveIdentity });
+/** Move or copy several keys and credentials into one vault at once. */
+export const keychainTransfer = (request: {
+  keyIds: Uuid[];
+  identityIds: Uuid[];
+  vaultId: Uuid;
+  move: boolean;
+}) => invoke<{ keys: number; identities: number }>("keychain_transfer", { request });
 
 export const masterKeyMigrate = () => invoke<MasterKeySource>("master_key_migrate");
 

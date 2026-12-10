@@ -490,6 +490,7 @@ const commands: Record<string, Handler> = {
   key_rename: (a) => m.keyRename(a.id, a.label),
   key_delete: (a) => m.keyDelete(a.id),
   key_copy_to_vault: (a) => copy.keyCopyToVault(a.id, a.vaultId, !!a.moveKey),
+  keychain_transfer: (a) => copy.keychainTransfer(a.request),
   key_public: (a) => m.keyPublic(a.id),
   key_certificate: (a) => m.keyCertificate(a.id),
   key_set_certificate: (a) => m.keySetCertificate(a.id, a.certificate ?? null),

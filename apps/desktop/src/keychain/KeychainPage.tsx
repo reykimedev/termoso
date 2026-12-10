@@ -1,6 +1,6 @@
 import { useOpenFileRequests } from "@/app/navigation";
 import { isKeyFile } from "@/app/deepLinks";
-import { useMemo, useState, type MouseEvent, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactElement } from "react";
 import {
   Alert,
   Box,
@@ -37,6 +37,13 @@ import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PersonalLinks } from "./PersonalLinks";
+import {
+  KeychainTransferDialog,
+  keychainWhat,
+  type KeychainTransferRequest,
+} from "./KeychainTransferDialog";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
 import { Page } from "@/components/PageHeader";
 import {
   ActionMenu,
@@ -52,14 +59,7 @@ import {
 } from "@/components/ui";
 import { useSnackbar } from "@/components/Snackbar";
 import * as ipc from "@/ipc/commands";
-import {
-  useHosts,
-  useIdentities,
-  useSaveSettings,
-  useSettings,
-  useSshKeys,
-  useVaults,
-} from "@/ipc/hooks";
+import { useHosts, useIdentities, useSaveSettings, useSettings, useSshKeys } from "@/ipc/hooks";
 import { goToSettings } from "@/app/navigation";
 import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
 import {
@@ -68,7 +68,6 @@ import {
   type IdentityCard,
   type ItemAccess,
   type KeyCard,
-  type Uuid,
 } from "@/ipc/types";
 import { sizes } from "@/theme/theme";
 import {
@@ -143,7 +142,6 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const sshKeys = useSshKeys(vaultId);
   const identities = useIdentities(vaultId);
   const hosts = useHosts(vaultId);
-  const vaults = useVaults();
   const settings = useSettings();
   const saveSettings = useSaveSettings();
 
@@ -153,6 +151,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  /** Multi-selection for Move/Copy to vault: "k:<id>" for keys, "i:<id>" for credentials. */
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const [transfer, setTransfer] = useState<KeychainTransferRequest | null>(null);
 
   const localOnly = vault.data?.kind === "personal" && settings.data?.syncCredentials === false;
   const view: HostsView = settings.data?.keychainView ?? "grid";
@@ -246,25 +247,67 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       ? (idList.find((i) => i.id === panel.id) ?? null)
       : null;
 
-  const vaultTargets = (
-    card: { id: Uuid; vaultId: Uuid; label: string },
-    move: boolean,
-    copyTo: (id: Uuid, vaultId: Uuid, move: boolean) => Promise<unknown>,
-    panelKind: "editKey" | "identity",
-  ): MenuAction[] => {
-    const others = (vaults.data ?? []).filter((v) => v.id !== card.vaultId);
-    if (others.length === 0) return [{ label: tr("No other vaults"), disabled: true }];
-    return others.map((v) => ({
-      label: v.name,
-      icon: v.unlocked ? undefined : <LockOutlinedIcon fontSize="small" />,
-      disabled: !v.unlocked || v.role === "viewer",
-      onClick: () =>
-        run(async () => {
-          await copyTo(card.id, v.id, move);
-          if (move && panel.kind === panelKind && panel.id === card.id) closePanel();
-          return `${card.label} ${move ? "moved" : "copied"} to ${v.name}`;
-        }),
-    }));
+  const selKeys = useMemo(
+    () => keyList.filter((k) => checked.has(`k:${k.id}`)),
+    [keyList, checked],
+  );
+  const selIds = useMemo(() => idList.filter((i) => checked.has(`i:${i.id}`)), [idList, checked]);
+  const selCount = selKeys.length + selIds.length;
+  const toggle = (id: string) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const clearSelection = () => setChecked(new Set());
+  const selectAll = () =>
+    setChecked(
+      new Set([...shownKeys.map((k) => `k:${k.id}`), ...shownIds.map((i) => `i:${i.id}`)]),
+    );
+  useEffect(() => {
+    if (selCount === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChecked(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selCount]);
+  /** Ctrl/Cmd/Shift-click selects; while a selection exists, a plain click adds to it. */
+  const selectClick = (e: MouseEvent<HTMLElement>, id: string) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || selCount > 0) {
+      toggle(id);
+      return true;
+    }
+    return false;
+  };
+
+  /** Move/Copy to vault: the whole selection when the clicked item is part of it. */
+  const openTransfer = (id: string, card: KeyCard | IdentityCard, mode: "move" | "copy") => {
+    if (checked.has(id) && selCount > 1) {
+      setTransfer({ keys: selKeys, identities: selIds, mode });
+    } else if (id.startsWith("k:")) {
+      setTransfer({ keys: [card as KeyCard], identities: [], mode });
+    } else {
+      setTransfer({ keys: [], identities: [card as IdentityCard], mode });
+    }
+  };
+  const transferActions = (id: string, card: KeyCard | IdentityCard): MenuAction[] => {
+    const many = checked.has(id) && selCount > 1;
+    return [
+      {
+        label: many ? tr("Move {n} items to vault…", { n: selCount }) : tr("Move to vault…"),
+        icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
+        disabled: readOnly || (!many && !!card.access),
+        onClick: () => openTransfer(id, card, "move"),
+      },
+      {
+        label: many ? tr("Copy {n} items to vault…", { n: selCount }) : tr("Copy to vault…"),
+        icon: <LibraryAddOutlinedIcon fontSize="small" />,
+        disabled: !many && secretsClosed(card),
+        onClick: () => openTransfer(id, card, "copy"),
+      },
+    ];
   };
 
   const keyMenu = (card: KeyCard, inPanel: boolean): MenuAction[] => [
@@ -328,18 +371,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       disabled: vault.data?.kind !== "team",
       onClick: () => openCollaboration(vault.data),
     },
-    {
-      label: tr("Move to"),
-      icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly || !!card.access,
-      items: vaultTargets(card, true, ipc.keyCopyToVault, "editKey"),
-    },
-    {
-      label: tr("Copy to"),
-      icon: <LibraryAddOutlinedIcon fontSize="small" />,
-      disabled: secretsClosed(card),
-      items: vaultTargets(card, false, ipc.keyCopyToVault, "editKey"),
-    },
+    ...transferActions(`k:${card.id}`, card),
     {
       label: tr("Remove"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
@@ -366,18 +398,7 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       disabled: vault.data?.kind !== "team",
       onClick: () => openCollaboration(vault.data),
     },
-    {
-      label: tr("Move to"),
-      icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-      disabled: readOnly || !!card.access,
-      items: vaultTargets(card, true, ipc.identityCopyToVault, "identity"),
-    },
-    {
-      label: tr("Copy to"),
-      icon: <LibraryAddOutlinedIcon fontSize="small" />,
-      disabled: secretsClosed(card),
-      items: vaultTargets(card, false, ipc.identityCopyToVault, "identity"),
-    },
+    ...transferActions(`i:${card.id}`, card),
     {
       label: tr("Remove"),
       icon: <DeleteOutlineRoundedIcon fontSize="small" />,
@@ -465,8 +486,10 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           <EditOutlinedIcon fontSize="small" />
         </ToolIconButton>
       }
-      selected={panel.kind === "editKey" && panel.id === k.id}
-      onClick={() => openPanel({ kind: "editKey", id: k.id })}
+      selected={checked.has(`k:${k.id}`) || (panel.kind === "editKey" && panel.id === k.id)}
+      onClick={(e) => {
+        if (!selectClick(e, `k:${k.id}`)) openPanel({ kind: "editKey", id: k.id });
+      }}
       onContextMenu={(e) => onKeyContext(e, k)}
     />
   );
@@ -489,8 +512,10 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           <EditOutlinedIcon fontSize="small" />
         </ToolIconButton>
       }
-      selected={panel.kind === "identity" && panel.id === i.id}
-      onClick={() => openPanel({ kind: "identity", id: i.id })}
+      selected={checked.has(`i:${i.id}`) || (panel.kind === "identity" && panel.id === i.id)}
+      onClick={(e) => {
+        if (!selectClick(e, `i:${i.id}`)) openPanel({ kind: "identity", id: i.id });
+      }}
       onContextMenu={(e) => onIdContext(e, i)}
     />
   );
@@ -595,6 +620,51 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
+        {selCount > 0 && (
+          <Box
+            role="toolbar"
+            aria-label={tr("Selection")}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 3,
+              py: 0.75,
+              bgcolor: "surface.high",
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Typography variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
+              {tr("{what} selected", { what: keychainWhat(selKeys.length, selIds.length) })}
+            </Typography>
+            <Button
+              size="small"
+              variant="tonal"
+              startIcon={<DriveFileMoveOutlinedIcon />}
+              disabled={readOnly}
+              onClick={() => setTransfer({ keys: selKeys, identities: selIds, mode: "move" })}
+            >
+              {tr("Move to vault…")}
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              startIcon={<LibraryAddOutlinedIcon />}
+              onClick={() => setTransfer({ keys: selKeys, identities: selIds, mode: "copy" })}
+            >
+              {tr("Copy to vault…")}
+            </Button>
+            <Box sx={{ flex: 1 }} />
+            <ToolIconButton title={tr("Select all")} onClick={selectAll}>
+              <SelectAllRoundedIcon fontSize="small" />
+            </ToolIconButton>
+            <ToolIconButton title={tr("Clear selection (Esc)")} onClick={clearSelection}>
+              <CloseRoundedIcon fontSize="small" />
+            </ToolIconButton>
+          </Box>
+        )}
         <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
           {localOnly && (
             <Alert
@@ -929,6 +999,19 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               : identityMenu(ctx.card, false)
         }
       />
+
+      {vaultId && (
+        <KeychainTransferDialog
+          request={transfer}
+          vaultId={vaultId}
+          readOnly={readOnly}
+          onClose={() => setTransfer(null)}
+          onDone={() => {
+            closePanel();
+            clearSelection();
+          }}
+        />
+      )}
 
       {dialog.kind === "passphrase" && (
         <PassphraseDialog
