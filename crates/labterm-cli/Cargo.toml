@@ -30,12 +30,26 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 zeroize = { workspace = true }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+# SOPS through age (K5): keyd unwraps file keys with the host's age identity;
+# age-plugin-labterm speaks age's plugin protocol to SOPS. x25519 is "legacy" in age 0.13.
+age = { version = "0.13", default-features = false, features = ["legacy-decrypt"] }
+age-core = "0.13"
+age-plugin = "0.8"
+bech32 = "0.12"
 
 [dev-dependencies]
 tempfile = "3"
 rand = "0.10"
 libc = "0.2"
+base64ct = { version = "1", features = ["alloc"] }
+# Tests make classic X25519 keys and files (only "legacy" can).
+age = { version = "0.13", default-features = false, features = ["legacy"] }
 
 [[bin]]
 name = "labterm"
 path = "src/main.rs"
+
+# Started by SOPS / age for AGE-PLUGIN-LABTERM-1 identities (K5).
+[[bin]]
+name = "age-plugin-labterm"
+path = "src/bin/age_plugin_labterm.rs"

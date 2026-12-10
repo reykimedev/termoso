@@ -19,6 +19,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
 | Passkeys, security keys, opkssh, SSO | No: authenticators and identity providers fix the algorithms |
 | VPN networks (NetBird, Tailscale) | No: WireGuard |
+| SOPS through keyd's age plugin | No: age wraps with X25519 or ML-KEM-768 + X25519 and ChaCha20-Poly1305 (dated exception until a CNSA key service, [KEYD.md](KEYD.md) section 4) |
 | keyd's enrolment at rest (systemd-creds, TPM) | No: AES-256-GCM, but SHA-256 key derivation and the TPM's own storage key algorithms ([KEYD.md](KEYD.md), K4a) |
 | Certified for US national security systems | No |
 

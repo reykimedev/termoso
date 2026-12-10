@@ -11,6 +11,7 @@
 //! one-time enrolment file ([`enrol`]). keyd then pulls that vault, pins its
 //! key and serves its SSH keys and host pins ([`vault`]).
 
+pub mod age;
 pub mod config;
 pub mod enrol;
 pub mod error;

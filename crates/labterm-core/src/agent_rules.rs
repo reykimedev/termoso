@@ -152,6 +152,10 @@ pub enum AuditEvent {
     Read,
     /// A secret was asked for and refused.
     ReadRefused,
+    /// An age file key was unwrapped with a vault identity (keyd, step K5).
+    Unwrap,
+    /// An age unwrap was asked for and refused.
+    UnwrapRefused,
 }
 
 impl AuditEvent {
@@ -164,6 +168,8 @@ impl AuditEvent {
             Self::Refuse => "refuse",
             Self::Read => "read",
             Self::ReadRefused => "read_refused",
+            Self::Unwrap => "unwrap",
+            Self::UnwrapRefused => "unwrap_refused",
         }
     }
 
@@ -177,6 +183,8 @@ impl AuditEvent {
             Self::Refuse => "4af297427a8f4436a4706a8026e08add",
             Self::Read => "ef32eccd2f6f47bfbcc6ae451a6ba6f7",
             Self::ReadRefused => "7cc438f2ff7b43399d74967b41e5df75",
+            Self::Unwrap => "7421a2d8b1844cf9bb9e724da9aa3790",
+            Self::UnwrapRefused => "6773e32cf52f4dd38d683c705a23e247",
         }
     }
 }
@@ -258,13 +266,17 @@ impl AuditSink for JournaldSink {
 pub fn journal_entry(identifier: &str, r: &AuditRecord) -> Vec<u8> {
     let what = match r.event {
         AuditEvent::Read | AuditEvent::ReadRefused => "keyd secret",
+        AuditEvent::Unwrap | AuditEvent::UnwrapRefused => "keyd age",
         _ => "ssh agent",
     };
     let message = match &r.item {
         Some(item) => format!("{what} {} {item}: {}", r.event.as_str(), r.result),
         None => format!("{what} {}: {}", r.event.as_str(), r.result),
     };
-    let refused = matches!(r.event, AuditEvent::Refuse | AuditEvent::ReadRefused);
+    let refused = matches!(
+        r.event,
+        AuditEvent::Refuse | AuditEvent::ReadRefused | AuditEvent::UnwrapRefused
+    );
     let priority = if refused || r.result.starts_with("denied") {
         "4"
     } else {

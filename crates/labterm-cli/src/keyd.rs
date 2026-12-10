@@ -13,7 +13,7 @@ use russh::keys::PublicKey;
 use crate::config::Config;
 use crate::error::Result;
 use crate::secrets::{EXPIRY_WARNING_DAYS, SecretPolicy, SecretServer, SecretValue};
-use crate::status::{self, SecretStatus, ServedKeyStatus, Status};
+use crate::status::{self, AgeStatus, SecretStatus, ServedKeyStatus, Status};
 
 /// What keyd reads from its vault on each refresh.
 #[derive(Debug, Default)]
@@ -79,6 +79,8 @@ pub struct Keyd {
     policy: Arc<RulePolicy>,
     secrets: Arc<SecretPolicy>,
     _secret_server: SecretServer,
+    age: Arc<SecretPolicy>,
+    _age_server: crate::age::AgeServer,
     source: Arc<dyn KeySource>,
 }
 
@@ -102,14 +104,22 @@ impl Keyd {
         let secrets = Arc::new(SecretPolicy::new(
             config.secret.clone(),
             config.keyd.deny_file.clone(),
-            sink,
+            sink.clone(),
         )?);
+        let age = Arc::new(
+            SecretPolicy::new(config.age.clone(), config.keyd.deny_file.clone(), sink)?.for_age(),
+        );
         std::fs::create_dir_all(&config.keyd.runtime_dir)?;
         let secret_server = SecretServer::bind(
             &config.credential_socket(),
             &config.secret_socket(),
             config.keyd.socket_mode,
             secrets.clone(),
+        )?;
+        let age_server = crate::age::AgeServer::bind(
+            &config.age_socket(),
+            config.keyd.socket_mode,
+            age.clone(),
         )?;
         let agent = AgentServer::bind_unix_mode(
             &config.agent_socket(),
@@ -123,6 +133,8 @@ impl Keyd {
             policy,
             secrets,
             _secret_server: secret_server,
+            age,
+            _age_server: age_server,
             source,
         };
         keyd.refresh().await;
@@ -168,6 +180,26 @@ impl Keyd {
             .filter(|r| !keys.iter().any(|k| k.label == r.item))
             .map(|r| r.item.clone())
             .collect();
+        let age_values: Vec<SecretValue> = loaded
+            .secrets
+            .iter()
+            .filter(|v| self.age.has_rule(&v.name))
+            .cloned()
+            .collect();
+        let age_identities: Vec<AgeStatus> = age_values
+            .iter()
+            .map(|v| AgeStatus {
+                name: v.name.clone(),
+                recipient: v.with_value(crate::age::recipient_of),
+            })
+            .collect();
+        let missing_age = self
+            .age
+            .rule_names()
+            .filter(|n| !age_identities.iter().any(|a| a.name == *n))
+            .map(String::from)
+            .collect();
+        self.age.set_values(age_values);
         self.secrets.set_values(loaded.secrets);
         let today = time::OffsetDateTime::now_utc().date();
         self.secrets.warn_expiring(today);
@@ -208,6 +240,8 @@ impl Keyd {
             pins: loaded.pins.len(),
             secrets,
             missing_secrets,
+            age: age_identities,
+            missing_age,
             updated_at: now(),
             error,
         };
@@ -295,6 +329,7 @@ mod tests {
                 ..KeydSection::default()
             },
             secret: vec![],
+            age: vec![],
             key: vec![KeyRule {
                 item: "auto".into(),
                 units: vec![],
