@@ -1,6 +1,8 @@
 # Reviewers requested automatically per area. Later rules win.
 *                                   @reykimedev
 
+# Security review (docs/SECURITY_REVIEW.md): human review, no auto-merge, and the
+# `Security review` check wants the `security-reviewed` label.
 /crates/labterm-crypto/             @reykimedev
 /crates/labterm-proto/              @reykimedev
 /crates/labterm-server/             @reykimedev
@@ -31,3 +33,11 @@
 /.github/                           @reykimedev
 /docs/                              @reykimedev
 /SECURITY.md                        @reykimedev
+
+# Security review paths inside other crates (later rules win, so they stay listed here).
+/crates/labterm-server/src/saml/    @reykimedev
+/crates/labterm-core/src/account.rs @reykimedev
+/crates/labterm-core/src/vault_seal.rs @reykimedev
+/crates/labterm-core/src/store/collections.rs @reykimedev
+/fuzz/fuzz_targets/saml_*           @reykimedev
+/.github/workflows/security-paths.yml @reykimedev
