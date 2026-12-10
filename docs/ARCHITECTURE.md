@@ -136,6 +136,44 @@ host can get:
 An overlay whose target is gone (host deleted, member left the team) stays in
 the personal vault as "not linked" and applies again if the target returns.
 
+### Member credentials and links
+
+A team often wants one login on many hosts ("ops", "deploy") that each member
+fills with their own key. That is a **member credential**: an `identity` in the
+team vault with `per_member: true`. It holds no password, TOTP secret, key,
+certificate or SSH ID. Its username is a rule:
+
+- empty: each member's own credential names the user;
+- `{handle}`: the member's SSH ID handle (`MEMBER_USERNAME_HANDLE`);
+- anything else: that fixed name for everyone.
+
+Hosts, groups and tags use a member credential like any other identity. A
+member fills it with a **link**: a `host_overlay` in their personal or local
+vault with scope `credential` (`OVERLAY_SCOPE_CREDENTIAL`) and `target_id` set
+to the member credential. The link points at one of the member's own
+credentials.
+
+Resolution in `apply_overlays` ranks a host overlay first, then a link to the
+host's member credential, then group, tag and whole-vault overlays. Rules:
+
+- Links carry keys only, like group and tag overlays.
+- A link to an admin member credential takes only a credential marked admin,
+  and is used only by "Connect as admin".
+- A member credential with nothing linked refuses to connect with
+  `CoreError::CredentialNotLinked` (kind `credential_not_linked`). The clients
+  then offer the link picker (`overlays::unlinked_for_host` names the member
+  credential). Badges and the access overview use `apply_overlays`, which
+  doesn't refuse, and show "Link your credential for …".
+- Links stay in the member's vault, so managers don't see who linked what.
+- Moving or restricting hosts always copies the member credentials they use,
+  and the member's link gets a twin that points at the copy.
+
+In the apps: the credential editor of a team vault has a "Member credential"
+switch, and a saved member credential shows your link. In the Keychain of your
+personal vault, "Link to team credential…" (one item, or a selection) fills
+several team logins at once. Host cards show where the login comes from
+("SSH key · Personal via Ops login").
+
 ### Local store (`labterm-core::store`)
 
 One SQLite file per profile (`~/.local/share/labterm/<profile>/` on Linux;
