@@ -575,8 +575,13 @@ fun MainShell(
      * A plain connect to a host with a live session goes back to that session;
      * [newSession] (the host menu's "New session") or an explicit transport opens another.
      */
-    fun connectHost(hostId: String, transport: Transport = Transport.AUTO, newSession: Boolean = false) {
-        if (!newSession && transport == Transport.AUTO) {
+    fun connectHost(
+        hostId: String,
+        transport: Transport = Transport.AUTO,
+        newSession: Boolean = false,
+        admin: Boolean = false,
+    ) {
+        if (!newSession && !admin && transport == Transport.AUTO) {
             shell.sessions.liveFor(hostId)?.let {
                 shell.sessions.setActive(it.id)
                 openTerminal()
@@ -603,11 +608,11 @@ fun MainShell(
                 val link = runCatching { shell.repo.read { webLinks(hostId) } }.getOrDefault(emptyList()).firstOrNull()
                 if (link != null) openWeb(host, link) else shell.notify(str(R.string.web_no_links))
             } else if (signIn != null) {
-                netbirdSignIn = signIn to { connectHost(hostId, transport, newSession = true) }
+                netbirdSignIn = signIn to { connectHost(hostId, transport, newSession = true, admin = admin) }
             } else if (!shell.hasTerminal(hostId)) {
                 shell.openSftpHost(hostId)?.let { openSftp(it.id) }
             } else {
-                val session = shell.connectHost(hostId, transport) ?: return@launch
+                val session = shell.connectHost(hostId, transport, admin) ?: return@launch
                 shell.sessions.joinHostTabGroups(session)
                 shell.selectedVaultId.value?.let { RecentShortcuts.record(context, shell.repo, hostId, it) }
                 openTerminal()
@@ -965,6 +970,7 @@ fun MainShell(
                         onConnect = { connectHost(it) },
                         onConnectWith = { id, transport -> connectHost(id, transport) },
                         onConnectNew = { connectHost(it, newSession = true) },
+                        onConnectAdmin = { connectHost(it, admin = true) },
                         onConnectMany = { ids, group -> connectHosts(ids, group) },
                         onSftp = ::sftpHost,
                         onWebdav = ::webdavHost,

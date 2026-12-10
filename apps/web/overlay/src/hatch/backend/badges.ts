@@ -1,7 +1,7 @@
 // Host row badges in the browser: labterm-client's `HostCard::vpn` and `HostCard::badges`, computed
 // from the decrypted vault with the member's personal overlay applied, like the desktop.
 import { type Host, type KnownHost, type SshConfig } from "./model";
-import { resolveToConnect } from "./overlays";
+import { adminIdentityFor, resolveToConnect } from "./overlays";
 import { get, list, type Ent, type Uuid } from "./state";
 import type { Transport } from "./vpn";
 
@@ -45,6 +45,7 @@ function emptyBadges() {
     gateway: false,
     proxy: false,
     hostKeyTrusted: null as boolean | null,
+    adminLogin: false,
   };
 }
 
@@ -82,6 +83,7 @@ function badgesOf(c: Card, pinned: Set<string>) {
     badges.jump = (chain?.data.host_ids.length ?? 0) > 0;
     badges.gateway = !!r.ssh.gateway_id;
     badges.hostKeyTrusted = pinned.has(pinName(c.address, c.port));
+    badges.adminLogin = adminIdentityFor(r) !== null;
   }
   badges.overlay = r.overlayId !== null;
   badges.overlayPaused = r.overlayId === null && r.pausedOverlayId !== null;

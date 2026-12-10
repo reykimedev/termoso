@@ -1312,6 +1312,7 @@ fn plan_shared_identity(v: &VaultState, external_id: &str, req: &IdentityRequest
             bearer_token: old.bearer_token,
             client_certificate: old.client_certificate,
             totp_secret: old.totp_secret,
+            is_admin: old.is_admin,
             external_id: Some(external_id.to_string()),
         },
     )?;

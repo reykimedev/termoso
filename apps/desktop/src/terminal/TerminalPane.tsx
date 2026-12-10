@@ -47,6 +47,7 @@ import {
 import { TypingBadge } from "./TypingBadge";
 import { usePaneMoveActions } from "./paneMoveMenu";
 import { ZmodemBar } from "./ZmodemBar";
+import { AdminChip, isAdminTarget } from "@/components/AdminChip";
 
 interface Props {
   paneId: Uuid;
@@ -381,7 +382,13 @@ function PaneHeader({
         height: 28,
         flexShrink: 0,
         color: theme.foreground,
-        bgcolor: alpha(theme.foreground, active ? 0.06 : 0.035),
+        bgcolor: isAdminTarget(pane.target)
+          ? (t) => alpha(t.palette.error.main, active ? 0.28 : 0.16)
+          : alpha(theme.foreground, active ? 0.06 : 0.035),
+        // Admin sessions: red edge so the tile reads as admin at a glance.
+        boxShadow: isAdminTarget(pane.target)
+          ? "inset 3px 0 0 0 var(--mui-palette-error-main)"
+          : undefined,
         opacity: active ? 1 : 0.75,
         "& .pane-actions": { opacity: active ? 1 : 0, transition: "opacity 120ms" },
         "&:hover .pane-actions": { opacity: 1 },
@@ -406,6 +413,7 @@ function PaneHeader({
       <Typography variant="caption" noWrap sx={{ opacity: 0.55, flex: 1, minWidth: 0 }}>
         {pane.subtitle}
       </Typography>
+      {isAdminTarget(pane.target) && <AdminChip />}
       <PqBadge algorithms={pane.algorithms} size={13} />
       <Stack direction="row" className="pane-actions" sx={{ alignItems: "center", gap: 0.25 }}>
         {tab.paneIds.length > 1 && (

@@ -132,14 +132,19 @@ class ShellViewModel(
      * or belongs to another vault; connection errors themselves arrive later
      * through the session state.
      */
-    suspend fun connectHost(hostId: String, transport: Transport = Transport.AUTO): TerminalSession? =
-        runCatching { connectHost(hostId, requireVault(), transport) }
+    suspend fun connectHost(hostId: String, transport: Transport = Transport.AUTO, admin: Boolean = false): TerminalSession? =
+        runCatching { connectHost(hostId, requireVault(), transport, admin) }
             .onFailure { notify(it.userMessage()) }
             .getOrNull()
 
     /** Same, for a host of an explicit vault — the one an open connection to it was made from. */
-    suspend fun connectHost(hostId: String, vaultId: String, transport: Transport = Transport.AUTO): TerminalSession? =
-        runCatching { sessions.connectHost(hostId, vaultId, transport) }
+    suspend fun connectHost(
+        hostId: String,
+        vaultId: String,
+        transport: Transport = Transport.AUTO,
+        admin: Boolean = false,
+    ): TerminalSession? =
+        runCatching { sessions.connectHost(hostId, vaultId, transport, admin) }
             .onFailure { notify(it.userMessage()) }
             .getOrNull()
 

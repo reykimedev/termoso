@@ -210,6 +210,8 @@ pub struct HostBadgesItem {
     pub proxy: bool,
     /// SSH hosts only; `Some(false)` = the first connect confirms the key.
     pub host_key_trusted: Option<bool>,
+    /// An admin credential is set: offer "Connect as admin".
+    pub admin_login: bool,
 }
 
 impl From<hosts::HostBadges> for HostBadgesItem {
@@ -222,6 +224,7 @@ impl From<hosts::HostBadges> for HostBadgesItem {
             gateway: b.gateway,
             proxy: b.proxy,
             host_key_trusted: b.host_key_trusted,
+            admin_login: b.admin_login,
         }
     }
 }
@@ -304,6 +307,8 @@ pub struct HostDraft {
     pub ssh_key_id: Option<String>,
     /// Use an existing identity instead of the inline username/password/key.
     pub identity_id: Option<String>,
+    /// Admin credential for "Connect as admin" (an identity marked admin).
+    pub admin_identity_id: Option<String>,
     /// Inline credentials log in with the account's SSH ID passkeys.
     pub ssh_id: bool,
     /// Passkey type to try first when `ssh_id` is set.
@@ -637,6 +642,7 @@ impl HostDraft {
             password: None,
             ssh_key_id: None,
             identity_id: None,
+            admin_identity_id: None,
             ssh_id: false,
             ssh_id_key_type: None,
             use_mosh: false,
@@ -692,6 +698,7 @@ impl From<hosts::HostForm> for HostDraft {
             totp_secret: None,
             ssh_key_id: f.ssh_key_id.map(|k| k.to_string()),
             identity_id: f.identity_id.map(|i| i.to_string()),
+            admin_identity_id: f.admin_identity_id.map(|i| i.to_string()),
             ssh_id: f.ssh_id,
             ssh_id_key_type: f.ssh_id_key_type.map(Into::into),
             use_mosh: f.use_mosh,
@@ -756,6 +763,7 @@ impl HostDraft {
         base.totp_secret = self.totp_secret;
         base.ssh_key_id = parse_opt_id(&self.ssh_key_id)?;
         base.identity_id = parse_opt_id(&self.identity_id)?;
+        base.admin_identity_id = parse_opt_id(&self.admin_identity_id)?;
         base.ssh_id = self.ssh_id;
         base.ssh_id_key_type = self.ssh_id_key_type.map(Into::into);
         base.use_mosh = self.use_mosh;
@@ -919,6 +927,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         ssh_key_id: None,
         ssh_certificate_id: None,
         identity_id: None,
+        admin_identity_id: None,
         ssh_id: false,
         ssh_id_key_type: None,
         use_mosh: false,
@@ -1348,6 +1357,8 @@ pub struct OverlayItem {
     pub target_label: Option<String>,
     pub identity_id: Option<String>,
     pub identity_label: Option<String>,
+    pub admin_identity_id: Option<String>,
+    pub admin_identity_label: Option<String>,
     pub oidc_key_id: Option<String>,
     pub oidc_key_label: Option<String>,
     pub agent_forwarding: bool,
@@ -1372,6 +1383,8 @@ impl From<labterm_client::overlays::OverlayCard> for OverlayItem {
             target_label: o.target_label,
             identity_id: s(o.identity_id),
             identity_label: o.identity_label,
+            admin_identity_id: s(o.admin_identity_id),
+            admin_identity_label: o.admin_identity_label,
             oidc_key_id: s(o.oidc_key_id),
             oidc_key_label: o.oidc_key_label,
             agent_forwarding: o.agent_forwarding,
@@ -1392,6 +1405,7 @@ pub struct OverlayDraft {
     pub scope: String,
     pub target_id: Option<String>,
     pub identity_id: Option<String>,
+    pub admin_identity_id: Option<String>,
     pub oidc_key_id: Option<String>,
     pub agent_forwarding: bool,
     pub forward_x11: bool,
@@ -1412,6 +1426,8 @@ pub struct IdentityItem {
     /// Logs in with the account's SSH ID passkeys.
     pub ssh_id: bool,
     pub ssh_id_key_type: Option<SshIdKeyKind>,
+    /// Admin credential: used only by "Connect as admin".
+    pub is_admin: bool,
     /// Like [`KeyItem::access`].
     pub access: Option<String>,
     pub updated_at: i64,
@@ -1430,6 +1446,7 @@ impl From<keychain::IdentityCard> for IdentityItem {
             has_certificate: i.has_certificate,
             ssh_id: i.ssh_id,
             ssh_id_key_type: i.ssh_id_key_type.map(Into::into),
+            is_admin: i.is_admin,
             access: i.access,
             updated_at: millis(i.updated_at),
             has_totp: i.has_totp,
@@ -1450,6 +1467,9 @@ pub struct IdentityDraft {
     pub ssh_key_id: Option<String>,
     pub ssh_id: bool,
     pub ssh_id_key_type: Option<SshIdKeyKind>,
+    /// `None` keeps the stored flag; changing it in a team vault needs the
+    /// manager role.
+    pub is_admin: Option<bool>,
 }
 
 impl IdentityDraft {
@@ -1466,6 +1486,7 @@ impl IdentityDraft {
             ssh_certificate_id: None,
             ssh_id: self.ssh_id,
             ssh_id_key_type: self.ssh_id_key_type.map(Into::into),
+            is_admin: self.is_admin,
         })
     }
 }

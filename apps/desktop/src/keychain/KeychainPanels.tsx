@@ -1475,6 +1475,7 @@ export function IdentityPanel({
   keys,
   busy,
   readOnly = false,
+  canMarkAdmin = true,
   error,
   menu,
   onSave,
@@ -1488,6 +1489,8 @@ export function IdentityPanel({
   keys: KeyCard[];
   busy: boolean;
   readOnly?: boolean;
+  /** Team vaults: only managers may set or clear the Admin flag. */
+  canMarkAdmin?: boolean;
   error: string | null;
   menu: MenuAction[];
   onSave: (form: IdentityForm) => void;
@@ -1505,6 +1508,7 @@ export function IdentityPanel({
   const [certId, setCertId] = useState<Uuid | null>(initial?.sshCertificateId ?? null);
   const [sshId, setSshId] = useState(initial?.sshId ?? false);
   const [sshIdType, setSshIdType] = useState<SshIdKeyType | null>(initial?.sshIdKeyType ?? null);
+  const [isAdmin, setIsAdmin] = useState(initial?.isAdmin ?? false);
   const [rows, setRows] = useState<AuthRow[]>(() => {
     const r: AuthRow[] = [];
     if (initial?.sshId) r.push("sshid");
@@ -1619,6 +1623,8 @@ export function IdentityPanel({
                 sshCertificateId: certId,
                 sshId,
                 sshIdKeyType: sshId ? sshIdType : null,
+                // Only send the flag when it changed, so editors can still save.
+                isAdmin: isAdmin === (initial?.isAdmin ?? false) ? null : isAdmin,
               })
             }
           >
@@ -1729,6 +1735,29 @@ export function IdentityPanel({
                 ) : undefined,
             },
           }}
+        />
+
+        <FormControlLabel
+          control={
+            <Switch
+              color="error"
+              checked={isAdmin}
+              disabled={readOnly || !canMarkAdmin}
+              onChange={(e) => setIsAdmin(e.target.checked)}
+            />
+          }
+          label={
+            <Stack sx={{ py: 0.5 }}>
+              <Typography variant="body2">{tr("Admin credential")}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {canMarkAdmin
+                  ? tr(
+                      "Used only by “Connect as admin” on hosts that pick it, never by plain Connect.",
+                    )
+                  : tr("Only vault managers can change this.")}
+              </Typography>
+            </Stack>
+          }
         />
 
         {rows.includes("sshid") && (

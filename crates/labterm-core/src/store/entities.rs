@@ -1001,6 +1001,7 @@ impl Store {
             credential_vault_id: None,
             overlay_id: None,
             paused_overlay_id: None,
+            admin: false,
         })
     }
 }
@@ -1050,6 +1051,7 @@ fn merge_ssh(into: &mut SshConfig, from: &SshConfig) {
     opt!(
         port,
         identity_id,
+        admin_identity_id,
         host_chain_id,
         proxy_id,
         transport_id,

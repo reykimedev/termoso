@@ -11,7 +11,7 @@ import * as sshid from "./sshid";
 import * as history from "./history";
 import * as policy from "./policy";
 import { type Host, type Resolved, type SshKey, isBare, pins } from "./model";
-import { resolveToConnect } from "./overlays";
+import { resolveToConnect, resolveToConnectAsAdmin } from "./overlays";
 import * as vpn from "./vpn";
 import * as webauthn from "./webauthn";
 import { type Uuid, changed, get, isUnlocked, require, s } from "./state";
@@ -208,7 +208,8 @@ function planFor(target: Target): Plan {
   }
   if (target.kind !== "host")
     fail("unsupported", "The web app connects to SSH hosts only (no local shell, serial or Mosh).");
-  const r: Resolved = resolveToConnect((target as { host_id: Uuid }).host_id);
+  const t = target as { host_id: Uuid; admin?: boolean };
+  const r: Resolved = t.admin ? resolveToConnectAsAdmin(t.host_id) : resolveToConnect(t.host_id);
   const chain = chainOf(r);
   // The first leg is the one the relay dials. Only it could use a proxy, and the browser has
   // no way to go through one yet; going around it would take another path than the owner set up.

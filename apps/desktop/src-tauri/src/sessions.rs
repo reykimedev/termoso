@@ -203,6 +203,9 @@ pub enum OpenTarget {
         vault_id: Option<Uuid>,
         #[serde(default)]
         protocol: Option<String>,
+        /// Log in with the host's admin credential ("Connect as admin").
+        #[serde(default)]
+        admin: bool,
     },
     /// A local serial console: one-off, or a saved host's console when
     /// `host_id` is set (the host titles the tab; its line settings come in
@@ -256,6 +259,8 @@ pub struct SessionInfo {
     pub shell: Option<String>,
     /// The host's shell integration override (`None` follows the setting).
     pub shell_integration: Option<bool>,
+    /// Logged in with the host's admin credential.
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -605,6 +610,7 @@ pub async fn open<R: Runtime>(
         color_scheme: opened.color_scheme,
         shell: opened.shell,
         shell_integration: opened.shell_integration,
+        admin: matches!(target, OpenTarget::Host { admin: true, .. }),
     };
     let viewer = info.protocol == crate::multiplayer::PROTOCOL;
     let history_id = if viewer {
@@ -1047,12 +1053,19 @@ async fn connect<R: Runtime>(
             host_id,
             vault_id,
             protocol,
+            admin,
         } => {
-            let resolved = state
-                .store()?
-                .resolve_host_to_connect(*host_id, *vault_id)?;
+            let store = state.store()?;
+            let resolved = if *admin {
+                store.resolve_host_to_connect_as_admin(*host_id, *vault_id)?
+            } else {
+                store.resolve_host_to_connect(*host_id, *vault_id)?
+            };
             let label = resolved.host.data.label.clone();
             if host_protocol(&resolved, protocol.as_deref())? == "telnet" {
+                if *admin {
+                    return Err(CoreError::Invalid("admin credentials are for SSH".into()).into());
+                }
                 let telnet = resolved.telnet.clone().unwrap_or_default();
                 let port = telnet.port.unwrap_or(23);
                 let display = format!("{}:{}", resolved.host.data.address, port);
@@ -1521,6 +1534,7 @@ fn emit_connecting<R: Runtime>(
                 color_scheme,
                 shell: None,
                 shell_integration: None,
+                admin: false,
             },
         },
     );
@@ -2144,6 +2158,7 @@ fn remember_on_identity(
         }
         let vault_id = resolved.host.vault_id;
         let mut identity = Identity {
+            is_admin: false,
             domain: None,
             external_id: None,
             label: format!("{username}@{}", resolved.host.data.address),

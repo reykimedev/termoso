@@ -42,6 +42,14 @@ export function openHost(
   openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId });
 }
 
+/**
+ * Log in with the host's admin credential (yours first, else the team's).
+ * Plain Connect never uses it; the tab gets a red accent and an Admin chip.
+ */
+export function openHostAsAdmin(h: Pick<HostCard, "id" | "vaultId">) {
+  openTerminal({ kind: "host", host_id: h.id, vault_id: h.vaultId, admin: true });
+}
+
 /** Open a host's remote desktop (its RDP section) in a tab. */
 export function openRdp(h: Pick<HostCard, "id" | "vaultId" | "label">) {
   // The browser has no way to the host (VPN networks, SSH) and the relay

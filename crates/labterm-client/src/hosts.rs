@@ -113,6 +113,10 @@ pub struct HostBadges {
     pub gateway: bool,
     /// Reached through a SOCKS/HTTP proxy.
     pub proxy: bool,
+    /// SSH hosts only: "Connect as admin" has an admin credential to use
+    /// (yours or the team's).
+    #[serde(default)]
+    pub admin_login: bool,
     /// SSH hosts only: whether a server key is pinned for `address:port` in
     /// any unlocked vault. `Some(false)` means the first connect has to
     /// confirm the key. A changed key only shows up when connecting.
@@ -318,6 +322,10 @@ pub struct HostForm {
     pub ssh_certificate_id: Option<Uuid>,
     /// Reference an existing (visible) identity instead of the inline one.
     pub identity_id: Option<Uuid>,
+    /// Admin credential (a visible identity flagged admin) for "Connect as
+    /// admin"; `None` = none on the host itself (a group may set one).
+    #[serde(default)]
+    pub admin_identity_id: Option<Uuid>,
     /// Log in with the account's SSH ID passkeys.
     #[serde(default)]
     pub ssh_id: bool,
@@ -1302,6 +1310,7 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             jump: protocol == "ssh" && !connect.chain.is_empty(),
             gateway: protocol == "ssh" && connect.gateway_id.is_some(),
             proxy: connect.proxy.is_some(),
+            admin_login: protocol == "ssh" && store.admin_identity_for(&connect)?.is_some(),
             host_key_trusted: (protocol == "ssh")
                 .then(|| pinned.contains(&labterm_core::hostkey::host_id(&h.data.address, port))),
         };
@@ -1680,6 +1689,7 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         ssh_key_id: ssh_login.ssh_key_id,
         ssh_certificate_id: ssh_login.ssh_certificate_id,
         identity_id: ssh_login.identity_id,
+        admin_identity_id: ssh.as_ref().and_then(|s| s.admin_identity_id),
         ssh_id: ssh_login.ssh_id,
         ssh_id_key_type: ssh_login.ssh_id_key_type,
         use_mosh: ssh.as_ref().is_some_and(|s| s.use_mosh),
@@ -1959,6 +1969,17 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
             .unwrap_or_default();
         ssh.port = f.port.filter(|p| *p != 0);
         ssh.identity_id = identity_id;
+        if let Some(id) = f.admin_identity_id {
+            match store.get_in::<Identity>(id, f.vault_id)? {
+                Some(i) if i.data.is_admin && i.data.is_visible => {}
+                _ => {
+                    return Err(ClientError::invalid(
+                        "the admin credential must be a credential marked admin in this vault",
+                    ));
+                }
+            }
+        }
+        ssh.admin_identity_id = f.admin_identity_id;
         ssh.use_mosh = f.use_mosh;
         ssh.mosh_server_command = f
             .mosh_server_command
@@ -2470,6 +2491,7 @@ fn upsert_identity(
         bearer_token,
         client_certificate,
         totp_secret,
+        is_admin: false,
         domain: existing_inline.and_then(|e| e.data.domain.clone()),
     };
     Ok(Some(match existing_inline {
@@ -3440,6 +3462,7 @@ mod tests {
             ssh_key_id: None,
             ssh_certificate_id: None,
             identity_id: None,
+            admin_identity_id: None,
             ssh_id: false,
             ssh_id_key_type: None,
             use_mosh: false,
