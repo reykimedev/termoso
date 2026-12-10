@@ -11,6 +11,7 @@ import type {
   Bridge,
   BridgeVaultKey,
   CreateBridgeResponse,
+  RenewBridgeTokenResponse,
   CreatedScimToken,
   Device,
   DeviceInfo,
@@ -475,6 +476,8 @@ export const bridgesApi = {
   setVaults: (id: string, vaults: BridgeVaultKey[]) =>
     http.put<Bridge>(`/account/bridges/${id}/vaults`, vaults),
   revoke: (id: string) => http.delete<undefined>(`/account/bridges/${id}`),
+  renewToken: (id: string) =>
+    http.post<RenewBridgeTokenResponse>(`/account/bridges/${id}/token`, {}),
 };
 
 export const vaultsApi = {

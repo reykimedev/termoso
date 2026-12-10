@@ -930,6 +930,13 @@ export interface Bridge {
   created_at: string;
   last_used_at?: string;
   last_ip?: string;
+  /** When the token stops working; absent on older servers. */
+  token_expires_at?: string;
+}
+
+export interface RenewBridgeTokenResponse {
+  bridge: Bridge;
+  token: string;
 }
 
 export interface BridgeVaultKey {

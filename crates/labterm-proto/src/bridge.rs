@@ -89,6 +89,11 @@ schema! {
         /// Last IP seen (for the owner's review only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub last_ip: Option<String>,
+        /// When the bridge's token stops working. `None` from servers before
+        /// tokens expired, or when no live token is left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(with = "crate::timestamp::serde::option")]
+        pub token_expires_at: Option<OffsetDateTime>,
     }
 }
 
@@ -158,6 +163,21 @@ schema! {
         pub device_id: Uuid,
         /// Vaults with keys sealed to the bridge.
         pub vaults: Vec<BridgeVault>,
+        /// When the token this request used stops working (absent on older servers).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(with = "crate::timestamp::serde::option")]
+        pub token_expires_at: Option<OffsetDateTime>,
+    }
+}
+
+schema! {
+    /// `POST /account/bridges/{id}/token` response: a new token for an API
+    /// bridge, shown once. The bridge's earlier tokens stop working.
+    pub struct RenewBridgeTokenResponse {
+        /// The bridge, with the new expiry.
+        pub bridge: Bridge,
+        /// Bearer token for the bridge (only sync + `GET /bridge/me`).
+        pub token: String,
     }
 }
 

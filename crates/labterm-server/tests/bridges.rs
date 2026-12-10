@@ -411,3 +411,54 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn bridge_token_expires_within_a_year_and_renews() {
+    let s = server!();
+    let u = register(s, &unique_email("bridge-renew"), "pw-bridge-1234567").await;
+    let vault_id = personal_vault(s, &u).await;
+    let (_kp, created) = create_bridge(s, &u, vault_id).await;
+    let expires = created.bridge.token_expires_at.expect("token expiry");
+    let in_a_year = OffsetDateTime::now_utc() + time::Duration::days(365);
+    assert!(expires <= in_a_year && expires > in_a_year - time::Duration::hours(1));
+    let me: BridgeSelf = s
+        .json(Method::GET, "/bridge/me", Some(&created.token), NOBODY)
+        .await;
+    assert_eq!(me.token_expires_at, Some(expires));
+
+    // The bridge can't renew itself.
+    let path = format!("/account/bridges/{}/token", created.bridge.id);
+    s.expect_status(
+        Method::POST,
+        &path,
+        Some(&created.token),
+        NOBODY,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+
+    // The owner can: the new token works, the old one doesn't.
+    let renewed: RenewBridgeTokenResponse =
+        s.json(Method::POST, &path, Some(u.token()), NOBODY).await;
+    assert_ne!(renewed.token, created.token);
+    assert_eq!(renewed.bridge.id, created.bridge.id);
+    assert!(
+        renewed
+            .bridge
+            .token_expires_at
+            .is_some_and(|e| e >= expires)
+    );
+    let me: BridgeSelf = s
+        .json(Method::GET, "/bridge/me", Some(&renewed.token), NOBODY)
+        .await;
+    assert_eq!(me.id, created.bridge.id);
+    assert_eq!(me.vaults.len(), 1);
+    s.expect_status(
+        Method::GET,
+        "/bridge/me",
+        Some(&created.token),
+        NOBODY,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+}
