@@ -273,6 +273,7 @@ fun MyCredentialsCard(
                                             sshKeyId = it.id,
                                             sshId = false,
                                             sshIdKeyType = null,
+                                            isAdmin = null,
                                         ),
                                     ).id
                                 }
