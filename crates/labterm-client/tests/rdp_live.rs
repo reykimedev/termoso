@@ -31,10 +31,7 @@ async fn live_rdp_server() {
     let security = std::env::var("LABTERM_RDP_SECURITY").unwrap_or_default();
     let (tx, mut rx) = mpsc::channel(64);
     let session = rdp::start(
-        Arc::new(DirectDial {
-            pin: None,
-            ip_version: labterm_core::ssh::IpVersion::Auto,
-        }),
+        Arc::new(DirectDial { pin: None }),
         Target {
             address: host.to_owned(),
             port: port.parse().unwrap(),
