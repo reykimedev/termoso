@@ -11,12 +11,13 @@ repository.workspace = true
 [dependencies]
 tokio = { workspace = true }
 
-# Both are already in the tree through tokio / mio.
 [target.'cfg(unix)'.dependencies]
 socket2 = { version = "0.6", features = ["all"] }
 
+# Icmp6SendEcho2 needs Win32_System_IO (its APC routine type). Before 0.101
+# tokio's windows-sys turned that feature on for us.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_IO"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
