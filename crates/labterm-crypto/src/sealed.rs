@@ -306,6 +306,32 @@ pub fn unbox_b64(
         .map_err(|_| CryptoError::Decrypt)
 }
 
+/// Open a suite 2 vault key sealed to a headless device's own ML-KEM-1024
+/// key (`labterm keyd`), bound to `vault_id` like [`seal_vault_key_v2`].
+/// Only the 1617-byte sealed format is accepted: a device never takes a
+/// suite 1 or self-sealed key.
+pub fn open_vault_key_v2_with(
+    kem: &crate::suite2::KemKeyPair,
+    vault_id: &str,
+    sealed: &str,
+) -> Result<SymmetricKey, CryptoError> {
+    let bytes = unb64(sealed)?;
+    if bytes.len() != crate::suite2::SEALED_KEY_LEN {
+        return Err(CryptoError::Key);
+    }
+    crate::suite2::open_key(kem, &bytes, &vault_key_context(vault_id))
+}
+
+/// SHA-384 commitment to a vault key, bound to the vault and key version,
+/// base64. The cabinet puts it in a keyd enrolment file; keyd then refuses
+/// any other key the server hands it for that vault (a server that seals
+/// its own key to the device gets nothing). Reveals nothing about the key.
+pub fn vault_key_commitment(vault_id: &str, key_version: u64, vault_key: &SymmetricKey) -> String {
+    let mut c = crate::canon::Canon::new("labterm/v2/keyd-vault-key");
+    c.str(vault_id).u64(key_version).bytes(vault_key.as_bytes());
+    b64(&crate::suite2::sha384(&c.finish()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +511,32 @@ mod tests {
         let a_pk = crate::keys::public_key_from_b64(&a.public_b64()).unwrap();
         let msg = box_b64(&a, &b_pk, b"hello").unwrap();
         assert_eq!(unbox_b64(&b, &a_pk, &msg).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn device_opens_only_its_v2_key_for_the_bound_vault() {
+        let device = crate::suite2::KemKeyPair::generate();
+        let key = SymmetricKey::generate();
+        let sealed = seal_vault_key_v2(&device.public(), "vault-a", &key).unwrap();
+        let opened = open_vault_key_v2_with(&device, "vault-a", &sealed).unwrap();
+        assert_eq!(opened.as_bytes(), key.as_bytes());
+        assert!(open_vault_key_v2_with(&device, "vault-b", &sealed).is_err());
+        let other = crate::suite2::KemKeyPair::generate();
+        assert!(open_vault_key_v2_with(&other, "vault-a", &sealed).is_err());
+        // Suite 1 formats are refused outright.
+        let x = KeyPair::generate();
+        let v1 = seal_vault_key(x.public(), &key).unwrap();
+        assert!(open_vault_key_v2_with(&device, "vault-a", &v1).is_err());
+    }
+
+    #[test]
+    fn vault_key_commitment_binds_vault_version_and_key() {
+        let key = SymmetricKey::generate();
+        let c = vault_key_commitment("v", 3, &key);
+        assert_eq!(c, vault_key_commitment("v", 3, &key));
+        assert_ne!(c, vault_key_commitment("w", 3, &key));
+        assert_ne!(c, vault_key_commitment("v", 4, &key));
+        assert_ne!(c, vault_key_commitment("v", 3, &SymmetricKey::generate()));
+        assert_eq!(unb64(&c).unwrap().len(), 48);
     }
 }

@@ -241,6 +241,10 @@ export interface RecoveryRotation {
   recoveryWrappedPrivateKey: string;
   recoveryVerifier: string;
 }
+export interface GeneratedKemKeyPair {
+  kemSeed: string;
+  kemPublicKey: string;
+}
 export interface GeneratedKeyPair {
   privateKey: string;
   publicKey: string;
@@ -388,6 +392,43 @@ pub fn generate_key_pair() -> Result<JsValue, WasmError> {
         private_key: SymmetricKey::from_bytes(pair.secret_bytes()).to_b64(),
         public_key: pair.public_b64(),
     })
+}
+
+/// A `labterm keyd` device key pair: ML-KEM-1024, both halves base64. The
+/// seed only ever goes into the enrolment file.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedKemKeyPair {
+    /// ML-KEM-1024 seed (64 bytes), base64: the device's private key.
+    pub kem_seed: String,
+    /// Encapsulation key, base64.
+    pub kem_public_key: String,
+}
+
+/// Fresh ML-KEM-1024 key pair for a `labterm keyd` device.
+#[wasm_bindgen(unchecked_return_type = "GeneratedKemKeyPair")]
+pub fn generate_kem_key_pair() -> Result<JsValue, WasmError> {
+    let pair = labterm_crypto::suite2::KemKeyPair::generate();
+    to_js(&GeneratedKemKeyPair {
+        kem_seed: b64(pair.seed()),
+        kem_public_key: b64(&pair.public().to_bytes()),
+    })
+}
+
+/// Commitment to a vault key for a keyd enrolment file
+/// (`labterm_crypto::sealed::vault_key_commitment`).
+#[wasm_bindgen]
+pub fn vault_key_commitment(
+    vault_id: &str,
+    key_version: u32,
+    vault_key: &str,
+) -> Result<String, WasmError> {
+    let key = symmetric(vault_key)?;
+    Ok(sealed::vault_key_commitment(
+        vault_id,
+        u64::from(key_version),
+        &key,
+    ))
 }
 
 /// Public key (base64) for a base64 private key.

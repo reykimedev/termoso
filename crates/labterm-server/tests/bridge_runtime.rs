@@ -152,6 +152,7 @@ async fn rig_with(s: &TestServer, name: &str, rate_limit: u32) -> Rig {
             "/account/bridges",
             Some(user.token()),
             Some(&CreateBridgeRequest {
+                kind: BridgeKind::Bridge,
                 name: "ansible".into(),
                 public_key: kp.public_b64(),
                 vaults: vec![BridgeVaultKey {

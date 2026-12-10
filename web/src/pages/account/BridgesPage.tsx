@@ -37,7 +37,7 @@ import { errorMessage } from "@/api/client";
 import { bridgesApi, vaultsApi } from "@/api/endpoints";
 import { Navigate } from "react-router";
 import { queryKeys, useServerInfo } from "@/api/hooks";
-import type { Bridge, BridgeCredentials, BridgeVault, Vault } from "@/api/types";
+import type { Bridge, BridgeCredentials, BridgeVault, KeydEnrolment, Vault } from "@/api/types";
 import { UnlockCancelled, withStepUp } from "@/auth/unlock";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyField } from "@/components/CopyField";
@@ -50,7 +50,8 @@ import { Paged } from "@/components/Pager";
 import { useSnackbar } from "@/components/Snackbar";
 import { formatDateTime, formatRelative } from "@/components/format";
 import { generateKeyPair, loadCrypto } from "@/crypto";
-import { bridgeEligible, sealVaultKeysFor } from "@/vaults/keys";
+import { bridgeEligible, keydEligible, sealVaultKeysFor } from "@/vaults/keys";
+import { CreateKeydDialog, EnrolmentDialog } from "./KeydDialogs";
 
 const DOCS_URL = "https://github.com/termoso/termoso/blob/main/docs/API_BRIDGE.md";
 const IMAGE = "ghcr.io/reykimedev/labterm-bridge:latest";
@@ -401,6 +402,10 @@ export function BridgesPage() {
   const [issued, setIssued] = useState<{ creds: BridgeCredentials; bridge: Bridge } | null>(null);
   const [editing, setEditing] = useState<Bridge | null>(null);
   const [revoking, setRevoking] = useState<Bridge | null>(null);
+  const [creatingKeyd, setCreatingKeyd] = useState(false);
+  const [enrolment, setEnrolment] = useState<{ enrolment: KeydEnrolment; bridge: Bridge } | null>(
+    null,
+  );
 
   const refresh = () => qc.invalidateQueries({ queryKey: queryKeys.bridges });
 
@@ -422,6 +427,7 @@ export function BridgesPage() {
   if (vaults.isError) return <Alert severity="error">{errorMessage(vaults.error)}</Alert>;
 
   const eligible = bridgeEligible(vaults.data.vaults);
+  const keydVaults = keydEligible(vaults.data.vaults);
   const list = [...bridges.data.bridges].sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   return (
@@ -432,14 +438,23 @@ export function BridgesPage() {
           "A container in your own infrastructure that lets scripts and CI manage hosts and groups over a Termius-compatible REST API. It encrypts locally; the server only ever relays sealed data.",
         )}
         actions={
-          <Button
-            variant="contained"
-            startIcon={<AddRoundedIcon />}
-            onClick={() => setCreating(true)}
-            disabled={eligible.length === 0}
-          >
-            {tr("New bridge")}
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              startIcon={<KeyRoundedIcon />}
+              onClick={() => setCreatingKeyd(true)}
+            >
+              {tr("New keyd device")}
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddRoundedIcon />}
+              onClick={() => setCreating(true)}
+              disabled={eligible.length === 0}
+            >
+              {tr("New bridge")}
+            </Button>
+          </Stack>
         }
       />
 
@@ -462,6 +477,7 @@ export function BridgesPage() {
               <List disablePadding>
                 {rows.map((b) => {
                   const pending = b.vaults.filter(isPending);
+                  const keyd = b.kind === "keyd";
                   return (
                     <ListItem
                       key={b.id}
@@ -469,14 +485,16 @@ export function BridgesPage() {
                       alignItems="flex-start"
                       secondaryAction={
                         <Stack direction="row" spacing={0.5}>
-                          <Tooltip title={tr("Vaults")}>
-                            <IconButton
-                              onClick={() => setEditing(b)}
-                              aria-label={tr("Edit vaults")}
-                            >
-                              <KeyRoundedIcon />
-                            </IconButton>
-                          </Tooltip>
+                          {!keyd && (
+                            <Tooltip title={tr("Vaults")}>
+                              <IconButton
+                                onClick={() => setEditing(b)}
+                                aria-label={tr("Edit vaults")}
+                              >
+                                <KeyRoundedIcon />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title={tr("Revoke bridge")}>
                             <IconButton
                               edge="end"
@@ -502,7 +520,7 @@ export function BridgesPage() {
                             "& svg": { fontSize: 20 },
                           }}
                         >
-                          <HubOutlinedIcon />
+                          {keyd ? <KeyRoundedIcon /> : <HubOutlinedIcon />}
                         </Avatar>
                       </ListItemAvatar>
                       <ListItemText
@@ -512,7 +530,15 @@ export function BridgesPage() {
                             sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
                           >
                             <Typography variant="body1">{b.name}</Typography>
-                            {pending.length > 0 && (
+                            {keyd && <Chip size="small" variant="outlined" label={tr("keyd")} />}
+                            {keyd && pending.length > 0 && (
+                              <Chip
+                                size="small"
+                                color="warning"
+                                label={tr("Vault key rotated: enrol a new device")}
+                              />
+                            )}
+                            {!keyd && pending.length > 0 && (
                               <Chip
                                 size="small"
                                 color="warning"
@@ -616,6 +642,24 @@ export function BridgesPage() {
             setIssued({ creds, bridge });
             await refresh();
           }}
+        />
+      )}
+      {creatingKeyd && (
+        <CreateKeydDialog
+          vaults={keydVaults}
+          onClose={() => setCreatingKeyd(false)}
+          onCreated={async (e, bridge) => {
+            setCreatingKeyd(false);
+            setEnrolment({ enrolment: e, bridge });
+            await refresh();
+          }}
+        />
+      )}
+      {enrolment && (
+        <EnrolmentDialog
+          enrolment={enrolment.enrolment}
+          bridge={enrolment.bridge}
+          onClose={() => setEnrolment(null)}
         />
       )}
       {issued && (

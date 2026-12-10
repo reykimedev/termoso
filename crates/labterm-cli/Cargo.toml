@@ -14,6 +14,12 @@ authors.workspace = true
 # first, no HTTP listener, config only from root-owned files and flags.
 [dependencies]
 labterm-core = { workspace = true }
+labterm-crypto = { workspace = true }
+labterm-proto = { workspace = true }
+# Sync client and decrypted vault mirror, shared with the API bridge.
+labterm-bridge = { workspace = true }
+uuid = { workspace = true }
+url = { workspace = true }
 russh = { version = "0.65", features = ["rsa"] }
 tokio = { workspace = true }
 serde = { workspace = true }

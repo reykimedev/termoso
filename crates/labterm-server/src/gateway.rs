@@ -287,7 +287,8 @@ async fn serve_agent(state: AppState, mut socket: WebSocket) -> anyhow::Result<(
         return close_with(&mut socket, "auth_required", "First frame must be auth").await;
     };
     let gateway_id = match session::validate(&state, &auth.token).await {
-        Ok(i) if !i.disabled && i.bridge_id.is_some() => i.bridge_id.unwrap(),
+        // keyd devices only read their vault; they never dial hosts.
+        Ok(i) if !i.disabled && !i.keyd && i.bridge_id.is_some() => i.bridge_id.unwrap(),
         _ => return close_with(&mut socket, "unauthorized", "Invalid bridge token").await,
     };
     mark_seen(&state, gateway_id).await?;

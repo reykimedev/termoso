@@ -5210,7 +5210,10 @@ dependencies = [
 name = "labterm-cli"
 version = "0.12.1"
 dependencies = [
+ "labterm-bridge",
  "labterm-core",
+ "labterm-crypto",
+ "labterm-proto",
  "rand 0.10.4",
  "russh",
  "serde",
@@ -5222,6 +5225,8 @@ dependencies = [
  "toml 1.1.6+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -5604,6 +5609,7 @@ dependencies = [
  "image",
  "labterm-awslc-rsa",
  "labterm-bridge",
+ "labterm-cli",
  "labterm-core",
  "labterm-crypto",
  "labterm-proto",
@@ -5620,6 +5626,7 @@ dependencies = [
  "reqwest 0.12.28",
  "roxmltree",
  "rsa 0.9.10",
+ "russh",
  "rustls-native-certs",
  "rustls-pki-types",
  "serde",

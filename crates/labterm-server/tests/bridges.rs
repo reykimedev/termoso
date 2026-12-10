@@ -46,6 +46,7 @@ async fn create_bridge(
             "/account/bridges",
             Some(u.token()),
             Some(&CreateBridgeRequest {
+                kind: BridgeKind::Bridge,
                 name: "ansible".into(),
                 public_key: kp.public_b64(),
                 vaults: vec![BridgeVaultKey {
@@ -227,6 +228,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
         "/account/bridges",
         Some(u.token()),
         Some(&CreateBridgeRequest {
+            kind: BridgeKind::Bridge,
             name: "x".into(),
             public_key: kp.public_b64(),
             vaults: vec![BridgeVaultKey {
@@ -245,6 +247,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
             "/account/bridges",
             Some(u.token()),
             Some(&CreateBridgeRequest {
+                kind: BridgeKind::Bridge,
                 name: "cmdb".into(),
                 public_key: kp.public_b64(),
                 vaults: vec![],
@@ -395,6 +398,7 @@ async fn bridge_is_confined_to_sealed_vaults_and_rotation_unseals() {
         "/account/bridges",
         Some(u.token()),
         Some(&CreateBridgeRequest {
+            kind: BridgeKind::Bridge,
             name: "late".into(),
             public_key: KeyPair::generate().public_b64(),
             vaults: vec![],

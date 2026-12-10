@@ -6,13 +6,16 @@
 //! never leave the process; callers only get signatures. Design:
 //! `docs/KEYD.md`.
 //!
-//! This crate is step K1 of that design. Enrolment and the vault sync that
-//! fills [`keyd::KeySource`] come in the next part; until then keyd starts,
-//! serves no keys and says so in `labterm keyd status`.
+//! keyd is a headless device that reads one suite 2 team vault: the cabinet
+//! makes its ML-KEM-1024 key pair, seals the vault key to it and hands out a
+//! one-time enrolment file ([`enrol`]). keyd then pulls that vault, pins its
+//! key and serves its SSH keys and host pins ([`vault`]).
 
 pub mod config;
+pub mod enrol;
 pub mod error;
 pub mod keyd;
 pub mod status;
+pub mod vault;
 
 pub use error::{Error, Result};

@@ -1,8 +1,9 @@
 //! `labterm` binary.
 //!
 //! ```text
-//! labterm keyd [--config PATH]          run the daemon (systemd: labterm-keyd.service)
-//! labterm keyd status [--config PATH]   what the running daemon serves
+//! labterm keyd [--config PATH]               run the daemon (systemd: labterm-keyd.service)
+//! labterm keyd enrol FILE [--config PATH]    store the enrolment file from the cabinet
+//! labterm keyd status [--config PATH]        what the running daemon serves
 //! labterm --version
 //! ```
 //!
@@ -19,12 +20,14 @@ use labterm_cli::status;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "usage:
-  labterm keyd [--config PATH]          run keyd
-  labterm keyd status [--config PATH]   show what keyd serves
+  labterm keyd [--config PATH]              run keyd
+  labterm keyd enrol FILE [--config PATH]   store the enrolment file from the cabinet
+  labterm keyd status [--config PATH]       show what keyd serves
   labterm --version";
 
 enum Command {
     Run(PathBuf),
+    Enrol(PathBuf, PathBuf),
     Status(PathBuf),
     Version,
     Help,
@@ -39,10 +42,14 @@ fn parse(args: &[String]) -> Result<Command, String> {
         Some(other) => return Err(format!("unknown command {other:?}")),
     }
     let mut status = false;
+    let mut enrol: Option<PathBuf> = None;
     let mut config = PathBuf::from(CONFIG_PATH);
     while let Some(arg) = it.next() {
         match arg {
-            "status" if !status => status = true,
+            "status" if !status && enrol.is_none() => status = true,
+            "enrol" | "enroll" if !status && enrol.is_none() => {
+                enrol = Some(it.next().ok_or("enrol needs the enrolment file")?.into());
+            }
             "--config" => {
                 config = it.next().ok_or("--config needs a path")?.into();
             }
@@ -50,10 +57,10 @@ fn parse(args: &[String]) -> Result<Command, String> {
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    Ok(if status {
-        Command::Status(config)
-    } else {
-        Command::Run(config)
+    Ok(match (status, enrol) {
+        (true, _) => Command::Status(config),
+        (_, Some(file)) => Command::Enrol(file, config),
+        _ => Command::Run(config),
     })
 }
 
@@ -86,6 +93,7 @@ async fn main() -> ExitCode {
             print!("{}", status::read(&cfg.status_file())?.render());
             Ok(())
         }),
+        Command::Enrol(file, path) => enrol(&file, &path),
         Command::Run(path) => run(path).await,
     };
     match result {
@@ -98,11 +106,32 @@ async fn main() -> ExitCode {
 }
 
 #[cfg(unix)]
+fn enrol(file: &std::path::Path, path: &std::path::Path) -> labterm_cli::Result<()> {
+    let cfg = config::load(path, true)?;
+    let e = labterm_cli::enrol::enrol(file, &cfg.enrolment_file())?;
+    println!(
+        "enrolled keyd device {} for vault {}; {} deleted.\nRestart keyd: systemctl restart labterm-keyd",
+        e.keyd_id,
+        e.vault_id,
+        file.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn enrol(_file: &std::path::Path, _path: &std::path::Path) -> labterm_cli::Result<()> {
+    Err(labterm_cli::Error::Config("keyd runs on Linux only".into()))
+}
+
+#[cfg(unix)]
 async fn run(path: PathBuf) -> labterm_cli::Result<()> {
     let cfg = config::load(&path, true)?;
-    // Enrolment and the vault sync are the next step of K1; until then
-    // keyd runs with no keys and says so in its status.
-    let keyd = Keyd::start(cfg, Arc::new(NotEnrolled), default_sink()).await?;
+    let source: Arc<dyn labterm_cli::keyd::KeySource> =
+        match labterm_cli::enrol::load(&cfg.enrolment_file())? {
+            Some(e) => labterm_cli::vault::VaultSource::new(e)?,
+            None => Arc::new(NotEnrolled),
+        };
+    let keyd = Keyd::start(cfg, source, default_sink()).await?;
     tracing::info!(socket = keyd.socket(), "labterm keyd running");
     keyd.run_until_stopped().await
 }
@@ -133,5 +162,10 @@ mod tests {
         assert!(parse(&args("keyd status status")).is_err());
         assert!(parse(&args("keyd --config")).is_err());
         assert!(parse(&args("secret get x")).is_err());
+        assert!(
+            matches!(parse(&args("keyd enrol /tmp/e.json")), Ok(Command::Enrol(f, _)) if f.as_os_str() == "/tmp/e.json")
+        );
+        assert!(parse(&args("keyd enrol")).is_err());
+        assert!(parse(&args("keyd status enrol /tmp/e.json")).is_err());
     }
 }

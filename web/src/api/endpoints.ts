@@ -445,6 +445,13 @@ export const bridgesApi = {
   list: () => http.get<{ bridges: Bridge[] }>("/account/bridges"),
   create: (name: string, public_key: string, vaults: BridgeVaultKey[]) =>
     http.post<CreateBridgeResponse>("/account/bridges", { name, public_key, vaults }),
+  createKeyd: (name: string, public_key: string, vault: BridgeVaultKey) =>
+    http.post<CreateBridgeResponse>("/account/bridges", {
+      kind: "keyd",
+      name,
+      public_key,
+      vaults: [vault],
+    }),
   setVaults: (id: string, vaults: BridgeVaultKey[]) =>
     http.put<Bridge>(`/account/bridges/${id}/vaults`, vaults),
   revoke: (id: string) => http.delete<undefined>(`/account/bridges/${id}`),

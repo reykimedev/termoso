@@ -10,6 +10,7 @@ import {
   sealVaultKeySelfFor,
   sealVaultKeyTo,
   sealedKeyIsSelf,
+  vaultKeyCommitment,
 } from "@/crypto";
 
 /** A member's account keys: X25519 and, once they have suite 2 keys, ML-KEM-1024. */
@@ -124,6 +125,30 @@ export async function upsertMemberWithKey(
  */
 export function bridgeEligible(vaults: Vault[]): Vault[] {
   return vaults.filter((v) => v.my_role !== "viewer" && !!v.sealed_key && (v.suite ?? 1) === 1);
+}
+
+/** Vaults a `labterm keyd` device can read: suite 2 team vaults the caller manages and holds. */
+export function keydEligible(vaults: Vault[]): Vault[] {
+  return vaults.filter(
+    (v) => v.kind === "team" && v.my_role === "manager" && !!v.sealed_key && (v.suite ?? 1) >= 2,
+  );
+}
+
+/**
+ * Seals the caller's copy of `vault`'s key to a keyd device's ML-KEM-1024 key and
+ * commits to it, in this tab. The device later refuses any other key for the vault.
+ */
+export async function sealForKeyd(
+  kemPublicKey: string,
+  vault: Vault,
+): Promise<{ vault_id: string; sealed_key: string; key_commitment: string }> {
+  await requireUnlocked();
+  const vaultKey = await openMyVaultKey(vault);
+  return {
+    vault_id: vault.id,
+    sealed_key: sealVaultKeyTo("", kemPublicKey, vault.id, 2, vaultKey),
+    key_commitment: vaultKeyCommitment(vault.id, vault.key_version, vaultKey),
+  };
 }
 
 /**

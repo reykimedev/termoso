@@ -35,6 +35,9 @@ pub struct KeydSection {
     /// File mode of the agent socket. Never open to other users.
     #[serde(default = "d_mode")]
     pub socket_mode: u32,
+    /// Directory for the enrolment (systemd's `StateDirectory=labterm/keyd`).
+    #[serde(default = "d_state")]
+    pub state_dir: PathBuf,
     /// While this file exists keyd serves no keys (the local kill switch).
     #[serde(default = "d_deny")]
     pub deny_file: PathBuf,
@@ -48,6 +51,7 @@ impl Default for KeydSection {
         Self {
             runtime_dir: d_runtime(),
             socket_mode: d_mode(),
+            state_dir: d_state(),
             deny_file: d_deny(),
             refresh_seconds: d_refresh(),
         }
@@ -59,6 +63,9 @@ fn d_runtime() -> PathBuf {
 }
 fn d_mode() -> u32 {
     0o660
+}
+fn d_state() -> PathBuf {
+    "/var/lib/labterm/keyd".into()
 }
 fn d_deny() -> PathBuf {
     "/etc/labterm/keyd.deny".into()
@@ -84,6 +91,11 @@ impl Config {
     /// Path of the agent socket.
     pub fn agent_socket(&self) -> PathBuf {
         self.keyd.runtime_dir.join("agent.sock")
+    }
+
+    /// Path of the stored enrolment.
+    pub fn enrolment_file(&self) -> PathBuf {
+        self.keyd.state_dir.join("enrolment.json")
     }
 
     /// Path of the status file.

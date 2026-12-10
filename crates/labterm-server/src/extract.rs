@@ -56,6 +56,15 @@ fn bridge_allowed(method: &http::Method, path: &str) -> bool {
     )
 }
 
+/// keyd reads one vault and never writes (docs/KEYD.md).
+fn keyd_allowed(method: &http::Method, path: &str) -> bool {
+    let path = path.strip_prefix(labterm_proto::API_PREFIX).unwrap_or(path);
+    matches!(
+        (method, path),
+        (&http::Method::POST, "/sync/pull") | (&http::Method::GET, "/bridge/me")
+    )
+}
+
 pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(http::header::AUTHORIZATION)?
@@ -137,6 +146,11 @@ impl FromRequestParts<AppState> for Auth {
         if info.bridge_id.is_some() && !bridge_allowed(&parts.method, parts.uri.path()) {
             return Err(Error::forbidden(
                 "API bridge tokens may only sync and read /bridge/me",
+            ));
+        }
+        if info.keyd && !keyd_allowed(&parts.method, parts.uri.path()) {
+            return Err(Error::forbidden(
+                "keyd tokens may only pull and read /bridge/me",
             ));
         }
         let ip = client_ip(parts, state.cfg.trust_proxy);
