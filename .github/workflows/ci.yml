@@ -15,6 +15,10 @@ on:
     - cron: "41 1 * * *"
   workflow_dispatch:
 
+# Linux jobs in every workflow run on ubuntu-24.04, not ubuntu-latest: the ubuntu-26.04 image
+# (20261207.23) lists only packages.microsoft.com in its apt sources, so apt-get install of the
+# Tauri libraries, libudev-dev and mosh fails there. Move to a newer image on purpose, in its own PR.
+#
 # A new push to a pull request cancels that PR's older queued or running CI, so scarce runners
 # go to the latest commit. Pushes to main share one group that is never cancelled in progress:
 # a running gate finishes (and saves its caches), and while it runs only the newest push waits, so a
@@ -48,7 +52,7 @@ jobs:
   # macOS and iOS are off for now (Mike, 2026-11-26); their jobs stay below with `if: false`.
   changes:
     name: changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.filter.outputs.run }}
       rust: ${{ steps.filter.outputs.rust }}
@@ -130,7 +134,7 @@ jobs:
     name: fmt + clippy
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -162,7 +166,7 @@ jobs:
     name: tests (postgres + redis + rustfs + mailpit)
     needs: [changes, check]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:18-alpine
@@ -259,7 +263,7 @@ jobs:
     name: opkssh certificates (e2e against opkssh verify + wasm32)
     needs: [changes, check]
     if: needs.changes.outputs.opkssh == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       LABTERM_OPKSSH_E2E: "1"
     steps:
@@ -287,7 +291,7 @@ jobs:
     name: web cabinet (wasm + typecheck + lint + build)
     needs: [changes, check]
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: web
@@ -319,7 +323,7 @@ jobs:
     name: desktop webview (typecheck + lint + build)
     needs: [changes, check]
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apps/desktop
@@ -343,7 +347,7 @@ jobs:
     name: labterm web (wasm32 clippy + build)
     needs: [changes, check]
     if: needs.changes.outputs.labterm_web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -371,7 +375,7 @@ jobs:
     name: labterm web (kubernetes manifests)
     needs: changes
     if: needs.changes.outputs.kubernetes == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: kubectl kustomize deploy/web/kubernetes > /tmp/labterm-web.yaml
@@ -389,7 +393,7 @@ jobs:
     name: labterm web image (${{ matrix.target }})
     if: github.event_name == 'pull_request'
     needs: [changes, check]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         target: [relay, web]
@@ -555,7 +559,7 @@ jobs:
     name: android (cargo-ndk + gradle assembleDebug + lint)
     needs: [changes, check]
     if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -601,7 +605,7 @@ jobs:
     name: netbird (embedded client e2e)
     needs: [changes, check]
     if: needs.changes.outputs.netbird == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -638,7 +642,7 @@ jobs:
     name: supply chain (cargo deny bans + licenses + sources)
     needs: changes
     if: needs.changes.outputs.supply_chain == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -654,7 +658,7 @@ jobs:
     name: fuzz targets (nightly check + smoke)
     needs: [changes, check]
     if: needs.changes.outputs.fuzz == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       RUSTFLAGS: ""
       FUZZ_TOOLCHAIN: nightly-2026-10-31
