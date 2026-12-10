@@ -33,6 +33,7 @@
 pub mod account;
 pub mod acl;
 pub mod agent;
+pub mod agent_rules;
 pub mod agent_server;
 pub mod api;
 pub mod autocomplete;
