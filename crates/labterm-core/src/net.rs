@@ -68,6 +68,23 @@ pub fn describe(attempts: &[Attempt]) -> String {
         .join(", ")
 }
 
+/// [`describe`] for logs: the address family and outcome of each attempt, no addresses
+/// (logs never hold host addresses).
+pub fn summary(attempts: &[Attempt]) -> String {
+    attempts
+        .iter()
+        .map(|a| {
+            let fam = if a.addr.is_ipv6() { "IPv6" } else { "IPv4" };
+            match &a.outcome {
+                Outcome::Connected => format!("{fam} connected"),
+                Outcome::Failed(e) => format!("{fam}: {e}"),
+                Outcome::Abandoned => format!("{fam} given up"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Connect to the first of `addrs` that answers, in the order given, with
 /// [`ATTEMPT_DELAY`] between starts. `on_start` hears each address as its
 /// attempt starts (for a progress line). No overall deadline: wrap the call
@@ -264,5 +281,6 @@ mod tests {
         let d = dial_any(&[addr], |_| {}).await.unwrap();
         assert_eq!(d.addr, addr);
         assert_eq!(describe(&d.attempts), format!("{addr} connected"));
+        assert_eq!(summary(&d.attempts), "IPv4 connected");
     }
 }
