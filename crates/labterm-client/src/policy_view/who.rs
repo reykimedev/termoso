@@ -198,6 +198,7 @@ mod tests {
             public_key: String::new(),
             kem_public_key: None,
             sign_public_key: None,
+            suite2: None,
             sign_key_proof: None,
             added_at: OffsetDateTime::UNIX_EPOCH,
         }

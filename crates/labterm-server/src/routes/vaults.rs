@@ -575,10 +575,14 @@ pub async fn members(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.email, u.display_name, u.avatar_tag, vm.role, vm.key_version, vm.sealed_key IS NULL, u.public_key, vm.added_at,
-                u.sign_public_key, u.sign_key_proof, u.suite2_kem_public
+                u.sign_public_key, u.sign_key_proof, u.suite2_kem_public,
+                u.suite2_sign_public, u.suite2_proof_ed25519, u.suite2_proof_ml_dsa
          FROM vault_members vm JOIN users u ON u.id = vm.user_id WHERE vm.vault_id = $1
          ORDER BY vm.added_at LIMIT $2 OFFSET $3",
     )
@@ -613,6 +617,9 @@ pub async fn members(
                     sign_public_key,
                     sign_key_proof,
                     kem_public_key,
+                    suite2_sign_public,
+                    suite2_proof_ed25519,
+                    suite2_proof_ml_dsa,
                 )| VaultMember {
                     user_id,
                     email,
@@ -625,6 +632,20 @@ pub async fn members(
                     kem_public_key,
                     sign_public_key,
                     sign_key_proof,
+                    suite2: match (
+                        suite2_sign_public,
+                        suite2_proof_ed25519,
+                        suite2_proof_ml_dsa,
+                    ) {
+                        (Some(sign_public), Some(proof_ed25519), Some(proof_ml_dsa)) => {
+                            Some(Suite2Published {
+                                sign_public,
+                                proof_ed25519,
+                                proof_ml_dsa,
+                            })
+                        }
+                        _ => None,
+                    },
                     added_at,
                 },
             )

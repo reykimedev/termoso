@@ -179,9 +179,27 @@ schema! {
         /// and `public_key`; clients verify it themselves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sign_key_proof: Option<String>,
+        /// Their ML-DSA-87 key and the binding proof of all four keys, once
+        /// their account has suite 2 keys. Clients check the proof before
+        /// they name the keys in a signed log or seal to `kem_public_key`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub suite2: Option<Suite2Published>,
         /// Added.
         #[serde(with = "crate::timestamp::serde")]
         pub added_at: OffsetDateTime,
+    }
+}
+
+schema! {
+    /// The suite 2 half of an account's published identity
+    /// (`labterm_crypto::suite2::AccountIdentity2`), with its binding proof.
+    pub struct Suite2Published {
+        /// ML-DSA-87 verifying key (base64, 2592 bytes).
+        pub sign_public: String,
+        /// Ed25519 half of the binding proof (base64, 64 bytes).
+        pub proof_ed25519: String,
+        /// ML-DSA-87 half of the binding proof (base64, 4627 bytes).
+        pub proof_ml_dsa: String,
     }
 }
 

@@ -13,8 +13,8 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 
 | Claim | Status |
 | --- | --- |
-| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4), API bridges made since 4c; restricted-group keys follow in step 5 |
-| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Planned (steps 5, 7, 8) |
+| Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4), API bridges made since 4c, restricted groups once their log switched and the key was rotated (5a) |
+| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Restricted-group logs and key grants after their switch (5a); SSH login grants, key lists and host helper (5b), relay tickets and releases (steps 7, 8) planned. Entries from before a log's switch keep their Ed25519 signatures. |
 | SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
 | Passkeys, security keys, opkssh, SSO | No: authenticators and identity providers fix the algorithms |
@@ -30,7 +30,10 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
    - 4a: every client and the server read suite 2 vault keys and items. *Done, see [Vault keys](#vault-keys).*
    - 4b: all new item data is AES-256-GCM, and new team vaults start in suite 2. *Done, see [Vault keys](#vault-keys).*
    - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client, and the personal vault of new accounts starts in suite 2. *Done, see [Upgrading old vaults](#upgrading-old-vaults).* Bridges get ML-KEM-1024 keys. *Done, see [API bridges](#api-bridges).*
-5. Signed logs and grants move to ML-DSA-87.
+5. Signed logs and grants move to ML-DSA-87. Each existing log gets one switch entry signed with both keys; after it only ML-DSA-87 counts (decided 2026-12-10).
+   - 5a: restricted-group membership logs and collection key grants. *Done, see [Restricted groups](#restricted-groups).*
+   - 5b: the SSH login grant log, signed key lists and the host helper.
+   - 5c: signed checkpoints for fast replay.
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
 8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
@@ -132,8 +135,10 @@ Each vault has a `suite` (server column `vaults.suite`, `Vault::suite`):
   bridge made before 4c (no ML-KEM-1024 key) cannot be given a suite 2 vault.
 
 The server hands out members' ML-KEM keys as it hands out their X25519
-keys; checking them against the member's binding proof and fingerprint is
-part of step 5 (signed grants).
+keys. Since 5a the vault members list also carries each member's ML-DSA-87
+key and binding proof (`VaultMember::suite2`), and restricted groups check
+it before they name a key. Checking it before sealing a team vault key is
+still to do.
 
 ### Upgrading old vaults
 
@@ -159,8 +164,52 @@ re-sealing the old one:
   and a banner on the vault page of the web account. The web account holds
   no items, so after an upgrade there the members' apps re-encrypt them.
 - Not re-encrypted: restricted-group (collection) keys and rows, which have
-  their own keys and grants (step 5), and session logs already uploaded
-  under the old key.
+  their own keys and grants ([Restricted groups](#restricted-groups)), and
+  session logs already uploaded under the old key.
+
+### Restricted groups
+
+A restricted group (collection) has a signed, hash-chained membership log
+(`labterm_crypto::memberlog`) and its own key, handed to each member in a
+key envelope from a manager (`labterm_crypto::grant`).
+
+- **Switch entry.** A log moves to ML-DSA-87 with one `SwitchToSuite2`
+  entry: a manager names their suite 2 keys (ML-KEM-1024 and ML-DSA-87) and
+  signs the entry with both their Ed25519 key, which the log trusts so far,
+  and the new ML-DSA-87 key. From then on every entry carries an ML-DSA-87
+  signature (`pq_signature`, context `labterm/v2/collection-log`) and its
+  Ed25519 field is all zeros and isn't checked. Entries before the switch
+  stay as they were.
+- **Members' keys.** After the switch a manager names each member's suite 2
+  keys with `SetSuite2Keys`. Only a member with keys in the log can sign
+  (managers) or get the key. Replacing keys a member already had owes a
+  rotation, like a re-key, and a re-key clears them.
+- **Chain.** The ML-DSA-87 signature covers the SHA-384 hash of the entry
+  before, which the replay computes itself. `prev` and the stored head keep
+  their 32-byte SHA-256 form, so stored logs and pins stay readable.
+- **Key envelopes v2** (`grant::seal_scoped_key_v2`): `0x03 ‖ sealed key
+  (1617) ‖ ML-DSA-87 signature (4627)`. The key is sealed with ML-KEM-1024
+  to the member, bound to the group and key version; the manager signs the
+  scope, version, the SHA-384 hash of the recipient's key and the sealed key.
+  Unlike the suite 1 `crypto_box`, a recipient can't make an envelope that
+  looks like a manager's. A log on suite 2 accepts only these, on the
+  server and on every device.
+- **When.** A manager's app switches a group by itself at sync, once every
+  member has published suite 2 keys whose binding proof checks out and
+  whose suite 1 half is the identity the log has for them. It hands the
+  current key out again in v2 envelopes in the same request. The switch owes
+  a rotation, because the current key also went out in X25519 envelopes;
+  the manager runs it as for any owed rotation, and the new key goes out in
+  v2 envelopes only. Members who publish keys later are confirmed, and given
+  the key, at a manager's next sync.
+- **Server.** It checks that the keys in `SwitchToSuite2` and `SetSuite2Keys`
+  are the account's registered suite 2 keys, as it checks suite 1 keys.
+- **Older apps.** An app from before 5a can't read a log with a switch
+  entry and reports the group's log as rejected. Members need an updated
+  app, which the switch already waits for (suite 2 keys come from an app of
+  step 2 or later, so an app between steps 2 and 5a still can't read it).
+- **Clients.** All of this is in the shared core, so desktop, Android and
+  iOS get it without screen changes. Labterm Web has no restricted groups.
 
 ### API bridges
 

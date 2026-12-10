@@ -14,12 +14,17 @@
 use std::collections::HashMap;
 
 use labterm_crypto::aead::{self, Aad};
-use labterm_crypto::grant::{KeyScope, open_scoped_key, seal_scoped_key};
+use labterm_crypto::grant::{
+    KeyScope, is_scoped_key_v2, open_scoped_key, open_scoped_key_v2, seal_scoped_key,
+    seal_scoped_key_v2,
+};
 use labterm_crypto::keys::SymmetricKey;
 use labterm_crypto::memberlog::{
-    LogBody, LogEntry, LogHead, LogState, Mode, RowKey, RowVersion, verify_log,
+    LogBody, LogEntry, LogHead, LogSigner, LogState, Member, Mode, RowKey, RowVersion, Suite2Keys,
+    verify_log,
 };
 use labterm_crypto::signing::{AccountIdentity, AccountSigner};
+use labterm_crypto::suite2::SigningKeyPair;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -147,6 +152,53 @@ impl Store {
     /// Signing key of the signed-in account.
     pub fn account_signer(&self) -> Result<AccountSigner> {
         Ok(AccountSigner::derive(&self.account_secrets()?.private_key)?)
+    }
+
+    /// ML-DSA-87 signing key of the signed-in account, once it has suite 2
+    /// keys.
+    pub fn account_suite2_signer(&self) -> Result<Option<SigningKeyPair>> {
+        Ok(self
+            .account_secrets()?
+            .suite2_seed
+            .map(|s| s.signing())
+            .transpose()?)
+    }
+
+    /// Seal `key` (version `version` of `scope`) from us to a member of a
+    /// log: ML-KEM-1024 + ML-DSA-87 once the log uses suite 2, else the
+    /// suite 1 `crypto_box`.
+    fn seal_for_member(
+        &self,
+        suite2: bool,
+        scope: &KeyScope,
+        version: u64,
+        key: &SymmetricKey,
+        identity: &AccountIdentity,
+        keys: Option<&Suite2Keys>,
+    ) -> Result<String> {
+        if !suite2 {
+            let me = self.account_secrets()?.private_key;
+            return Ok(seal_scoped_key(
+                &me,
+                &identity.box_public_key(),
+                scope,
+                version,
+                key,
+            )?);
+        }
+        let keys = keys.ok_or_else(|| {
+            CoreError::Invalid("this member has no post-quantum keys in the group's log yet".into())
+        })?;
+        let signer = self.account_suite2_signer()?.ok_or_else(|| {
+            CoreError::Invalid("this account has no post-quantum keys yet".into())
+        })?;
+        Ok(seal_scoped_key_v2(
+            &signer,
+            &keys.kem_public()?,
+            scope,
+            version,
+            key,
+        )?)
     }
 
     fn my_user_id(&self) -> Result<String> {
@@ -418,14 +470,46 @@ impl Store {
         let sender = state.manager(granted_by).ok_or_else(|| {
             CoreError::Invalid(format!("{granted_by} doesn't manage restricted group {id}"))
         })?;
-        let me = self.account_secrets()?.private_key;
-        let key = open_scoped_key(
-            &me,
-            &sender.box_public_key(),
-            state.scope(),
-            version,
-            envelope,
-        )?;
+        let secrets = self.account_secrets()?;
+        // A log on suite 2 accepts only suite 2 envelopes: an X25519 one
+        // could be opened later by whoever kept it.
+        let key = if state.is_suite2() {
+            if !is_scoped_key_v2(envelope) {
+                return Err(CoreError::Invalid(format!(
+                    "restricted group {id} needs a post-quantum key envelope"
+                )));
+            }
+            let sender = state
+                .member(granted_by)
+                .and_then(|m| m.suite2.as_ref())
+                .ok_or_else(|| {
+                    CoreError::Invalid(format!(
+                        "{granted_by} has no post-quantum keys in restricted group {id}"
+                    ))
+                })?;
+            let kem = secrets
+                .suite2_seed
+                .as_ref()
+                .ok_or_else(|| {
+                    CoreError::Invalid("this account has no post-quantum keys yet".into())
+                })?
+                .kem()?;
+            open_scoped_key_v2(
+                &kem,
+                &sender.verifying_key()?,
+                state.scope(),
+                version,
+                envelope,
+            )?
+        } else {
+            open_scoped_key(
+                &secrets.private_key,
+                &sender.box_public_key(),
+                state.scope(),
+                version,
+                envelope,
+            )?
+        };
         let vault_id = parse_uuid(&state.scope().vault_id)?;
         self.store_collection_key(id, vault_id, to_i32(version)?, key)
     }
@@ -441,31 +525,41 @@ impl Store {
             CoreError::NotFound(format!("membership log of restricted group {id}"))
         })?;
         let signer = self.account_signer()?;
+        let suite2 = self.account_suite2_signer()?;
+        let signer = LogSigner {
+            suite1: &signer,
+            suite2: suite2.as_ref(),
+        };
         let me = self.my_user_id()?;
         bodies
             .into_iter()
-            .map(|b| state.append(&me, &signer, b).map_err(CoreError::from))
+            .map(|b| state.append_with(&me, signer, b).map_err(CoreError::from))
             .collect()
     }
 
     /// Seal the current key of collection `id` from us to `recipient`, for a
-    /// member a manager just added. Returns the key version and envelope.
+    /// member a manager just added (or whose suite 2 keys they just
+    /// confirmed). With `recipient_suite2` (required once the log uses suite
+    /// 2) the envelope is ML-KEM-1024 + ML-DSA-87. Returns the key version
+    /// and envelope.
     pub fn seal_collection_key_to(
         &self,
         id: Uuid,
         recipient: &AccountIdentity,
+        recipient_suite2: Option<&Suite2Keys>,
     ) -> Result<(i32, String)> {
-        let (pin, _) = self.read_pin(id)?.ok_or_else(|| {
+        let state = self.collection_log(id)?.ok_or_else(|| {
             CoreError::NotFound(format!("membership log of restricted group {id}"))
         })?;
-        let (key, version) = self.current_collection_key(pin.vault_id, id)?;
-        let me = self.account_secrets()?.private_key;
-        let envelope = seal_scoped_key(
-            &me,
-            &recipient.box_public_key(),
-            &scope(pin.vault_id, id),
+        let vault_id = parse_uuid(&state.scope().vault_id)?;
+        let (key, version) = self.current_collection_key(vault_id, id)?;
+        let envelope = self.seal_for_member(
+            state.is_suite2() || recipient_suite2.is_some(),
+            state.scope(),
             u64::try_from(version).map_err(|_| CoreError::Invalid("bad key version".into()))?,
             &key,
+            recipient,
+            recipient_suite2,
         )?;
         Ok((version, envelope))
     }
@@ -530,20 +624,30 @@ impl Store {
             )?
             .pop()
             .ok_or_else(|| CoreError::Invalid("rotation entry missing".into()))?;
-        let me = self.account_secrets()?.private_key;
         let scope = scope(vault_id, id);
         let mut keys = Vec::new();
         for (user_id, m) in state.members() {
             if leaving.contains(user_id) {
                 continue;
             }
-            let envelope = seal_scoped_key(
-                &me,
-                &m.identity.box_public_key(),
-                &scope,
-                version as u64,
-                &key,
-            )?;
+            let Member {
+                identity, suite2, ..
+            } = m;
+            let envelope = self
+                .seal_for_member(
+                    state.is_suite2(),
+                    &scope,
+                    version as u64,
+                    &key,
+                    identity,
+                    suite2.as_ref(),
+                )
+                .map_err(|e| match e {
+                    CoreError::Invalid(_) if suite2.is_none() => CoreError::Invalid(format!(
+                        "member {user_id} has no post-quantum keys in the group's log yet"
+                    )),
+                    e => e,
+                })?;
             keys.push((user_id.clone(), envelope));
         }
         let name = aead::encrypt_str(&key, &name_aad(id, version), name)?;
