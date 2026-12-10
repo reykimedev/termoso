@@ -955,6 +955,12 @@ impl LoginState {
     }
 
     /// Replay a whole log against `pin`.
+    ///
+    /// Entries up to the pinned head were verified when it was pinned, and
+    /// their hash chain ends in it, so their signatures aren't checked again
+    /// (a host replays at every login, and an ML-DSA-87 check per entry adds
+    /// up): if any of them differs, the head doesn't match and the replay
+    /// fails. Every other rule still runs on them.
     pub fn replay(pin: &Pin, entries: &[LoginEntry]) -> Result<Self, CryptoError> {
         let (first, rest) = entries.split_first().ok_or(err("the log is empty"))?;
         if first.hash() != pin.genesis {
@@ -962,7 +968,7 @@ impl LoginState {
         }
         let mut state = Self::genesis(&pin.vault_id, first)?;
         for e in rest {
-            state.apply(e)?;
+            state.apply_inner(e, e.seq > pin.head.seq)?;
         }
         if state.hash_at(pin.head.seq) != Some(pin.head.hash) {
             return Err(err("the log was rolled back or forked"));
@@ -1023,6 +1029,12 @@ impl LoginState {
 
     /// Check `entry` and apply it; the state is unchanged when it's rejected.
     pub fn apply(&mut self, entry: &LoginEntry) -> Result<(), CryptoError> {
+        self.apply_inner(entry, true)
+    }
+
+    /// [`LoginState::apply`], optionally without the signature check: only
+    /// for entries up to a head verified before ([`LoginState::replay`]).
+    fn apply_inner(&mut self, entry: &LoginEntry, verify: bool) -> Result<(), CryptoError> {
         let head = self.head();
         if entry.vault_id != self.vault_id {
             return Err(err("entry belongs to another vault"));
@@ -1040,7 +1052,9 @@ impl LoginState {
         if matches!(entry.body, LoginBody::SwitchToSuite2 { .. }) && !author.manager {
             return Err(err("only a manager switches the log"));
         }
-        self.check_signature(author, entry)?;
+        if verify {
+            self.check_signature(author, entry)?;
+        }
 
         let mut next = self.clone();
         if let LoginBody::SwitchToSuite2 { keys } = &entry.body {
@@ -2911,6 +2925,31 @@ mod tests {
             // A pin from before the switch still accepts the longer log.
             let early = LoginState::replay(&st.pin(), &log).unwrap();
             assert_eq!(early.member("alice").unwrap().suite2, Some(alice.keys()));
+        }
+
+        #[test]
+        fn a_pinned_head_skips_old_signatures_but_not_their_bytes() {
+            let (log, st, _, _) = switched();
+            let pin = Pin {
+                vault_id: "vault-1".into(),
+                genesis: log[0].hash(),
+                head: LogHead {
+                    seq: 4,
+                    hash: log[4].hash(),
+                },
+            };
+            assert_eq!(LoginState::replay(&pin, &log).unwrap(), st);
+            for i in [2, 4] {
+                let mut bad = log.clone();
+                match bad[i].pq_signature.as_mut() {
+                    Some(sig) => sig[0] ^= 1,
+                    None => bad[i].signature[0] ^= 1,
+                }
+                assert!(LoginState::replay(&pin, &bad).is_err(), "entry {i}");
+            }
+            let mut bad = log.clone();
+            bad[5].pq_signature.as_mut().unwrap()[0] ^= 1;
+            assert!(LoginState::replay(&pin, &bad).is_err());
         }
 
         #[test]

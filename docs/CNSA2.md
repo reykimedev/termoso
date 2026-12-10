@@ -34,7 +34,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 5. Signed logs and grants move to ML-DSA-87. Each existing log gets one switch entry signed with both keys; after it only ML-DSA-87 counts (decided 2026-12-10).
    - 5a: restricted-group membership logs and collection key grants. *Done, see [Restricted groups](#restricted-groups).*
    - 5b: the SSH login grant log, signed key lists and the host helper. *Done, see [SSH login grants](#ssh-login-grants).*
-   - 5c: signed checkpoints for fast replay.
+   - 5c: fast replay. *Done, see [Fast replay](#fast-replay).*
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
 8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
@@ -242,6 +242,24 @@ members sign and the checkpoints managers sign follow the same rule:
   yet (the client side of SSH login grants is still to come), so nothing
   switches a log by itself. The client work signs with both keys from the
   start (`LogSigner`, `KeyList::sign_with`, `Checkpoint::sign_with`).
+
+### Fast replay
+
+An ML-DSA-87 check costs far more than an Ed25519 one, and devices replay
+a group's log often while hosts replay the login grant log at every login.
+So `memberlog::verify_log` (with the device's known head) and
+`LoginState::replay` (with the host's pin) skip the signature check of
+entries up to the head they verified before. Every other rule still runs,
+and the replay still requires the log to contain that head unchanged. The
+hash of each entry covers its signatures and the entry before, so a changed
+entry or signature before the head makes the replay fail. Entries after the
+head are checked in full. For 1,000 suite 2 entries this takes a replay
+from about 340 ms to about 45 ms (release build, x86-64).
+
+No new signed format was needed: the earlier plan of manager-signed
+snapshots would let a new device skip history it never saw, at the cost of
+another format to trust. That is left until logs grow long enough to need
+it.
 
 ### API bridges
 
