@@ -1,15 +1,20 @@
 //! Decides, for every tool call, whether it runs, needs the user's approval, or is refused.
 //!
 //! The model never acts by itself: the app only carries out calls this gate let through. In this
-//! first step reads run freely, every command asks (unless the user allowed that exact command
-//! for the session), and a built-in denylist refuses commands that wreck a machine. The denylist
-//! is a guard rail, not a sandbox: a determined command line can get around a pattern.
+//! first step reads inside the working folder run freely, every command asks (unless the user
+//! allowed that exact command for the session), and a built-in denylist refuses commands that
+//! wreck a machine. The denylist is a guard rail, not a sandbox: a determined command line can
+//! get around a pattern.
+//!
+//! Reads outside the working folder, and of files that usually hold secrets (`~/.ssh`, `.env`,
+//! `*.pem`, `/etc/shadow`, ...), ask too: text the model reads on the host can tell it to read
+//! them, and whatever it reads goes to the model provider.
 
 use std::collections::HashSet;
 
 use serde::Serialize;
 
-use crate::tools::{Call, Kind};
+use crate::tools::{Call, Kind, Place, resolve};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -39,7 +44,7 @@ impl Gate {
         Self::default()
     }
 
-    pub fn decide(&self, call: &Call) -> Decision {
+    pub fn decide(&self, call: &Call, place: &Place) -> Decision {
         match call {
             Call::RunCommand { command, .. } => {
                 if let Some(reason) = denied(command) {
@@ -51,8 +56,10 @@ impl Gate {
                 }
             }
             c => match c.kind() {
-                Kind::Read => Decision::Allow,
-                Kind::Command => Decision::Ask,
+                Kind::Read if read_paths(c, place).iter().all(|p| free_read(p, place)) => {
+                    Decision::Allow
+                }
+                Kind::Read | Kind::Command => Decision::Ask,
             },
         }
     }
@@ -63,6 +70,88 @@ impl Gate {
             self.allowed.insert(command.trim().to_string());
         }
     }
+}
+
+/// The absolute paths a read call touches.
+fn read_paths(call: &Call, place: &Place) -> Vec<String> {
+    let one = |p: &str| vec![normalize(&resolve(place, p))];
+    match call {
+        Call::ListDir { path } | Call::ReadFile { path, .. } | Call::Search { path, .. } => {
+            one(path)
+        }
+        Call::GitDiff { path, .. } | Call::GitLog { path, .. } => {
+            one(path.as_deref().unwrap_or("."))
+        }
+        Call::GitStatus => one("."),
+        Call::RunCommand { .. } => vec![],
+    }
+}
+
+/// `path` with `.` and `..` worked out (lexically, as the host would for a plain path).
+fn normalize(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            c => parts.push(c),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// A read that needs no answer: inside the working folder and not a likely secret.
+fn free_read(path: &str, place: &Place) -> bool {
+    let folder = normalize(&place.folder);
+    let inside = path == folder || folder == "/" || path.starts_with(&format!("{folder}/"));
+    inside && !looks_secret(path)
+}
+
+/// Directories and files that usually hold keys, tokens or password hashes.
+const SECRET_DIRS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".labterm",
+    ".config/gcloud",
+    ".config/gh",
+];
+const SECRET_FILES: &[&str] = &[
+    "/etc/shadow",
+    "/etc/gshadow",
+    "/etc/sudoers",
+    "/etc/ssh/ssh_host_",
+];
+
+/// Whether `path` (absolute, normalized) is a usual place for secrets.
+pub fn looks_secret(path: &str) -> bool {
+    if SECRET_FILES.iter().any(|f| path.starts_with(f)) {
+        return true;
+    }
+    if SECRET_DIRS
+        .iter()
+        .any(|d| path.ends_with(&format!("/{d}")) || path.contains(&format!("/{d}/")))
+    {
+        return true;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == ".env"
+        || name.starts_with(".env.")
+        || name == ".netrc"
+        || name == ".pgpass"
+        || name == ".git-credentials"
+        || name == "credentials"
+        || name.ends_with("_history")
+        || (name.starts_with("id_") && !name.ends_with(".pub"))
+        || [".pem", ".key", ".p12", ".pfx", ".kdbx", ".age"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 /// Paths a recursive delete, chmod or chown must never hit.
@@ -230,6 +319,60 @@ fn words(simple: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn place() -> Place {
+        Place {
+            folder: "/srv/app".into(),
+            home: "/home/mke".into(),
+        }
+    }
+
+    fn read(path: &str) -> Call {
+        Call::ReadFile {
+            path: path.into(),
+            offset: 0,
+            limit: 100,
+        }
+    }
+
+    #[test]
+    fn reads_outside_the_folder_or_of_secrets_ask() {
+        let g = Gate::new();
+        let p = place();
+        for path in ["src/main.rs", "./README.md", "/srv/app/Cargo.toml", "."] {
+            assert_eq!(g.decide(&read(path), &p), Decision::Allow, "{path}");
+        }
+        for path in [
+            "~/.ssh/id_ed25519",
+            "/home/mke/.ssh/config",
+            "/etc/shadow",
+            "/etc/passwd",
+            "../../etc/hosts",
+            "/srv/app/../other/x",
+            "/srv/apple/x",
+            ".env",
+            "config/.env.production",
+            "certs/server.key",
+            "deploy/tls.pem",
+            "/srv/app/.ssh/authorized_keys",
+            "~/.bash_history",
+            "~/.aws/credentials",
+        ] {
+            assert_eq!(g.decide(&read(path), &p), Decision::Ask, "{path}");
+        }
+        let search = |path: &str| Call::Search {
+            pattern: "x".into(),
+            path: path.into(),
+            glob: None,
+            regex: false,
+        };
+        assert_eq!(g.decide(&search("."), &p), Decision::Allow);
+        assert_eq!(g.decide(&search("/"), &p), Decision::Ask);
+        assert_eq!(
+            g.decide(&Call::ListDir { path: "~".into() }, &p),
+            Decision::Ask
+        );
+    }
+
     fn run(c: &str) -> Call {
         Call::RunCommand {
             command: c.into(),
@@ -241,22 +384,22 @@ mod tests {
     fn reads_run_commands_ask() {
         let g = Gate::new();
         assert_eq!(
-            g.decide(&Call::ListDir { path: ".".into() }),
+            g.decide(&Call::ListDir { path: ".".into() }, &place()),
             Decision::Allow
         );
-        assert_eq!(g.decide(&Call::GitStatus), Decision::Allow);
-        assert_eq!(g.decide(&run("cargo test")), Decision::Ask);
+        assert_eq!(g.decide(&Call::GitStatus, &place()), Decision::Allow);
+        assert_eq!(g.decide(&run("cargo test"), &place()), Decision::Ask);
     }
 
     #[test]
     fn session_answers_cover_the_same_command_only() {
         let mut g = Gate::new();
         g.answered(&run("cargo test"), Answer::Session);
-        assert_eq!(g.decide(&run("cargo test")), Decision::Allow);
-        assert_eq!(g.decide(&run(" cargo test ")), Decision::Allow);
-        assert_eq!(g.decide(&run("cargo test; rm x")), Decision::Ask);
+        assert_eq!(g.decide(&run("cargo test"), &place()), Decision::Allow);
+        assert_eq!(g.decide(&run(" cargo test "), &place()), Decision::Allow);
+        assert_eq!(g.decide(&run("cargo test; rm x"), &place()), Decision::Ask);
         g.answered(&run("make"), Answer::Once);
-        assert_eq!(g.decide(&run("make")), Decision::Ask);
+        assert_eq!(g.decide(&run("make"), &place()), Decision::Ask);
     }
 
     #[test]
@@ -286,7 +429,7 @@ mod tests {
         ] {
             assert!(denied(c).is_some(), "{c}");
             assert!(
-                matches!(Gate::new().decide(&run(c)), Decision::Deny { .. }),
+                matches!(Gate::new().decide(&run(c), &place()), Decision::Deny { .. }),
                 "{c}"
             );
         }

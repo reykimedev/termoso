@@ -25,10 +25,10 @@ Labterm server or the relay.
 
 | Tool | What runs on the host | Gate |
 | --- | --- | --- |
-| `list_dir` | SFTP directory listing | runs |
-| `read_file` | SFTP read, at most 256 KiB per call | runs |
-| `search` | `grep -rnI` in the folder, first 300 lines | runs |
-| `git_status`, `git_diff`, `git_log` | `git --no-pager ...` in the folder | runs |
+| `list_dir` | SFTP directory listing | runs in the folder, asks elsewhere |
+| `read_file` | SFTP read, at most 256 KiB per call | runs in the folder, asks elsewhere |
+| `search` | `grep -rnI` in the folder, first 300 lines | runs in the folder, asks elsewhere |
+| `git_status`, `git_diff`, `git_log` | `git --no-pager ...` in the folder | runs in the folder, asks elsewhere |
 | `run_command` | the model's command in the folder, no PTY | asks every time |
 
 Commands without a PTY, in the chosen folder (`cd '<folder>' && ...`). Each
@@ -42,6 +42,13 @@ same command runs again without asking until the conversation ends) and
 in `sudo`, `env` and similar: recursive `rm` of system paths or the home
 folder, `mkfs`, `dd` to a device, shutdown and reboot, fork bombs, writes to
 raw disks.
+
+Reads (`list_dir`, `read_file`, `search`, git) run without a card only inside
+the chosen folder, and never for files that usually hold secrets: `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.kube`, `.env` files, `*.pem`, `*.key`, `id_*`,
+shell history, `/etc/shadow`. Those ask like a command, because text on the
+host can tell the model to read them and what it reads goes to the model
+provider. `search` also skips such files inside the folder.
 
 Tool output goes back to the model as data. The system prompt tells it so,
 but a command's output can still try to steer it: that is why commands ask.
