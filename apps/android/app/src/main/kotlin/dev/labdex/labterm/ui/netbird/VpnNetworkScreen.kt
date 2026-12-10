@@ -129,6 +129,8 @@ fun VpnNetworkScreen(
         val n = d.network
         val state = d.state
         val joined = state is TransportState.Connected
+        // Never joined here, or the login expired and could not renew itself.
+        val mustSignIn = !n.hasSetupKey && (!n.signedIn || state is TransportState.NeedsSignIn)
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
@@ -157,13 +159,13 @@ fun VpnNetworkScreen(
                             Button(
                                 enabled = !busy && state !is TransportState.Connecting,
                                 onClick = {
-                                    if (!n.hasSetupKey && !n.signedIn) {
+                                    if (mustSignIn) {
                                         signingIn = true
                                     } else {
                                         act { shell.repo.read { transportConnect(networkId) } }
                                     }
                                 },
-                            ) { Text(stringResource(R.string.vpn_connect)) }
+                            ) { Text(stringResource(if (mustSignIn) R.string.vpn_sign_in_and_connect else R.string.vpn_connect)) }
                         }
                         if (!n.hasSetupKey && state !is TransportState.Unavailable) {
                             OutlinedButton(enabled = !busy, onClick = { signingIn = true }) {
@@ -192,6 +194,13 @@ fun VpnNetworkScreen(
                     stringResource(R.string.vpn_account),
                     n.account ?: if (n.hasSetupKey) str(R.string.netbird_joins_with_key) else if (n.signedIn) str(R.string.vpn_whoever_signed_in) else "",
                 )
+                if (n.signedIn && !n.hasSetupKey && n.provider == "netbird") {
+                    RowDivider()
+                    InfoRow(
+                        stringResource(R.string.vpn_login),
+                        str(if (n.renews) R.string.vpn_login_renews else R.string.vpn_login_no_renew),
+                    )
+                }
                 if (joined) {
                     RowDivider()
                     InfoRow(stringResource(R.string.vpn_management_server), str(if (d.managementConnected) R.string.netbird_connected else R.string.vpn_not_connected))

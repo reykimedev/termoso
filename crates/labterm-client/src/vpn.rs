@@ -167,6 +167,9 @@ pub struct Status {
     pub signed_in: bool,
     /// The account this device signs in as.
     pub account: Option<String>,
+    /// The login renews by itself (a saved refresh token); without, the
+    /// user signs in again when the server's login expiry runs out.
+    pub renews: bool,
 }
 
 /// This device's state of `entity`.
@@ -176,6 +179,8 @@ pub fn status(store: &Arc<Store>, entity: &Entity<Transport>) -> Status {
         signed_in: NetworkConfig::from_entity(entity)
             .is_some_and(|c| NETBIRD.has_peer(&c, &StoreKeys(store.clone()))),
         account: account(store, entity.id),
+        renews: NetworkConfig::from_entity(entity)
+            .is_some_and(|c| NETBIRD.renews_login(&c, &StoreKeys(store.clone()))),
     }
 }
 
@@ -419,6 +424,72 @@ pub fn needs_sign_in(store: &Arc<Store>, resolved: &ResolvedHost) -> Option<Enti
     Some(entity.clone())
 }
 
+/// Get the network a host connects through ready before the dial: start
+/// it now (a login past the server's expiry renews itself with the saved
+/// sign-in), and return it when this device has to sign in first, either
+/// because it never joined or because the login expired and could not be
+/// renewed. The shells then show the sign-in and connect after it.
+///
+/// Other start errors are left to the dial, which reports them as usual.
+/// Hosts that go through a gateway don't use the network here; with
+/// "connect directly on the host's LAN" and a LAN address, the dial may not
+/// need it, so it isn't started early (only a missing peer is reported).
+pub async fn prepare(
+    store: &Arc<Store>,
+    resolved: &ResolvedHost,
+) -> Result<Option<Entity<Transport>>> {
+    if resolved.gateway_id.is_some() {
+        return Ok(None);
+    }
+    if let Some(e) = needs_sign_in(store, resolved) {
+        return Ok(Some(e));
+    }
+    let Some(entity) = resolved.transport.as_ref() else {
+        return Ok(None);
+    };
+    let Some(c) = config(store, entity) else {
+        return Ok(None);
+    };
+    if entity.data.direct_first && on_lan(resolved).await {
+        return Ok(None);
+    }
+    let name = device_name(store, entity.vault_id);
+    match NETBIRD
+        .connect(&c, &name, Arc::new(StoreKeys(store.clone())))
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(e) if is_sign_in_needed(&e.to_string()) => {
+            tracing::info!(network = %entity.id, "netbird: login expired, sign-in needed");
+            Ok(Some(entity.clone()))
+        }
+        Err(e) => {
+            tracing::warn!(network = %entity.id, "netbird: start before connect failed: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// Whether an error (of a connect, say) means the network needs this
+/// device to sign in again.
+pub fn is_sign_in_needed(error: &str) -> bool {
+    error.contains(SIGN_IN_NEEDED)
+}
+
+/// Whether the host's address resolves to this LAN right now (resolver
+/// only, nothing dialled), for "connect directly on the host's LAN".
+async fn on_lan(resolved: &ResolvedHost) -> bool {
+    let address = resolved.host.data.address.trim();
+    if address.is_empty() {
+        return false;
+    }
+    let ip = labterm_core::ssh::IpVersion::parse(&resolved.host.data.ip_version);
+    !labterm_core::ssh::lan_addresses(address, ip)
+        .await
+        .1
+        .is_empty()
+}
+
 /// Start signing in to a network as `account` (`None` = anyone): returns
 /// the page to show and how. The account is remembered on this device.
 /// `return_url` is where a browser outside the app goes once it handed
@@ -621,6 +692,59 @@ pub async fn stop_all() {
 mod tests {
     use super::*;
     use labterm_core::labterm_crypto::keys::SymmetricKey;
+
+    fn host_on_network() -> (Arc<Store>, Uuid) {
+        let store = Arc::new(Store::open_in_memory(SymmetricKey::generate()).unwrap());
+        let vault = store.local_vault().unwrap().id;
+        let net = transports::save(
+            &store,
+            vault,
+            None,
+            Transport {
+                label: "home".into(),
+                provider: String::new(),
+                management_url: Some("https://netbird.example.com".into()),
+                setup_key: None,
+                direct_first: false,
+                idle_secs: None,
+            },
+        )
+        .unwrap();
+        let g = crate::hosts::save_group(&store, vault, None, "home", None).unwrap();
+        crate::hosts::set_group_transport(&store, g.id, Some(net.id)).unwrap();
+        let host = labterm_core::model::Host {
+            label: "nas".into(),
+            address: "192.0.2.10".into(),
+            group_id: Some(g.id),
+            ..Default::default()
+        };
+        let id = store.insert(vault, &host).unwrap();
+        (store, id)
+    }
+
+    #[tokio::test]
+    async fn prepare_asks_to_sign_in_before_the_first_join() {
+        let (store, host) = host_on_network();
+        let resolved = store.resolve_host(host).unwrap();
+        let network = prepare(&store, &resolved).await.unwrap();
+        assert_eq!(network.map(|n| n.data.label), Some("home".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn prepare_leaves_gateway_hosts_alone() {
+        let (store, host) = host_on_network();
+        let mut resolved = store.resolve_host(host).unwrap();
+        resolved.gateway_id = Some(Uuid::new_v4());
+        assert!(prepare(&store, &resolved).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn expired_logins_are_recognised_by_their_error() {
+        assert!(is_sign_in_needed(&format!(
+            "{SIGN_IN_NEEDED} for \"home\": peer login has expired"
+        )));
+        assert!(!is_sign_in_needed("netbird \"home\": connection refused"));
+    }
 
     #[test]
     fn peer_names_start_with_labterm() {

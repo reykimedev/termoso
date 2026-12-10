@@ -43,6 +43,9 @@ pub struct VpnNetwork {
     pub signed_in: bool,
     /// The account this device signs in as (kept on this device only).
     pub account: Option<String>,
+    /// The login renews by itself (saved refresh token); without, this
+    /// device signs in again when the server's login expiry runs out.
+    pub renews: bool,
     /// Try a host's LAN address directly first.
     pub direct_first: bool,
     /// Seconds the network stays up without a connection; `None` = the
@@ -213,6 +216,7 @@ fn to_network(store: &Arc<Store>, e: Entity<Transport>) -> VpnNetwork {
         team: s.team,
         signed_in: s.signed_in,
         account: s.account,
+        renews: s.renews,
         direct_first: e.data.direct_first,
         idle_secs: e.data.idle_secs,
     }
@@ -226,14 +230,19 @@ pub fn dialer(
     client::dialer(store, resolved)
 }
 
-/// When the host's network needs this device to sign in first, do it now
-/// (as the account this device remembers for it).
+/// Get the host's network ready before the dial. When this device has to
+/// sign in first (never joined, or the login expired and could not renew
+/// itself), open the sign-in now, as the account this device remembers
+/// for it; the connection goes on once it is done.
 pub async fn ensure_signed_in<R: Runtime>(
     app: &AppHandle<R>,
     store: &Arc<Store>,
     resolved: Option<&ResolvedHost>,
 ) -> Result<()> {
-    let Some(network) = resolved.and_then(|r| client::needs_sign_in(store, r)) else {
+    let Some(resolved) = resolved else {
+        return Ok(());
+    };
+    let Some(network) = client::prepare(store, resolved).await? else {
         return Ok(());
     };
     sign_in(app, store, network.id, client::account(store, network.id)).await?;

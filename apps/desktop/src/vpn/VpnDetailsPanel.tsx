@@ -73,12 +73,14 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
   const routes = routesOf(d.peers);
   const canJoin = state !== "unavailable" && state !== "connecting" && !joined;
   const signedIn = n.signedIn;
+  // Never joined here, or the login expired and could not renew itself.
+  const mustSignIn = !n.hasSetupKey && (!signedIn || state === "needs_sign_in");
 
   const connect = () =>
     run(
       "connect",
       async () => {
-        if (!n.signedIn && !n.hasSetupKey) await ipc.vpnSignIn(n.id, n.account);
+        if (mustSignIn) await ipc.vpnSignIn(n.id, n.account);
         await ipc.vpnConnect(n.id);
       },
       tr("Connected to {name}", { name: n.label }),
@@ -145,7 +147,11 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
               disabled={!canJoin || busy !== null}
               onClick={() => void connect()}
             >
-              {busy === "connect" ? tr("Connecting…") : tr("Connect")}
+              {busy === "connect"
+                ? tr("Connecting…")
+                : mustSignIn
+                  ? tr("Sign in and connect")
+                  : tr("Connect")}
             </Button>
           )}
         </Stack>
@@ -155,6 +161,18 @@ export function VpnDetailsPanel({ network, onEdit }: { network: VpnNetwork; onEd
         <Row label={tr("Address")} value={d.ip} mono />
         <Row label={tr("DNS name")} value={d.fqdn} mono />
         <Row label={tr("Account")} value={n.account ?? (signedIn ? tr("Whoever signed in") : "")} />
+        {signedIn && !n.hasSetupKey && n.provider === "netbird" && (
+          <Row
+            label={tr("Login")}
+            value={
+              n.renews
+                ? tr("Renews by itself")
+                : tr(
+                    "Sign in again when it expires: the identity provider sent no refresh token (allow the offline_access scope)",
+                  )
+            }
+          />
+        )}
         {joined && (
           <Stack direction="row" spacing={1}>
             <Chip
