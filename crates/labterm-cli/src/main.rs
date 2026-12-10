@@ -279,6 +279,12 @@ fn after_store(how: Seal, paths: &Paths, code: Option<&str>) {
             labterm_cli::seal::CREDENTIAL_NAME,
             paths.sealed.display()
         );
+        println!(
+            "With the labterm-keyd package: sudo install -D -m 644 \
+             /usr/share/labterm-keyd/enrolment.conf \
+             /etc/systemd/system/labterm-keyd.service.d/enrolment.conf \
+             && sudo systemctl daemon-reload"
+        );
     }
     if let Some(w) = how.warning() {
         eprintln!("{w}");
