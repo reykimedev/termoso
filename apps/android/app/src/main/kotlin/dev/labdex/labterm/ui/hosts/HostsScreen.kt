@@ -167,6 +167,10 @@ fun HostsScreen(
     /** A host's Docker dashboard, from the host menu. */
     onOpenDocker: (String) -> Unit = {},
     onNewCluster: () -> Unit = {},
+    /** A web link item: open it in a tab. */
+    onOpenWebItem: (String) -> Unit = {},
+    /** Edit a web link item, or add one into the open group (null). */
+    onEditWebItem: (id: String?, groupId: String?) -> Unit = { _, _ -> },
     onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
 ) {
@@ -319,7 +323,10 @@ fun HostsScreen(
                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add))
                     }
                     DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
-                        if (tab == 2) {
+                        if (tab == 1) {
+                            // The Web links tab adds web links only.
+                            DropdownMenuItem(text = { Text(stringResource(R.string.web_item_new)) }, onClick = { fabMenu = false; onEditWebItem(null, groupId) })
+                        } else if (tab == 2) {
                             // The Clusters tab adds clusters only.
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
@@ -351,7 +358,15 @@ fun HostsScreen(
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                shown == 1 -> dev.labdex.labterm.ui.web.WebLinksList(shell, groupId, tag, state.query, padding, onOpenWeb)
+                shown == 1 -> dev.labdex.labterm.ui.web.WebLinksList(
+                    shell,
+                    groupId,
+                    tag,
+                    state.query,
+                    padding,
+                    onOpen = onOpenWebItem,
+                    onEdit = { onEditWebItem(it, groupId) },
+                )
                 shown == 2 -> dev.labdex.labterm.ui.clusters.ClustersList(
                     shell = shell,
                     query = state.query,

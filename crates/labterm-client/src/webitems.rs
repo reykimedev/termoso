@@ -297,9 +297,7 @@ pub struct LinkPlan {
     pub cert_pins: Vec<String>,
 }
 
-/// The plan for link `id`. SSH routes name the host to connect first; the
-/// app connects it (as for a terminal) and passes the client to
-/// [`link_target`].
+/// The plan for link `id`: what a tab opens and the routes it tries.
 pub fn plan(store: &Store, id: Uuid) -> Result<LinkPlan> {
     let c = get(store, id)?;
     let (host, port) = endpoint(&c.url)?;
@@ -312,55 +310,123 @@ pub fn plan(store: &Store, id: Uuid) -> Result<LinkPlan> {
     })
 }
 
-/// The proxy scope for `plan`: its one host and port, dialed through its
-/// routes in order ([`crate::webproxy::FallbackDial`]). `ssh` holds a
-/// connected client per SSH route host; a route whose host isn't connected,
-/// or whose VPN network isn't available here, is left out. Errors when no
-/// route is left.
+impl LinkPlan {
+    /// What a tab of this link may load: its host on its port.
+    pub fn scope(&self) -> weblinks::Scope {
+        let mut s = weblinks::Scope::new(&self.host);
+        let scheme = if self.url.starts_with("http://") {
+            WEB_LINK_HTTP
+        } else {
+            WEB_LINK_HTTPS
+        };
+        s.allow(scheme, self.port);
+        s
+    }
+
+    /// Where an SSH route's host connects on to: its `target`, else the
+    /// link's own host.
+    pub fn ssh_to<'a>(&'a self, r: &'a RouteView) -> &'a str {
+        r.target.as_deref().unwrap_or(&self.host)
+    }
+}
+
+/// The route a tab goes with, found by [`pick_route`].
 #[cfg(feature = "vpn")]
-pub fn link_target(
+pub struct Picked<C> {
+    pub dial: std::sync::Arc<dyn labterm_core::transport::TransportDial>,
+    /// For the address bar: `direct`, `NetBird "home"`, `SSH via pve1`.
+    pub via: String,
+    /// The SSH connection the route goes through, kept open with the tab.
+    pub conn: Option<C>,
+    /// Connections opened for routes that then didn't answer: close them.
+    pub spare: Vec<C>,
+}
+
+/// Try `plan`'s routes in order and take the first that reaches the link
+/// ([`crate::webproxy::ROUTE_TIMEOUT`] each). An SSH route connects its
+/// host with `ssh` first (prompts and all, no time limit), then tries the
+/// link through it. The tab keeps the route that answered; a later failure
+/// is a reload away from trying again.
+#[cfg(feature = "vpn")]
+pub async fn pick_route<C, E, F, Fut>(
     store: &std::sync::Arc<Store>,
     plan: &LinkPlan,
-    ssh: &HashMap<Uuid, std::sync::Arc<labterm_core::ssh::SshClient>>,
-) -> Result<crate::webproxy::Target> {
+    mut ssh: F,
+) -> std::result::Result<Picked<C>, (String, Vec<C>)>
+where
+    F: FnMut(Uuid) -> Fut,
+    Fut: std::future::Future<
+            Output = std::result::Result<(std::sync::Arc<labterm_core::ssh::SshClient>, C), E>,
+        >,
+    E: std::fmt::Display,
+{
     use std::sync::Arc;
 
     use labterm_core::transport::TransportDial;
 
-    use crate::webproxy::{DirectDial, FallbackDial, SshDial, Target};
+    use crate::webproxy::{DirectDial, ROUTE_TIMEOUT, SshDial};
 
-    let mut dials: Vec<Arc<dyn TransportDial>> = Vec::new();
+    let mut tried = Vec::new();
+    let mut spare = Vec::new();
     for r in &plan.routes {
-        match r.kind.as_str() {
-            WEB_ROUTE_VPN => {
-                if let Some(d) = r
-                    .transport_id
-                    .and_then(|t| crate::vpn::transport_dialer(store, t))
-                {
-                    dials.push(d);
+        let (dial, conn): (Arc<dyn TransportDial>, Option<C>) = match r.kind.as_str() {
+            WEB_ROUTE_VPN => match r
+                .transport_id
+                .and_then(|t| crate::vpn::transport_dialer(store, t))
+            {
+                Some(d) => (d, None),
+                None => {
+                    tried.push(format!("{}: not available here", r.label));
+                    continue;
                 }
-            }
+            },
             WEB_ROUTE_SSH => {
-                if let Some(c) = r.host_id.and_then(|h| ssh.get(&h)) {
-                    let to = r.target.as_deref().unwrap_or(&plan.host);
-                    let via = r.label.trim_start_matches("via ");
-                    dials.push(Arc::new(SshDial::through(c.clone(), via, to)));
+                let Some(h) = r.host_id else { continue };
+                match ssh(h).await {
+                    Ok((client, c)) => {
+                        let via = r.label.trim_start_matches("via ");
+                        let d: Arc<dyn TransportDial> =
+                            Arc::new(SshDial::through(client, via, plan.ssh_to(r)));
+                        (d, Some(c))
+                    }
+                    Err(e) => {
+                        tried.push(format!("{}: {e}", r.label));
+                        continue;
+                    }
                 }
             }
             // A web item has no host and so no IP version setting: Auto,
             // both families raced, IPv6 first.
-            _ => dials.push(Arc::new(DirectDial {
-                pin: None,
-                ip_version: Default::default(),
-            })),
+            _ => (
+                Arc::new(DirectDial {
+                    pin: None,
+                    ip_version: Default::default(),
+                }) as Arc<dyn TransportDial>,
+                None,
+            ),
+        };
+        let reached = tokio::time::timeout(ROUTE_TIMEOUT, dial.dial(&plan.host, plan.port)).await;
+        match reached {
+            Ok(Ok(_probe)) => {
+                return Ok(Picked {
+                    via: dial.label(),
+                    dial,
+                    conn,
+                    spare,
+                });
+            }
+            Ok(Err(e)) => tried.push(format!("{}: {e}", r.label)),
+            Err(_) => tried.push(format!("{}: no answer", r.label)),
         }
+        spare.extend(conn);
     }
-    if dials.is_empty() {
-        return Err(ClientError::invalid(
-            "none of this link's routes is available here",
-        ));
-    }
-    Ok(Target::new(&plan.host).allow(plan.port, Arc::new(FallbackDial::new(dials))))
+    // Nothing reached: the caller closes `spare`.
+    let msg = if tried.is_empty() {
+        "this link has no route".to_owned()
+    } else {
+        format!("no route reached it ({})", tried.join("; "))
+    };
+    Err((msg, spare))
 }
 
 fn home_vault(store: &Store) -> Result<Uuid> {
@@ -438,6 +504,24 @@ pub fn add_pin(store: &Store, id: Uuid, pin: &str) -> Result<()> {
     e.data.cert_pins = crate::webcert::normalize(pins)?;
     store.update(id, &e.data)?;
     Ok(())
+}
+
+/// [`migrate`] every unlocked vault you can edit; the apps call it before
+/// listing links, so links another device or an older app left on hosts
+/// move over too. A vault that fails is left for next time.
+pub fn migrate_all(store: &Store) -> MigrationReport {
+    let mut all = MigrationReport::default();
+    for v in store.vaults().unwrap_or_default() {
+        if !v.unlocked || !v.role.can_write() {
+            continue;
+        }
+        if let Ok(r) = migrate(store, v.id) {
+            all.created += r.created;
+            all.hosts_removed += r.hosts_removed;
+            all.skipped_hosts.extend(r.skipped_hosts);
+        }
+    }
+    all
 }
 
 /// What a migration did.
@@ -631,6 +715,31 @@ pub fn migrate(store: &Store, vault_id: Uuid) -> Result<MigrationReport> {
             store.update(t.id, &d)?;
         }
     }
+    // A cluster's Grafana button pointed at a host's link: now its item.
+    for mut c in store.list::<labterm_core::model::Cluster>(Some(vault_id))? {
+        let mut changed = false;
+        for t in &mut c.data.tools {
+            let (Some(h), Some(port)) = (t.host_id, t.link_port) else {
+                continue;
+            };
+            let scheme = if t.link_scheme.is_empty() {
+                WEB_LINK_HTTPS
+            } else {
+                t.link_scheme.as_str()
+            };
+            let id = migrated_id(h, scheme, port);
+            if store.get::<WebLinkItem>(id)?.is_some() {
+                t.web_link_id = Some(id);
+                t.host_id = None;
+                t.link_scheme.clear();
+                t.link_port = None;
+                changed = true;
+            }
+        }
+        if changed {
+            store.update(c.id, &c.data)?;
+        }
+    }
     Ok(report)
 }
 
@@ -643,6 +752,58 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory(SymmetricKey::generate()).expect("store")
+    }
+
+    #[cfg(feature = "vpn")]
+    #[tokio::test]
+    async fn pick_route_takes_the_first_that_answers() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { while l.accept().await.is_ok() {} });
+        let store = std::sync::Arc::new(store());
+        let route = |kind: &str, host: Option<Uuid>| RouteView {
+            kind: kind.into(),
+            transport_id: None,
+            host_id: host,
+            target: None,
+            label: kind.into(),
+        };
+        let plan = LinkPlan {
+            url: format!("http://127.0.0.1:{port}/"),
+            host: "127.0.0.1".into(),
+            port,
+            routes: vec![
+                route(WEB_ROUTE_VPN, None),
+                route(WEB_ROUTE_SSH, Some(Uuid::new_v4())),
+                route(WEB_ROUTE_DIRECT, None),
+            ],
+            cert_pins: vec![],
+        };
+        let mut asked = 0;
+        let picked = pick_route(&store, &plan, |_| {
+            asked += 1;
+            async { Err::<(std::sync::Arc<labterm_core::ssh::SshClient>, ()), _>("no login") }
+        })
+        .await
+        .map_err(|(e, _)| e)
+        .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(picked.via, "direct");
+        assert!(picked.conn.is_none());
+        assert!(plan.scope().allows_str(&plan.url));
+
+        let only_vpn = LinkPlan {
+            routes: vec![route(WEB_ROUTE_VPN, None)],
+            ..plan
+        };
+        let (e, spare) = pick_route(&store, &only_vpn, |_| async {
+            Err::<(std::sync::Arc<labterm_core::ssh::SshClient>, ()), _>("unused")
+        })
+        .await
+        .err()
+        .unwrap();
+        assert!(e.contains("not available here"), "{e}");
+        assert!(spare.is_empty());
     }
 
     fn link(port: u16, via_ssh: bool) -> WebLink {
@@ -826,9 +987,34 @@ mod tests {
                 },
             )
             .unwrap();
+        let k3s = s
+            .insert(
+                v,
+                &labterm_core::model::Cluster {
+                    label: "k3s".into(),
+                    tools: vec![labterm_core::model::ClusterTool {
+                        kind: "grafana".into(),
+                        host_id: Some(pve),
+                        link_scheme: "https".into(),
+                        link_port: Some(8006),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
 
         let report = migrate(&s, v).unwrap();
         assert_eq!(report.created, 4, "pve 8006 + 8443 + group 9090, nas 5001");
+        // The cluster's Grafana button now opens the item.
+        let tool = s
+            .require::<labterm_core::model::Cluster>(k3s)
+            .unwrap()
+            .data
+            .tools[0]
+            .clone();
+        assert_eq!(tool.web_link_id, Some(migrated_id(pve, "https", 8006)));
+        assert_eq!(tool.host_id, None);
         assert_eq!(report.hosts_removed, 1);
         assert!(report.skipped_hosts.is_empty());
 
@@ -866,5 +1052,11 @@ mod tests {
         let h = Uuid::new_v4();
         assert_eq!(migrated_id(h, "https", 8006), migrated_id(h, "https", 8006));
         assert_ne!(migrated_id(h, "https", 8006), migrated_id(h, "http", 8006));
+        // Labterm Web derives the same id (backend/webitems.ts `migratedId`).
+        let fixed = Uuid::parse_str("0b2c8a4e-6f1d-4c3a-9e57-2d8b1f0a6c93").unwrap();
+        assert_eq!(
+            migrated_id(fixed, "https", 8006).to_string(),
+            "2b7ab305-ac84-4128-a651-1a40adc67ca2"
+        );
     }
 }

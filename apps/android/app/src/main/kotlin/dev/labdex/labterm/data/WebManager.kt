@@ -147,6 +147,24 @@ class WebManager(private val repo: VaultRepository) {
         return tab
     }
 
+    /** Open web link item [itemId] (its routes tried in order), or return its open tab. */
+    suspend fun openItem(itemId: String): WebTabHandle {
+        val key = "item:$itemId"
+        _tabs.value.values.firstOrNull { it.hostId == key }?.let { return it }
+        val item = repo.read { webItems(null) }.firstOrNull { it.id == itemId }
+            ?: throw IllegalStateException(str(R.string.web_item_gone))
+        val bridge = WebBridge()
+        val rust = repo.read { webOpenItem(itemId, bridge) }
+        // The tab shows the item's name and address until the page has its own.
+        val link = WebLinkItem(item.label, "", 0u, "", false, false, item.url, item.certPins)
+        val tab = WebTabHandle(UUID.randomUUID().toString(), key, item.label, link, rust, bridge)
+        _tabs.update { it + (tab.id to tab) }
+        watchers[tab.id] = scope.launch {
+            tab.state.collect { s -> if (s is WebTabState.Closed) close(tab.id) }
+        }
+        return tab
+    }
+
     /**
      * Send the app's web traffic to [tab]'s proxy. Waits until Android has
      * applied it, so the first page load cannot slip past it.

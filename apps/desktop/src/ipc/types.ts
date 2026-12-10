@@ -2552,13 +2552,16 @@ export type OpenTarget =
   | { kind: "local" }
   /** Someone else's terminal, from a `labterm://join/…` multiplayer link. */
   | { kind: "live"; link: string }
-  /** A host's web link in a browser tab (see `WebLinkView`). */
+  /** A web link item (`item_id`), or a host's own link, in a browser tab. */
   | {
       kind: "web";
-      host_id: Uuid;
+      /** The web link item (vault kind `web_link`). */
+      item_id?: Uuid | null;
+      /** Before links were items: the host, and its link's scheme and port. */
+      host_id?: Uuid | null;
       vault_id?: Uuid | null;
-      scheme: string;
-      port: number;
+      scheme?: string;
+      port?: number;
       /** Shown until the page reports its title. */
       label?: string | null;
     }
@@ -3714,6 +3717,55 @@ export interface WebLinkView {
   url: string;
 }
 
+/** One way to a web link item, tried in order. */
+export interface WebRouteView {
+  kind: "direct" | "vpn" | "ssh";
+  transport_id: Uuid | null;
+  host_id: Uuid | null;
+  /** `ssh`: where the host connects on to (`localhost`); null = the link's host. */
+  target: string | null;
+  /** "direct", the network's name, or "via <host>". */
+  label: string;
+}
+
+/** A web link item (vault kind `web_link`): a URL and the ways to reach it. */
+export interface WebItemCard {
+  id: Uuid;
+  vault_id: Uuid;
+  label: string;
+  url: string;
+  /** Never empty: no route shows as direct. */
+  routes: WebRouteView[];
+  cert_pins: string[];
+  group_id: Uuid | null;
+  tag_ids: Uuid[];
+  icon: string | null;
+  color: string | null;
+  notes: string;
+  sort_order: number;
+}
+
+export interface WebItemForm {
+  id: Uuid | null;
+  /** For a new link; null = the personal vault, else the local one. */
+  vault_id: Uuid | null;
+  label: string;
+  url: string;
+  routes: {
+    kind: string;
+    transport_id: Uuid | null;
+    host_id: Uuid | null;
+    target: string | null;
+  }[];
+  /** null keeps the stored pins. */
+  cert_pins: string[] | null;
+  group_id: Uuid | null;
+  tag_ids: Uuid[];
+  icon: string | null;
+  color: string | null;
+  notes: string;
+}
+
 /** Who a list of web links belongs to. */
 export type WebLinkOwner =
   { kind: "host"; id: Uuid } | { kind: "group"; id: Uuid } | { kind: "tag"; id: Uuid };
@@ -3880,6 +3932,9 @@ export interface ClusterCard {
 }
 
 export interface GrafanaLink {
+  /** The web link item that opens Grafana. */
+  web_link_id?: Uuid | null;
+  /** Before links were items: the host whose link opens it. */
   host_id: Uuid | null;
   scheme: string;
   port: number;

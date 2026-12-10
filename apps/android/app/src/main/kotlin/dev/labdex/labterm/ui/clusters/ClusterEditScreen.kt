@@ -26,6 +26,7 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.core.ClusterDraft
 import dev.labdex.labterm.core.ClusterItem
 import dev.labdex.labterm.core.HostItem
+import dev.labdex.labterm.core.WebItem
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.ui.components.FormField
 import dev.labdex.labterm.ui.components.PickerRow
@@ -61,9 +62,10 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
     var notes by remember { mutableStateOf("") }
     var alertmanager by remember { mutableStateOf("") }
     var victorialogs by remember { mutableStateOf("") }
-    // "hostId scheme port", or empty for none.
+    // "item <id>", "hostId scheme port" (before links were items), or empty for none.
     var grafana by remember { mutableStateOf("") }
     var linkHosts by remember { mutableStateOf<List<HostItem>>(emptyList()) }
+    var webItems by remember { mutableStateOf<List<WebItem>>(emptyList()) }
     var working by remember { mutableStateOf(false) }
 
     LaunchedEffect(clusterId, vaultId) {
@@ -71,6 +73,7 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
             shell.repo.read {
                 val c = clusterId?.let { this.cluster(it) }
                 val v = c?.vaultId ?: vaultId
+                webItems = v?.let { this.webItems(it) } ?: emptyList()
                 c to (v?.let { this.hosts(it) } ?: emptyList())
             }
         }.onSuccess { (c, h) ->
@@ -89,7 +92,8 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
                 notes = c.notes
                 alertmanager = c.alertmanager
                 victorialogs = c.victorialogs
-                grafana = c.grafanaHostId?.let { "$it ${c.grafanaScheme} ${c.grafanaPort}" } ?: ""
+                grafana = c.grafanaWebLinkId?.let { "item $it" }
+                    ?: c.grafanaHostId?.let { "$it ${c.grafanaScheme} ${c.grafanaPort}" } ?: ""
             }
         }.onFailure { shell.notify(it.userMessage()) }
     }
@@ -99,6 +103,8 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
     fun save() {
         working = true
         val c = loaded
+        // "item <id>" is a web link item; "<host> <scheme> <port>" an older host link.
+        val hostLink = grafana.takeIf { it.isNotEmpty() && !it.startsWith("item ") }?.split(' ')
         val draft = ClusterDraft(
             id = c?.id,
             vaultId = c?.vaultId ?: vaultId,
@@ -122,9 +128,10 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
             notes = notes,
             alertmanager = alertmanager.trim(),
             victorialogs = victorialogs.trim(),
-            grafanaHostId = grafana.split(' ').getOrNull(0)?.ifEmpty { null },
-            grafanaScheme = grafana.split(' ').getOrNull(1) ?: "",
-            grafanaPort = grafana.split(' ').getOrNull(2)?.toUShortOrNull() ?: 0.toUShort(),
+            grafanaWebLinkId = grafana.takeIf { it.startsWith("item ") }?.removePrefix("item "),
+            grafanaHostId = hostLink?.getOrNull(0)?.ifEmpty { null },
+            grafanaScheme = hostLink?.getOrNull(1) ?: "",
+            grafanaPort = hostLink?.getOrNull(2)?.toUShortOrNull() ?: 0.toUShort(),
         )
         scope.launch {
             runCatching { shell.repo.write { clusterSave(draft) } }
@@ -227,6 +234,7 @@ fun ClusterEditScreen(shell: ShellViewModel, clusterId: String?, onClose: () -> 
                 )
                 val linkOptions: List<Pair<String?, String>> =
                     listOf<Pair<String?, String>>("" to stringResource(R.string.cluster_grafana_none)) +
+                        webItems.map { "item ${it.id}" to it.label } +
                         linkHosts.flatMap { h ->
                             h.webLinks.map { l -> "${h.id} ${l.scheme} ${l.port}" to "${h.label.ifBlank { h.address }} · ${l.label}" }
                         }

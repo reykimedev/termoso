@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use labterm_client::webitems::{self, LinkPlan, RouteView, WebItemCard, WebItemForm};
 use labterm_client::weblinks::{self, Owner, WebLinkView};
 use labterm_client::webproxy::{self, SshDial, Target, WebProxy};
 use labterm_core::model::WebLink;
@@ -70,11 +71,25 @@ struct WebTab {
     /// SSH connection kept for links that go through SSH (and for reading
     /// a certificate over SSH).
     conn: Option<HostConnection>,
-    host_id: Uuid,
-    vault_id: Option<Uuid>,
-    address: String,
-    /// The Web section's "through SSH host".
-    via_host: Option<(Uuid, String)>,
+    source: Source,
+}
+
+/// What a tab shows: a host's link, or a web link item.
+#[derive(Clone)]
+enum Source {
+    Host {
+        host_id: Uuid,
+        vault_id: Option<Uuid>,
+        address: String,
+        /// The Web section's "through SSH host".
+        via_host: Option<(Uuid, String)>,
+    },
+    Item {
+        item_id: Uuid,
+        plan: LinkPlan,
+        /// The SSH route `conn` belongs to.
+        ssh_route: Option<RouteView>,
+    },
 }
 
 /// Open web tabs, by pane id.
@@ -123,10 +138,11 @@ pub async fn web_open(
     state: State<'_, AppState>,
     tabs: State<'_, WebTabs>,
     pane_id: Uuid,
-    host_id: Uuid,
+    host_id: Option<Uuid>,
+    item_id: Option<Uuid>,
     vault_id: Option<Uuid>,
-    scheme: String,
-    port: u16,
+    scheme: Option<String>,
+    port: Option<u16>,
     bounds: Bounds,
 ) -> Result<WebOpened> {
     // Already open: the pane moved (to another window or slot) and its new
@@ -141,71 +157,36 @@ pub async fn web_open(
         return Ok(opened);
     }
     let store = state.store()?;
-    let resolved = store.resolve_host_to_connect(host_id, vault_id)?;
-    let links = resolved.web_links.clone();
-    let link: WebLink = links
-        .iter()
-        .find(|l| l.scheme == scheme && l.port == port)
-        .cloned()
-        .ok_or_else(|| DesktopError::invalid("this host has no such web link"))?;
-    let address = resolved.host.data.address.clone();
-
-    let mut target = Target::new(&address);
-    let mut scope = weblinks::Scope::new(&address);
-    let mut via = String::new();
-    let via_host = webproxy::web_via(&store, resolved.host.id)?;
-    let conn = if let Some((via_id, via_label)) = via_host.clone() {
-        // The Web section goes through another SSH host: every link is
-        // dialled from there.
-        let c = sessions::connect_host(&app, pane_id, via_id, vault_id).await?;
-        let dial: Arc<dyn TransportDial> =
-            Arc::new(SshDial::through(c.client.clone(), &via_label, &address));
-        via = dial.label();
-        for l in &links {
-            target = target.allow(l.port, dial.clone());
-            scope.allow(&l.scheme, l.port);
+    let prepared = match (item_id, host_id) {
+        (Some(id), _) => prepare_item(&app, &store, pane_id, id).await?,
+        (None, Some(h)) => {
+            let (scheme, port) = scheme.zip(port).ok_or_else(|| {
+                DesktopError::invalid("a host's web link needs its scheme and port")
+            })?;
+            prepare_host(&app, &store, pane_id, h, vault_id, &scheme, port).await?
         }
-        Some(c)
-    } else {
-        // The host's own path (LAN, VPN network, direct) unless it can only
-        // be reached through SSH (gateway, proxy, jump hosts).
-        let direct: Option<Arc<dyn TransportDial>> =
-            webproxy::host_dialer(&store, resolved.host.id).await.ok();
-        let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
-
-        // Connect SSH only when the link being opened needs it; other SSH
-        // links are left out of this tab rather than asking for a login
-        // unasked.
-        let conn = if needs_ssh(&link) {
-            Some(sessions::connect_host(&app, pane_id, host_id, vault_id).await?)
-        } else {
-            None
-        };
-        for l in &links {
-            let dial: Arc<dyn TransportDial> = match (&conn, needs_ssh(l), &direct) {
-                (Some(c), true, _) => Arc::new(SshDial::new(c.client.clone())),
-                (_, false, Some(d)) => d.clone(),
-                _ => continue,
-            };
-            if l.scheme == link.scheme && l.port == link.port {
-                via = dial.label();
-            }
-            target = target.allow(l.port, dial);
-            scope.allow(&l.scheme, l.port);
-        }
-        conn
+        (None, None) => return Err(DesktopError::invalid("nothing to open")),
     };
+    let Prepared {
+        target,
+        scope,
+        start,
+        label,
+        via,
+        conn,
+        source,
+    } = prepared;
+    let port = start.port_or_known_default().unwrap_or_default();
+    let address = start.host_str().unwrap_or_default().to_owned();
 
     let proxy = WebProxy::start(target).await?;
-    let start = Url::parse(&weblinks::url(&address, &link))
-        .map_err(|e| DesktopError::invalid(format!("web link address: {e}")))?;
     let proxy_url = Url::parse(&proxy.url()).expect("loopback proxy URL");
     let nav_app = app.clone();
     let new_app = app.clone();
     let dl_app = app.clone();
     let load_app = app.clone();
     let title_app = app.clone();
-    let check = cert_check(&app, host_id, scope.clone());
+    let check = cert_check(&app, source.clone(), scope.clone());
     let builder = WebviewBuilder::new(label_for(pane_id), WebviewUrl::External(start.clone()))
         .proxy_url(proxy_url)
         .incognito(true)
@@ -259,19 +240,24 @@ pub async fn web_open(
         });
 
     let r = rect(bounds);
-    let webview = window
-        .add_child(builder, r.position, r.size)
-        .map_err(|e| DesktopError::new("web", format!("can't open the web view: {e}")))?;
+    let webview = match window.add_child(builder, r.position, r.size) {
+        Ok(w) => w,
+        Err(e) => {
+            if let Some(c) = conn {
+                c.close().await;
+            }
+            return Err(DesktopError::new(
+                "web",
+                format!("can't open the web view: {e}"),
+            ));
+        }
+    };
     hook_certs(&app, &webview, pane_id, check);
     tracing::info!(%pane_id, host = %address, port, %via, "web tab opened");
 
     let opened = WebOpened {
         url: start.to_string(),
-        label: if link.label.is_empty() {
-            format!("{} {}", link.scheme, link.port)
-        } else {
-            link.label.clone()
-        },
+        label,
         via,
     };
     let old = tabs.tabs.lock().expect("web tabs poisoned").insert(
@@ -282,16 +268,162 @@ pub async fn web_open(
             start,
             _proxy: proxy,
             conn,
-            host_id,
-            vault_id,
-            address,
-            via_host,
+            source,
         },
     );
     if let Some(old) = old {
         close_tab(old).await;
     }
     Ok(opened)
+}
+
+/// A tab's way in, before its web view exists.
+struct Prepared {
+    target: Target,
+    scope: weblinks::Scope,
+    start: Url,
+    label: String,
+    via: String,
+    conn: Option<HostConnection>,
+    source: Source,
+}
+
+/// A web link item: its routes tried in order, the first that answers kept.
+async fn prepare_item(
+    app: &AppHandle,
+    store: &std::sync::Arc<labterm_core::store::Store>,
+    pane_id: Uuid,
+    item_id: Uuid,
+) -> Result<Prepared> {
+    let card = webitems::get(store, item_id)?;
+    let plan = webitems::plan(store, item_id)?;
+    let mut tried: Vec<RouteView> = Vec::new();
+    let picked = webitems::pick_route(store, &plan, |host| {
+        if let Some(r) = plan.routes.iter().find(|r| r.host_id == Some(host)) {
+            tried.push(r.clone());
+        }
+        let app = app.clone();
+        async move {
+            let c = sessions::connect_host(&app, pane_id, host, None).await?;
+            Ok::<_, DesktopError>((c.client.clone(), c))
+        }
+    })
+    .await;
+    let picked = match picked {
+        Ok(p) => p,
+        Err((msg, spare)) => {
+            for c in spare {
+                c.close().await;
+            }
+            return Err(DesktopError::invalid(msg));
+        }
+    };
+    for c in picked.spare {
+        c.close().await;
+    }
+    let ssh_route = picked.conn.as_ref().and_then(|_| tried.last().cloned());
+    let start = Url::parse(&plan.url)
+        .map_err(|e| DesktopError::invalid(format!("web link address: {e}")))?;
+    Ok(Prepared {
+        target: Target::new(&plan.host).allow(plan.port, picked.dial),
+        scope: plan.scope(),
+        start,
+        label: card.label,
+        via: picked.via,
+        conn: picked.conn,
+        source: Source::Item {
+            item_id,
+            plan,
+            ssh_route,
+        },
+    })
+}
+
+/// One of a host's own links (from before links were items).
+async fn prepare_host(
+    app: &AppHandle,
+    store: &std::sync::Arc<labterm_core::store::Store>,
+    pane_id: Uuid,
+    host_id: Uuid,
+    vault_id: Option<Uuid>,
+    scheme: &str,
+    port: u16,
+) -> Result<Prepared> {
+    let resolved = store.resolve_host_to_connect(host_id, vault_id)?;
+    let links = resolved.web_links.clone();
+    let link: WebLink = links
+        .iter()
+        .find(|l| l.scheme == scheme && l.port == port)
+        .cloned()
+        .ok_or_else(|| DesktopError::invalid("this host has no such web link"))?;
+    let address = resolved.host.data.address.clone();
+
+    let mut target = Target::new(&address);
+    let mut scope = weblinks::Scope::new(&address);
+    let mut via = String::new();
+    let via_host = webproxy::web_via(store, resolved.host.id)?;
+    let conn = if let Some((via_id, via_label)) = via_host.clone() {
+        // The Web section goes through another SSH host: every link is
+        // dialled from there.
+        let c = sessions::connect_host(app, pane_id, via_id, vault_id).await?;
+        let dial: Arc<dyn TransportDial> =
+            Arc::new(SshDial::through(c.client.clone(), &via_label, &address));
+        via = dial.label();
+        for l in &links {
+            target = target.allow(l.port, dial.clone());
+            scope.allow(&l.scheme, l.port);
+        }
+        Some(c)
+    } else {
+        // The host's own path (LAN, VPN network, direct) unless it can only
+        // be reached through SSH (gateway, proxy, jump hosts).
+        let direct: Option<Arc<dyn TransportDial>> =
+            webproxy::host_dialer(store, resolved.host.id).await.ok();
+        let needs_ssh = |l: &WebLink| l.via_ssh || direct.is_none();
+
+        // Connect SSH only when the link being opened needs it; other SSH
+        // links are left out of this tab rather than asking for a login
+        // unasked.
+        let conn = if needs_ssh(&link) {
+            Some(sessions::connect_host(app, pane_id, host_id, vault_id).await?)
+        } else {
+            None
+        };
+        for l in &links {
+            let dial: Arc<dyn TransportDial> = match (&conn, needs_ssh(l), &direct) {
+                (Some(c), true, _) => Arc::new(SshDial::new(c.client.clone())),
+                (_, false, Some(d)) => d.clone(),
+                _ => continue,
+            };
+            if l.scheme == link.scheme && l.port == link.port {
+                via = dial.label();
+            }
+            target = target.allow(l.port, dial);
+            scope.allow(&l.scheme, l.port);
+        }
+        conn
+    };
+
+    let start = Url::parse(&weblinks::url(&address, &link))
+        .map_err(|e| DesktopError::invalid(format!("web link address: {e}")))?;
+    Ok(Prepared {
+        target,
+        scope,
+        start,
+        label: if link.label.is_empty() {
+            format!("{} {}", link.scheme, link.port)
+        } else {
+            link.label.clone()
+        },
+        via,
+        conn,
+        source: Source::Host {
+            host_id,
+            vault_id,
+            address,
+            via_host,
+        },
+    })
 }
 
 async fn close_tab(tab: WebTab) {
@@ -416,7 +548,7 @@ pub async fn web_links_save(
 /// Pins are read fresh each time, so trusting one takes effect on reload.
 type CertCheck = Arc<dyn Fn(&str, &[u8]) -> Option<bool> + Send + Sync>;
 
-fn cert_check<R: Runtime>(app: &AppHandle<R>, host_id: Uuid, scope: weblinks::Scope) -> CertCheck {
+fn cert_check<R: Runtime>(app: &AppHandle<R>, source: Source, scope: weblinks::Scope) -> CertCheck {
     let app = app.clone();
     Arc::new(move |url: &str, der: &[u8]| {
         let port = Url::parse(url)
@@ -426,7 +558,12 @@ fn cert_check<R: Runtime>(app: &AppHandle<R>, host_id: Uuid, scope: weblinks::Sc
         let pins = app
             .try_state::<AppState>()
             .and_then(|s| s.store().ok())
-            .and_then(|store| weblinks::pins(&store, host_id, port).ok())
+            .and_then(|store| match &source {
+                Source::Host { host_id, .. } => weblinks::pins(&store, *host_id, port).ok(),
+                Source::Item { item_id, .. } => {
+                    webitems::get(&store, *item_id).ok().map(|c| c.cert_pins)
+                }
+            })
             .unwrap_or_default();
         Some(labterm_client::webcert::trusts(&pins, der))
     })
@@ -566,22 +703,52 @@ pub async fn web_cert_read(
         .lock()
         .expect("web tabs poisoned")
         .get(&pane_id)
-        .map(|t| {
-            (
-                t.host_id,
-                t.vault_id,
-                t.address.clone(),
-                t.via_host.clone(),
-                t.conn.as_ref().map(|c| c.client.clone()),
-            )
-        });
-    let Some((host_id, vault_id, address, via, client)) = tab else {
+        .map(|t| (t.source.clone(), t.conn.as_ref().map(|c| c.client.clone())));
+    let Some((source, client)) = tab else {
         return Err(DesktopError::invalid("this tab is closed"));
     };
-    let client = match client {
+    // Which host to read over, where it connects on to, and the label.
+    let (to, vault_id, address, via) = match &source {
+        Source::Host {
+            host_id,
+            vault_id,
+            address,
+            via_host,
+        } => (
+            via_host.as_ref().map_or(*host_id, |(id, _)| *id),
+            *vault_id,
+            address.clone(),
+            via_host.as_ref().map(|(_, l)| l.clone()),
+        ),
+        Source::Item {
+            plan, ssh_route, ..
+        } => {
+            // Only over SSH, whose host key was checked: the route the tab
+            // uses, else the link's first SSH route.
+            let r = ssh_route
+                .as_ref()
+                .or_else(|| plan.routes.iter().find(|r| r.kind == "ssh"))
+                .ok_or_else(|| {
+                    DesktopError::invalid(
+                        "this link has no route through SSH to read the certificate over: paste it instead",
+                    )
+                })?;
+            (
+                r.host_id
+                    .ok_or_else(|| DesktopError::invalid("the route's host is gone"))?,
+                None,
+                plan.ssh_to(r).to_owned(),
+                Some(r.label.trim_start_matches("via ").to_owned()),
+            )
+        }
+    };
+    let tab_conn_fits = match &source {
+        Source::Host { .. } => true,
+        Source::Item { ssh_route, .. } => ssh_route.as_ref().and_then(|r| r.host_id) == Some(to),
+    };
+    let client = match client.filter(|_| tab_conn_fits) {
         Some(c) => c,
         None => {
-            let to = via.as_ref().map_or(host_id, |(id, _)| *id);
             if state
                 .store()?
                 .resolve_host_to_connect(to, vault_id)?
@@ -594,25 +761,50 @@ pub async fn web_cert_read(
             }
             let c = sessions::connect_host(&app, pane_id, to, vault_id).await?;
             let client = c.client.clone();
-            let spare = {
+            // Kept with the tab when it has none; otherwise read over this
+            // one and close it.
+            let kept = {
                 let mut all = tabs.tabs.lock().expect("web tabs poisoned");
                 match all.get_mut(&pane_id) {
                     Some(t) if t.conn.is_none() => {
+                        if let Source::Item {
+                            plan, ssh_route, ..
+                        } = &mut t.source
+                        {
+                            *ssh_route =
+                                plan.routes.iter().find(|r| r.host_id == Some(to)).cloned();
+                        }
                         t.conn = Some(c);
-                        None
+                        Ok(())
                     }
-                    _ => Some(c),
+                    _ => Err(c),
                 }
             };
-            if let Some(c) = spare {
-                c.close().await;
-                return Err(DesktopError::invalid("this tab is closed"));
+            match kept {
+                Ok(()) => {}
+                Err(c)
+                    if tabs
+                        .tabs
+                        .lock()
+                        .expect("web tabs poisoned")
+                        .contains_key(&pane_id) =>
+                {
+                    let dial =
+                        SshDial::through(client.clone(), via.as_deref().unwrap_or("SSH"), &address);
+                    let info = labterm_client::webcert::fetch(&dial, &address, port).await;
+                    c.close().await;
+                    return info;
+                }
+                Err(c) => {
+                    c.close().await;
+                    return Err(DesktopError::invalid("this tab is closed"));
+                }
             }
             client
         }
     };
     let dial: Box<dyn TransportDial> = match &via {
-        Some((_, label)) => Box::new(SshDial::through(client, label, &address)),
+        Some(label) => Box::new(SshDial::through(client, label, &address)),
         None => Box::new(SshDial::new(client)),
     };
     labterm_client::webcert::fetch(dial.as_ref(), &address, port).await
@@ -632,11 +824,14 @@ pub async fn web_cert_trust(
         .lock()
         .expect("web tabs poisoned")
         .get(&pane_id)
-        .map(|t| (t.host_id, t.webview.clone()));
-    let Some((host_id, webview)) = tab else {
+        .map(|t| (t.source.clone(), t.webview.clone()));
+    let Some((source, webview)) = tab else {
         return Err(DesktopError::invalid("this tab is closed"));
     };
-    weblinks::add_pin(&*state.store()?, host_id, port, &pin)?;
+    match source {
+        Source::Host { host_id, .. } => weblinks::add_pin(&*state.store()?, host_id, port, &pin)?,
+        Source::Item { item_id, .. } => webitems::add_pin(&*state.store()?, item_id, &pin)?,
+    }
     webview
         .reload()
         .map_err(|e| DesktopError::new("web", e.to_string()))
@@ -646,6 +841,34 @@ pub async fn web_cert_trust(
 #[tauri::command]
 pub async fn web_cert_paste(text: String) -> Result<labterm_client::webcert::CertInfo> {
     labterm_client::webcert::parse_pasted(&text)
+}
+
+/// Web link items (kind `web_link`); links still on hosts move over first.
+#[tauri::command]
+pub async fn web_items_list(
+    state: State<'_, AppState>,
+    vault_id: Option<Uuid>,
+) -> Result<Vec<WebItemCard>> {
+    let store = state.store()?;
+    let moved = webitems::migrate_all(&store);
+    if moved.created > 0 || moved.hosts_removed > 0 {
+        tracing::info!(
+            created = moved.created,
+            hosts_removed = moved.hosts_removed,
+            "web links moved into items"
+        );
+    }
+    webitems::list(&store, vault_id)
+}
+
+#[tauri::command]
+pub async fn web_item_save(state: State<'_, AppState>, form: WebItemForm) -> Result<WebItemCard> {
+    webitems::save(&*state.store()?, &form)
+}
+
+#[tauri::command]
+pub async fn web_item_delete(state: State<'_, AppState>, id: Uuid) -> Result<()> {
+    webitems::delete(&*state.store()?, id)
 }
 
 /// "Find web UIs": probe the common ports through the host's path.

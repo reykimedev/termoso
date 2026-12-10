@@ -106,6 +106,11 @@ function urlHost(address: string) {
 
 const orElse = (v: string | undefined, d: string) => (v === undefined || v === "" ? d : v);
 
+/** The address a link opens (`weblinks::url`). */
+export function linkUrl(address: string, l: WebLink): string {
+  return view(address, l).url;
+}
+
 function view(address: string, l: WebLink) {
   const port = l.port === (l.scheme === "https" ? 443 : 80) ? "" : `:${l.port}`;
   // Empty means the root, and an unnamed link shows its scheme and port.
@@ -122,6 +127,12 @@ function view(address: string, l: WebLink) {
 
 /** A host's links merged with its tags' (lower priority first) and groups' (root first). */
 export function effective(hostId: Uuid) {
+  const host = require<Host & WithLinks>(hostId, "host");
+  return effectiveLinks(hostId).map((l) => view(host.data.address, l));
+}
+
+/** The merged links themselves (with their pins), as `effective` shows them. */
+export function effectiveLinks(hostId: Uuid): WebLink[] {
   const host = require<Host & WithLinks>(hostId, "host");
   const wanted = new Set(hostTagIds(host));
   const out: WebLink[] = [];
@@ -145,7 +156,7 @@ export function effective(hostId: Uuid) {
   }
   for (const g of chain) merge(out, g.data.web_links);
   merge(out, host.data.web_links);
-  return out.map((l) => view(host.data.address, l));
+  return out;
 }
 
 export function own(owner: Owner): WebLink[] {
