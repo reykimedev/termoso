@@ -1198,16 +1198,20 @@ async fn open_mosh<R: Runtime>(
         let _ = jump.disconnect().await;
     }
     let boot = boot?;
-    // Prefer the address we resolve ourselves — the one SSH just reached; the
-    // server's own `MOSH IP` is wrong behind NAT or a port forward.
-    let ip = match crate::mosh::resolve_ip(
-        &resolved.host.data.address,
-        IpVersion::parse(&resolved.host.data.ip_version),
-    )
-    .await
-    {
-        Ok(ip) => ip,
-        Err(e) => boot.ip.clone().ok_or(e)?,
+    // Prefer the address SSH just reached, else the one we resolve ourselves;
+    // the server's own `MOSH IP` is wrong behind NAT or a port forward.
+    let ip = match client.peer_addr() {
+        // The address that won the IPv6/IPv4 race (or the LAN address).
+        Some(peer) => peer.ip().to_string(),
+        None => match crate::mosh::resolve_ip(
+            &resolved.host.data.address,
+            IpVersion::parse(&resolved.host.data.ip_version),
+        )
+        .await
+        {
+            Ok(ip) => ip,
+            Err(e) => boot.ip.clone().ok_or(e)?,
+        },
     };
     let (term, events) =
         crate::mosh::spawn_client(client_bin, &ip, &boot, settings.term_type.as_str(), size)?;

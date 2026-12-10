@@ -11,8 +11,6 @@ import {
   Stack,
   Switch,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -97,10 +95,14 @@ import { LocalCopiesSection } from "./LocalCopiesSection";
 import { inheritedSource } from "./inheritedSource";
 import { inheritItems } from "./inheritItems";
 
+// Auto races both families, IPv6 first; the prefer options only change which
+// family goes first; the "only" options never try the other family.
 const IP_VERSIONS: { value: IpVersion; label: string }[] = [
-  { value: "auto", label: msg("Auto") },
-  { value: "4", label: msg("IPv4") },
-  { value: "6", label: msg("IPv6") },
+  { value: "auto", label: msg("Auto (IPv6 first, IPv4 fallback)") },
+  { value: "prefer4", label: msg("Prefer IPv4") },
+  { value: "prefer6", label: msg("Prefer IPv6") },
+  { value: "4", label: msg("IPv4 only") },
+  { value: "6", label: msg("IPv6 only") },
 ];
 
 const emptyTelnet = (): TelnetForm => ({
@@ -686,20 +688,19 @@ function HostEditor({
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
                 {tr("IP version")}
               </Typography>
-              <ToggleButtonGroup
-                exclusive
+              <TextField
+                select
                 size="small"
                 value={form.ipVersion}
-                onChange={(_e, v: IpVersion | null) => {
-                  if (v) set("ipVersion", v);
-                }}
+                onChange={(e) => set("ipVersion", e.target.value as IpVersion)}
+                sx={{ minWidth: 260 }}
               >
                 {IP_VERSIONS.map((o) => (
-                  <ToggleButton key={o.value} value={o.value} sx={{ px: 1.5 }}>
+                  <MenuItem key={o.value} value={o.value}>
                     {tr(o.label)}
-                  </ToggleButton>
+                  </MenuItem>
                 ))}
-              </ToggleButtonGroup>
+              </TextField>
             </Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <TextField

@@ -53,6 +53,7 @@ pub mod localfs;
 pub mod mdns;
 pub mod model;
 pub mod mosh;
+pub mod net;
 pub mod offline_fs;
 pub mod osdetect;
 pub mod policy;

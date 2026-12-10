@@ -184,7 +184,7 @@ pub async fn resolve_ip(host: &str, ip_version: IpVersion) -> Result<String> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(ip.to_string());
     }
-    let addrs = ip_version.filter(tokio::net::lookup_host((host, 0)).await?.collect());
+    let addrs = ip_version.arrange(tokio::net::lookup_host((host, 0)).await?.collect());
     addrs.first().map(|a| a.ip().to_string()).ok_or_else(|| {
         DesktopError::new(
             "mosh",

@@ -724,7 +724,7 @@ pub fn serial_summary(c: &SerialConfig) -> String {
     format!("{} {}{parity}{}", l.baud_rate, l.data_bits, l.stop_bits)
 }
 
-/// Stored `ip_version` (`""`, `4`, `6`) → form value. Older Android and
+/// Stored `ip_version` (`""`, `4`, `6`, `prefer4`, `prefer6`) → form value. Older Android and
 /// Labterm Web builds wrote `ipv4`/`ipv6` and `v4`/`v6`; those read as the
 /// same choice, so the next save stores them the canonical way.
 fn ip_version_of(stored: &str) -> String {
@@ -735,11 +735,13 @@ fn ip_version_of(stored: &str) -> String {
 }
 
 /// Canonical stored `ip_version` for any spelling a client ever wrote:
-/// `4`, `6`, or `""` for Auto.
+/// `4`, `6` (only that family), `prefer4`, `prefer6`, or `""` for Auto.
 fn stored_ip_version(v: &str) -> &'static str {
     match v.trim().to_ascii_lowercase().as_str() {
         "4" | "v4" | "ipv4" => "4",
         "6" | "v6" | "ipv6" => "6",
+        "prefer4" => "prefer4",
+        "prefer6" => "prefer6",
         _ => "",
     }
 }
@@ -4516,7 +4518,14 @@ mod tests {
     fn ip_version_legacy_spellings_keep_the_choice() {
         let s = store();
         let vault = s.local_vault().unwrap().id;
-        for (written, stored) in [("ipv4", "4"), ("IPv6", "6"), ("v4", "4"), ("v6", "6")] {
+        for (written, stored) in [
+            ("ipv4", "4"),
+            ("IPv6", "6"),
+            ("v4", "4"),
+            ("v6", "6"),
+            ("prefer4", "prefer4"),
+            ("Prefer6", "prefer6"),
+        ] {
             // As an older Android or Labterm Web build saved it.
             let id = s
                 .insert(

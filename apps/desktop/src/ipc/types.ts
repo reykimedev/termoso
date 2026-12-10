@@ -837,7 +837,7 @@ export function hasS3(h: Pick<HostCard, "protocol" | "s3Url">): boolean {
   return h.protocol === "s3" || h.s3Url !== null;
 }
 
-export type IpVersion = "auto" | "4" | "6";
+export type IpVersion = "auto" | "prefer4" | "prefer6" | "4" | "6";
 
 export type SerialParity = "none" | "odd" | "even";
 export type SerialFlowControl = "none" | "software" | "hardware";

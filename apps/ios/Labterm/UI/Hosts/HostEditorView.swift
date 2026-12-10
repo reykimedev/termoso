@@ -114,9 +114,11 @@ struct HostEditorView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("hostEditor.address")
                 Picker("IP version", selection: binding.ipVersion) {
-                    Text("Auto").tag("auto")
-                    Text("IPv4").tag("4")
-                    Text("IPv6").tag("6")
+                    Text("Auto (IPv6 first, IPv4 fallback)").tag("auto")
+                    Text("Prefer IPv4").tag("prefer4")
+                    Text("Prefer IPv6").tag("prefer6")
+                    Text("IPv4 only").tag("4")
+                    Text("IPv6 only").tag("6")
                 }
                 if current.id == nil { vaultPicker(binding) }
                 if (draft ?? current).vaultId == model.selectedVaultId { groupPicker(binding) }

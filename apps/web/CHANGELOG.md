@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Host editor: "IP version" offers Auto (IPv6 first, IPv4 fallback), Prefer IPv4, Prefer IPv6, IPv4 only and IPv6 only, the same on every client. Connecting through the relay still uses one address; fallback there follows in a later step.
 - Host editor: a host set to IPv4 only or IPv6 only on another client now shows that setting here, instead of Auto, and saving the host no longer clears it.
 - Keychain: change or remove a key's passphrase, export a private key to the clipboard or as a download (optionally with a new passphrase), and copy a key's public half to a host's `~/.ssh/authorized_keys` ("Export to host"), as on the desktop. Access rules and the team's export policy apply; the public key reaches the host on stdin, never inside the command.
 - Install Labterm Web as an app: it has a web app manifest and icons, so Chrome, Edge and Safari on iOS offer "Install" or "Add to Home Screen", and it opens in its own window. The manifest and icons are release files, checked by the signed loader like the rest ([docs/web/install.md](../../docs/web/install.md)).

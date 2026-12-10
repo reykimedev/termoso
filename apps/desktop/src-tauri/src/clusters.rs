@@ -164,7 +164,14 @@ async fn run(
                         let label = format!("API via {}", dial.label());
                         (dial, label)
                     }
-                    None => (Arc::new(DirectDial { pin: None }), "API, direct".to_owned()),
+                    None => (
+                        Arc::new(DirectDial {
+                            pin: None,
+                            // The API server is dialed by its URL; both families race.
+                            ip_version: Default::default(),
+                        }),
+                        "API, direct".to_owned(),
+                    ),
                 },
             };
             let d = dial.as_ref();
