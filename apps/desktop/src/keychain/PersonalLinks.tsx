@@ -16,6 +16,7 @@ const scopeName = (o: OverlayCard) =>
     group: tr("Group"),
     tag: tr("Tag"),
     vault: tr("Whole vault"),
+    credential: tr("Team login"),
   })[o.scope];
 
 /**

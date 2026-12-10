@@ -1957,6 +1957,16 @@
     <string name="badge_proxy">Proxy</string>
     <string name="badge_team_vault">Team vault</string>
     <string name="badge_forwards">%1$d port forwards</string>
+    <string name="badge_link_credential">Link your credential for %1$s</string>
+    <string name="badge_this_login">this login</string>
+    <string name="credential_vault_personal">Personal</string>
+    <string name="credential_vault_local">This device</string>
+    <string name="credential_source_from">%1$s (%2$s)</string>
+    <string name="credential_source_on_host">Set on the host (%1$s)</string>
+    <string name="credential_source_via">%1$s via %2$s</string>
+    <string name="credential_member_linked">Member credential · linked to your %1$s</string>
+    <string name="credential_member_not_linked">Member credential · not linked by you</string>
+    <string name="credential_linked_to">Linked to %1$s</string>
     <string name="copy_fingerprint">Copy fingerprint</string>
     <string name="show_hosts">Show hosts</string>
     <string name="edit_proxy">Edit proxy</string>

@@ -222,6 +222,14 @@ pub struct IdentityCard {
     /// A member credential: a login without a secret that each member
     /// fills in with a link to one of their own credentials.
     pub per_member: bool,
+    /// Member credential: the label of your own credential linked to it,
+    /// `None` while you have not linked one.
+    #[serde(default)]
+    pub linked_label: Option<String>,
+    /// Your own credential: the team logins it is linked to, as
+    /// "Vault · Login".
+    #[serde(default)]
+    pub linked_to: Vec<String>,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -1163,6 +1171,36 @@ pub fn delete(store: &Store, id: Uuid) -> Result<()> {
 
 // ───────────────────────────── identities ─────────────────────────────
 
+/// Your links to member credentials, both ways: member credential id → the
+/// label of your credential linked to it, and your credential id → the team
+/// logins it fills in ("Vault · Login"). Only links whose both ends exist.
+type CredentialLinks = (HashMap<Uuid, String>, HashMap<Uuid, Vec<String>>);
+
+fn credential_links(store: &Store) -> Result<CredentialLinks> {
+    let mut by_member = HashMap::new();
+    let mut by_mine: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (o, linked) in store.overlays()? {
+        if !linked || o.data.scope != labterm_proto::entities::OVERLAY_SCOPE_CREDENTIAL {
+            continue;
+        }
+        let tv = o.data.target_vault_id;
+        let (Some(member), Some(mine)) = (
+            store.member_credential(o.data.target_id, tv)?,
+            o.data
+                .identity_id
+                .and_then(|id| store.get_in::<Identity>(id, o.vault_id).ok().flatten()),
+        ) else {
+            continue;
+        };
+        let vault = store.vault(tv).map(|v| v.name).unwrap_or_default();
+        by_member.insert(member.id, mine.data.label.clone());
+        let entry = by_mine.entry(mine.id).or_default();
+        entry.push(format!("{vault} · {}", member.data.label));
+        entry.sort();
+    }
+    Ok((by_member, by_mine))
+}
+
 pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityCard>> {
     let labels: HashMap<Uuid, String> = store
         .list::<SshKey>(vault_id)?
@@ -1170,6 +1208,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
         .map(|k| (k.id, k.data.label))
         .collect();
     let certs = certificates_by_key(store, vault_id)?;
+    let (linked_label, linked_to) = credential_links(store)?;
     let mut rules = crate::access::Items::default();
     let mut shown = Vec::new();
     for i in store.list::<Identity>(vault_id)? {
@@ -1198,6 +1237,8 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
             ssh_id_key_type: i.data.ssh_id_key_type,
             is_admin: i.data.is_admin,
             per_member: i.data.per_member,
+            linked_label: linked_label.get(&i.id).cloned(),
+            linked_to: linked_to.get(&i.id).cloned().unwrap_or_default(),
             domain: i.data.domain,
             access,
             updated_at: i.updated_at,

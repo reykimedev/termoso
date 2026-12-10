@@ -113,6 +113,20 @@ export function filterIdentities(ids: IdentityCard[], query: string): IdentityCa
 
 /** Second line of an identity card. */
 export function identitySubtitle(i: IdentityCard): string {
+  if (i.perMember) {
+    const linked = i.linkedLabel
+      ? tr("Member credential · linked to your {label}", { label: i.linkedLabel })
+      : tr("Member credential · not linked by you");
+    return i.username ? `${i.username} · ${linked}` : linked;
+  }
+  const own = identityAuth(i);
+  const links = i.linkedTo ?? [];
+  return links.length > 0
+    ? `${own} · ${tr("Linked to {logins}", { logins: links.join(", ") })}`
+    : own;
+}
+
+function identityAuth(i: IdentityCard): string {
   const auth = [
     i.sshKeyLabel
       ? i.hasCertificate
