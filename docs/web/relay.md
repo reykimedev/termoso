@@ -22,7 +22,7 @@ Environment variables. The ones without a default are required.
 | --- | --- | --- |
 | `HATCH_RELAY_LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `HATCH_RELAY_ALLOWLIST_FILE` | | Allowlist (YAML, see `deploy/web/kubernetes/allowlist.yaml`); deny by default |
-| `HATCH_RELAY_TICKET_KEY_FILE` | fresh key per start | Ed25519 ticket key, 32 bytes base64. Needed with more than one replica |
+| `HATCH_RELAY_TICKET_KEY_FILE` | fresh key per start | ML-DSA-87 ticket key seed, 32 bytes base64 (key files from the Ed25519 tickets still work). Needed with more than one replica. Replicas must all run the same version: older ones refuse version 3 tickets |
 | `HATCH_RELAY_OIDC_ISSUER` | | Authentik application issuer, `https://auth.example.com/application/o/labterm-web/` |
 | `HATCH_RELAY_OIDC_AUDIENCE` | | Client id of that application. **The same application the web app uses for opkssh** (`oidcClientId` in `config.json`) |
 | `HATCH_RELAY_OIDC_GROUPS_CLAIM` | `groups` | Claim with the user's groups, for group rules in the allowlist |

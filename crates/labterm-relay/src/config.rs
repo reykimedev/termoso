@@ -6,7 +6,7 @@ use std::time::Duration;
 pub struct Config {
     pub listen: String,
     pub allowlist_file: String,
-    /// Ed25519 seed for tickets, 32 bytes base64. Unset: a fresh key per start, which only works
+    /// ML-DSA-87 seed for tickets, 32 bytes base64. Unset: a fresh key per start, which only works
     /// with a single replica.
     pub ticket_key_file: Option<String>,
     pub oidc_issuer: String,

@@ -14,7 +14,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 | Claim | Status |
 | --- | --- |
 | Vault data at rest and in sync is encrypted and sealed with CNSA 2.0 algorithms | New vaults and upgraded vaults (step 4), API bridges made since 4c, restricted groups once their log switched and the key was rotated (5a) |
-| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Restricted-group logs and key grants (5a) and SSH login grant logs, key lists and checkpoints (5b), each after its log's switch; relay tickets and releases planned (steps 7, 8). Entries from before a log's switch keep their Ed25519 signatures. |
+| Labterm's own signatures (logs, grants, relay tickets, releases) use CNSA 2.0 algorithms | Restricted-group logs and key grants (5a) and SSH login grant logs, key lists and checkpoints (5b), each after its log's switch; relay tickets (7a); releases planned (step 8). Entries from before a log's switch keep their Ed25519 signatures. |
 | SSH sessions are CNSA 2.0 | Only to hosts that run a CNSA 2.0 SSH server (`mlkem1024-sha384`, `ssh-mldsa-87`), in a strict mode (step 9). OpenSSH supports neither today. |
 | Labterm Web's TLS is CNSA 2.0 | No: the browser picks the algorithms |
 | Passkeys, security keys, opkssh, SSO | No: authenticators and identity providers fix the algorithms |
@@ -37,7 +37,9 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
    - 5b: the SSH login grant log, signed key lists and the host helper. *Done, see [SSH login grants](#ssh-login-grants).*
    - 5c: fast replay. *Done, see [Fast replay](#fast-replay).*
 6. Vault locks v2: the lock key is ML-KEM-1024 and a locked copy needs the account's and the lock's secret at once. *Done, see [Vault locks](#vault-locks).*
-7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
+7. Transport:
+   - 7a: ML-DSA-87 relay tickets. *Done, see [Relay tickets](#relay-tickets).*
+   - 7b: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode.
 8. Release signing with ML-DSA-87 for the web manifest, desktop updates and plugins.
 9. SSH CNSA mode, once a server implementation exists to test against.
 
@@ -310,6 +312,19 @@ New accounts get a suite 2 personal vault at registration: the client
 picks its id (`AccountKeysUpload::personal_vault_id`) and seals the key to
 itself under the account seed (81 bytes, bound to the id). The server
 refuses a suite 2 personal vault key without an id.
+
+## Relay tickets
+
+The Labterm Web relay signs a ticket after it checked the sign-in and the
+allowlist, and checks it when the WebSocket opens. Tickets (version 3) are
+signed with ML-DSA-87, context `labterm/v2/relay-ticket`
+(`labterm-relay-proto`). The ticket key file keeps its shape, a 32-byte
+seed in base64, so a key file made for the old Ed25519 tickets now seeds an
+ML-DSA-87 key. A ticket is about 6.6 KB instead of 0.6 KB; it travels once
+in the `/v1/connect` URL. Only the relay signs and checks tickets, so
+nothing changes in the browser. During a rolling update an old replica
+refuses new tickets (and the other way round) for at most a ticket's
+lifetime.
 
 ## Server-side and small formats
 

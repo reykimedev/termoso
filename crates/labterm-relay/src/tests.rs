@@ -34,7 +34,7 @@ struct Issuer {
 
 impl Issuer {
     async fn start() -> Self {
-        let key = crate::fresh_ticket_key();
+        let key = idp_key();
         let x = B64.encode(key.verifying_key().as_bytes());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/application/o/hatch/", l.local_addr().unwrap());
@@ -352,7 +352,7 @@ async fn bad_tokens_are_refused() {
     // A token signed by someone else, with the issuer's kid.
     let other = Issuer {
         url: i.url.clone(),
-        key: crate::fresh_ticket_key(),
+        key: idp_key(),
     };
     let (status, _) = s.ticket(&other.good(&[]), ORIGIN, "127.0.0.1", port).await;
     assert_eq!(status, 401, "forged");
@@ -454,14 +454,19 @@ async fn text_frames_close_the_pipe() {
     }
 }
 
+/// The test identity provider's Ed25519 token key (the IdP picks it, not the relay).
+fn idp_key() -> SigningKey {
+    let mut secret = ed25519_dalek::SecretKey::default();
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut secret);
+    SigningKey::from_bytes(&secret)
+}
+
 #[test]
 fn ticket_key_file() {
     let seed = [7u8; 32];
     let b64 = base64::engine::general_purpose::STANDARD.encode(seed);
     assert_eq!(
-        crate::parse_ticket_key(&format!("{b64}\n"))
-            .unwrap()
-            .to_bytes(),
+        *crate::parse_ticket_key(&format!("{b64}\n")).unwrap().seed(),
         seed
     );
     assert!(crate::parse_ticket_key("short").is_err());
