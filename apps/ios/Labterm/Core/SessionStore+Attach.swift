@@ -4,9 +4,10 @@ import Foundation
 extension SessionStore {
     /// The session a plain connect to `hostId` goes back to instead of opening
     /// another: the one in front if it is for this host, else the newest live one.
+    /// One waiting for its automatic reconnect counts.
     func liveSession(hostId: String) -> TerminalSession? {
         let live = sessions.filter { s in
-            guard s.isLive, case let .host(id, _, _, _) = s.origin else { return false }
+            guard s.isLive || waiting.contains(s.id), case let .host(id, _, _, _) = s.origin else { return false }
             return id == hostId
         }
         return live.first { $0.id == activeId } ?? live.last
@@ -19,6 +20,10 @@ extension SessionStore {
     @discardableResult
     func open(host: HostItem, transport: Transport = .auto, tabGroup: String? = nil, newSession: Bool = false) -> TerminalSession {
         if !newSession, transport == .auto, let live = liveSession(hostId: host.id) {
+            if !live.isLive {
+                reconnectNow(live)
+                return active ?? live
+            }
             activeId = live.id
             terminalPresented = true
             return live

@@ -3565,3 +3565,11 @@ fn quick_target(target: &QuickTarget) -> Result<SshTarget> {
         username: target.username.trim().to_string(),
     })
 }
+
+/// Milliseconds before automatic reconnect attempt `attempt` (1-based) of a
+/// dropped session: 2, 5, 15, 30 s, then every 60 s until the host is back.
+/// The same schedule as the desktop app and Labterm Web.
+#[uniffi::export]
+pub fn reconnect_delay_ms(attempt: u32) -> u64 {
+    labterm_client::reconnect::delay_ms(attempt)
+}

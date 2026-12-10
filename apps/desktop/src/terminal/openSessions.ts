@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { Uuid } from "@/ipc/types";
 import {
+  reconnectPane,
   setActivePane,
   setActiveTab,
   terminalStore,
@@ -65,21 +66,31 @@ export function useOpenPanesByHost(): ReadonlyMap<Uuid, Uuid[]> {
 const isLive = (p: Pane) => p.status === "connecting" || p.status === "connected";
 
 /** The session a plain connect to `hostId` attaches to instead of opening another:
- *  the one in the tab in front if there is one, else the newest. */
+ *  the one in the tab in front if there is one, else the newest. A dropped session
+ *  waiting for its automatic reconnect counts: it is coming back. */
 export function liveSessionFor(
-  s: Pick<TerminalState, "tabs" | "panes" | "activeTabId">,
+  s: Pick<TerminalState, "tabs" | "panes" | "activeTabId"> &
+    Partial<Pick<TerminalState, "reconnect">>,
   hostId: Uuid,
 ): Uuid | null {
-  const live = openSessions(s).filter(({ pane }) => pane.hostId === hostId && isLive(pane));
+  const waiting = s.reconnect?.paneIds ?? [];
+  const live = openSessions(s).filter(
+    ({ pane }) => pane.hostId === hostId && (isLive(pane) || waiting.includes(pane.id)),
+  );
   const front = live.find(({ tab }) => tab.id === s.activeTabId);
   return (front ?? live[live.length - 1])?.pane.id ?? null;
 }
 
-/** Jumps to the host's live session, if it has one. Returns whether it did. */
+/** Jumps to the host's live session, if it has one; one waiting to reconnect tries now.
+ *  Returns whether it did. */
 export function attachToHost(hostId: Uuid): boolean {
-  const paneId = liveSessionFor(terminalStore.get(), hostId);
-  if (paneId) goToPane(paneId);
-  return paneId !== null;
+  const s = terminalStore.get();
+  const paneId = liveSessionFor(s, hostId);
+  if (!paneId) return false;
+  goToPane(paneId);
+  const pane = s.panes[paneId];
+  if (pane && !isLive(pane)) void reconnectPane(paneId);
+  return true;
 }
 
 /** Brings a pane's tab to the front and focuses the pane. */

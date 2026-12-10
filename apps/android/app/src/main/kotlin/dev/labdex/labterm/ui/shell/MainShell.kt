@@ -599,6 +599,8 @@ fun MainShell(
             shell.sessions.liveFor(hostId)?.let {
                 shell.sessions.setActive(it.id)
                 openTerminal()
+                // Waiting for its automatic reconnect: the tap tries now, with prompts.
+                if (it.id in shell.sessions.waiting.value) shell.launch { shell.sessions.reconnect(it.id) }
                 return
             }
         }

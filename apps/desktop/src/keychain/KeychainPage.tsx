@@ -52,7 +52,9 @@ import {
 } from "./KeychainTransferDialog";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import ChecklistRoundedIcon from "@mui/icons-material/ChecklistRounded";
+import { LinkToTeamDialog } from "./LinkToTeamDialog";
 import { Page } from "@/components/PageHeader";
 import {
   ActionMenu,
@@ -70,13 +72,14 @@ import * as ipc from "@/ipc/commands";
 import { ImportFromHostDialog } from "./ImportFromHostDialog";
 import {
   useHosts,
-  useOverlays,
   useIdentities,
   useKeychainView,
+  useOverlays,
   useSaveSettings,
   useSettings,
   useSshKeys,
   useTags,
+  useVaults,
 } from "@/ipc/hooks";
 import { TagDot } from "@/hosts/TagChip";
 import { KeyMeta, KeyOrganizeSection, keyUseColor, keyUseLabel } from "./KeyOrganize";
@@ -183,6 +186,16 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   /** Multi-selection for Move/Copy to vault: "k:<id>" for keys, "i:<id>" for credentials. */
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [transfer, setTransfer] = useState<KeychainTransferRequest | null>(null);
+  /** Select mode: plain clicks select, so the selection bar is easy to find. */
+  const [selecting, setSelecting] = useState(false);
+  const [linking, setLinking] = useState<{ keys: KeyCard[]; identities: IdentityCard[] } | null>(
+    null,
+  );
+  const allVaults = useVaults();
+  // Your own keys can fill a team's member credentials once you are in a team.
+  const canLinkToTeam =
+    (vault.data?.kind === "personal" || vault.data?.kind === "local") &&
+    (allVaults.data ?? []).some((v) => v.kind === "team" && v.unlocked);
 
   const localOnly = vault.data?.kind === "personal" && settings.data?.syncCredentials === false;
   const view: HostsView = settings.data?.keychainView ?? "grid";
@@ -311,8 +324,6 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
       else next.add(id);
       return next;
     });
-  /** "Select" in the toolbar: plain clicks pick cards until the selection is cleared. */
-  const [selecting, setSelecting] = useState(false);
   const clearSelection = () => {
     setChecked(new Set());
     setSelecting(false);
@@ -353,7 +364,26 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
   };
   const transferActions = (id: string, card: KeyCard | IdentityCard): MenuAction[] => {
     const many = checked.has(id) && selCount > 1;
+    const link: MenuAction[] = canLinkToTeam
+      ? [
+          {
+            label: many
+              ? tr("Link {n} items to team credentials…", { n: selCount })
+              : tr("Link to team credential…"),
+            icon: <LinkRoundedIcon fontSize="small" />,
+            onClick: () =>
+              setLinking(
+                many
+                  ? { keys: selKeys, identities: selIds }
+                  : id.startsWith("k:")
+                    ? { keys: [card as KeyCard], identities: [] }
+                    : { keys: [], identities: [card as IdentityCard] },
+              ),
+          },
+        ]
+      : [];
     return [
+      ...link,
       {
         label: many ? tr("Move {n} items to vault…", { n: selCount }) : tr("Move to vault…"),
         icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
@@ -726,9 +756,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
                 />
               ) : null}
               <ToolIconButton
-                title={tr("Select several (to move or copy to another vault)")}
+                title={tr("Select (move, copy or link several)")}
                 active={selecting || selCount > 0}
-                disabled={!vaultId}
+                disabled={empty}
                 onClick={() => (selecting || selCount > 0 ? clearSelection() : setSelecting(true))}
               >
                 <ChecklistRoundedIcon fontSize="small" />
@@ -789,10 +819,21 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             }}
           >
             <Typography variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
-              {selCount === 0
-                ? tr("Click keys and credentials to select them")
-                : tr("{what} selected", { what: keychainWhat(selKeys.length, selIds.length) })}
+              {selCount > 0
+                ? tr("{what} selected", { what: keychainWhat(selKeys.length, selIds.length) })
+                : tr("Click keys and credentials to select them")}
             </Typography>
+            {canLinkToTeam && (
+              <Button
+                size="small"
+                variant="tonal"
+                startIcon={<LinkRoundedIcon />}
+                disabled={selCount === 0}
+                onClick={() => setLinking({ keys: selKeys, identities: selIds })}
+              >
+                {tr("Link to team credential…")}
+              </Button>
+            )}
             <Button
               size="small"
               variant="tonal"
@@ -1264,6 +1305,17 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               : identityMenu(ctx.card, false)
         }
       />
+
+      {vaultId && linking && (
+        <LinkToTeamDialog
+          open
+          ownVaultId={vaultId}
+          keys={linking.keys}
+          identities={linking.identities}
+          onClose={() => setLinking(null)}
+          onDone={clearSelection}
+        />
+      )}
 
       {vaultId && (
         <KeychainTransferDialog

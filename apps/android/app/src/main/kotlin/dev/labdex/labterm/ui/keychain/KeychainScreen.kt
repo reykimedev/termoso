@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -84,6 +85,7 @@ import dev.labdex.labterm.core.KeyOrganizeDraft
 import dev.labdex.labterm.core.KeychainViewItem
 import dev.labdex.labterm.ui.components.TileColors
 import dev.labdex.labterm.core.SecretItem
+import dev.labdex.labterm.core.VaultKind
 import kotlinx.coroutines.launch
 
 /** Keys and identities of the selected vault; `+` offers Generate / Paste key / FIDO2 / New identity. */
@@ -125,6 +127,10 @@ fun KeychainScreen(
     var selIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var transfer by remember { mutableStateOf<Triple<List<KeyItem>, List<IdentityItem>, Boolean>?>(null) }
     fun clearSelection() { selecting = false; selKeys = emptySet(); selIds = emptySet() }
+    var linking by remember { mutableStateOf<Pair<List<KeyItem>, List<IdentityItem>>?>(null) }
+    // Your own keys can fill a team's member credentials once you are in a team.
+    val canLinkToTeam = vaults.firstOrNull { it.id == vaultId }?.kind.let { it == VaultKind.PERSONAL || it == VaultKind.LOCAL } &&
+        vaults.any { it.kind == VaultKind.TEAM && !it.locked }
     val selCount = selKeys.size + selIds.size
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -145,6 +151,12 @@ fun KeychainScreen(
             if (selecting) {
                 IconButton(onClick = { selKeys = keys.map { it.id }.toSet(); selIds = identities.map { it.id }.toSet() }) {
                     Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
+                }
+                if (canLinkToTeam) {
+                    IconButton(
+                        enabled = selCount > 0,
+                        onClick = { linking = keys.filter { it.id in selKeys } to identities.filter { it.id in selIds } },
+                    ) { Icon(Icons.Filled.Link, contentDescription = stringResource(R.string.link_to_team_credential)) }
                 }
                 IconButton(
                     enabled = selCount > 0,
@@ -410,7 +422,11 @@ fun KeychainScreen(
                             selecting = true
                             selKeys = setOf(k.id)
                         },
-                    ),
+                    ) + if (canLinkToTeam && k.keyType != "opkssh") {
+                        listOf(SheetAction(Icons.Filled.Link, stringResource(R.string.link_to_team_credential)) { linking = listOf(k) to emptyList() })
+                    } else {
+                        emptyList()
+                    },
                 ),
                 SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmKeyDelete = k })),
             ),
@@ -440,7 +456,11 @@ fun KeychainScreen(
                             selecting = true
                             selIds = setOf(id.id)
                         },
-                    ),
+                    ) + if (canLinkToTeam && (id.sshKeyId != null || id.hasCertificate || id.sshId)) {
+                        listOf(SheetAction(Icons.Filled.Link, stringResource(R.string.link_to_team_credential)) { linking = emptyList<KeyItem>() to listOf(id) })
+                    } else {
+                        emptyList()
+                    },
                 ),
                 SheetSection(null, listOf(SheetAction(Icons.Filled.Delete, stringResource(R.string.delete), danger = true) { confirmIdentityDelete = id })),
             ),
@@ -537,6 +557,21 @@ fun KeychainScreen(
             onNotify = shell::notify,
             onDone = { transfer = null; clearSelection() },
             onDismiss = { transfer = null },
+        )
+    }
+
+    val own = vaultId
+    val pending = linking
+    if (own != null && pending != null) {
+        LinkToTeamDialog(
+            repo = shell.repo,
+            ownVaultId = own,
+            vaults = vaults,
+            keys = pending.first,
+            identities = pending.second,
+            onNotify = shell::notify,
+            onDone = { linking = null; clearSelection() },
+            onDismiss = { linking = null },
         )
     }
 

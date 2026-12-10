@@ -9,6 +9,9 @@ export interface DesktopError {
   message: string;
 }
 
+/** Error kind of an automatic reconnect that stopped because it needed the user. */
+export const NEEDS_USER = "needs_user";
+
 export function isDesktopError(e: unknown): e is DesktopError {
   return (
     typeof e === "object" &&
@@ -2594,7 +2597,8 @@ export type SessionEvent =
   | { type: "progress"; id: Uuid; hop: string | null; phase: ConnectPhase }
   | { type: "notice"; id: Uuid; message: string }
   | { type: "exit"; id: Uuid; code: number | null; signal: string | null }
-  | { type: "error"; id: Uuid; message: string }
+  /** `kind` is set when a connect failed (see `NEEDS_USER`); absent for a drop. */
+  | { type: "error"; id: Uuid; message: string; kind?: string | null }
   | { type: "shell"; id: Uuid; shell: string }
   | { type: "closed"; id: Uuid }
   /** The remote started `sz` (receive) or `rz` (send); pick a folder / files. */

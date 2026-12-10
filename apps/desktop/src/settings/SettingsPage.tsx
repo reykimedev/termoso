@@ -768,9 +768,9 @@ function Terminal({ s, update }: SectionProps) {
 
       <SectionCard title={tr("Connection")}>
         <SettingRow
-          label={tr("Autoreconnect")}
+          label={tr("Reconnect automatically")}
           hint={tr(
-            "When an SSH or Telnet session drops, retry up to 6 times (30–60 s apart) while keeping the terminal contents. Sessions you close yourself are left alone.",
+            "When an SSH or Telnet session drops, keep the terminal contents and try again after 2, 5, 15 and 30 s, then every minute until the host is back, and right away when the network or VPN returns. Tabs that were open when Labterm quit reopen on start. Sessions you close or exit yourself are left alone, and a retry never asks for a password or sign-in: it waits for your Reconnect.",
           )}
           control={
             <Toggle checked={s.autoReconnect} onChange={(v) => update({ autoReconnect: v })} />

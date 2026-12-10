@@ -159,10 +159,20 @@ export async function unlockPasskey(a: db.PrfAnswer): Promise<void> {
   opened(await db.unlockPasskey(a));
 }
 
+/**
+ * One-time changes to saved settings. Auto reconnect used to default to off here (the
+ * desktop's was on) and the whole settings object is saved, so nobody chose "off": switch it on
+ * once; a later "off" stays.
+ */
+export function migrateSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  if (settings["hatch.autoReconnectDefaultOn"] === true) return settings;
+  return { ...settings, autoReconnect: true, "hatch.autoReconnectDefaultOn": true };
+}
+
 function opened(r: db.Opened) {
   key = r.key;
   const loadedState = { ...fresh(), ...(JSON.parse(r.state) as Partial<State>) };
-  loadedState.settings = { ...defaultSettings(), ...loadedState.settings };
+  loadedState.settings = migrateSettings({ ...defaultSettings(), ...loadedState.settings });
   if (!loadedState.vaults.some((v) => v.kind === "local")) loadedState.vaults.unshift(localVault());
   state = loadedState;
 }

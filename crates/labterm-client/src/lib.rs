@@ -30,6 +30,7 @@ pub mod projects;
 pub mod rdp;
 #[cfg(feature = "vpn")]
 pub mod reach;
+pub mod reconnect;
 pub mod secrets;
 pub mod snippets;
 pub mod transports;

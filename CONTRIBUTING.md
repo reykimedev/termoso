@@ -32,7 +32,7 @@ Work on what you touch; nothing below is needed for everything.
 
 | Area | Needs |
 |---|---|
-| Rust (all crates) | Rust **1.94+** via `rustup` (the toolchain is `stable`; `rust-version` in `Cargo.toml` is the floor). On Linux the Tauri crate is a workspace member, so `cargo clippy --workspace` also needs `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libudev-dev`. `mosh` for the Mosh interop tests. |
+| Rust (all crates) | Rust **1.95+** via `rustup` (the toolchain is `stable`; `rust-version` in `Cargo.toml` is the floor). On Linux the Tauri crate is a workspace member, so `cargo clippy --workspace` also needs `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libudev-dev`. `mosh` for the Mosh interop tests. |
 | Server integration tests | Docker or Podman for `deploy/docker-compose.dev.yml` (PostgreSQL, Redis, RustFS, Mailpit). Tests that need a service skip when it is unreachable and `LABTERM_TEST_REQUIRE_SERVICES` is unset. |
 | Web cabinet | Node **22.12+** (older Node silently skips the optional Rolldown native binding and `npm run build` fails), `wasm-pack` (`cargo install wasm-pack`) for `npm run wasm`. |
 | Desktop | Node 22 plus the Rust prerequisites; `npm run tauri dev` for a live app. |

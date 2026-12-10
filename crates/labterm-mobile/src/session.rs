@@ -155,6 +155,10 @@ pub struct TerminalOptions {
     /// Log in with the host's admin credential ("Connect as admin").
     #[uniffi(default = false)]
     pub admin: bool,
+    /// An automatic reconnect: no prompts, no sign-in in the browser. When
+    /// one is needed the session fails with kind `needs_user` instead.
+    #[uniffi(default = false)]
+    pub unattended: bool,
 }
 
 /// Connect-stage callbacks routed onto the terminal listener.
@@ -200,6 +204,9 @@ struct Inner {
     input_rx: Mutex<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
     state: Arc<Mutex<SessionState>>,
     closed: tokio::sync::Notify,
+    /// The session ended on purpose: the shell exited with a status (`exit`,
+    /// Ctrl-D) or the user disconnected. Auto reconnect leaves those alone.
+    ended_on_purpose: std::sync::atomic::AtomicBool,
     /// Last title the remote set (what a share announces).
     title: Mutex<Option<String>>,
     /// Set while this terminal is being shared: output is mirrored into it.
@@ -639,6 +646,7 @@ impl SshSession {
             )
             .with_account(account.clone()),
         );
+        conn.set_unattended(options.unattended);
         let (input, input_rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             store,
@@ -654,6 +662,7 @@ impl SshSession {
             input_rx: Mutex::new(Some(input_rx)),
             state,
             closed: tokio::sync::Notify::new(),
+            ended_on_purpose: std::sync::atomic::AtomicBool::new(false),
             title: Mutex::new(None),
             share: Mutex::new(None),
             view: None,
@@ -806,6 +815,7 @@ impl SshSession {
             input_rx: Mutex::new(Some(input_rx)),
             state,
             closed: tokio::sync::Notify::new(),
+            ended_on_purpose: std::sync::atomic::AtomicBool::new(false),
             title: Mutex::new(None),
             share: Mutex::new(None),
             view: Some(view.clone()),
@@ -974,6 +984,15 @@ impl SshSession {
 
     pub fn state(&self) -> SessionState {
         self.inner.state.lock().expect("state poisoned").clone()
+    }
+
+    /// Whether the session ended on purpose (the shell exited with a status,
+    /// or [`Self::disconnect`]) rather than dropping. Auto reconnect only
+    /// brings back sessions for which this is `false`.
+    pub fn ended_on_purpose(&self) -> bool {
+        self.inner
+            .ended_on_purpose
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Current frame.
@@ -1406,6 +1425,9 @@ impl SshSession {
 
     /// Tear the connection down; the object stays usable for `state()`/`snapshot()`.
     pub fn disconnect(&self) {
+        self.inner
+            .ended_on_purpose
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.inner.conn.cancel_prompts();
         self.inner.closed.notify_waiters();
         self.inner.closed.notify_one();
@@ -1926,6 +1948,13 @@ async fn pump(
                         TermEvent::Exit { code, signal } => {
                             if dirty {
                                 inner.listener.on_render();
+                            }
+                            // A status means the shell ended itself; no status
+                            // (a signal, a closed channel) is a drop.
+                            if code.is_some() {
+                                inner
+                                    .ended_on_purpose
+                                    .store(true, std::sync::atomic::Ordering::Relaxed);
                             }
                             return match (code, signal) {
                                 (Some(0), _) | (None, None) => None,
