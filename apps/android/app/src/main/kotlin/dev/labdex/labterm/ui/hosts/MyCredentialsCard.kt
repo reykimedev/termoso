@@ -72,6 +72,7 @@ fun MyCredentialsCard(
     val coroutines = rememberCoroutineScope()
     var load by remember(teamVaultId, scope, targetId) { mutableStateOf<OverlayLoad?>(null) }
     var identityId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
+    var adminId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
     var openIdKeyId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
     var keyId by remember(teamVaultId, scope, targetId) { mutableStateOf<String?>(null) }
     var username by remember(teamVaultId, scope, targetId) { mutableStateOf(teamUsername) }
@@ -107,6 +108,7 @@ fun MyCredentialsCard(
         }.onSuccess { l ->
             load = l
             identityId = l?.current?.identityId
+            adminId = l?.current?.adminIdentityId
             keyId = null
             openIdKeyId = l?.current?.oidcKeyId
             agentForwarding = l?.current?.agentForwarding ?: false
@@ -118,7 +120,10 @@ fun MyCredentialsCard(
     val current = l.current
     // A group, tag or whole vault is filled by the team: keys only there.
     val keysOnly = scope != OVERLAY_SCOPE_HOST
-    val choices = l.identities.filter { !keysOnly || it.sshKeyId != null || it.hasCertificate || it.sshId }
+    val usable = l.identities.filter { !keysOnly || it.sshKeyId != null || it.hasCertificate || it.sshId }
+    // Plain Connect never logs in as admin, so admin credentials get their own picker.
+    val choices = usable.filter { !it.isAdmin || it.id == identityId }
+    val adminChoices = usable.filter { it.isAdmin }
 
     fun run(block: suspend () -> Unit, done: String) {
         busy = true
@@ -173,7 +178,7 @@ fun MyCredentialsCard(
                 ) { Text(stringResource(R.string.overlay_use_again)) }
             }
             val pickedKey = l.bareKeys.firstOrNull { it.id == keyId }
-            if (choices.isEmpty() && l.bareKeys.isEmpty() && l.openIdKeys.isEmpty()) {
+            if (choices.isEmpty() && adminChoices.isEmpty() && l.bareKeys.isEmpty() && l.openIdKeys.isEmpty()) {
                 Text(
                     stringResource(R.string.overlay_nothing_own),
                     style = MaterialTheme.typography.bodySmall,
@@ -204,6 +209,21 @@ fun MyCredentialsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (adminChoices.isNotEmpty() || adminId != null) {
+                Picker(
+                    label = stringResource(R.string.admin_credential),
+                    selected = adminChoices.firstOrNull { it.id == adminId }?.let { i ->
+                        if (i.username.isBlank()) i.label else "${i.label} (${i.username})"
+                    },
+                    options = adminChoices.map { it.id to if (it.username.isBlank()) it.label else "${it.label} (${it.username})" },
+                    onPick = { adminId = it },
+                )
+                Text(
+                    stringResource(R.string.overlay_admin_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (l.openIdKeys.isNotEmpty()) {
                 Picker(
                     label = stringResource(R.string.overlay_openid_key),
@@ -222,7 +242,7 @@ fun MyCredentialsCard(
                     ) { Text(stringResource(R.string.overlay_use_team)) }
                 }
                 Button(
-                    enabled = !busy && (identityId != null || keyId != null || openIdKeyId != null),
+                    enabled = !busy && (identityId != null || keyId != null || openIdKeyId != null || adminId != null),
                     onClick = {
                         val key = l.bareKeys.firstOrNull { it.id == keyId }
                         val user = username.trim()
@@ -233,6 +253,7 @@ fun MyCredentialsCard(
                             scope = scope,
                             targetId = targetId,
                             identityId = identityId,
+                            adminIdentityId = adminId,
                             oidcKeyId = openIdKeyId,
                             agentForwarding = agentForwarding,
                             forwardX11 = forwardX11,
@@ -252,6 +273,7 @@ fun MyCredentialsCard(
                                             sshKeyId = it.id,
                                             sshId = false,
                                             sshIdKeyType = null,
+                                            isAdmin = null,
                                         ),
                                     ).id
                                 }

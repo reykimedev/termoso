@@ -1432,6 +1432,7 @@ impl LabtermApp {
             scope: draft.scope,
             target_id: parse_opt_id(&draft.target_id)?,
             identity_id: parse_opt_id(&draft.identity_id)?,
+            admin_identity_id: parse_opt_id(&draft.admin_identity_id)?,
             oidc_key_id: parse_opt_id(&draft.oidc_key_id)?,
             agent_forwarding: draft.agent_forwarding,
             forward_x11: draft.forward_x11,
@@ -2417,7 +2418,15 @@ impl LabtermApp {
         options: TerminalOptions,
         listener: Arc<dyn SessionListener>,
     ) -> Result<Arc<SshSession>> {
-        let resolved = self.resolve_host_in(&host_id, &vault_id)?;
+        let resolved = if options.admin {
+            self.store
+                .resolve_host_to_connect_as_admin(parse_id(&host_id)?, Some(parse_id(&vault_id)?))?
+        } else {
+            self.resolve_host_in(&host_id, &vault_id)?
+        };
+        if options.admin && matches!(options.transport, Transport::Telnet) {
+            return Err(MobileError::invalid("admin credentials are for SSH"));
+        }
         let protocol = match (options.transport, resolved.telnet.is_some()) {
             (Transport::Telnet, true) => "telnet",
             (Transport::Telnet, false) => {

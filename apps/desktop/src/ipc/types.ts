@@ -537,6 +537,8 @@ export interface HostBadges {
   proxy: boolean;
   /** SSH hosts only; `false` = the first connect confirms the server key. */
   hostKeyTrusted: boolean | null;
+  /** An admin credential is set (yours or the team's): offer "Connect as admin". */
+  adminLogin: boolean;
 }
 
 /** A host's Docker section: a read-only dashboard read over its SSH connection. */
@@ -617,6 +619,8 @@ export interface HostForm {
   /** Certificate pinned here; null = the key's own certificate, if any. */
   sshCertificateId: Uuid | null;
   identityId: Uuid | null;
+  /** Admin credential (an identity marked admin) used only by "Connect as admin". */
+  adminIdentityId?: Uuid | null;
   /** Log in with the account's SSH ID passkeys. */
   sshId: boolean;
   /** Preferred SSH ID key type; null = ED25519 first. */
@@ -993,6 +997,7 @@ export function emptyHostForm(vaultId: Uuid, groupId: Uuid | null): HostForm {
     sshKeyId: null,
     sshCertificateId: null,
     identityId: null,
+    adminIdentityId: null,
     sshId: false,
     sshIdKeyType: null,
     tagIds: [],
@@ -1433,6 +1438,8 @@ export interface IdentityCard {
   hasCertificate: boolean;
   sshId: boolean;
   sshIdKeyType: SshIdKeyType | null;
+  /** Admin credential: used only by "Connect as admin", never by plain Connect. */
+  isAdmin: boolean;
   /** Windows domain for RDP, if set. */
   domain?: string | null;
   /** Limit from the team's access rules; `null` = vault access. */
@@ -1454,6 +1461,8 @@ export interface OverlayCard {
   targetLabel: string | null;
   identityId: Uuid | null;
   identityLabel: string | null;
+  adminIdentityId: Uuid | null;
+  adminIdentityLabel: string | null;
   oidcKeyId: Uuid | null;
   oidcKeyLabel: string | null;
   agentForwarding: boolean;
@@ -1472,6 +1481,7 @@ export interface OverlayForm {
   scope: OverlayScope;
   targetId: Uuid | null;
   identityId: Uuid | null;
+  adminIdentityId?: Uuid | null;
   oidcKeyId: Uuid | null;
   agentForwarding: boolean;
   forwardX11: boolean;
@@ -1491,6 +1501,8 @@ export interface IdentityForm {
   sshCertificateId: Uuid | null;
   sshId: boolean;
   sshIdKeyType: SshIdKeyType | null;
+  /** `undefined`/`null` keeps the stored flag; in a team vault only managers may change it. */
+  isAdmin?: boolean | null;
   /** Windows domain for RDP; omitted keeps the stored one, "" clears it. */
   domain?: string | null;
 }
@@ -2417,6 +2429,8 @@ export interface SessionInfo {
   shell: string | null;
   /** The host's shell integration override; null follows the app setting. */
   shellIntegration: boolean | null;
+  /** Logged in with the host's admin credential (red accent, Admin chip). */
+  admin?: boolean;
 }
 
 export interface SshAlgorithms {
@@ -2474,6 +2488,8 @@ export type OpenTarget =
       vault_id?: Uuid | null;
       /** Which section to open; defaults to SSH (or Mosh when enabled) when the host has one. */
       protocol?: ConnectProtocol | null;
+      /** Log in with the host's admin credential ("Connect as admin"). */
+      admin?: boolean;
     }
   | {
       kind: "serial";

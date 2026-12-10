@@ -11,6 +11,7 @@ const none = {
   gateway: false,
   proxy: false,
   hostKeyTrusted: null,
+  adminLogin: false,
 };
 
 describe("hostFacts", () => {

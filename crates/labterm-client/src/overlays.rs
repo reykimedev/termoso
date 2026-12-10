@@ -31,6 +31,9 @@ pub struct OverlayCard {
     pub identity_label: Option<String>,
     pub oidc_key_id: Option<Uuid>,
     pub oidc_key_label: Option<String>,
+    /// Your own admin credential for "Connect as admin".
+    pub admin_identity_id: Option<Uuid>,
+    pub admin_identity_label: Option<String>,
     pub agent_forwarding: bool,
     pub forward_x11: bool,
     /// The target exists and its team vault is unlocked.
@@ -56,6 +59,9 @@ pub struct OverlayForm {
     pub identity_id: Option<Uuid>,
     #[serde(default)]
     pub oidc_key_id: Option<Uuid>,
+    /// Your own admin credential (flagged admin, same vault as the link).
+    #[serde(default)]
+    pub admin_identity_id: Option<Uuid>,
     #[serde(default)]
     pub agent_forwarding: bool,
     #[serde(default)]
@@ -113,6 +119,10 @@ fn card(store: &Store, o: Entity<HostOverlay>, linked: bool) -> OverlayCard {
         identity_label: label::<Identity>(store, o.data.identity_id, own, |i| i.label.clone()),
         oidc_key_id: o.data.oidc_key_id,
         oidc_key_label: label::<SshKey>(store, o.data.oidc_key_id, own, |k| k.label.clone()),
+        admin_identity_id: o.data.admin_identity_id,
+        admin_identity_label: label::<Identity>(store, o.data.admin_identity_id, own, |i| {
+            i.label.clone()
+        }),
         agent_forwarding: o.data.agent_forwarding,
         forward_x11: o.data.forward_x11,
         linked,
@@ -210,13 +220,28 @@ pub fn save(store: &Store, f: &OverlayForm) -> Result<OverlayCard> {
             }
         }
     }
-    if identity.is_none() && f.oidc_key_id.is_none() {
-        return Err(ClientError::invalid("choose credentials or an OpenID key"));
+    let admin = match f.admin_identity_id {
+        Some(id) => match store.get_in::<Identity>(id, f.vault_id) {
+            Ok(Some(i)) if i.data.is_admin => Some(i),
+            _ => {
+                return Err(ClientError::invalid(
+                    "the admin credential must be marked admin and be in the same vault as the link",
+                ));
+            }
+        },
+        None => None,
+    };
+    if identity.is_none() && f.oidc_key_id.is_none() && admin.is_none() {
+        return Err(ClientError::invalid(
+            "choose credentials, an OpenID key or an admin credential",
+        ));
     }
     let host_scope = f.scope == OVERLAY_SCOPE_HOST;
     if !host_scope
-        && let Some(i) = &identity
-        && !key_based(&i.data)
+        && [&identity, &admin]
+            .into_iter()
+            .flatten()
+            .any(|i| !key_based(&i.data))
     {
         return Err(ClientError::invalid(
             "links to a group, tag or whole vault use keys only; link a single host to use a password",
@@ -241,6 +266,7 @@ pub fn save(store: &Store, f: &OverlayForm) -> Result<OverlayCard> {
         target_id: f.target_id,
         identity_id: f.identity_id,
         oidc_key_id: f.oidc_key_id,
+        admin_identity_id: f.admin_identity_id,
         pinned_address,
         pinned_port,
         pinned_route,
@@ -287,6 +313,7 @@ pub fn confirm(store: &Store, id: Uuid) -> Result<OverlayCard> {
             target_id: o.data.target_id,
             identity_id: o.data.identity_id,
             oidc_key_id: o.data.oidc_key_id,
+            admin_identity_id: o.data.admin_identity_id,
             agent_forwarding: o.data.agent_forwarding,
             forward_x11: o.data.forward_x11,
         },
@@ -367,6 +394,7 @@ mod tests {
             scope: scope.into(),
             target_id: target,
             identity_id: Some(i),
+            admin_identity_id: None,
             oidc_key_id: None,
             agent_forwarding: false,
             forward_x11: false,

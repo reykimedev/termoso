@@ -91,6 +91,8 @@ export interface Group {
 export interface SshConfig {
   port?: number | null;
   identity_id?: Uuid | null;
+  /** Admin credential: only "Connect as admin" uses it. */
+  admin_identity_id?: Uuid | null;
   host_chain_id?: Uuid | null;
   proxy_id?: Uuid | null;
   gateway_id?: Uuid | null;
@@ -121,6 +123,8 @@ export interface Identity {
   ssh_id?: boolean;
   ssh_id_key_type?: string | null;
   totp_secret?: string | null;
+  /** Admin credential: used only by "Connect as admin". */
+  is_admin?: boolean;
   /** Windows domain of the login (RDP). */
   domain?: string | null;
   [k: string]: unknown;
@@ -182,6 +186,7 @@ function mergeSsh(into: SshConfig, from: SshConfig) {
   for (const f of [
     "port",
     "identity_id",
+    "admin_identity_id",
     "host_chain_id",
     "proxy_id",
     "transport_id",
@@ -510,6 +515,7 @@ export function hostForm(id: Uuid) {
     sshKeyId: login.sshKeyId,
     sshCertificateId: login.sshCertificateId,
     identityId: login.identityId,
+    adminIdentityId: ssh?.admin_identity_id ?? null,
     sshId: login.sshId,
     sshIdKeyType: login.sshIdKeyType,
     tagIds: h.data.tag_ids ?? [],
@@ -731,11 +737,18 @@ export function hostSave(f: HostFormIn) {
   const prevSsh = get<SshConfig>(prev?.data.ssh_config_id, "ssh_config");
   let sshId: Uuid | null = prevSsh?.id ?? null;
   if (f.ssh) {
+    const adminId = f.adminIdentityId ?? null;
+    if (adminId) {
+      const a = get<Identity>(adminId, "identity");
+      if (a?.vaultId !== f.vaultId || !a.data.is_admin || !a.data.is_visible)
+        fail("invalid", "the admin credential must be a credential marked admin in this vault");
+    }
     const identityId = inlineIdentity(f.vaultId, prevSsh?.data.identity_id, label, f);
     const ssh: SshConfig = {
       ...(prevSsh?.data ?? {}),
       port: f.port ?? null,
       identity_id: identityId,
+      admin_identity_id: adminId,
       host_chain_id: f.hostChainId,
       proxy_id: f.proxyId,
       gateway_id: f.gatewayId,
@@ -1305,6 +1318,7 @@ export function identityCards(vaultId: Uuid | null) {
         hasCertificate: !!i.data.ssh_certificate_id,
         sshId: !!i.data.ssh_id,
         sshIdKeyType: i.data.ssh_id_key_type ?? null,
+        isAdmin: !!i.data.is_admin,
         domain: i.data.domain ?? null,
         access: acl.itemAccess(rules, i.vaultId, i.id) ?? null,
         updatedAt: i.updatedAt,
@@ -1319,10 +1333,19 @@ export function identitySave(
     vaultId: Uuid;
     label: string;
     domain?: string | null;
+    isAdmin?: boolean | null;
   },
 ) {
   const prev = f.id ? require<Identity>(f.id, "identity") : null;
   if (prev) acl.checkItem(prev.vaultId, prev.id, "edit");
+  const wasAdmin = !!prev?.data.is_admin;
+  const isAdmin = f.isAdmin ?? wasAdmin;
+  if (isAdmin !== wasAdmin) {
+    // End-to-end encrypted, so the server can't check this: every client refuses it the same way.
+    const v = vault(f.vaultId);
+    if (v.kind === "team" && v.role !== "manager")
+      fail("forbidden", "only vault managers can mark a credential as admin");
+  }
   const data: Identity = {
     ...(prev?.data ?? {}),
     label: f.label.trim() || f.username.trim(),
@@ -1340,6 +1363,8 @@ export function identitySave(
         ? (prev?.data.domain ?? null)
         : f.domain.trim() || null,
   };
+  if (isAdmin) data.is_admin = true;
+  else delete data.is_admin;
   const e = put<Identity>("identity", f.vaultId, prev?.id ?? null, data);
   return (
     identityCards(e.vaultId).find((c) => c.id === e.id) ??
