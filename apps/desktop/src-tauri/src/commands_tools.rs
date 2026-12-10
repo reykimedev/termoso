@@ -425,6 +425,27 @@ pub async fn key_rename(state: State<'_, AppState>, id: Uuid, label: String) -> 
     keychain::rename(&*state.store()?, id, &label)
 }
 
+/// Save a key's uses, tags, colour, icon and notes.
+#[tauri::command]
+pub async fn key_organize(
+    state: State<'_, AppState>,
+    id: Uuid,
+    form: labterm_client::keyorg::KeyOrganizeForm,
+) -> Result<KeyCard> {
+    labterm_client::keyorg::organize(&*state.store()?, id, &form)
+}
+
+/// The Keychain list: matching keys grouped, plus the use chips.
+#[tauri::command]
+pub async fn keychain_view(
+    state: State<'_, AppState>,
+    vault_id: Option<Uuid>,
+    query: String,
+    group_by: labterm_client::keyorg::GroupBy,
+) -> Result<labterm_client::keyorg::KeychainView> {
+    labterm_client::keyorg::view(&*state.store()?, vault_id, &query, group_by)
+}
+
 #[tauri::command]
 pub async fn key_change_passphrase(
     state: State<'_, AppState>,

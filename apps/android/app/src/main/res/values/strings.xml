@@ -1400,7 +1400,6 @@
     <string name="files_locked_root_summary">Unlock Labterm to browse SFTP hosts</string>
     <string name="files_unlock_labterm_first">Unlock Labterm first</string>
     <string name="files_host_no_longer_exists">This host no longer exists in Labterm</string>
-    <string name="web_item_gone">This web link no longer exists in Labterm</string>
     <string name="files_connection_timed_out">Connection timed out</string>
     <string name="files_host_key_needs_confirmation">Connect to %1$s from Labterm once to confirm its host key</string>
     <string name="files_host_needs_credentials">%1$s asks for a password. Connect from Labterm and choose to remember it</string>

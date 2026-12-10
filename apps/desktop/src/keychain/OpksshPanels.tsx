@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -277,7 +277,10 @@ export function OpksshEditPanel({
   onSetupHost,
   onManageProviders,
   onClose,
+  organize,
 }: {
+  /** The Organize section (uses, tags, colour, notes). */
+  organize?: ReactNode;
   card: KeyCard;
   vaultName: string;
   busy: boolean;
@@ -324,6 +327,7 @@ export function OpksshEditPanel({
         </Typography>
       </SectionCard>
       <SignInCard keyId={card.id} />
+      {organize}
       <SectionCard
         title={tr("Sign in with")}
         action={

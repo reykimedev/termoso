@@ -352,6 +352,8 @@ pub fn run() {
             commands_tools::key_setup_opkssh_on_host,
             commands_tools::key_copy_to_vault,
             commands_tools::key_rename,
+            commands_tools::key_organize,
+            commands_tools::keychain_view,
             commands_tools::key_change_passphrase,
             commands_tools::key_remember_passphrase,
             commands_tools::key_public,

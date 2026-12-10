@@ -120,6 +120,9 @@ import type {
   IssuedCertificate,
   IssuedCertificateList,
   KeyCard,
+  KeychainView,
+  KeyGroupBy,
+  KeyOrganizeForm,
   OidcKeyOptions,
   OidcProvider,
   RestrictedGroup,
@@ -663,6 +666,12 @@ export const vaultTransfer = (request: TransferRequest) =>
 export const keyCopyToVault = (id: Uuid, vaultId: Uuid, moveKey: boolean) =>
   invoke<KeyCard>("key_copy_to_vault", { id, vaultId, moveKey });
 export const keyRename = (id: Uuid, label: string) => invoke<KeyCard>("key_rename", { id, label });
+/** Save a key's uses, tags, colour, icon and notes. */
+export const keyOrganize = (id: Uuid, form: KeyOrganizeForm) =>
+  invoke<KeyCard>("key_organize", { id, form });
+/** The Keychain list: matching keys grouped, plus the use chips. */
+export const keychainView = (vaultId: Uuid | null, query: string, groupBy: KeyGroupBy) =>
+  invoke<KeychainView>("keychain_view", { vaultId, query, groupBy });
 export const keyChangePassphrase = (args: {
   id: Uuid;
   current: string | null;

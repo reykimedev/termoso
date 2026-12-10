@@ -29,6 +29,12 @@ class SshIdAttachableTest {
         securityKey = securityKey,
         access = null,
         updatedAt = 0,
+        uses = listOf("ssh"),
+        forLogin = true,
+        tagIds = emptyList(),
+        color = null,
+        icon = null,
+        notes = "",
     )
 
     @Test

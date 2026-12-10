@@ -1249,8 +1249,55 @@ export interface KeyCard {
   securityKey: SecurityKeyInfo | null;
   /** Limit from the team's access rules; `null` = vault access. */
   access: ItemAccess | null;
+  /** What the key is for: `ssh`, `git`, `sign`, `auto` or the user's own labels. Never empty. */
+  uses: string[];
+  /** Offered in host and credential pickers (uses include `ssh`). */
+  forLogin: boolean;
+  /** Tags of the key's vault (the same tags hosts carry). */
+  tagIds: Uuid[];
+  /** `#rrggbb` tile colour; `null` = theme colour. */
+  color: string | null;
+  /** Icon, same values as a host's; `null` = by key type. */
+  icon: string | null;
+  notes: string;
   updatedAt: string;
   dirty: boolean;
+}
+
+/** Built-in key uses, in display order. Anything else is a label the user added. */
+export const KEY_USES = ["ssh", "git", "sign", "auto"] as const;
+
+/** What the key panel's Organize section saves. */
+export interface KeyOrganizeForm {
+  uses: string[];
+  tagIds: Uuid[];
+  color: string | null;
+  icon: string | null;
+  notes: string;
+}
+
+export type KeyGroupBy = "use" | "tag" | "type" | "none";
+
+export interface KeyGroup {
+  /** `use:ssh`, `tag:<id>`, `tag:` (no tag), `type:openid`, `none`. */
+  key: string;
+  title: string;
+  color: string | null;
+  ids: Uuid[];
+}
+
+export interface KeyUseCount {
+  value: string;
+  label: string;
+  count: number;
+  builtin: boolean;
+}
+
+/** The Keychain list as the core groups it. */
+export interface KeychainView {
+  groups: KeyGroup[];
+  uses: KeyUseCount[];
+  matched: number;
 }
 
 /** What a team access rule leaves of a key or credential: use it (`connect`) or see it (`read`). */

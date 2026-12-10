@@ -428,18 +428,32 @@ pub fn group(
     out
 }
 
+/// One filter chip: a use and how many keys carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UseCount {
+    /// Stored value (`ssh`, `git`, … or the custom label).
+    pub value: String,
+    /// Display name.
+    pub label: String,
+    pub count: usize,
+    pub builtin: bool,
+}
+
 /// Every use in a vault's keys with its count, built-ins first (always
 /// listed, even at zero), then custom labels A to Z: the filter chips.
-pub fn use_counts(keys: &[KeyCard]) -> Vec<(String, String, usize)> {
+pub fn use_counts(keys: &[KeyCard]) -> Vec<UseCount> {
     let mut custom: BTreeMap<String, (String, usize)> = BTreeMap::new();
-    let mut out: Vec<(String, String, usize)> = KEY_USES
+    let mut out: Vec<UseCount> = KEY_USES
         .iter()
-        .map(|b| {
-            let n = keys
+        .map(|b| UseCount {
+            value: b.to_string(),
+            label: use_label(b),
+            count: keys
                 .iter()
                 .filter(|k| k.uses.iter().any(|u| u == b))
-                .count();
-            (b.to_string(), use_label(b), n)
+                .count(),
+            builtin: true,
         })
         .collect();
     for k in keys {
@@ -450,8 +464,46 @@ pub fn use_counts(keys: &[KeyCard]) -> Vec<(String, String, usize)> {
                 .1 += 1;
         }
     }
-    out.extend(custom.into_values().map(|(u, n)| (u.clone(), u, n)));
+    out.extend(custom.into_values().map(|(u, count)| UseCount {
+        value: u.clone(),
+        label: u,
+        count,
+        builtin: false,
+    }));
     out
+}
+
+/// What the Keychain list shows: the matching keys in groups, and the use
+/// chips (counted over all keys, not only the matches).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeychainView {
+    pub groups: Vec<KeyGroup>,
+    pub uses: Vec<UseCount>,
+    /// Keys matching the query.
+    pub matched: usize,
+}
+
+/// [`filter`] and [`group`] over a vault's keys.
+pub fn view(
+    store: &Store,
+    vault_id: Option<Uuid>,
+    query: &str,
+    by: GroupBy,
+) -> Result<KeychainView> {
+    let keys = crate::keychain::keys_list(store, vault_id)?;
+    let tag_rows: Vec<(Uuid, String, Option<String>)> = store
+        .list::<Tag>(vault_id)?
+        .into_iter()
+        .map(|t| (t.id, t.data.label, t.data.color))
+        .collect();
+    let labels: BTreeMap<Uuid, String> = tag_rows.iter().map(|(i, l, _)| (*i, l.clone())).collect();
+    let shown = filter(&keys, query, &labels);
+    Ok(KeychainView {
+        groups: group(&shown, by, &tag_rows),
+        uses: use_counts(&keys),
+        matched: shown.len(),
+    })
 }
 
 #[cfg(test)]
@@ -718,6 +770,31 @@ mod tests {
     }
 
     #[test]
+    fn view_groups_matches_and_counts_all() {
+        let (s, v) = store();
+        let a = key(&s, v, "alpha");
+        key(&s, v, "beta");
+        let t = tag(&s, v, "work");
+        organize(
+            &s,
+            a,
+            &KeyOrganizeForm {
+                uses: vec!["git".into()],
+                tag_ids: vec![t],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let all = view(&s, Some(v), "", GroupBy::Use).unwrap();
+        assert_eq!(all.matched, 2);
+        assert_eq!(all.groups.len(), 2);
+        let some = view(&s, Some(v), "#work", GroupBy::Tag).unwrap();
+        assert_eq!(some.matched, 1);
+        assert_eq!(some.groups[0].title, "#work");
+        assert_eq!(some.uses[1].count, 1);
+    }
+
+    #[test]
     fn badges_and_counts() {
         let keys = vec![
             card("a", "ssh-ed25519", &[], vec![]),
@@ -728,8 +805,9 @@ mod tests {
         assert_eq!(type_badge(&keys[1]), "P384");
         assert_eq!(type_badge(&keys[2]), "RSA");
         let counts = use_counts(&keys);
-        assert_eq!(counts[0], ("ssh".into(), "SSH login".into(), 1));
-        assert_eq!(counts[2], ("sign".into(), "Signing".into(), 1));
-        assert_eq!(counts.last().unwrap().2, 2);
+        assert_eq!((counts[0].value.as_str(), counts[0].count), ("ssh", 1));
+        assert_eq!((counts[2].label.as_str(), counts[2].count), ("Signing", 1));
+        let last = counts.last().unwrap();
+        assert_eq!((last.count, last.builtin), (2, false));
     }
 }

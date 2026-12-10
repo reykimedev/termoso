@@ -4,6 +4,7 @@
 // references the target vault cannot see are dropped.
 import * as acl from "./acl";
 import * as policy from "./policy";
+import { tagsInVault } from "./keyorg";
 import { fail } from "./errors";
 import {
   type Identity,
@@ -53,9 +54,11 @@ export function keyCopyToVault(id: Uuid, vaultId: Uuid, mv: boolean) {
   const cert = certificateOf(e);
   // Providers are per vault: the copy uses the target vault's default.
   const oidc = e.data.oidc as Record<string, unknown> | undefined;
+  const tagIds = tagsInVault(e.data.tag_ids as Uuid[] | undefined, vaultId);
   const copy = put<SshKey>("ssh_key", vaultId, null, {
     ...e.data,
     ...(oidc ? { oidc: { ...oidc, provider_id: null } } : {}),
+    ...(e.data.tag_ids ? { tag_ids: tagIds } : {}),
   });
   if (cert)
     put<SshCertificate>("ssh_certificate", vaultId, null, {
