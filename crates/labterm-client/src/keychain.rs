@@ -1599,6 +1599,7 @@ mod tests {
                 ssh_certificate_id: None,
                 ssh_id: false,
                 ssh_id_key_type: None,
+                domain: None,
             },
         )
         .unwrap()
