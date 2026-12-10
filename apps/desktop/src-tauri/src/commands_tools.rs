@@ -2366,6 +2366,20 @@ pub async fn team_vault_remove_access<R: Runtime>(
     team::remove_vault_access(&app, vault_id, user_id).await
 }
 
+/// Our suite 1 vaults that can move to CNSA 2.0 keys.
+#[tauri::command]
+pub async fn vault_upgrades<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<labterm_core::vault_seal::VaultUpgrade>> {
+    team::vault_upgrades(&app).await
+}
+
+/// Move a vault to CNSA 2.0 keys: new key, every item re-encrypted.
+#[tauri::command]
+pub async fn vault_upgrade<R: Runtime>(app: AppHandle<R>, vault_id: Uuid) -> Result<()> {
+    team::upgrade_vault(&app, vault_id).await
+}
+
 #[tauri::command]
 pub async fn team_vault_rotate_key<R: Runtime>(app: AppHandle<R>, vault_id: Uuid) -> Result<()> {
     team::rotate_vault_key(&app, vault_id).await

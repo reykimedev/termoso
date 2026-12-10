@@ -250,22 +250,37 @@ pub async fn security_event(
 pub async fn create_personal_vault(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
-    sealed_key: &str,
+    keys: &labterm_proto::auth::AccountKeysUpload,
 ) -> ApiResult<Uuid> {
-    let vault_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO vaults (id, kind, owner_id, name) VALUES ($1, 'personal', $2, 'Personal')",
+    // A suite 2 personal vault key is bound to the vault id, so the client
+    // picks it; a suite 1 key is not, and the server may.
+    let suite = crate::routes::vaults::sealed_suite(&keys.personal_vault_sealed_key)?;
+    let vault_id = match (suite, keys.personal_vault_id) {
+        (_, Some(id)) => id,
+        (2, None) => {
+            return Err(Error::bad_request(
+                "personal_vault_id is required with a suite 2 personal vault key",
+            ));
+        }
+        (_, None) => Uuid::new_v4(),
+    };
+    let inserted = sqlx::query(
+        "INSERT INTO vaults (id, kind, owner_id, name, suite) VALUES ($1, 'personal', $2, 'Personal', $3) ON CONFLICT (id) DO NOTHING",
     )
     .bind(vault_id)
     .bind(user_id)
+    .bind(suite as i16)
     .execute(&mut **tx)
     .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(Error::conflict("A vault with this id already exists"));
+    }
     sqlx::query(
         "INSERT INTO vault_members (vault_id, user_id, role, sealed_key, key_version, added_by) VALUES ($1, $2, 'manager', $3, 1, $2)",
     )
     .bind(vault_id)
     .bind(user_id)
-    .bind(sealed_key)
+    .bind(&keys.personal_vault_sealed_key)
     .execute(&mut **tx)
     .await?;
     Ok(vault_id)

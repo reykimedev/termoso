@@ -86,17 +86,22 @@ async fn new_accounts_get_suite2_keys_in_both_copies() {
     assert_eq!(local_fingerprint(&second), fp);
 }
 
-#[tokio::test]
-async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
-    let s = server_or_skip!();
-    let email = unique_email("s2old");
-
-    // Register the way clients did before suite 2: 32-byte secrets.
+/// Register the way clients did before suite 2: a 32-byte secret, a
+/// suite 1 personal vault. Returns the account KEK, the key pair and the
+/// old client's signed-in API (which never adds suite 2 keys).
+async fn register_old_client(
+    s: &common::TestServer,
+    email: &str,
+) -> (
+    SymmetricKey,
+    KeyPair,
+    std::sync::Arc<labterm_core::api::ApiClient>,
+) {
     let api = s.api();
     let (request, state) = opaque::client_registration_start(PASSWORD.as_bytes()).unwrap();
     let start = api
         .register_start(&RegisterStartRequest {
-            email: email.clone(),
+            email: email.to_owned(),
             opaque_request: request,
             turnstile_token: None,
         })
@@ -105,7 +110,7 @@ async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
     let out = opaque::client_registration_finish(
         state,
         PASSWORD.as_bytes(),
-        &email,
+        email,
         &start.opaque_response,
     )
     .unwrap();
@@ -115,33 +120,48 @@ async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
     let secret = SymmetricKey::from_bytes(pair.secret_bytes());
     let recovery = RecoveryKey::generate();
     let store = s.store();
-    api.register_finish(&RegisterFinishRequest {
-        email: email.clone(),
-        opaque_upload: out.upload_b64,
-        display_name: None,
-        device: common::device("old client", &store),
-        keys: AccountKeysUpload {
-            public_key: pair.public_b64(),
-            wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)
+    let resp = api
+        .register_finish(&RegisterFinishRequest {
+            email: email.to_owned(),
+            opaque_upload: out.upload_b64,
+            display_name: None,
+            device: common::device("old client", &store),
+            keys: AccountKeysUpload {
+                public_key: pair.public_b64(),
+                wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)
+                    .unwrap(),
+                recovery_wrapped_private_key: aead::wrap_key(
+                    &recovery.kek().unwrap(),
+                    &Aad::recovery_private_key(),
+                    &secret,
+                )
                 .unwrap(),
-            recovery_wrapped_private_key: aead::wrap_key(
-                &recovery.kek().unwrap(),
-                &Aad::recovery_private_key(),
-                &secret,
-            )
-            .unwrap(),
-            recovery_verifier: recovery.verifier_b64().unwrap(),
-            personal_vault_sealed_key: sealed::seal_vault_key_self(
-                &pair,
-                &SymmetricKey::generate(),
-            )
-            .unwrap(),
-        },
-        invite_token: None,
-        sso_session: None,
-    })
-    .await
-    .unwrap();
+                recovery_verifier: recovery.verifier_b64().unwrap(),
+                personal_vault_sealed_key: sealed::seal_vault_key_self(
+                    &pair,
+                    &SymmetricKey::generate(),
+                )
+                .unwrap(),
+                personal_vault_id: None,
+            },
+            invite_token: None,
+            sso_session: None,
+        })
+        .await
+        .unwrap();
+    let labterm_proto::auth::AuthResponse::Authenticated(session) = resp else {
+        panic!("registration did not sign in");
+    };
+    api.set_token(Some(session.token));
+    (kek, pair, api)
+}
+
+#[tokio::test]
+async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
+    let s = server_or_skip!();
+    let email = unique_email("s2old");
+
+    let (kek, pair, _) = register_old_client(s, &email).await;
 
     // The next sign-in adds the seed, re-wraps and publishes.
     let d = login(s, &email, PASSWORD).await;
@@ -274,4 +294,199 @@ async fn team_vaults_start_in_suite2() {
 
 fn sealed_len(b64: &str) -> usize {
     labterm_crypto::encoding::unb64(b64).unwrap().len()
+}
+
+/// CNSA 2.0 step 4c: a new account's personal vault is suite 2 from the
+/// start (its key self-sealed under the seed, bound to a client-chosen id).
+#[tokio::test]
+async fn new_accounts_get_a_suite2_personal_vault() {
+    let s = server_or_skip!();
+    let (d, _) = register(s, &unique_email("s2-personal"), PASSWORD).await;
+    let id = d.personal_vault();
+    let v = d.api.vault(id).await.unwrap();
+    assert_eq!(v.suite, 2);
+    assert_eq!(sealed_len(v.sealed_key.as_deref().unwrap()), 81);
+    assert!(d.store.vault(id).unwrap().unlocked);
+    assert!(
+        labterm_core::vault_seal::upgrades(&d.api, &d.store)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing left to upgrade"
+    );
+}
+
+/// CNSA 2.0 step 4c: an old suite 1 personal vault is listed for upgrade
+/// once the account has its seed; the upgrade moves it to suite 2 with a new
+/// key, and every item is re-encrypted under it (envelope v2) and pushed,
+/// so another device reads it.
+#[tokio::test]
+async fn old_personal_vaults_upgrade_to_suite2() {
+    use labterm_core::model::Host;
+    use labterm_core::store::EntityFilter;
+    use labterm_core::sync::{SyncEngine, SyncOptions};
+    use labterm_core::vault_seal;
+
+    let s = server_or_skip!();
+    let email = unique_email("s2-upgrade");
+    register_old_client(s, &email).await;
+    let d = login(s, &email, PASSWORD).await;
+    let id = d.personal_vault();
+    assert_eq!(d.api.vault(id).await.unwrap().suite, 1);
+
+    let host = d
+        .store
+        .insert(
+            id,
+            &Host {
+                label: "web".into(),
+                address: "web.example.com".into(),
+                ..Host::default()
+            },
+        )
+        .unwrap();
+    let engine = SyncEngine::new(d.api.clone(), d.store.clone(), SyncOptions::default());
+    engine.sync_once().await.unwrap();
+
+    let ups = vault_seal::upgrades(&d.api, &d.store).await.unwrap();
+    assert_eq!(ups.len(), 1);
+    assert!(ups[0].personal && ups[0].ready() && ups[0].vault_id == id);
+
+    vault_seal::upgrade(&d.api, &d.store, id).await.unwrap();
+    account::refresh_vaults(&d.api, &d.store).await.unwrap();
+    let v = d.api.vault(id).await.unwrap();
+    assert_eq!((v.suite, v.key_version), (2, 2));
+    assert_eq!(sealed_len(v.sealed_key.as_deref().unwrap()), 81);
+
+    let row = d
+        .store
+        .rows(&EntityFilter {
+            vault_id: Some(id),
+            kind: None,
+            include_deleted: false,
+        })
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == host)
+        .unwrap();
+    assert_eq!(row.key_version, 2);
+    assert_eq!(
+        labterm_crypto::encoding::unb64(&row.data).unwrap()[0],
+        0x02,
+        "re-encrypted in envelope v2"
+    );
+    engine.sync_once().await.unwrap();
+    assert!(
+        vault_seal::upgrades(&d.api, &d.store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Another device gets the suite 2 key and reads the re-encrypted item.
+    let other = login(s, &email, PASSWORD).await;
+    SyncEngine::new(
+        other.api.clone(),
+        other.store.clone(),
+        SyncOptions::default(),
+    )
+    .sync_once()
+    .await
+    .unwrap();
+    let hosts = other.store.list::<Host>(Some(id)).unwrap();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0].data.label, "web");
+}
+
+/// A team vault waits for members who have no suite 2 keys yet.
+#[tokio::test]
+async fn team_vault_upgrade_waits_for_old_clients() {
+    use labterm_core::vault_seal;
+    use labterm_proto::team::{CreateInviteRequest, CreateTeamRequest, TeamRole};
+    use labterm_proto::vault::{CreateVaultRequest, VaultMemberUpsert, VaultRole};
+
+    let s = server_or_skip!();
+    let alice_email = unique_email("s2-wait-a");
+    let bob_email = unique_email("s2-wait-b");
+    let (a, _) = register(s, &alice_email, PASSWORD).await;
+    let (_, bob_pair, bob) = register_old_client(s, &bob_email).await;
+    s.verify_email_if_mail(&alice_email, &a.store.account_secrets().unwrap().token)
+        .await;
+    s.verify_email_if_mail(&bob_email, bob.token().as_deref().unwrap())
+        .await;
+    let alice = a.store.account().unwrap().unwrap();
+    let team = a
+        .api
+        .create_team(&CreateTeamRequest {
+            name: "Mixed".into(),
+        })
+        .await
+        .unwrap();
+    let invite = a
+        .api
+        .create_invite(
+            team.id,
+            &CreateInviteRequest {
+                email: bob_email.clone(),
+                role: TeamRole::Member,
+                role_id: None,
+                vault_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    // Bob accepts from his old client, so he still has no suite 2 keys.
+    bob.accept_invite(invite.url.rsplit('/').next().unwrap())
+        .await
+        .unwrap();
+    let bob_id = bob.account().await.unwrap().user.id;
+
+    // A suite 1 team vault, as made before step 4b.
+    let key = SymmetricKey::generate();
+    let vault = a
+        .api
+        .create_team_vault(
+            team.id,
+            &CreateVaultRequest {
+                id: None,
+                name: "Old".into(),
+                members: vec![
+                    VaultMemberUpsert {
+                        user_id: alice.user_id,
+                        role: VaultRole::Manager,
+                        sealed_key: sealed::seal_vault_key(
+                            a.store.account_secrets().unwrap().private_key.public(),
+                            &key,
+                        )
+                        .unwrap(),
+                    },
+                    VaultMemberUpsert {
+                        user_id: bob_id,
+                        role: VaultRole::Editor,
+                        sealed_key: sealed::seal_vault_key(bob_pair.public(), &key).unwrap(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(vault.suite, 1);
+    account::refresh_vaults(&a.api, &a.store).await.unwrap();
+
+    let ups = vault_seal::upgrades(&a.api, &a.store).await.unwrap();
+    let up = ups.iter().find(|u| u.vault_id == vault.id).unwrap();
+    assert_eq!(up.waiting_for, vec![bob_email.clone()]);
+    assert!(!up.ready());
+    let err = vault_seal::upgrade(&a.api, &a.store, vault.id).await;
+    assert!(err.is_err(), "no suite 2 key for Bob yet");
+    assert_eq!(a.api.vault(vault.id).await.unwrap().suite, 1);
+
+    // Bob signs in with an updated app: the vault can move.
+    login(s, &bob_email, PASSWORD).await;
+    let ups = vault_seal::upgrades(&a.api, &a.store).await.unwrap();
+    assert!(ups.iter().find(|u| u.vault_id == vault.id).unwrap().ready());
+    vault_seal::upgrade(&a.api, &a.store, vault.id)
+        .await
+        .unwrap();
+    assert_eq!(a.api.vault(vault.id).await.unwrap().suite, 2);
 }

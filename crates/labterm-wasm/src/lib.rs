@@ -213,9 +213,11 @@ pub struct NewAccountKeys {
     pub recovery_wrapped_private_key: String,
     /// Recovery verifier, base64.
     pub recovery_verifier: String,
-    /// Personal vault key in a self-authenticated envelope (see
-    /// `labterm_crypto::sealed::seal_vault_key_self`).
+    /// Personal vault key sealed to the account's own suite 2 seed, bound to
+    /// `personal_vault_id` (see `labterm_crypto::sealed::seal_vault_key_self_v2`).
     pub personal_vault_sealed_key: String,
+    /// Id of the new personal vault (client-chosen: the sealed key names it).
+    pub personal_vault_id: String,
     /// 24-word recovery phrase — show once, never store.
     pub recovery_phrase: String,
     /// Account private key, base64 (session memory only).
@@ -232,6 +234,7 @@ export interface NewAccountKeys {
   recoveryWrappedPrivateKey: string;
   recoveryVerifier: string;
   personalVaultSealedKey: string;
+  personalVaultId: string;
   recoveryPhrase: string;
   privateKey: string;
   personalVaultKey: string;
@@ -251,9 +254,23 @@ export interface GeneratedKeyPair {
 }
 "#;
 
-/// Generate a fresh account key set from the OPAQUE export key.
+/// Generate a fresh account key set from the OPAQUE export key, with a
+/// suite 2 personal vault `personal_vault_id` (a fresh UUID the caller
+/// picks, e.g. `crypto.randomUUID()`).
 #[wasm_bindgen(unchecked_return_type = "NewAccountKeys")]
-pub fn create_account_keys(export_key: &str) -> Result<JsValue, WasmError> {
+pub fn create_account_keys(
+    export_key: &str,
+    personal_vault_id: &str,
+) -> Result<JsValue, WasmError> {
+    // The sealed key is bound to the id as the server spells it.
+    let canonical = personal_vault_id.len() == 36
+        && personal_vault_id.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
+        });
+    if !canonical {
+        return Err(WasmError::new("personal_vault_id must be a lowercase UUID"));
+    }
     let kek = account_kek(export_key)?;
     let mut secret = AccountSecret {
         key_pair: KeyPair::generate(),
@@ -273,8 +290,13 @@ pub fn create_account_keys(export_key: &str) -> Result<JsValue, WasmError> {
             .wrap(&recovery_kek, &Aad::recovery_private_key())
             .map_err(js_err)?,
         recovery_verifier: recovery.verifier_b64().map_err(js_err)?,
-        personal_vault_sealed_key: sealed::seal_vault_key_self(&secret.key_pair, &vault_key)
-            .map_err(js_err)?,
+        personal_vault_sealed_key: sealed::seal_vault_key_self_v2(
+            &secret,
+            personal_vault_id,
+            &vault_key,
+        )
+        .map_err(js_err)?,
+        personal_vault_id: personal_vault_id.to_owned(),
         recovery_phrase: recovery.phrase(),
         private_key: secret_b64(&secret),
         personal_vault_key: vault_key.to_b64(),

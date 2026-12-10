@@ -324,7 +324,7 @@ export async function rotateVaultKey(a: Record<string, unknown>): Promise<null> 
  * A new vault key sealed to every member who holds one; pending members wait for a manager. The
  * vault refresh that follows installs it and marks the vault's rows to be pushed under it.
  */
-async function rotateWith(v: VaultRec): Promise<void> {
+async function rotateWith(v: VaultRec, onlyToSuite2 = false): Promise<void> {
   if (!v.key) fail("invalid", "you need the vault key to rotate it");
   await loadWasm();
   const mine = me();
@@ -340,6 +340,10 @@ async function rotateWith(v: VaultRec): Promise<void> {
     v.kind === "personal" ? 1 : await vaultSuite(v.id),
     list.every((m) => m.kem_public_key) ? 2 : 1,
   );
+  const target = v.kind === "personal" ? (w.own_kem_public_key(mine.privateKey) ? 2 : 1) : suite;
+  if (onlyToSuite2 && target < 2) {
+    fail("invalid", "every member needs an updated Labterm app before this vault can be upgraded");
+  }
   // A personal vault only takes a key sealed with the account key itself.
   const seal = (m: Keys) =>
     v.kind === "personal"
@@ -349,6 +353,56 @@ async function rotateWith(v: VaultRec): Promise<void> {
     base_key_version: v.key_version,
     members: list.map((m) => ({ user_id: m.user_id, sealed_key: seal(m) })),
   });
+}
+
+// ── CNSA 2.0 upgrade (docs/CNSA2.md), as labterm_core::vault_seal::upgrades / upgrade ──────────
+
+interface RemoteVault {
+  id: Uuid;
+  kind: "personal" | "team";
+  name: string;
+  my_role: VaultRole;
+  sealed_key?: string | null;
+  suite?: number;
+}
+
+/** Our suite 1 vaults that we may move to suite 2: the personal vault and team vaults we manage. */
+async function vaultUpgrades(): Promise<
+  { vaultId: Uuid; name: string; personal: boolean; waitingFor: string[] }[]
+> {
+  if (!s().account) return [];
+  await loadWasm();
+  const mine = me();
+  const out = [];
+  for (const v of (await api<{ vaults: RemoteVault[] }>("GET", "vaults")).vaults) {
+    if ((v.suite ?? 1) >= 2 || !v.sealed_key) continue;
+    const personal = v.kind === "personal";
+    if (!personal && v.my_role !== "manager") continue;
+    let waitingFor: string[] = [];
+    if (personal) {
+      if (!w.own_kem_public_key(mine.privateKey)) waitingFor = ["you"];
+    } else {
+      const list = (
+        await api<{
+          members: (Keys & { email: string; display_name?: string | null; pending?: boolean })[];
+        }>("GET", `vaults/${enc(v.id)}/members`)
+      ).members;
+      waitingFor = list
+        .filter((m) => !m.pending && !m.kem_public_key)
+        .map((m) => (m.display_name?.trim() ? m.display_name : m.email));
+    }
+    out.push({ vaultId: v.id, name: v.name, personal, waitingFor });
+  }
+  return out;
+}
+
+/** Move a vault to suite 2: sync first so every row is here, rotate, then re-encrypt and push. */
+async function upgradeVault(a: Record<string, unknown>): Promise<null> {
+  const v = teamVault(a.vaultId);
+  await account.syncNow();
+  await rotateWith(v, true);
+  await refresh();
+  return null;
 }
 
 // ── the rest is the REST API as is ──────────────────────────────────────────
@@ -423,6 +477,8 @@ export const handlers: Record<string, Handler> = {
   team_vault_set_access: setVaultAccess,
   team_vault_remove_access: removeVaultAccess,
   team_vault_rotate_key: rotateVaultKey,
+  vault_upgrades: vaultUpgrades,
+  vault_upgrade: upgradeVault,
 
   team_devices: (a) => api("GET", `${team(a)}/devices`),
   team_approve_device: async (a) => {

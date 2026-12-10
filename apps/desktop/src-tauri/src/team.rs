@@ -756,6 +756,25 @@ async fn rotate_with(api: &ApiClient, state: &AppState, vault_id: Uuid) -> Resul
     Ok(())
 }
 
+/// Our suite 1 vaults that can move to CNSA 2.0 keys (`docs/CNSA2.md`).
+pub async fn vault_upgrades<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<Vec<vault_seal::VaultUpgrade>> {
+    let api = api(app).await?;
+    let state = app.state::<AppState>();
+    Ok(vault_seal::upgrades(&api, &*state.store()?).await?)
+}
+
+/// Move a vault to suite 2: pull first so every item is here to be
+/// re-encrypted, rotate, then the refresh re-encrypts and pushes.
+pub async fn upgrade_vault<R: Runtime>(app: &AppHandle<R>, vault_id: Uuid) -> Result<()> {
+    crate::account::sync_now(app).await?;
+    let api = api(app).await?;
+    let state = app.state::<AppState>();
+    vault_seal::upgrade(&api, &*state.store()?, vault_id).await?;
+    refresh(app).await
+}
+
 // ───────────────────────── 0.9.1 enterprise ─────────────────────────
 
 pub async fn idp<R: Runtime>(app: &AppHandle<R>, team_id: Uuid) -> Result<proto::TeamIdpResponse> {

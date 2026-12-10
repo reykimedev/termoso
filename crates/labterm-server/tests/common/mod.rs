@@ -966,6 +966,7 @@ impl FreshKeys {
                 &self.personal_vault_key,
             )
             .expect("seal"),
+            personal_vault_id: None,
         }
     }
 }

@@ -299,12 +299,13 @@ export async function register(form: {
     const upload = out.upload;
     const exportKey = out.export_key;
     out.free();
-    const keys = w.create_account_keys(exportKey) as {
+    const keys = w.create_account_keys(exportKey, crypto.randomUUID()) as {
       publicKey: string;
       wrappedPrivateKey: string;
       recoveryWrappedPrivateKey: string;
       recoveryVerifier: string;
       personalVaultSealedKey: string;
+      personalVaultId: string;
       recoveryPhrase: string;
     };
     const name = form.displayName?.trim();
@@ -320,6 +321,7 @@ export async function register(form: {
         recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
         recovery_verifier: keys.recoveryVerifier,
         personal_vault_sealed_key: keys.personalVaultSealedKey,
+        personal_vault_id: keys.personalVaultId,
       },
       invite_token: form.inviteToken ?? undefined,
       sso_session: ssoSession,

@@ -615,6 +615,8 @@ pub fn run() {
             commands_tools::team_vault_set_access,
             commands_tools::team_vault_remove_access,
             commands_tools::team_vault_rotate_key,
+            commands_tools::vault_upgrades,
+            commands_tools::vault_upgrade,
             commands_tools::restricted_groups,
             commands_tools::restricted_groups_orphaned_by,
             commands_tools::restricted_group_take_over,

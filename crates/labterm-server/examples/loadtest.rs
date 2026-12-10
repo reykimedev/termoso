@@ -238,6 +238,7 @@ async fn register(api: &Api, n: usize) -> Result<VirtualUser, String> {
         recovery_verifier: recovery.verifier_b64().map_err(|e| e.to_string())?,
         personal_vault_sealed_key: sealed::seal_vault_key(keypair.public(), &vault_key)
             .map_err(|e| e.to_string())?,
+        personal_vault_id: None,
     };
     let resp: AuthResponse = api
         .call(

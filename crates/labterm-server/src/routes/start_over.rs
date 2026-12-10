@@ -434,7 +434,7 @@ pub async fn finish(
     ] {
         sqlx::query(sql).bind(user.id).execute(&mut *tx).await?;
     }
-    users::create_personal_vault(&mut tx, user.id, &req.keys.personal_vault_sealed_key).await?;
+    users::create_personal_vault(&mut tx, user.id, &req.keys).await?;
     tx.commit().await?;
 
     if let Some(storage) = &state.storage {
