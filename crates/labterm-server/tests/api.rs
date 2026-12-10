@@ -1326,7 +1326,11 @@ async fn admin_endpoints_require_admin() {
     .await;
 
     let admin = register(s, admin_email(), "pw-admin-1234567").await;
-    assert!(admin.session.user.is_admin);
+    // The role comes with email verification, after the sign-up response.
+    let me: serde_json::Value = s
+        .json(Method::GET, "/account", Some(admin.token()), NOBODY)
+        .await;
+    assert_eq!(me["user"]["is_admin"], true, "{me}");
     let stats: serde_json::Value = s
         .json(Method::GET, "/admin/stats", Some(admin.token()), NOBODY)
         .await;

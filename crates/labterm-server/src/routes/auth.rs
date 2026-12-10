@@ -493,7 +493,15 @@ pub async fn register_finish(
         .filter(|_| takeover)
         .map(|p| p.0)
         .unwrap_or(user_id);
-    let is_admin = state.is_bootstrap_admin(&email);
+    // A bootstrap address only becomes admin once the mailbox is proven
+    // (SSO or a matching invite here, otherwise on email verification).
+    // Without a mailer nothing can be proven, so only the first admin is
+    // granted that way: a later sign-up with a listed address must not take
+    // over an instance that already has one.
+    let is_admin = state.is_bootstrap_admin(&email)
+        && (sso_sess.is_some()
+            || invite_matches
+            || (state.mailer.is_none() && !users::any_admin(&state.db).await?));
 
     let mut tx = state.db.begin().await?;
     let managed_by = invite
