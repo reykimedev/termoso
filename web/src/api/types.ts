@@ -924,6 +924,8 @@ export interface Bridge {
   kind?: BridgeKind;
   device_id: string;
   public_key: string;
+  /** ML-KEM-1024 key for suite 2 vaults; absent on bridges made before it. */
+  kem_public_key?: string;
   vaults: BridgeVault[];
   created_at: string;
   last_used_at?: string;
@@ -943,10 +945,13 @@ export interface CreateBridgeResponse {
 
 /** `labterm-bridge.json` mounted into the bridge container. */
 export interface BridgeCredentials {
-  version: 1;
+  /** 2 carries `kem_seed`; bridges still read version 1 files. */
+  version: 1 | 2;
   server: string;
   bridge_id: string;
   private_key: string;
+  /** ML-KEM-1024 seed (64 bytes, base64) for suite 2 vaults. */
+  kem_seed?: string;
   token: string;
 }
 

@@ -458,8 +458,13 @@ export const logsApi = {
 
 export const bridgesApi = {
   list: () => http.get<{ bridges: Bridge[] }>("/account/bridges"),
-  create: (name: string, public_key: string, vaults: BridgeVaultKey[]) =>
-    http.post<CreateBridgeResponse>("/account/bridges", { name, public_key, vaults }),
+  create: (name: string, public_key: string, kem_public_key: string, vaults: BridgeVaultKey[]) =>
+    http.post<CreateBridgeResponse>("/account/bridges", {
+      name,
+      public_key,
+      kem_public_key,
+      vaults,
+    }),
   createKeyd: (name: string, public_key: string, vault: BridgeVaultKey) =>
     http.post<CreateBridgeResponse>("/account/bridges", {
       kind: "keyd",
