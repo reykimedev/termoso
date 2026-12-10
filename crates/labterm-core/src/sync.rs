@@ -45,6 +45,9 @@ pub const COLLECTION_LOG_REJECTED: &str = "collection_log_rejected";
 pub const SIGNING_KEY_REJECTED: &str = "signing_key_rejected";
 /// A key envelope for a collection didn't open or wasn't from a manager.
 pub const COLLECTION_KEY_REJECTED: &str = "collection_key_rejected";
+/// Report code: moving a restricted group's log to suite 2 (ML-DSA-87)
+/// failed; the next sync tries again.
+pub const COLLECTION_SUITE2_FAILED: &str = "collection_suite2_failed";
 const UNKNOWN_KIND: &str = "unknown_kind";
 
 /// Plural name, for messages, of the kinds an older server may not know yet.
@@ -824,8 +827,8 @@ impl SyncEngine {
         mode: labterm_crypto::memberlog::Mode,
         fingerprint: &str,
     ) -> Result<()> {
-        use labterm_crypto::memberlog::LogBody;
-        self.refresh_collection_log(vault_id, id).await?;
+        use labterm_crypto::memberlog::{LogBody, Suite2Keys};
+        let state = self.refresh_collection_log(vault_id, id).await?;
         let members = self.api.vault_members(vault_id).await?.members;
         let m = members
             .iter()
@@ -842,15 +845,33 @@ impl SyncEngine {
                 "the fingerprint doesn't match this person's key; compare it again".into(),
             ));
         }
-        let entries = self.store.sign_collection_entries(
-            id,
-            vec![LogBody::AddMember {
+        let mut bodies = vec![LogBody::AddMember {
+            user_id: user_id.to_string(),
+            identity,
+            mode,
+        }];
+        // A log on suite 2 names their suite 2 keys too, and the key goes
+        // to them sealed with ML-KEM-1024.
+        let suite2 = if state.is_suite2() {
+            let id2 = published_identity2(m).ok_or_else(|| {
+                CoreError::Invalid(
+                    "this person's app hasn't published post-quantum keys yet; they need to update Labterm and sign in once"
+                        .into(),
+                )
+            })?;
+            let keys = Suite2Keys::of(&id2);
+            bodies.push(LogBody::SetSuite2Keys {
                 user_id: user_id.to_string(),
-                identity,
-                mode,
-            }],
-        )?;
-        let (version, envelope) = self.store.seal_collection_key_to(id, &identity)?;
+                keys: keys.clone(),
+            });
+            Some(keys)
+        } else {
+            None
+        };
+        let entries = self.store.sign_collection_entries(id, bodies)?;
+        let (version, envelope) =
+            self.store
+                .seal_collection_key_to(id, &identity, suite2.as_ref())?;
         let key = labterm_proto::collection::KeyGrant {
             user_id,
             version,
@@ -1273,6 +1294,8 @@ impl SyncEngine {
             if self.store.vault(*vault_id)?.kind != LocalVaultKind::Team {
                 continue;
             }
+            // Fetched when a group of this vault needs it.
+            let mut vault_members = None;
             // Managers need our signing key to name us in a log.
             if !published {
                 published = true;
@@ -1317,6 +1340,13 @@ impl SyncEngine {
                 if !c.member {
                     continue;
                 }
+                if let Err(e) = self
+                    .collection_suite2(*vault_id, c.id, &state, &mut vault_members)
+                    .await
+                {
+                    tracing::warn!(collection = %c.id, "moving the log to suite 2: {e}");
+                    report.errors.push((c.id, COLLECTION_SUITE2_FAILED.into()));
+                }
                 let unlocked = self
                     .store
                     .collections(*vault_id)?
@@ -1349,6 +1379,134 @@ impl SyncEngine {
             self.push_collection_into(*id, report).await?;
         }
         self.pull_collections_into(&open, report).await
+    }
+
+    /// Move a group this account manages to suite 2 (`docs/CNSA2.md`): once
+    /// every member has published suite 2 keys whose binding proof checks out
+    /// and whose suite 1 half is the one the log names, sign the switch entry
+    /// and confirm everyone's keys, and hand out the current key again in
+    /// ML-KEM-1024 envelopes (a log on suite 2 accepts no others). The switch
+    /// owes a rotation, which a manager then runs as usual, since the current
+    /// key also went out in X25519 envelopes. In a group already on suite 2,
+    /// confirm the keys of members who published theirs since, and seal the
+    /// current key to them. Needs a manager who holds the current key.
+    async fn collection_suite2(
+        &self,
+        vault_id: Uuid,
+        id: Uuid,
+        state: &labterm_crypto::memberlog::LogState,
+        vault_members: &mut Option<Vec<labterm_proto::vault::VaultMember>>,
+    ) -> Result<()> {
+        use labterm_crypto::memberlog::{LogBody, Suite2Keys};
+        let me = self
+            .store
+            .account()?
+            .ok_or(CoreError::NotSignedIn)?
+            .user_id
+            .to_string();
+        if state.manager(&me).is_none() {
+            return Ok(());
+        }
+        let Some(signer) = self.store.account_suite2_signer()? else {
+            return Ok(());
+        };
+        let missing = |s: &labterm_crypto::memberlog::LogState| {
+            s.members().values().any(|m| m.suite2.is_none())
+        };
+        if state.is_suite2() && !missing(state) {
+            return Ok(());
+        }
+        let holds_key = self
+            .store
+            .collections(vault_id)?
+            .iter()
+            .any(|c| c.id == id && c.unlocked);
+        if !holds_key {
+            return Ok(());
+        }
+        if vault_members.is_none() {
+            *vault_members = Some(self.api.vault_members(vault_id).await?.members);
+        }
+        let members = vault_members.as_deref().unwrap_or_default();
+        // Suite 2 keys of each log member, when published and bound to the
+        // suite 1 identity the log has for them.
+        let confirmed = |user_id: &str, logged: &labterm_crypto::signing::AccountIdentity| {
+            members
+                .iter()
+                .find(|v| v.user_id.to_string() == user_id && !v.pending)
+                .and_then(published_identity2)
+                .filter(|i| i.suite1 == *logged)
+                .map(|i| Suite2Keys::of(&i))
+        };
+        let grant = |user_id: &str,
+                     identity: &labterm_crypto::signing::AccountIdentity,
+                     keys: &Suite2Keys|
+         -> Result<labterm_proto::collection::KeyGrant> {
+            let (version, envelope) =
+                self.store
+                    .seal_collection_key_to(id, identity, Some(keys))?;
+            Ok(labterm_proto::collection::KeyGrant {
+                user_id: user_id.parse().map_err(|_| {
+                    CoreError::Invalid(format!("log names a malformed account id {user_id}"))
+                })?,
+                version,
+                envelope,
+            })
+        };
+        let mut bodies = Vec::new();
+        let mut grants = Vec::new();
+        if !state.is_suite2() {
+            let mut keys = Vec::new();
+            for (user_id, m) in state.members() {
+                match confirmed(user_id, &m.identity) {
+                    Some(k) => keys.push((user_id.clone(), k)),
+                    // Someone's app is too old: wait for them.
+                    None => return Ok(()),
+                }
+            }
+            let mine = keys
+                .iter()
+                .find(|(u, _)| *u == me)
+                .map(|(_, k)| k.clone())
+                .ok_or_else(|| {
+                    CoreError::Invalid("our own suite 2 keys aren't published".into())
+                })?;
+            if mine.sign != signer.public().to_bytes() {
+                return Err(CoreError::Invalid(
+                    "the server publishes other suite 2 keys for this account".into(),
+                ));
+            }
+            bodies.push(LogBody::SwitchToSuite2 { keys: mine });
+            for (user_id, keys) in keys {
+                let m = state
+                    .member(&user_id)
+                    .ok_or_else(|| CoreError::Invalid("member vanished from the log".into()))?;
+                grants.push(grant(&user_id, &m.identity, &keys)?);
+                if user_id != me {
+                    bodies.push(LogBody::SetSuite2Keys { user_id, keys });
+                }
+            }
+        } else {
+            for (user_id, m) in state.members() {
+                if m.suite2.is_some() {
+                    continue;
+                }
+                let Some(keys) = confirmed(user_id, &m.identity) else {
+                    continue;
+                };
+                grants.push(grant(user_id, &m.identity, &keys)?);
+                bodies.push(LogBody::SetSuite2Keys {
+                    user_id: user_id.clone(),
+                    keys,
+                });
+            }
+        }
+        if bodies.is_empty() {
+            return Ok(());
+        }
+        let entries = self.store.sign_collection_entries(id, bodies)?;
+        self.send_collection_entries(vault_id, id, &entries, grants)
+            .await
     }
 
     async fn push_collection_into(&self, id: Uuid, report: &mut SyncReport) -> Result<()> {
@@ -2151,6 +2309,30 @@ fn published_identity(
         sign_public: unb64_array::<32>(m.sign_public_key.as_deref()?).ok()?,
     };
     let proof = unb64_array::<64>(m.sign_key_proof.as_deref()?).ok()?;
+    identity
+        .verify_binding(&m.user_id.to_string(), &proof)
+        .ok()?;
+    Some(identity)
+}
+
+/// The suite 2 identity the server publishes for a vault member, when its
+/// binding proof (Ed25519 and ML-DSA-87 over the account id and all four
+/// keys) verifies and its suite 1 half is the published, proven one.
+fn published_identity2(
+    m: &labterm_proto::vault::VaultMember,
+) -> Option<labterm_crypto::suite2::AccountIdentity2> {
+    use labterm_crypto::encoding::{unb64, unb64_array};
+    use labterm_crypto::suite2::{AccountIdentity2, BindingProof, KemPublicKey, VerifyingKey};
+    let p = m.suite2.as_ref()?;
+    let identity = AccountIdentity2 {
+        suite1: published_identity(m)?,
+        kem: KemPublicKey::from_bytes(&unb64(m.kem_public_key.as_deref()?).ok()?).ok()?,
+        sign: VerifyingKey::from_bytes(&unb64(&p.sign_public).ok()?).ok()?,
+    };
+    let proof = BindingProof {
+        ed25519: unb64_array::<64>(&p.proof_ed25519).ok()?,
+        ml_dsa: unb64(&p.proof_ml_dsa).ok()?,
+    };
     identity
         .verify_binding(&m.user_id.to_string(), &proof)
         .ok()?;

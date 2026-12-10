@@ -32,6 +32,11 @@ pub trait KeySource: Send + Sync + 'static {
     /// `false` until the host is enrolled.
     fn enrolled(&self) -> bool;
 
+    /// How the enrolment is kept at rest, if known.
+    fn protection(&self) -> Option<crate::seal::Protection> {
+        None
+    }
+
     /// Current keys and pins.
     fn load(&self) -> Pin<Box<dyn Future<Output = Result<Loaded>> + Send + '_>>;
 }
@@ -188,6 +193,7 @@ impl Keyd {
         let status = Status {
             version: env!("CARGO_PKG_VERSION").into(),
             enrolled: self.source.enrolled(),
+            enrolment: self.source.protection().map(|p| p.as_str().into()),
             denied,
             socket: self.socket().into(),
             keys: keys

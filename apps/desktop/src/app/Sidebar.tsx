@@ -95,16 +95,10 @@ const go = (id: Item["id"]) =>
   id === "sftp" ? goToSftp() : id === "settings" ? goToSettings() : goToSection(id);
 
 /**
- * Section navigation. `compact` = the icon strip shown next to terminals (labels in
- * tooltips); `collapsible` adds the button that goes back to the strip.
+ * Section navigation. `compact` = the collapsed icon strip (labels in tooltips), on pages
+ * and terminal tabs alike.
  */
-export function Sidebar({
-  compact = false,
-  collapsible = false,
-}: {
-  compact?: boolean;
-  collapsible?: boolean;
-}) {
+export function Sidebar({ compact = false }: { compact?: boolean }) {
   const section = useNav((s) => s.section);
   const settingsOpen = useNav((s) => s.settingsOpen);
   const sftp = useTerminal((s) => isSftpTab(s.activeTabId));
@@ -145,19 +139,17 @@ export function Sidebar({
         ))}
       </List>
       <Box sx={{ px: 1, pb: 1 }}>
-        {collapsible && (
-          <Tooltip title={withHint(tr("Collapse sidebar"), "nav.toggleSidebar")} placement="right">
-            <ListItemButton onClick={toggleNavExpanded} sx={{ my: 0.25, minHeight: 30 }}>
-              <ListItemIcon sx={{ color: "text.secondary" }}>
-                <KeyboardDoubleArrowLeftRoundedIcon fontSize="small" />
-              </ListItemIcon>
-              <ListItemText
-                primary={tr("Collapse sidebar")}
-                slotProps={{ primary: { variant: "body2", color: "text.secondary" } }}
-              />
-            </ListItemButton>
-          </Tooltip>
-        )}
+        <Tooltip title={withHint(tr("Collapse sidebar"), "nav.toggleSidebar")} placement="right">
+          <ListItemButton onClick={toggleNavExpanded} sx={{ my: 0.25, minHeight: 30 }}>
+            <ListItemIcon sx={{ color: "text.secondary" }}>
+              <KeyboardDoubleArrowLeftRoundedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText
+              primary={tr("Collapse sidebar")}
+              slotProps={{ primary: { variant: "body2", color: "text.secondary" } }}
+            />
+          </ListItemButton>
+        </Tooltip>
         <VpnStatusStrip />
         <NavItem
           item={{
@@ -194,7 +186,7 @@ export function Sidebar({
   );
 }
 
-/** Icons only, next to terminals: one click to any section, labels in tooltips. */
+/** Icons only (collapsed sidebar): one click to any section, labels in tooltips. */
 function IconStrip({
   isSelected,
   openCount,

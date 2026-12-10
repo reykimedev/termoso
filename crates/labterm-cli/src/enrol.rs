@@ -1,11 +1,13 @@
 //! `labterm keyd enrol <file>`: check the one-time enrolment file from the
-//! cabinet, store it in keyd's state directory (mode 0600, owned like that
-//! directory) and delete the plain copy.
-//!
-//! Until step K4 (TPM sealing) the stored file is protected by file
-//! permissions only, like today's 0600 key file.
+//! cabinet, seal it with systemd-creds (the TPM by default, see [`seal`]),
+//! store the sealed credential in keyd's state directory and delete the
+//! plain copy. `--seal none` keeps the K1 behaviour: a 0600 file.
 
 use std::path::Path;
+
+use zeroize::Zeroizing;
+
+use crate::seal::{self, Creds, Paths, Protection, Seal};
 
 use labterm_crypto::encoding::unb64;
 use labterm_proto::bridge::{KEYD_ENROLMENT_VERSION, KeydEnrolment};
@@ -55,52 +57,48 @@ pub fn parse(raw: &[u8]) -> Result<KeydEnrolment> {
     Ok(e)
 }
 
-/// Read the stored enrolment, if there is one.
-pub fn load(path: &Path) -> Result<Option<KeydEnrolment>> {
-    match std::fs::read(path) {
-        Ok(raw) => parse(&raw).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Error::Enrolment(format!(
-            "cannot read {}: {e}",
-            path.display()
-        ))),
+/// A stored enrolment and how it is kept at rest.
+pub struct Stored {
+    /// The enrolment.
+    pub enrolment: KeydEnrolment,
+    /// Sealed with systemd-creds, or a plain file.
+    pub protection: Protection,
+}
+
+/// Read the stored enrolment, if there is one. See [`seal::read`] for the
+/// order of the sources.
+pub fn load(
+    paths: &Paths,
+    credentials_dir: Option<&Path>,
+    creds: &Creds,
+) -> Result<Option<Stored>> {
+    match seal::read(paths, credentials_dir, creds)? {
+        Some((raw, protection)) => Ok(Some(Stored {
+            enrolment: parse(&raw)?,
+            protection,
+        })),
+        None => Ok(None),
     }
 }
 
-/// Store `source` at `target` and delete `source`. Refuses to replace an
-/// existing enrolment: revoke the old device and remove the file first.
+/// Store the enrolment file `source` (sealed with `how`, see [`Seal`]) and
+/// delete `source`. Refuses to replace an existing enrolment: revoke the old
+/// device and remove its file first.
+///
+/// A sealed enrolment is opened again before anything is deleted, so a TPM
+/// that seals but can't unseal fails here and not at the next boot. The
+/// sealed file stays owned by root: only systemd reads it
+/// (`LoadCredentialEncrypted=`). A plain file is owned like the state
+/// directory, because keyd reads it itself.
 #[cfg(unix)]
-pub fn enrol(source: &Path, target: &Path) -> Result<KeydEnrolment> {
-    use std::io::Write;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
-    let raw = std::fs::read(source)
-        .map_err(|e| Error::Enrolment(format!("cannot read {}: {e}", source.display())))?;
+pub fn enrol(source: &Path, paths: &Paths, how: Seal, creds: &Creds) -> Result<KeydEnrolment> {
+    let raw = Zeroizing::new(
+        std::fs::read(source)
+            .map_err(|e| Error::Enrolment(format!("cannot read {}: {e}", source.display())))?,
+    );
     let enrolment = parse(&raw)?;
-    let dir = target
-        .parent()
-        .ok_or_else(|| Error::Enrolment("enrolment path has no directory".into()))?;
-    std::fs::create_dir_all(dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(target)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => Error::Enrolment(format!(
-                "{} exists: this host is already enrolled (revoke the old device and remove it first)",
-                target.display()
-            )),
-            _ => Error::Enrolment(format!("cannot write {}: {e}", target.display())),
-        })?;
-    file.write_all(&raw)?;
-    file.sync_all()?;
-    // The daemon runs as the owner of its state directory, not as root.
-    // Change the owner through the open handle, never by path, so a swapped
-    // path can't redirect root's chown.
-    let meta = std::fs::metadata(dir)?;
-    std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid()))?;
-    drop(file);
+    refuse_existing(paths)?;
+    store(&raw, paths, how, creds)?;
     std::fs::remove_file(source).map_err(|e| {
         Error::Enrolment(format!(
             "enrolled, but could not delete {}: {e}; delete it by hand",
@@ -108,6 +106,84 @@ pub fn enrol(source: &Path, target: &Path) -> Result<KeydEnrolment> {
         ))
     })?;
     Ok(enrolment)
+}
+
+/// `labterm keyd seal`: seal a plain enrolment (and delete the plain file),
+/// or seal a sealed one again with `how`, for example with the TPM once
+/// the host has one.
+#[cfg(unix)]
+pub fn seal_existing(paths: &Paths, how: Seal, creds: &Creds) -> Result<KeydEnrolment> {
+    if how == Seal::None {
+        return Err(Error::Enrolment(
+            "seal needs tpm2, host+tpm2 or host".into(),
+        ));
+    }
+    if paths.sealed.exists() {
+        let raw = creds.decrypt(&std::fs::read(&paths.sealed)?)?;
+        let enrolment = parse(&raw)?;
+        // Write next to it and rename, so a failure leaves the old one.
+        let next = paths.sealed.with_extension("cred.new");
+        let _ = std::fs::remove_file(&next);
+        let tmp = Paths {
+            plain: paths.plain.clone(),
+            sealed: next.clone(),
+        };
+        store(&raw, &tmp, how, creds)?;
+        std::fs::rename(&next, &paths.sealed)?;
+        if paths.plain.exists() {
+            std::fs::remove_file(&paths.plain)?;
+        }
+        return Ok(enrolment);
+    }
+    let raw =
+        Zeroizing::new(std::fs::read(&paths.plain).map_err(|e| {
+            Error::Enrolment(format!("cannot read {}: {e}", paths.plain.display()))
+        })?);
+    let enrolment = parse(&raw)?;
+    store(&raw, paths, how, creds)?;
+    std::fs::remove_file(&paths.plain).map_err(|e| {
+        Error::Enrolment(format!(
+            "sealed, but could not delete {}: {e}; delete it by hand",
+            paths.plain.display()
+        ))
+    })?;
+    Ok(enrolment)
+}
+
+#[cfg(unix)]
+fn refuse_existing(paths: &Paths) -> Result<()> {
+    for p in [&paths.plain, &paths.sealed] {
+        if p.exists() {
+            return Err(Error::Enrolment(format!(
+                "{} exists: this host is already enrolled (revoke the old device and remove it first)",
+                p.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn store(raw: &[u8], paths: &Paths, how: Seal, creds: &Creds) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = paths
+        .plain
+        .parent()
+        .ok_or_else(|| Error::Enrolment("enrolment path has no directory".into()))?;
+    std::fs::create_dir_all(dir)?;
+    if how == Seal::None {
+        // keyd runs as the owner of its state directory, not as root.
+        let meta = std::fs::metadata(dir)?;
+        return seal::write_new(&paths.plain, raw, Some((meta.uid(), meta.gid())));
+    }
+    let sealed = creds.encrypt(raw, how)?;
+    if *creds.decrypt(&sealed)? != *raw {
+        return Err(Error::Enrolment(
+            "systemd-creds sealed the enrolment but did not open it again unchanged".into(),
+        ));
+    }
+    seal::write_new(&paths.sealed, &sealed, None)
 }
 
 #[cfg(all(test, unix))]
@@ -150,32 +226,121 @@ mod tests {
         assert!(!ok(&v));
     }
 
+    fn write_source(dir: &Path) -> std::path::PathBuf {
+        let source = dir.join("labterm-keyd-auto.json");
+        std::fs::write(
+            &source,
+            serde_json::to_vec(&file("https://x.example.com")).unwrap(),
+        )
+        .unwrap();
+        source
+    }
+
     #[test]
     fn stores_once_and_deletes_the_source() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("labterm-keyd-auto.json");
-        let target = dir.path().join("state/enrolment.json");
-        std::fs::write(
-            &source,
-            serde_json::to_vec(&file("https://x.example.com")).unwrap(),
-        )
-        .unwrap();
-        let e = enrol(&source, &target).unwrap();
+        let creds = crate::seal::tests::fake_creds(dir.path());
+        let paths = Paths::in_dir(&dir.path().join("state"));
+        let source = write_source(dir.path());
+        let e = enrol(&source, &paths, Seal::None, &creds).unwrap();
         assert!(!source.exists());
         assert_eq!(
-            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&paths.plain)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o600
         );
-        assert_eq!(load(&target).unwrap().unwrap().keyd_id, e.keyd_id);
-        // A second enrolment does not replace the first.
-        std::fs::write(
-            &source,
-            serde_json::to_vec(&file("https://x.example.com")).unwrap(),
-        )
-        .unwrap();
-        assert!(enrol(&source, &target).is_err());
+        let stored = load(&paths, None, &creds).unwrap().unwrap();
+        assert_eq!(stored.enrolment.keyd_id, e.keyd_id);
+        assert_eq!(stored.protection, Protection::Plain);
+        // A second enrolment does not replace the first, sealed or not.
+        let source = write_source(dir.path());
+        assert!(enrol(&source, &paths, Seal::None, &creds).is_err());
+        assert!(enrol(&source, &paths, Seal::Tpm2, &creds).is_err());
         assert!(source.exists(), "kept when refused");
-        assert!(load(&dir.path().join("none.json")).unwrap().is_none());
+        assert!(!paths.sealed.exists());
+        let empty = Paths::in_dir(&dir.path().join("none"));
+        assert!(load(&empty, None, &creds).unwrap().is_none());
+    }
+
+    #[test]
+    fn seals_with_systemd_creds() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let creds = crate::seal::tests::fake_creds(dir.path());
+        let paths = Paths::in_dir(&dir.path().join("state"));
+        let source = write_source(dir.path());
+        let e = enrol(&source, &paths, Seal::Tpm2, &creds).unwrap();
+        assert!(!source.exists());
+        assert!(
+            !paths.plain.exists(),
+            "the plain enrolment never lands on disk"
+        );
+        let sealed = std::fs::read(&paths.sealed).unwrap();
+        assert!(sealed.starts_with(b"SEALED:enrolment:tpm2:"));
+        assert_eq!(
+            std::fs::metadata(&paths.sealed)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let stored = load(&paths, None, &creds).unwrap().unwrap();
+        assert_eq!(stored.enrolment.keyd_id, e.keyd_id);
+        assert_eq!(stored.protection, Protection::Sealed);
+        // Refused when systemd-creds fails: nothing stored, source kept.
+        let other = Paths::in_dir(&dir.path().join("other"));
+        let source = write_source(dir.path());
+        let broken = Creds::with_program(dir.path().join("missing"));
+        assert!(enrol(&source, &other, Seal::Tpm2, &broken).is_err());
+        assert!(source.exists() && !other.sealed.exists());
+    }
+
+    #[test]
+    fn seal_moves_a_plain_enrolment() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = crate::seal::tests::fake_creds(dir.path());
+        let paths = Paths::in_dir(&dir.path().join("state"));
+        assert!(
+            seal_existing(&paths, Seal::Tpm2, &creds).is_err(),
+            "nothing to seal"
+        );
+        let source = write_source(dir.path());
+        let e = enrol(&source, &paths, Seal::None, &creds).unwrap();
+        assert!(seal_existing(&paths, Seal::None, &creds).is_err());
+        assert_eq!(
+            seal_existing(&paths, Seal::HostTpm2, &creds)
+                .unwrap()
+                .keyd_id,
+            e.keyd_id
+        );
+        assert!(!paths.plain.exists() && paths.sealed.exists());
+        assert_eq!(
+            load(&paths, None, &creds).unwrap().unwrap().protection,
+            Protection::Sealed
+        );
+        // Sealing again changes how, keeps the device.
+        assert_eq!(
+            seal_existing(&paths, Seal::Tpm2, &creds).unwrap().keyd_id,
+            e.keyd_id
+        );
+        assert!(
+            std::fs::read(&paths.sealed)
+                .unwrap()
+                .starts_with(b"SEALED:enrolment:tpm2:")
+        );
+        assert!(!paths.sealed.with_extension("cred.new").exists());
+        assert_eq!(
+            load(&paths, None, &creds)
+                .unwrap()
+                .unwrap()
+                .enrolment
+                .keyd_id,
+            e.keyd_id
+        );
     }
 }

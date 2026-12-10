@@ -39,6 +39,10 @@ pub struct Status {
     pub version: String,
     /// Whether keyd has a vault to read keys from.
     pub enrolled: bool,
+    /// How the enrolment is kept at rest: `sealed` (systemd credential) or
+    /// `plain` (a 0600 file).
+    #[serde(default)]
+    pub enrolment: Option<String>,
     /// Whether the deny file stopped it.
     pub denied: bool,
     /// Agent socket path.
@@ -74,6 +78,13 @@ impl Status {
             "labterm keyd {}: {state}\nsocket: {}\nupdated: {}\npinned hosts: {}\n",
             self.version, self.socket, self.updated_at, self.pins
         );
+        match self.enrolment.as_deref() {
+            Some("sealed") => out.push_str("enrolment: sealed (systemd credential)\n"),
+            Some("plain") => out.push_str(
+                "enrolment: PLAIN FILE, a copy of the disk holds the device key; run `labterm keyd seal`\n",
+            ),
+            _ => {}
+        }
         if let Some(e) = &self.error {
             out.push_str(&format!("error: {e}\n"));
         }

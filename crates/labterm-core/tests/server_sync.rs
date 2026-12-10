@@ -1416,6 +1416,10 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
         .put_in_collection(vault, coll, h, &host("db1"))
         .unwrap();
     ea.sync_once().await.unwrap();
+    // Alice's app moved the new group's log to ML-DSA-87 (both accounts have
+    // suite 2 keys), which owes a rotation.
+    let state = a.store.collection_log(coll).unwrap().unwrap();
+    assert!(state.is_suite2() && state.rotation_owed());
 
     // Alice sees Bob with the fingerprint his own app shows him.
     let bob_fp = b
@@ -1454,7 +1458,21 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
     assert!(r.errors.is_empty(), "{r:?}");
     assert_eq!(b.store.get::<Host>(h).unwrap().unwrap().data.label, "db1");
     let groups = eb.restricted_groups(vault).await.unwrap();
-    assert!(!groups[0].manager && groups[0].unlocked && !groups[0].rotation_owed);
+    assert!(!groups[0].manager && groups[0].unlocked && groups[0].rotation_owed);
+    // He was added with his suite 2 keys and got the key in a suite 2 envelope.
+    let state = b.store.collection_log(coll).unwrap().unwrap();
+    assert!(
+        state
+            .member(&bob.user_id.to_string())
+            .unwrap()
+            .suite2
+            .is_some()
+    );
+    let keys = b.api.collection_keys(coll).await.unwrap().keys;
+    assert!(
+        keys.iter()
+            .all(|k| labterm_crypto::grant::is_scoped_key_v2(&k.envelope))
+    );
     assert_eq!(groups[0].members, 2);
     // A plain member can't manage the group.
     assert!(
