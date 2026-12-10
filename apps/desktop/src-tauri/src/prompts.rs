@@ -2,7 +2,7 @@
 //! keyboard-interactive). Rust emits a `prompt` event and parks the connection
 //! future until the UI calls `prompt_answer` (or the session is cancelled).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -127,9 +127,48 @@ struct Waiter {
 #[derive(Default)]
 pub struct PromptBroker {
     waiting: Mutex<HashMap<Uuid, Waiter>>,
+    /// Sessions connecting on their own (an automatic reconnect): they never
+    /// show a prompt; asking one marks the session in `blocked` instead.
+    unattended: Mutex<HashSet<Uuid>>,
+    /// Unattended sessions that needed the user (a prompt, a sign-in).
+    blocked: Mutex<HashSet<Uuid>>,
 }
 
 impl PromptBroker {
+    /// Mark `session_id` as connecting with nobody watching (or not any more).
+    pub fn set_unattended(&self, session_id: Uuid, on: bool) {
+        let mut set = self.unattended.lock().expect("prompt registry poisoned");
+        if on {
+            set.insert(session_id);
+        } else {
+            set.remove(&session_id);
+        }
+    }
+
+    /// Whether `session_id` connects with nobody watching.
+    pub fn is_unattended(&self, session_id: Uuid) -> bool {
+        self.unattended
+            .lock()
+            .expect("prompt registry poisoned")
+            .contains(&session_id)
+    }
+
+    /// Note that an unattended session needed the user.
+    pub fn block(&self, session_id: Uuid) {
+        self.blocked
+            .lock()
+            .expect("prompt registry poisoned")
+            .insert(session_id);
+    }
+
+    /// Whether the session needed the user since the last call; clears it.
+    pub fn take_blocked(&self, session_id: Uuid) -> bool {
+        self.blocked
+            .lock()
+            .expect("prompt registry poisoned")
+            .remove(&session_id)
+    }
+
     /// Show `request` for `session_id` and wait for the answer. `None` when
     /// the prompt was cancelled (session closed, UI dismissed it).
     pub async fn ask<R: Runtime>(
@@ -139,6 +178,10 @@ impl PromptBroker {
         target: String,
         request: PromptRequest,
     ) -> Option<PromptAnswer> {
+        if self.is_unattended(session_id) {
+            self.block(session_id);
+            return None;
+        }
         let id = Uuid::new_v4();
         let (tx, rx) = oneshot::channel();
         self.waiting
@@ -293,5 +336,20 @@ mod tests {
             answer,
             PromptAnswer::Identity { remember: true, .. }
         ));
+    }
+
+    #[test]
+    fn unattended_sessions_record_that_they_needed_the_user() {
+        let broker = PromptBroker::default();
+        let id = Uuid::new_v4();
+        assert!(!broker.is_unattended(id));
+        broker.set_unattended(id, true);
+        assert!(broker.is_unattended(id));
+        assert!(!broker.take_blocked(id));
+        broker.block(id);
+        assert!(broker.take_blocked(id));
+        assert!(!broker.take_blocked(id), "taking clears it");
+        broker.set_unattended(id, false);
+        assert!(!broker.is_unattended(id));
     }
 }

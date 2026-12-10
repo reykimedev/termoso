@@ -224,6 +224,20 @@ export async function idToken(): Promise<string> {
   return (await signingIn).idToken;
 }
 
+/**
+ * The ID token without a sign-in pop-up: the current one, or one renewed with the refresh
+ * token; `null` when only an interactive sign-in would get one (an automatic reconnect then
+ * waits for the user).
+ */
+export async function idTokenQuiet(): Promise<string | null> {
+  if (tokens && tokens.exp - now() > 30) return tokens.idToken;
+  if (signingIn) return (await signingIn).idToken;
+  const r = tokens ? await refresh(tokens) : null;
+  if (!r) return null;
+  tokens = r;
+  return r.idToken;
+}
+
 export function signedIn(): boolean {
   return tokens !== null;
 }

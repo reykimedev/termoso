@@ -306,6 +306,10 @@ pub enum SessionEvent {
     Error {
         id: Uuid,
         message: String,
+        /// The error's kind when the connect failed (`needs_user` for an
+        /// automatic reconnect that needed the user); `None` for a drop.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kind: Option<&'static str>,
     },
     Closed {
         id: Uuid,
@@ -558,20 +562,34 @@ impl Sessions {
 
 /// Open a session and start streaming its output into `output`. The UI may
 /// pick the `id` so it can address the tab before the connection completes.
+/// Error kind of an automatic reconnect that stopped because it needed the
+/// user (a password, a host key, a VPN or OpenID sign-in). The pane then
+/// waits for the user's "Reconnect", which asks as usual.
+pub const NEEDS_USER: &str = "needs_user";
+
 pub async fn open<R: Runtime>(
     app: AppHandle<R>,
     id: Option<Uuid>,
     target: OpenTarget,
     size: TermSize,
     output: Channel<InvokeResponseBody>,
+    unattended: bool,
 ) -> Result<SessionInfo> {
     let state = app.state::<AppState>();
     let id = id.unwrap_or_else(Uuid::new_v4);
     let cancel = state.sessions.begin(id)?;
 
+    state.prompts.set_unattended(id, unattended);
     let result = tokio::select! {
         r = connect(&app, id, &target, size) => r,
         _ = cancel.cancelled() => Err(CoreError::Cancelled.into()),
+    };
+    state.prompts.set_unattended(id, false);
+    let result = match result {
+        Err(e) if state.prompts.take_blocked(id) && e.kind != "cancelled" => {
+            Err(DesktopError::new(NEEDS_USER, e.message))
+        }
+        r => r,
     };
     state.prompts.cancel_session(id);
     // Cancelled while connecting: whoever cancelled already removed us.
@@ -586,6 +604,7 @@ pub async fn open<R: Runtime>(
                     SessionEvent::Error {
                         id,
                         message: e.message.clone(),
+                        kind: Some(e.kind),
                     },
                 );
             }
@@ -859,7 +878,14 @@ async fn pump<R: Runtime>(
             }
             TermEvent::Error(message) => {
                 error = Some(message.clone());
-                let _ = app.emit(SESSION_EVENT, SessionEvent::Error { id, message });
+                let _ = app.emit(
+                    SESSION_EVENT,
+                    SessionEvent::Error {
+                        id,
+                        message,
+                        kind: None,
+                    },
+                );
             }
             TermEvent::Closed => break,
         }
@@ -1713,7 +1739,7 @@ async fn ssh_connect<R: Runtime>(
             None => None,
         };
         if let Some(k) = host_oidc.as_ref() {
-            match oidc_auth(&state, k).await {
+            match oidc_auth_for(&state, session_id, k).await {
                 Ok(Some(m)) => auth.push(m),
                 Ok(None) => {}
                 Err(e) => {
@@ -1755,7 +1781,7 @@ async fn ssh_connect<R: Runtime>(
             } else if key.data.is_opkssh() {
                 // OpenID key: fresh key + certificate from a sign-in. A
                 // failed sign-in leaves the other methods to try.
-                match oidc_auth(&state, key).await {
+                match oidc_auth_for(&state, session_id, key).await {
                     Ok(Some(m)) => auth.push(m),
                     Ok(None) => {}
                     Err(e) => {
@@ -1810,8 +1836,22 @@ async fn ssh_connect<R: Runtime>(
             };
         // A team network this device has not joined yet: sign in first, in
         // the app's own sign-in window, so the dial below can start the peer.
+        // An automatic reconnect never opens that window: it stops here and
+        // the pane offers "Reconnect", which signs in.
         if let Ok(store) = state.store() {
-            crate::vpn::ensure_signed_in(app, &store, resolved).await?;
+            if state.prompts.is_unattended(session_id) {
+                if let Some(r) = resolved
+                    && labterm_client::vpn::prepare(&store, r).await?.is_some()
+                {
+                    state.prompts.block(session_id);
+                    return Err(DesktopError::new(
+                        NEEDS_USER,
+                        "The VPN network needs a sign-in before this session can reconnect",
+                    ));
+                }
+            } else {
+                crate::vpn::ensure_signed_in(app, &store, resolved).await?;
+            }
         }
         let opts = ConnectOptions {
             target: target.clone(),
@@ -2249,6 +2289,28 @@ impl labterm_client::oidc::OpenBrowser for SystemBrowser {
 
 /// Key + certificate of an OpenID (opkssh) key: the sign-in kept on this
 /// device, or a fresh one through the browser. `None` for other keys.
+/// [`oidc_auth`] for a session: an automatic reconnect does not open the
+/// browser for an OpenID login; it skips the key and notes that it needed
+/// the user, so the reconnect stops and waits for the user.
+async fn oidc_auth_for(
+    state: &AppState,
+    session_id: Uuid,
+    key: &labterm_core::model::Entity<labterm_core::model::SshKey>,
+) -> Result<Option<AuthMethod>> {
+    if state.prompts.is_unattended(session_id) {
+        use labterm_client::oidc::{self, PreConnect};
+        return match oidc::prepare(&*state.store()?, key)? {
+            PreConnect::NotOidc => Ok(None),
+            PreConnect::Cached(m) => Ok(Some(m)),
+            PreConnect::Login(_) => {
+                state.prompts.block(session_id);
+                Ok(None)
+            }
+        };
+    }
+    oidc_auth(state, key).await
+}
+
 pub(crate) async fn oidc_auth(
     state: &AppState,
     key: &labterm_core::model::Entity<labterm_core::model::SshKey>,

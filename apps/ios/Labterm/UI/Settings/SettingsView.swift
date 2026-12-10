@@ -213,7 +213,7 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings.pqKex")
             Toggle("Detect OS after connecting", isOn: model.binding(\.detectOs, default: true))
-            Toggle("Reconnect when the app comes back", isOn: model.binding(\.autoReconnect, default: true))
+            Toggle("Reconnect automatically", isOn: model.binding(\.autoReconnect, default: true))
             Stepper(value: model.binding(\.keepAliveSeconds, default: 30), in: 0 ... 300, step: 5) {
                 LabeledContent(
                     "Keep-alive",

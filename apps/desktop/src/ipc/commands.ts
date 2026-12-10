@@ -381,9 +381,11 @@ export function terminalOpen(
   cols: number,
   rows: number,
   onOutput: (bytes: Uint8Array) => void,
+  /** An automatic reconnect: no prompts or sign-ins; fails with `NEEDS_USER` instead. */
+  unattended = false,
 ) {
   const output = outputChannel(onOutput);
-  return invoke<SessionInfo>("terminal_open", { id, target, cols, rows, output });
+  return invoke<SessionInfo>("terminal_open", { id, target, cols, rows, output, unattended });
 }
 
 export const terminalAttach = (id: Uuid, onOutput: (bytes: Uint8Array) => void) =>

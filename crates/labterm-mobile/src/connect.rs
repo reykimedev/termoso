@@ -280,6 +280,11 @@ pub(crate) struct Connector {
     /// Set when the user dismissed a prompt; turns the resulting connect
     /// error into `Cancelled`.
     cancelled: AtomicBool,
+    /// An automatic reconnect: no prompts, no sign-in in the browser.
+    unattended: AtomicBool,
+    /// Set when an unattended connect needed the user; its error then has
+    /// the kind `needs_user`, and the app waits for the user's Reconnect.
+    blocked: AtomicBool,
     /// Signed-in account, when there is one: hosts with a `gateway_id` are
     /// dialled through their API bridge gateway with its session token.
     account: Option<Arc<crate::account::AccountRuntime>>,
@@ -293,6 +298,8 @@ impl Connector {
             secrets,
             prompts: PromptBroker::new(),
             cancelled: AtomicBool::new(false),
+            unattended: AtomicBool::new(false),
+            blocked: AtomicBool::new(false),
             account: None,
         }
     }
@@ -333,8 +340,32 @@ impl Connector {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Map a connect error to `Cancelled` when the user dismissed a prompt.
+    /// Connect with nobody watching (an automatic reconnect).
+    pub fn set_unattended(&self, on: bool) {
+        self.unattended.store(on, Ordering::SeqCst);
+    }
+
+    pub fn unattended(&self) -> bool {
+        self.unattended.load(Ordering::SeqCst)
+    }
+
+    fn block(&self) {
+        self.blocked.store(true, Ordering::SeqCst);
+    }
+
+    /// Map a connect error to `Cancelled` when the user dismissed a prompt,
+    /// and to `needs_user` when an unattended connect needed the user (a
+    /// prompt, an OpenID or VPN sign-in).
     pub fn map_error(&self, e: MobileError) -> MobileError {
+        if self.unattended()
+            && (self.blocked.load(Ordering::SeqCst)
+                || labterm_client::vpn::is_sign_in_needed(&e.to_string()))
+        {
+            return MobileError::Other {
+                kind: NEEDS_USER.into(),
+                detail: e.to_string(),
+            };
+        }
         if self.cancelled() {
             MobileError::Cancelled
         } else {
@@ -343,13 +374,40 @@ impl Connector {
     }
 
     pub(crate) async fn ask(&self, request: PromptRequest) -> Option<PromptAnswer> {
+        if self.unattended() {
+            self.block();
+            return None;
+        }
         self.prompts.ask(self.ui.as_ref(), request).await
+    }
+
+    /// [`crate::oidc::auth_method`], except that an unattended connect does
+    /// not open the browser: a key that needs a sign-in is skipped and the
+    /// connect noted as needing the user.
+    pub(crate) async fn oidc_auth(
+        &self,
+        key: &labterm_core::model::Entity<labterm_core::model::SshKey>,
+    ) -> Option<AuthMethod> {
+        if self.unattended()
+            && matches!(
+                labterm_client::oidc::prepare(&self.store, key),
+                Ok(labterm_client::oidc::PreConnect::Login(_))
+            )
+        {
+            self.block();
+            return None;
+        }
+        crate::oidc::auth_method(&self.store, key).await
     }
 
     pub(crate) fn give_up(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 }
+
+/// Error kind of an automatic reconnect that stopped because it needed the
+/// user; the same as the desktop's.
+pub const NEEDS_USER: &str = "needs_user";
 
 /// English rendering of a stage, `hop: ` prefixed for jump hosts.
 pub(crate) fn stage_label(stage: &ConnectStage, hop: Option<&str>) -> String {
@@ -753,7 +811,7 @@ async fn ssh_connect(
         // OpenID key from the host's (or its group's) settings first.
         if let Some(r) = resolved
             && let Some(k) = labterm_client::oidc::host_key(store, r)?
-            && let Some(m) = crate::oidc::auth_method(store, &k).await
+            && let Some(m) = conn.oidc_auth(&k).await
         {
             auth.push(m);
         }
@@ -779,7 +837,7 @@ async fn ssh_connect(
                 });
             } else if key.data.is_opkssh() {
                 // OpenID key: fresh key + certificate from a sign-in.
-                if let Some(m) = crate::oidc::auth_method(store, key).await {
+                if let Some(m) = conn.oidc_auth(key).await {
                     auth.push(m);
                 }
             } else {

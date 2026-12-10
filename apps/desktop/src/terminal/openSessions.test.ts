@@ -39,4 +39,14 @@ describe("open sessions", () => {
     expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "t3" }, "h3")).toBeNull();
     expect(liveSessionFor({ tabs: order, panes: live, activeTabId: "home" }, "h9")).toBeNull();
   });
+
+  it("attaches to a dropped session that waits for its automatic reconnect", () => {
+    const panes = { x: pane("x", "h3", "exited"), y: pane("y", "h3", "error") };
+    const order = [tab("t1", ["x"]), tab("t2", ["y"])];
+    const reconnect = { paneIds: ["x"], dueAt: 0, delayMs: 2_000, attempt: 1 };
+    expect(liveSessionFor({ tabs: order, panes, activeTabId: "t2", reconnect }, "h3")).toBe("x");
+    expect(
+      liveSessionFor({ tabs: order, panes, activeTabId: "t2", reconnect: null }, "h3"),
+    ).toBeNull();
+  });
 });

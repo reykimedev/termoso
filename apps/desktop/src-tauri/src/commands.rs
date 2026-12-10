@@ -569,7 +569,10 @@ pub fn sessions_list(state: State<'_, AppState>) -> Vec<SessionInfo> {
 }
 
 /// Open a terminal session; output bytes stream through `output`.
+/// `unattended`: an automatic reconnect, which never prompts (see
+/// [`sessions::NEEDS_USER`]).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn terminal_open<R: Runtime>(
     app: AppHandle<R>,
     window: tauri::Window<R>,
@@ -578,6 +581,7 @@ pub async fn terminal_open<R: Runtime>(
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
+    unattended: Option<bool>,
 ) -> Result<SessionInfo> {
     if let Some(id) = id {
         app.state::<Windows>().own(window.label(), [id]);
@@ -586,7 +590,7 @@ pub async fn terminal_open<R: Runtime>(
         cols: cols.max(2),
         rows: rows.max(1),
     };
-    sessions::open(app, id, target, size, output).await
+    sessions::open(app, id, target, size, output, unattended.unwrap_or(false)).await
 }
 
 /// Attach a new output channel: after the webview reloaded, or in the window a tab moved to.

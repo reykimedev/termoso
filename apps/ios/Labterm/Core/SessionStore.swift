@@ -52,6 +52,18 @@ final class TerminalSession: Identifiable {
     var hostOsName: String?
     /// The session reached a shell at least once, so ending now is a drop, not a failed connect.
     var wasConnected = false
+    /// Called once when a connected session drops (no exit status, no Disconnect); the store
+    /// then starts its automatic reconnect.
+    var onDrop: (() -> Void)?
+
+    /// The session ended on purpose (`exit`, Ctrl-D, Disconnect) rather than dropping.
+    var endedOnPurpose: Bool { handle?.endedOnPurpose() ?? false }
+
+    /// An automatic attempt stopped for a password, host key or sign-in: it waits for Reconnect.
+    var needsUser: Bool {
+        if case let .failed(kind, _) = state { return kind == "needs_user" }
+        return false
+    }
 
     init(origin: SessionOrigin) {
         self.origin = origin
@@ -174,8 +186,10 @@ final class SessionBridge: SessionListener, @unchecked Sendable {
 
     func onState(state: SessionState) {
         onMain {
+            let wasLive = $0.isLive && $0.wasConnected
             $0.state = state
             if case .connected = state { $0.wasConnected = true }
+            if wasLive, !$0.isLive, !$0.endedOnPurpose { $0.onDrop?() }
         }
     }
 
@@ -232,6 +246,10 @@ final class SessionStore {
     /// Whether the full-screen terminal is showing.
     var terminalPresented = false
     private var bridges: [String: SessionBridge] = [:]
+    /// Pending automatic attempt per session id.
+    private var retries: [String: Task<Void, Never>] = [:]
+    /// Sessions that dropped and wait for their next automatic attempt; a host tap attaches to them.
+    private(set) var waiting: Set<String> = []
 
     init(repository: VaultRepository) {
         self.repository = repository
@@ -340,13 +358,19 @@ final class SessionStore {
     }
 
     /// Start the same target again (closed sessions keep their tab until
-    /// removed, like desktop Termius).
+    /// removed, like desktop Termius). `unattended` for automatic attempts:
+    /// no prompts (it fails with `needs_user` instead).
     @discardableResult
-    func reopen(_ session: TerminalSession) -> TerminalSession {
+    func reopen(_ session: TerminalSession, unattended: Bool = false) -> TerminalSession {
         switch session.origin {
         case let .host(id, vaultId, _, transport):
             let next = start(origin: session.origin) { listener in
-                try repository.app.connectHost(hostId: id, vaultId: vaultId, options: Self.options(transport: transport), listener: listener)
+                try repository.app.connectHost(
+                    hostId: id,
+                    vaultId: vaultId,
+                    options: Self.options(transport: transport, unattended: unattended),
+                    listener: listener
+                )
             }
             next.hostTags = session.hostTags
             next.hostGroupPath = session.hostGroupPath
@@ -357,12 +381,25 @@ final class SessionStore {
         case .local:
             return connectLocal()
         case let .quick(target):
+            if unattended {
+                return start(origin: .quick(target)) { listener in
+                    try repository.app.connectQuick(
+                        target: target,
+                        options: Self.options(transport: .auto, unattended: true),
+                        listener: listener
+                    )
+                }
+            }
             return connectQuick(target)
         }
     }
 
     private func start(origin: SessionOrigin, _ launch: (SessionListener) throws -> SshSession) -> TerminalSession {
         let session = TerminalSession(origin: origin)
+        session.onDrop = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.dropped(session)
+        }
         let bridge = SessionBridge(session: session)
         bridges[session.id] = bridge
         sessions.append(session)
@@ -376,8 +413,85 @@ final class SessionStore {
         return session
     }
 
-    private static func options(transport: Transport) -> TerminalOptions {
-        TerminalOptions(cols: 80, rows: 24, termType: "", palette: nil, transport: transport)
+    private static func options(transport: Transport, unattended: Bool = false) -> TerminalOptions {
+        TerminalOptions(
+            cols: 80, rows: 24, termType: "", palette: nil, transport: transport, admin: false,
+            unattended: unattended
+        )
+    }
+
+    // MARK: Automatic reconnect
+
+    private var autoReconnectOn: Bool { (try? repository.settings().autoReconnect) ?? true }
+
+    /// A connected remote session dropped on its own: try again on the shared schedule.
+    private func dropped(_ session: TerminalSession) {
+        if case .local = session.origin { return }
+        guard autoReconnectOn else { return }
+        retry(session.id, attempt: 1)
+    }
+
+    /// After the schedule's wait (2, 5, 15, 30 s, then every minute), replace the session in its
+    /// tab with a fresh one, without prompts, and follow it: up = done, needs the user or ended
+    /// on purpose = stop, failed = the next attempt. Until the tab closes or the setting is off.
+    private func retry(_ id: String, attempt: UInt32) {
+        retries[id]?.cancel()
+        waiting.insert(id)
+        retries[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: reconnectDelayMs(attempt: attempt) * 1_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.retries[id] = nil
+            self.waiting.remove(id)
+            guard self.autoReconnectOn, let old = self.sessions.first(where: { $0.id == id }), !old.isLive
+            else { return }
+            let fresh = self.replace(old, unattended: true)
+            self.follow(fresh, attempt: attempt)
+        }
+    }
+
+    private func follow(_ session: TerminalSession, attempt: UInt32) {
+        waiting.insert(session.id)
+        retries[session.id] = Task { [weak self, weak session] in
+            while let s = session, case .connecting = s.state, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard let self, let session, !Task.isCancelled else { return }
+            self.retries[session.id] = nil
+            self.waiting.remove(session.id)
+            guard self.sessions.contains(where: { $0.id == session.id }) else { return }
+            if case .connected = session.state { return }
+            if session.needsUser || session.endedOnPurpose { return }
+            self.retry(session.id, attempt: attempt &+ 1)
+        }
+    }
+
+    /// Put a fresh session to the same target where `old` was, keeping the tab in front and
+    /// whether the terminal shows.
+    @discardableResult
+    private func replace(_ old: TerminalSession, unattended: Bool) -> TerminalSession {
+        let presented = terminalPresented
+        let active = activeId
+        let index = sessions.firstIndex(where: { $0.id == old.id }) ?? sessions.count
+        remove(old)
+        let fresh = reopen(old, unattended: unattended)
+        fresh.tabGroupIds = old.tabGroupIds
+        if let at = sessions.firstIndex(where: { $0.id == fresh.id }) {
+            let moved = sessions.remove(at: at)
+            sessions.insert(moved, at: min(index, sessions.count))
+        }
+        activeId = active == old.id ? fresh.id : (active ?? fresh.id)
+        terminalPresented = presented || !unattended
+        return fresh
+    }
+
+    /// A host tap on a session that waits for its automatic reconnect: try now, with prompts.
+    func reconnectNow(_ session: TerminalSession) {
+        retries[session.id]?.cancel()
+        retries[session.id] = nil
+        waiting.remove(session.id)
+        let fresh = replace(session, unattended: false)
+        activeId = fresh.id
+        terminalPresented = true
     }
 
     // MARK: Lifecycle
@@ -397,26 +511,25 @@ final class SessionStore {
     /// sessions that dropped after connecting come back in their tab. Closed tabs are gone from the
     /// list, so they stay closed; the terminal is not brought to the front for this.
     func reconnectDropped() {
-        guard (try? repository.settings().autoReconnect) ?? true else { return }
+        guard autoReconnectOn else { return }
         let presented = terminalPresented
-        var active = activeId
-        for old in sessions where !old.isLive && old.wasConnected {
+        let dropped = sessions.filter { !$0.isLive && $0.wasConnected && !$0.endedOnPurpose && !$0.needsUser }
+        for old in dropped {
             if case .local = old.origin { continue }
-            guard let index = sessions.firstIndex(where: { $0.id == old.id }) else { continue }
-            remove(old)
-            let fresh = reopen(old)
-            if let at = sessions.firstIndex(where: { $0.id == fresh.id }) {
-                let moved = sessions.remove(at: at)
-                sessions.insert(moved, at: min(index, sessions.count))
-            }
-            if active == old.id { active = fresh.id }
+            retries[old.id]?.cancel()
+            retries[old.id] = nil
+            waiting.remove(old.id)
+            follow(replace(old, unattended: true), attempt: 1)
         }
-        activeId = active ?? sessions.last?.id
         terminalPresented = presented && !sessions.isEmpty
     }
 
     /// Disconnect (if live) and forget the session.
     func remove(_ session: TerminalSession) {
+        session.onDrop = nil
+        retries[session.id]?.cancel()
+        retries[session.id] = nil
+        waiting.remove(session.id)
         session.disconnect()
         sessions.removeAll { $0.id == session.id }
         bridges[session.id] = nil

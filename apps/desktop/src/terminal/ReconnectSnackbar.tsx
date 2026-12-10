@@ -12,8 +12,8 @@ const STROKE = 3;
 
 /**
  * Bottom-left card shown while dropped sessions wait for the next automatic
- * attempt: countdown ring with the attempts left, Reconnect (Enter) and Close
- * terminal, like Termius.
+ * attempt: countdown ring with the seconds left, Reconnect (Enter) and Close
+ * terminal, like Termius. Retries go on until the host is back; × stops them.
  */
 export function ReconnectSnackbar() {
   const queue = useTerminal((s) => s.reconnect);
@@ -101,14 +101,18 @@ export function ReconnectSnackbar() {
               fontSize: 13,
             }}
           >
-            {queue.attemptsLeft}
+            {Math.ceil(remaining / 1000)}
           </Typography>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="body2" sx={{ fontSize: 12, lineHeight: 1.45 }}>
             {disconnectedLabel(n)}
             <br />
-            {tr("Initiating reconnection…")}
+            {queue.attempt > 1
+              ? tr("Still unreachable. Trying again (attempt {attempt})…", {
+                  attempt: queue.attempt,
+                })
+              : tr("Initiating reconnection…")}
           </Typography>
           <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}>
             <Button
@@ -126,7 +130,7 @@ export function ReconnectSnackbar() {
         </Box>
         <IconButton
           size="small"
-          aria-label={tr("Dismiss")}
+          aria-label={tr("Stop reconnecting")}
           onClick={dismissReconnect}
           sx={{ mt: -0.5 }}
         >

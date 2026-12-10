@@ -5,12 +5,14 @@ import dev.labdex.labterm.core.SessionState
 /**
  * The session a plain connect to [hostId] attaches to instead of opening
  * another: the one on screen if it is for this host, else the newest that is
- * up or still coming up. A failed or closed session is not worth attaching to.
+ * up or still coming up. A failed or closed session is not worth attaching to,
+ * unless it waits for its automatic reconnect (see [SessionManager.waiting]).
  */
 fun SessionManager.liveFor(hostId: String): TerminalSession? {
+    val waiting = waiting.value
     val live = sessions.value.filter {
         it.hostId == hostId && it.reconnectable &&
-            (it.state.value is SessionState.Connecting || it.state.value is SessionState.Connected)
+            (it.state.value is SessionState.Connecting || it.state.value is SessionState.Connected || it.id in waiting)
     }
     return live.firstOrNull { it.id == activeId.value } ?: live.lastOrNull()
 }
