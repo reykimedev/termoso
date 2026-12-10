@@ -8,7 +8,8 @@ vault's SSH keys (#383, #396). K3a added the `secret` item kind and hands secret
 to systemd units and `labterm secret get` (#412). K3b: the desktop app, Labterm Web (#419) and
 Android create, edit, copy and delete secrets in the Keychain (Secrets section). The iOS app has
 no Keychain screen yet; secrets come with it. K4a seals the enrolment with the TPM through
-systemd-creds (`labterm keyd enrol --seal`, `labterm keyd seal`). Each step gets a
+systemd-creds (`labterm keyd enrol --seal`, `labterm keyd seal`), and K4b adds a recovery code
+for when the TPM no longer opens it (`labterm keyd unlock`). Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -210,7 +211,7 @@ Options, best first:
 | --- | --- | --- | --- |
 | **A. TPM 2.0** | Yes | Nothing | Seal with `systemd-creds encrypt --with-key=tpm2` (or `host+tpm2`). A VM without a TPM gets a virtual one: Proxmox VE can add a TPM state disk (swtpm). The swtpm state lives on the Proxmox host, so root on Proxmox can still read it. |
 | **B. Network-bound (Tang/Clevis)** | Yes, on the home LAN | Nothing, off the LAN | Opens only while a Tang server answers. Good with A, or alone where A is impossible. |
-| **C. Remote unlock** | No | Nothing | keyd starts sealed and waits. A manager unlocks it from the Labterm app: the app seals the unlock key to keyd's public key over sync, with a fresh nonce. After every reboot. |
+| **C. Remote unlock** | No | Nothing | keyd starts sealed and waits. A manager unlocks it from the Labterm app: the app seals the unlock key to keyd's public key over sync, with a fresh nonce. After every reboot. **Replaced by a recovery code (Mike, 2026-12-10), see K4b.** |
 | **D. systemd host key** | Yes | Everything (key file is on the same disk) | `systemd-creds --with-key=host`. Barely better than today's 0600 file; only keeps the secret out of backups that skip `/var/lib/systemd`. |
 
 systemd-creds encrypts with AES-256-GCM. Its key derivation uses SHA-256, so it is CNSA 2.0 for the
@@ -254,8 +255,29 @@ vTPM). A plain file deleted this way may still sit in old disk blocks or backups
 matters, enrol a new device and revoke the old one.
 
 If the TPM answer changes (new vTPM, Secure Boot switched, VM restored on another host), systemd
-can't open the credential and the unit fails to start. Until K4b, enrol a new device. K4b adds
-remote unlock (option C) for this case.
+can't open the credential and the unit fails to start. The recovery code (K4b) fixes that.
+
+### K4b: recovery code (built)
+
+> **Changed (Mike, 2026-12-10):** the fallback is a recovery code typed on the host, not an
+> unlock from the app (option C). A TPM failure is rare and needs a person on the host anyway;
+> the code needs no server endpoint and leaves no always-on token on disk.
+
+- `labterm keyd enrol` (sealed) also writes `enrolment.recovery` (root, 0600): the enrolment in
+  suite 2's AES-256-GCM envelope (HKDF-SHA-384) under a fresh random 256-bit key. That key is
+  printed once as the **recovery code** (`LTKR-` and 64 hex digits). Keep it as a secret in your
+  own vault, not in the automation vault keyd reads. The file without the code, or the code
+  without the file, is worth nothing.
+- `labterm keyd unlock [--seal S]` reads the code from stdin (never as an argument, so it stays
+  out of the process list and shell history), opens the copy, seals the enrolment again with the
+  TPM as it is now and replaces `enrolment.cred`. Then `systemctl restart labterm-keyd`.
+- `labterm keyd recovery` makes a new copy and code; the old code stops working. Use it after the
+  code was seen by anyone it shouldn't have been, and once on hosts sealed before K4b
+  (`labterm keyd seal` also makes a copy when there is none).
+- A recovery file that is lost means: enrol a new device and revoke the old one.
+
+The code is CNSA 2.0 (AES-256, SHA-384) where the TPM seal is not: whoever holds the disk and
+the code holds the enrolment, so the code is as sensitive as the device itself.
 
 **CNSA note.** systemd-creds encrypts with AES-256-GCM, but derives the key with SHA-256 and the
 TPM seal uses the TPM's own algorithms (often RSA-2048 or P-256 storage keys). It is listed in the
@@ -321,7 +343,7 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 | K1 | `labterm-cli` crate, keyd device type in server and cabinet, enrolment, sync of one suite 2 vault, `keyd status` | 1-1.5 weeks |
 | K2 | Agent: session-bind, host and caller policy, rate limit, audit to journald (#378) | 1 week |
 | K3 | Secrets: `secret` item kind on all clients, credential socket, `secret get` | 1 week |
-| K4 | Unlock: TPM2 via systemd-creds, remote unlock from the app | 1 week |
+| K4 | Unlock: TPM2 via systemd-creds (K4a), recovery code (K4b) | 1 week |
 | K5 | age plugin | 0.5-1 week |
 | K6 | Packaging (deb, systemd units, Ansible role `labterm_keyd`), docs, threat model | 0.5 week |
 | K7 | Runner keys for agent host access (phase 2) served by keyd | 0.5 week |
@@ -332,7 +354,7 @@ gains something real (its first token); K2 replaces the 0600 automation key.
 ## Decided (Mike, 2026-12-10)
 
 - **Unlock on the automation host:** a Proxmox vTPM (option A), with remote unlock (C) as the
-  fallback.
+  fallback. Later the same day the fallback became a recovery code typed on the host (K4b).
 - **SOPS:** the age plugin first (K5). A CNSA key service (OpenBao transit or a transit-compatible
   endpoint in keyd) only if it turns out to be needed; until then SOPS through age is a dated CNSA
   exception.

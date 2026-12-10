@@ -15,6 +15,7 @@ pub mod config;
 pub mod enrol;
 pub mod error;
 pub mod keyd;
+pub mod recovery;
 pub mod seal;
 pub mod secrets;
 pub mod status;

@@ -176,6 +176,8 @@ pub struct Paths {
     pub plain: PathBuf,
     /// Sealed credential (`enrolment.cred`).
     pub sealed: PathBuf,
+    /// Recovery copy (`enrolment.recovery`), see [`crate::recovery`].
+    pub recovery: PathBuf,
 }
 
 impl Paths {
@@ -184,6 +186,7 @@ impl Paths {
         Self {
             plain: dir.join("enrolment.json"),
             sealed: dir.join("enrolment.cred"),
+            recovery: dir.join("enrolment.recovery"),
         }
     }
 }

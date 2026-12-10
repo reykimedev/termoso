@@ -81,6 +81,15 @@ pub fn load(
     }
 }
 
+/// What `enrol` and `seal` hand back to print.
+pub struct Enrolled {
+    /// The stored enrolment.
+    pub enrolment: KeydEnrolment,
+    /// A new recovery code, shown once. `None` for a plain enrolment, or
+    /// when an existing recovery file was kept.
+    pub recovery_code: Option<Zeroizing<String>>,
+}
+
 /// Store the enrolment file `source` (sealed with `how`, see [`Seal`]) and
 /// delete `source`. Refuses to replace an existing enrolment: revoke the old
 /// device and remove its file first.
@@ -89,9 +98,10 @@ pub fn load(
 /// that seals but can't unseal fails here and not at the next boot. The
 /// sealed file stays owned by root: only systemd reads it
 /// (`LoadCredentialEncrypted=`). A plain file is owned like the state
-/// directory, because keyd reads it itself.
+/// directory, because keyd reads it itself. A sealed enrolment also gets a
+/// recovery copy ([`crate::recovery`]) and its code.
 #[cfg(unix)]
-pub fn enrol(source: &Path, paths: &Paths, how: Seal, creds: &Creds) -> Result<KeydEnrolment> {
+pub fn enrol(source: &Path, paths: &Paths, how: Seal, creds: &Creds) -> Result<Enrolled> {
     let raw = Zeroizing::new(
         std::fs::read(source)
             .map_err(|e| Error::Enrolment(format!("cannot read {}: {e}", source.display())))?,
@@ -99,60 +109,99 @@ pub fn enrol(source: &Path, paths: &Paths, how: Seal, creds: &Creds) -> Result<K
     let enrolment = parse(&raw)?;
     refuse_existing(paths)?;
     store(&raw, paths, how, creds)?;
+    let recovery_code = if how == Seal::None {
+        None
+    } else {
+        Some(write_recovery(&raw, paths)?)
+    };
     std::fs::remove_file(source).map_err(|e| {
         Error::Enrolment(format!(
             "enrolled, but could not delete {}: {e}; delete it by hand",
             source.display()
         ))
     })?;
-    Ok(enrolment)
+    Ok(Enrolled {
+        enrolment,
+        recovery_code,
+    })
 }
 
 /// `labterm keyd seal`: seal a plain enrolment (and delete the plain file),
 /// or seal a sealed one again with `how`, for example with the TPM once
-/// the host has one.
+/// the host has one. Makes a recovery copy if there is none yet.
 #[cfg(unix)]
-pub fn seal_existing(paths: &Paths, how: Seal, creds: &Creds) -> Result<KeydEnrolment> {
+pub fn seal_existing(paths: &Paths, how: Seal, creds: &Creds) -> Result<Enrolled> {
     if how == Seal::None {
         return Err(Error::Enrolment(
             "seal needs tpm2, host+tpm2 or host".into(),
         ));
     }
-    if paths.sealed.exists() {
-        let raw = creds.decrypt(&std::fs::read(&paths.sealed)?)?;
-        let enrolment = parse(&raw)?;
-        // Write next to it and rename, so a failure leaves the old one.
-        let next = paths.sealed.with_extension("cred.new");
-        let _ = std::fs::remove_file(&next);
-        let tmp = Paths {
-            plain: paths.plain.clone(),
-            sealed: next.clone(),
-        };
-        store(&raw, &tmp, how, creds)?;
-        std::fs::rename(&next, &paths.sealed)?;
-        if paths.plain.exists() {
-            std::fs::remove_file(&paths.plain)?;
-        }
-        return Ok(enrolment);
-    }
     let raw =
-        Zeroizing::new(std::fs::read(&paths.plain).map_err(|e| {
-            Error::Enrolment(format!("cannot read {}: {e}", paths.plain.display()))
-        })?);
+        if paths.sealed.exists() {
+            creds.decrypt(&std::fs::read(&paths.sealed)?)?
+        } else {
+            Zeroizing::new(std::fs::read(&paths.plain).map_err(|e| {
+                Error::Enrolment(format!("cannot read {}: {e}", paths.plain.display()))
+            })?)
+        };
     let enrolment = parse(&raw)?;
-    store(&raw, paths, how, creds)?;
-    std::fs::remove_file(&paths.plain).map_err(|e| {
+    replace_sealed(&raw, paths, how, creds)?;
+    let recovery_code = if paths.recovery.exists() {
+        None
+    } else {
+        Some(write_recovery(&raw, paths)?)
+    };
+    Ok(Enrolled {
+        enrolment,
+        recovery_code,
+    })
+}
+
+/// `labterm keyd unlock`: open the recovery copy with `code` and seal the
+/// enrolment again with `how`, replacing a sealed file the TPM no longer
+/// opens. The recovery copy and its code stay valid.
+#[cfg(unix)]
+pub fn unlock(paths: &Paths, code: &str, how: Seal, creds: &Creds) -> Result<KeydEnrolment> {
+    if how == Seal::None {
+        return Err(Error::Enrolment(
+            "unlock seals again: use tpm2, host+tpm2 or host".into(),
+        ));
+    }
+    let file = std::fs::read(&paths.recovery).map_err(|e| {
         Error::Enrolment(format!(
-            "sealed, but could not delete {}: {e}; delete it by hand",
-            paths.plain.display()
+            "cannot read {} ({e}); without it, enrol a new device",
+            paths.recovery.display()
         ))
     })?;
+    let raw = crate::recovery::open(&file, code)?;
+    let enrolment = parse(&raw)?;
+    replace_sealed(&raw, paths, how, creds)?;
     Ok(enrolment)
+}
+
+/// `labterm keyd recovery`: a new recovery copy and code for the current
+/// enrolment. The old code stops working.
+#[cfg(unix)]
+pub fn new_recovery(paths: &Paths, creds: &Creds) -> Result<Enrolled> {
+    let (raw, protection) = seal::read(paths, None, creds)?
+        .ok_or_else(|| Error::Enrolment("this host is not enrolled".into()))?;
+    if protection == Protection::Plain {
+        return Err(Error::Enrolment(
+            "the enrolment is a plain file; run `labterm keyd seal` first".into(),
+        ));
+    }
+    let enrolment = parse(&raw)?;
+    let (file, code) = crate::recovery::make(&raw)?;
+    replace_file(&paths.recovery, &file)?;
+    Ok(Enrolled {
+        enrolment,
+        recovery_code: Some(code),
+    })
 }
 
 #[cfg(unix)]
 fn refuse_existing(paths: &Paths) -> Result<()> {
-    for p in [&paths.plain, &paths.sealed] {
+    for p in [&paths.plain, &paths.sealed, &paths.recovery] {
         if p.exists() {
             return Err(Error::Enrolment(format!(
                 "{} exists: this host is already enrolled (revoke the old device and remove it first)",
@@ -161,6 +210,56 @@ fn refuse_existing(paths: &Paths) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn write_recovery(raw: &[u8], paths: &Paths) -> Result<Zeroizing<String>> {
+    let (file, code) = crate::recovery::make(raw)?;
+    seal::write_new(&paths.recovery, &file, None)?;
+    Ok(code)
+}
+
+/// Write `bytes` next to `path` and rename it over `path`, so a failure
+/// leaves the old file. Root-owned, 0600.
+#[cfg(unix)]
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut next = path.as_os_str().to_owned();
+    next.push(".new");
+    let next = std::path::PathBuf::from(next);
+    let _ = std::fs::remove_file(&next);
+    seal::write_new(&next, bytes, None)?;
+    std::fs::rename(&next, path)?;
+    Ok(())
+}
+
+/// Seal `raw` with `how` into the sealed file, replacing one that is
+/// there, and delete a plain copy.
+#[cfg(unix)]
+fn replace_sealed(raw: &[u8], paths: &Paths, how: Seal, creds: &Creds) -> Result<()> {
+    if let Some(dir) = paths.sealed.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    replace_file(&paths.sealed, &seal_checked(raw, how, creds)?)?;
+    if paths.plain.exists() {
+        std::fs::remove_file(&paths.plain).map_err(|e| {
+            Error::Enrolment(format!(
+                "sealed, but could not delete {}: {e}; delete it by hand",
+                paths.plain.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn seal_checked(raw: &[u8], how: Seal, creds: &Creds) -> Result<Vec<u8>> {
+    let sealed = creds.encrypt(raw, how)?;
+    if *creds.decrypt(&sealed)? != *raw {
+        return Err(Error::Enrolment(
+            "systemd-creds sealed the enrolment but did not open it again unchanged".into(),
+        ));
+    }
+    Ok(sealed)
 }
 
 #[cfg(unix)]
@@ -177,13 +276,7 @@ fn store(raw: &[u8], paths: &Paths, how: Seal, creds: &Creds) -> Result<()> {
         let meta = std::fs::metadata(dir)?;
         return seal::write_new(&paths.plain, raw, Some((meta.uid(), meta.gid())));
     }
-    let sealed = creds.encrypt(raw, how)?;
-    if *creds.decrypt(&sealed)? != *raw {
-        return Err(Error::Enrolment(
-            "systemd-creds sealed the enrolment but did not open it again unchanged".into(),
-        ));
-    }
-    seal::write_new(&paths.sealed, &sealed, None)
+    seal::write_new(&paths.sealed, &seal_checked(raw, how, creds)?, None)
 }
 
 #[cfg(all(test, unix))]
@@ -244,6 +337,8 @@ mod tests {
         let paths = Paths::in_dir(&dir.path().join("state"));
         let source = write_source(dir.path());
         let e = enrol(&source, &paths, Seal::None, &creds).unwrap();
+        assert!(e.recovery_code.is_none() && !paths.recovery.exists());
+        let e = e.enrolment;
         assert!(!source.exists());
         assert_eq!(
             std::fs::metadata(&paths.plain)
@@ -274,6 +369,8 @@ mod tests {
         let paths = Paths::in_dir(&dir.path().join("state"));
         let source = write_source(dir.path());
         let e = enrol(&source, &paths, Seal::Tpm2, &creds).unwrap();
+        assert!(e.recovery_code.is_some() && paths.recovery.exists());
+        let e = e.enrolment;
         assert!(!source.exists());
         assert!(
             !paths.plain.exists(),
@@ -297,7 +394,7 @@ mod tests {
         let source = write_source(dir.path());
         let broken = Creds::with_program(dir.path().join("missing"));
         assert!(enrol(&source, &other, Seal::Tpm2, &broken).is_err());
-        assert!(source.exists() && !other.sealed.exists());
+        assert!(source.exists() && !other.sealed.exists() && !other.recovery.exists());
     }
 
     #[test]
@@ -310,13 +407,15 @@ mod tests {
             "nothing to seal"
         );
         let source = write_source(dir.path());
-        let e = enrol(&source, &paths, Seal::None, &creds).unwrap();
+        let e = enrol(&source, &paths, Seal::None, &creds)
+            .unwrap()
+            .enrolment;
         assert!(seal_existing(&paths, Seal::None, &creds).is_err());
-        assert_eq!(
-            seal_existing(&paths, Seal::HostTpm2, &creds)
-                .unwrap()
-                .keyd_id,
-            e.keyd_id
+        let sealed = seal_existing(&paths, Seal::HostTpm2, &creds).unwrap();
+        assert_eq!(sealed.enrolment.keyd_id, e.keyd_id);
+        assert!(
+            sealed.recovery_code.is_some(),
+            "first seal makes a recovery copy"
         );
         assert!(!paths.plain.exists() && paths.sealed.exists());
         assert_eq!(
@@ -324,16 +423,15 @@ mod tests {
             Protection::Sealed
         );
         // Sealing again changes how, keeps the device.
-        assert_eq!(
-            seal_existing(&paths, Seal::Tpm2, &creds).unwrap().keyd_id,
-            e.keyd_id
-        );
+        let again = seal_existing(&paths, Seal::Tpm2, &creds).unwrap();
+        assert_eq!(again.enrolment.keyd_id, e.keyd_id);
+        assert!(again.recovery_code.is_none(), "keeps the recovery copy");
         assert!(
             std::fs::read(&paths.sealed)
                 .unwrap()
                 .starts_with(b"SEALED:enrolment:tpm2:")
         );
-        assert!(!paths.sealed.with_extension("cred.new").exists());
+        assert!(!dir.path().join("state/enrolment.cred.new").exists());
         assert_eq!(
             load(&paths, None, &creds)
                 .unwrap()
@@ -342,5 +440,43 @@ mod tests {
                 .keyd_id,
             e.keyd_id
         );
+    }
+
+    #[test]
+    fn unlock_with_the_recovery_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = crate::seal::tests::fake_creds(dir.path());
+        let paths = Paths::in_dir(&dir.path().join("state"));
+        let source = write_source(dir.path());
+        let e = enrol(&source, &paths, Seal::Tpm2, &creds).unwrap();
+        let code = e.recovery_code.unwrap();
+        // The TPM changed: the sealed file no longer opens.
+        std::fs::write(&paths.sealed, b"SEALED:other:tpm2:x").unwrap();
+        assert!(load(&paths, None, &creds).is_err());
+        let (_, wrong) = crate::recovery::make(b"x").unwrap();
+        assert!(unlock(&paths, &wrong, Seal::Tpm2, &creds).is_err());
+        assert!(unlock(&paths, &code, Seal::None, &creds).is_err());
+        let back = unlock(&paths, &code, Seal::Tpm2, &creds).unwrap();
+        assert_eq!(back.keyd_id, e.enrolment.keyd_id);
+        let stored = load(&paths, None, &creds).unwrap().unwrap();
+        assert_eq!(stored.enrolment.keyd_id, e.enrolment.keyd_id);
+        assert_eq!(stored.protection, Protection::Sealed);
+        // The code keeps working until a new one is made.
+        assert!(unlock(&paths, &code, Seal::Tpm2, &creds).is_ok());
+        let fresh = new_recovery(&paths, &creds).unwrap().recovery_code.unwrap();
+        assert!(unlock(&paths, &code, Seal::Tpm2, &creds).is_err());
+        assert!(unlock(&paths, &fresh, Seal::Tpm2, &creds).is_ok());
+        assert!(!dir.path().join("state/enrolment.recovery.new").exists());
+    }
+
+    #[test]
+    fn new_recovery_needs_a_sealed_enrolment() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = crate::seal::tests::fake_creds(dir.path());
+        let paths = Paths::in_dir(&dir.path().join("state"));
+        assert!(new_recovery(&paths, &creds).is_err(), "not enrolled");
+        enrol(&write_source(dir.path()), &paths, Seal::None, &creds).unwrap();
+        assert!(new_recovery(&paths, &creds).is_err(), "plain");
+        assert!(unlock(&paths, "LTKR-00", Seal::Tpm2, &creds).is_err());
     }
 }
