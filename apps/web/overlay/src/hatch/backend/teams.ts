@@ -25,6 +25,7 @@ interface Member {
   mfa_enabled?: boolean | null;
   managed?: boolean;
   public_key: string;
+  kem_public_key?: string | null;
 }
 
 const api = account.authed;
@@ -67,16 +68,9 @@ export async function list(): Promise<Team[]> {
 export async function create(name: unknown): Promise<Team> {
   const n = cleanName(name);
   await loadWasm();
-  const a = me();
   const t = await api<Team>("POST", "teams", { name: n });
-  const key = w.generate_vault_key();
   try {
-    await api("POST", `teams/${enc(t.id)}/vaults`, {
-      name: n,
-      members: [
-        { user_id: a.userId, role: "manager", sealed_key: w.seal_vault_key(a.publicKey, key) },
-      ],
-    });
+    await api("POST", `teams/${enc(t.id)}/vaults`, newVault(n, []));
   } catch {
     // Like the desktop: the team stands, a vault can be added from the Team page.
   }
@@ -210,8 +204,51 @@ export async function invite(a: Record<string, unknown>) {
 
 // ── team vaults ─────────────────────────────────────────────────────────────
 
-async function publicKeys(teamId: Uuid): Promise<Map<Uuid, string>> {
-  return new Map((await membersRaw(teamId)).map((m) => [m.user_id, m.public_key]));
+/** A member's account keys: X25519 and, once they have suite 2 keys, ML-KEM-1024. */
+interface Keys {
+  public_key: string;
+  kem_public_key?: string | null;
+}
+
+async function publicKeys(teamId: Uuid): Promise<Map<Uuid, Keys>> {
+  return new Map((await membersRaw(teamId)).map((m) => [m.user_id, m]));
+}
+
+/** The key suite of a team vault (docs/CNSA2.md); servers before suites only have suite 1. */
+async function vaultSuite(vaultId: Uuid): Promise<number> {
+  return (await api<{ suite?: number }>("GET", `vaults/${enc(vaultId)}`)).suite ?? 1;
+}
+
+function sealTo(k: Keys, vaultId: Uuid, suite: number, key: string): string {
+  return w.seal_vault_key_to(k.public_key, k.kem_public_key ?? undefined, vaultId, suite, key);
+}
+
+/**
+ * A new team vault request with us as manager: suite 2 (ML-KEM-1024) when every member has suite
+ * 2 keys, else suite 1, like labterm_core::vault_seal. The id is ours because suite 2 keys are
+ * bound to it.
+ */
+function newVault(name: string, others: { userId: Uuid; role: VaultRole; keys: Keys }[]) {
+  const mine = me();
+  const own: Keys = {
+    public_key: mine.publicKey,
+    kem_public_key: w.own_kem_public_key(mine.privateKey) ?? null,
+  };
+  const suite = [own, ...others.map((o) => o.keys)].every((k) => k.kem_public_key) ? 2 : 1;
+  const vaultId = crypto.randomUUID();
+  const key = w.generate_vault_key();
+  return {
+    id: vaultId,
+    name,
+    members: [
+      { user_id: mine.userId, role: "manager", sealed_key: sealTo(own, vaultId, suite, key) },
+      ...others.map((o) => ({
+        user_id: o.userId,
+        role: o.role,
+        sealed_key: sealTo(o.keys, vaultId, suite, key),
+      })),
+    ],
+  };
 }
 
 /** A team vault; we are always in it as a manager. Returns its id. */
@@ -221,17 +258,14 @@ export async function createVault(a: Record<string, unknown>): Promise<Uuid> {
   const mine = me();
   const teamId = String(a.teamId);
   const keys = await publicKeys(teamId);
-  const key = w.generate_vault_key();
-  const list = [
-    { user_id: mine.userId, role: "manager", sealed_key: w.seal_vault_key(mine.publicKey, key) },
-  ];
+  const others: { userId: Uuid; role: VaultRole; keys: Keys }[] = [];
   for (const x of (a.access as { userId: Uuid; role: VaultRole }[] | undefined) ?? []) {
     if (x.userId === mine.userId) continue;
-    const pk = keys.get(x.userId);
-    if (!pk) fail("not_found", "user is not a member of this team");
-    list.push({ user_id: x.userId, role: x.role, sealed_key: w.seal_vault_key(pk, key) });
+    const k = keys.get(x.userId);
+    if (!k) fail("not_found", "user is not a member of this team");
+    others.push({ userId: x.userId, role: x.role, keys: k });
   }
-  const v = await api<{ id: Uuid }>("POST", `${team(a)}/vaults`, { name, members: list });
+  const v = await api<{ id: Uuid }>("POST", `${team(a)}/vaults`, newVault(name, others));
   await refresh();
   return v.id;
 }
@@ -260,12 +294,13 @@ export async function setVaultAccess(a: Record<string, unknown>): Promise<null> 
   const v = teamVault(a.vaultId);
   if (!v.team_id) fail("invalid", "not a team vault");
   if (!v.key) fail("invalid", "you need the vault key to share it");
-  const pk = (await publicKeys(v.team_id)).get(String(a.userId));
-  if (!pk) fail("not_found", "user is not a member of this team");
+  const k = (await publicKeys(v.team_id)).get(String(a.userId));
+  if (!k) fail("not_found", "user is not a member of this team");
+  const suite = await vaultSuite(v.id);
   await api("PUT", `vaults/${enc(v.id)}/members/${id(a.userId, "user")}`, {
     user_id: a.userId,
     role: a.role,
-    sealed_key: w.seal_vault_key(pk, v.key),
+    sealed_key: sealTo(k, v.id, suite, v.key),
   });
   return null;
 }
@@ -294,20 +329,25 @@ async function rotateWith(v: VaultRec): Promise<void> {
   await loadWasm();
   const mine = me();
   const list = (
-    await api<{ members: { user_id: Uuid; public_key: string; pending?: boolean }[] }>(
+    await api<{ members: (Keys & { user_id: Uuid; pending?: boolean })[] }>(
       "GET",
       `vaults/${enc(v.id)}/members`,
     )
-  ).members;
+  ).members.filter((m) => !m.pending);
   const key = w.generate_vault_key();
+  // Suite 2 once everyone who holds the key has suite 2 keys; a vault never goes back.
+  const suite = Math.max(
+    v.kind === "personal" ? 1 : await vaultSuite(v.id),
+    list.every((m) => m.kem_public_key) ? 2 : 1,
+  );
   // A personal vault only takes a key sealed with the account key itself.
-  const seal = (pk: string) =>
-    v.kind === "personal" ? w.seal_vault_key_self(mine.privateKey, key) : w.seal_vault_key(pk, key);
+  const seal = (m: Keys) =>
+    v.kind === "personal"
+      ? w.seal_vault_key_self_for(mine.privateKey, v.id, key)
+      : sealTo(m, v.id, suite, key);
   await api("POST", `vaults/${enc(v.id)}/rotate-key`, {
     base_key_version: v.key_version,
-    members: list
-      .filter((m) => !m.pending)
-      .map((m) => ({ user_id: m.user_id, sealed_key: seal(m.public_key) })),
+    members: list.map((m) => ({ user_id: m.user_id, sealed_key: seal(m) })),
   });
 }
 

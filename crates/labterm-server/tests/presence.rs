@@ -191,6 +191,7 @@ async fn team_vault(s: &TestServer, team: &Team, owner: &User, members: &[&User]
         &format!("/teams/{}/vaults", team.id),
         Some(owner.token()),
         Some(&CreateVaultRequest {
+            id: None,
             name: "Vault".into(),
             members: list,
         }),

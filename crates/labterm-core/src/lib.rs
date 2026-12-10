@@ -68,6 +68,7 @@ pub mod sync;
 pub mod telnet;
 pub mod terminal;
 pub mod transport;
+pub mod vault_seal;
 pub mod webdav;
 pub mod wol;
 

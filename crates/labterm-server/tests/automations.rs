@@ -39,6 +39,7 @@ async fn team_and_vault(s: &TestServer) -> (User, String, Uuid) {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Prod".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: owner.id(),

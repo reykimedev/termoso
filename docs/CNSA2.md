@@ -28,8 +28,8 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 3. **Server-side and small formats:** master-key sealing, backup manifests, token and recovery hashes, webhook `sha384=`, live share v2. *Done, see [Server-side and small formats](#server-side-and-small-formats).*
 4. Vault suite 2: sealed vault keys and entity envelopes v2. New vaults start in suite 2. Existing vaults upgrade with a new key and full re-encryption, because their old X25519-sealed copies stay on the server and in backups. In three parts, readers before writers:
    - 4a: every client and the server read suite 2 vault keys and items. *Done, see [Vault keys](#vault-keys).*
-   - 4b: new vaults start in suite 2; members and bridges get keys sealed to their ML-KEM-1024 key.
-   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client.
+   - 4b: all new item data is AES-256-GCM, and new team vaults start in suite 2. *Done, see [Vault keys](#vault-keys).*
+   - 4c: existing vaults upgrade (new key, full re-encryption), with a prompt on every client; the personal vault of new accounts starts in suite 2; bridges get ML-KEM-1024 keys.
 5. Signed logs and grants move to ML-DSA-87.
 6. Vault locks v2.
 7. Transport: rustls on `aws-lc-rs` with a strict TLS 1.3 / AES-256-GCM / ML-KEM-1024 mode, and ML-DSA-87 relay tickets.
@@ -107,7 +107,33 @@ picks the format. `aead::decrypt` opens v2 item envelopes too, so every
 reader (desktop, Android, iOS through the core; Labterm Web and the web
 account through `labterm-wasm`) reads suite 2 vaults. The server accepts
 1617-byte sealed keys. Bridges still hold only an X25519 key and get suite
-2 keys in 4b.
+2 keys in 4c.
+
+From 4b every client writes new data in envelope v2: `aead::encrypt` is
+AES-256-GCM (`suite2::encrypt`), for vault items, local store secrets and
+wrapped account secrets alike. Only version 1 live-share links still send
+v1 frames, for peers that read nothing else.
+
+Each vault has a `suite` (server column `vaults.suite`, `Vault::suite`):
+
+- A new team vault is suite 2 when every initial member has suite 2
+  account keys (`kem_public_key` on team and vault member lists and pending
+  keys), else suite 1. The client picks the vault id, because suite 2 keys
+  are bound to it (`CreateVaultRequest::id`). The shared logic is
+  `labterm_core::vault_seal` (desktop, Android, iOS); Labterm Web and the
+  web account do the same through `labterm-wasm::seal_vault_key_to`.
+- The server only stores sealed keys of the vault's suite, by length, and
+  refuses mixed suites in one request.
+- A rotation is suite 2 once every member who holds the key has suite 2
+  keys, and the server moves the vault to suite 2 with it. It never goes
+  back to suite 1.
+- A member without suite 2 keys cannot get the key of a suite 2 vault; they
+  stay pending until they sign in once with an updated app. Bridges cannot
+  be given suite 2 vaults until 4c.
+
+The server hands out members' ML-KEM keys as it hands out their X25519
+keys; checking them against the member's binding proof and fingerprint is
+part of step 5 (signed grants).
 
 ## Server-side and small formats
 

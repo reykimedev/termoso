@@ -16,7 +16,7 @@ async fn v1_server_secrets_are_resealed_as_v2() {
     let Some(s) = server().await else { return };
     let state = &s.state;
     let purpose = format!("test-reseal-{}", Uuid::new_v4());
-    let old = aead::encrypt(&state.master_key, &Aad::server(&purpose), b"secret pem").unwrap();
+    let old = aead::encrypt_v1(&state.master_key, &Aad::server(&purpose), b"secret pem").unwrap();
     sqlx::query(
         "INSERT INTO server_keys (purpose, public_key, private_key_enc) VALUES ($1, 'x', $2)",
     )

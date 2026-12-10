@@ -989,6 +989,7 @@ async fn restricted_group_rows_sync_only_through_collections() {
         .create_team_vault(
             team.id,
             &CreateVaultRequest {
+                id: None,
                 name: "Shared".into(),
                 members: vec![VaultMemberUpsert {
                     user_id: me.user_id,
@@ -1111,6 +1112,7 @@ async fn a_member_takes_over_a_group_whose_managers_left() {
         .create_team_vault(
             team.id,
             &CreateVaultRequest {
+                id: None,
                 name: "Shared".into(),
                 members: vec![
                     VaultMemberUpsert {
@@ -1245,6 +1247,7 @@ async fn warns_before_removing_the_last_manager_and_owes_rotation_after_leaving(
         .create_team_vault(
             team.id,
             &CreateVaultRequest {
+                id: None,
                 name: "Shared".into(),
                 members: vec![
                     VaultMemberUpsert {
@@ -1368,6 +1371,7 @@ async fn managers_add_members_by_fingerprint_and_remove_them() {
         .create_team_vault(
             team.id,
             &CreateVaultRequest {
+                id: None,
                 name: "Shared".into(),
                 members: vec![
                     VaultMemberUpsert {

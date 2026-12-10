@@ -80,6 +80,7 @@ async fn rotation_policy_due_list_and_jobs() {
             &format!("/teams/{team_id}/vaults"),
             Some(owner.token()),
             Some(&CreateVaultRequest {
+                id: None,
                 name: "Prod".into(),
                 members: vec![
                     upsert(&key, &owner, VaultRole::Manager),

@@ -504,6 +504,8 @@ export interface TeamMember {
   /** `manual`, `idp` or `scim` — who assigned the role. */
   role_source?: "manual" | "idp" | "scim" | null;
   public_key: string;
+  /** ML-KEM-1024 key (base64), once the account has suite 2 keys (docs/CNSA2.md). */
+  kem_public_key?: string | null;
   joined_at: string;
   /** Second factor enrolled; only disclosed to team admins and the member themself. */
   mfa_enabled?: boolean | null;
@@ -532,6 +534,8 @@ export interface PendingVaultKey {
   vault_id: string;
   user_id: string;
   public_key: string;
+  /** ML-KEM-1024 key (base64), once the account has suite 2 keys (docs/CNSA2.md). */
+  kem_public_key?: string | null;
   role: VaultRole;
 }
 
@@ -553,6 +557,8 @@ export interface Vault {
   session_logging: boolean;
   /** Team vault: the team's first vault. It can be renamed but not deleted. */
   is_default: boolean;
+  /** Key suite: 1 = X25519, 2 = ML-KEM-1024 (docs/CNSA2.md). Absent on older servers. */
+  suite?: number;
 }
 
 /** Who recorded a session log, as the server shows it to vault members. */
@@ -620,6 +626,8 @@ export interface VaultMember {
   key_version: number;
   pending: boolean;
   public_key: string;
+  /** ML-KEM-1024 key (base64), once the account has suite 2 keys (docs/CNSA2.md). */
+  kem_public_key?: string | null;
   added_at: string;
 }
 

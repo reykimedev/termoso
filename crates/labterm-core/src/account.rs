@@ -891,6 +891,7 @@ mod tests {
             is_default: false,
             color: None,
             icon: None,
+            suite: 1,
         }
     }
 

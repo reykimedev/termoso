@@ -3,21 +3,15 @@
 //! members, roles, invitation links and pending states.
 
 use labterm_proto::team as proto;
-use std::collections::HashMap;
 
 use labterm_core::account as core;
 use labterm_core::api::{ApiClient, AuditQuery};
-use labterm_core::labterm_crypto::keys::{SymmetricKey, public_key_from_b64};
-use labterm_core::labterm_crypto::sealed;
-use labterm_core::store::LocalVaultKind;
+use labterm_core::vault_seal;
 use labterm_proto::team::{
     AuditEvent, CreateInviteRequest, CreateTeamRequest, Invite, Team, TeamRole,
     UpdateTeamMemberRequest, UpdateTeamRequest,
 };
-use labterm_proto::vault::{
-    CreateVaultRequest, RotateVaultKeyRequest, SealedKeyFor, UpdateVaultRequest, VaultMemberUpsert,
-    VaultRole,
-};
+use labterm_proto::vault::{UpdateVaultRequest, VaultRole};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use time::OffsetDateTime;
@@ -26,8 +20,6 @@ use uuid::Uuid;
 use crate::account::{SYNC_EVENT, SyncNotice, api};
 use crate::error::{DesktopError, Result};
 use crate::state::AppState;
-
-type CoreError = labterm_core::error::CoreError;
 
 /// Team member as shown in the Team page (public key stays in Rust).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -126,21 +118,12 @@ pub async fn create<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Team> 
         .create_team(&CreateTeamRequest { name: name.clone() })
         .await?;
     let state = app.state::<AppState>();
-    let secrets = state.store()?.account_secrets()?;
+    let secret = vault_seal::account_secret(&*state.store()?)?;
     let me = state
         .store()?
         .account()?
         .ok_or_else(|| DesktopError::invalid("not signed in"))?;
-    let key = SymmetricKey::generate();
-    let req = CreateVaultRequest {
-        name,
-        members: vec![VaultMemberUpsert {
-            user_id: me.user_id,
-            role: VaultRole::Manager,
-            sealed_key: sealed::seal_vault_key(secrets.private_key.public(), &key)
-                .map_err(CoreError::from)?,
-        }],
-    };
+    let req = vault_seal::new_team_vault(&secret, me.user_id, name, &[])?;
     if let Err(e) = api.create_team_vault(team.id, &req).await {
         tracing::warn!(team = %team.id, "team created without a vault: {e}");
     }
@@ -671,20 +654,6 @@ pub async fn pending_keys<R: Runtime>(
         .collect())
 }
 
-/// Public keys of team members, by user id.
-async fn public_keys(api: &ApiClient, team_id: Uuid) -> Result<HashMap<Uuid, String>> {
-    Ok(members_raw(api, team_id)
-        .await?
-        .into_iter()
-        .map(|m| (m.user_id, m.public_key))
-        .collect())
-}
-
-fn seal_for(public_key_b64: &str, key: &SymmetricKey) -> Result<String> {
-    let pk = public_key_from_b64(public_key_b64).map_err(CoreError::from)?;
-    Ok(sealed::seal_vault_key(&pk, key).map_err(CoreError::from)?)
-}
-
 /// Create a team vault; we are always included as a manager.
 pub async fn create_vault<R: Runtime>(
     app: &AppHandle<R>,
@@ -695,32 +664,21 @@ pub async fn create_vault<R: Runtime>(
     let name = clean_name(name)?;
     let api = api(app).await?;
     let state = app.state::<AppState>();
-    let secrets = state.store()?.account_secrets()?;
+    let secret = vault_seal::account_secret(&*state.store()?)?;
     let me = state
         .store()?
         .account()?
         .ok_or_else(|| DesktopError::invalid("not signed in"))?;
-    let keys = public_keys(&api, team_id).await?;
-    let key = SymmetricKey::generate();
-    let mut members = vec![VaultMemberUpsert {
-        user_id: me.user_id,
-        role: VaultRole::Manager,
-        sealed_key: sealed::seal_vault_key(secrets.private_key.public(), &key)
-            .map_err(CoreError::from)?,
-    }];
+    let keys = vault_seal::team_keys(&api, team_id).await?;
+    let mut others = Vec::new();
     for a in access.into_iter().filter(|a| a.user_id != me.user_id) {
-        let pk = keys
+        let k = keys
             .get(&a.user_id)
             .ok_or_else(|| DesktopError::not_found("user is not a member of this team"))?;
-        members.push(VaultMemberUpsert {
-            user_id: a.user_id,
-            role: a.role,
-            sealed_key: seal_for(pk, &key)?,
-        });
+        others.push((a.user_id, a.role, k.clone()));
     }
-    let vault = api
-        .create_team_vault(team_id, &CreateVaultRequest { name, members })
-        .await?;
+    let req = vault_seal::new_team_vault(&secret, me.user_id, name, &others)?;
+    let vault = api.create_team_vault(team_id, &req).await?;
     refresh(app).await?;
     Ok(vault.id)
 }
@@ -761,24 +719,8 @@ pub async fn set_vault_access<R: Runtime>(
 ) -> Result<()> {
     let api = api(app).await?;
     let state = app.state::<AppState>();
-    let vault = state.store()?.vault(vault_id)?;
-    let team_id = vault
-        .team_id
-        .ok_or_else(|| DesktopError::invalid("not a team vault"))?;
-    let key = state.store()?.vault_key(vault_id)?;
-    let keys = public_keys(&api, team_id).await?;
-    let pk = keys
-        .get(&user_id)
-        .ok_or_else(|| DesktopError::not_found("user is not a member of this team"))?;
-    api.upsert_vault_member(
-        vault_id,
-        &VaultMemberUpsert {
-            user_id,
-            role,
-            sealed_key: seal_for(pk, &key)?,
-        },
-    )
-    .await?;
+    let upsert = vault_seal::grant(&api, &*state.store()?, vault_id, user_id, role).await?;
+    api.upsert_vault_member(vault_id, &upsert).await?;
     Ok(())
 }
 
@@ -809,42 +751,8 @@ pub async fn rotate_vault_key<R: Runtime>(app: &AppHandle<R>, vault_id: Uuid) ->
 /// keep waiting for a manager to grant the new key. Local rows are re-encrypted
 /// by the vault refresh that follows.
 async fn rotate_with(api: &ApiClient, state: &AppState, vault_id: Uuid) -> Result<()> {
-    let vault = state.store()?.vault(vault_id)?;
-    if !vault.unlocked {
-        return Err(DesktopError::invalid("you need the vault key to rotate it"));
-    }
-    let members = api.vault_members(vault_id).await?.members;
-    let key = SymmetricKey::generate();
-    // Personal vault: only we hold it, and only a self-authenticated envelope
-    // is accepted back by our own devices.
-    let me = if vault.kind == LocalVaultKind::Personal {
-        Some(state.store()?.account_secrets()?.private_key)
-    } else {
-        None
-    };
-    let sealed_for = members
-        .iter()
-        .filter(|m| !m.pending)
-        .map(|m| {
-            Ok(SealedKeyFor {
-                user_id: m.user_id,
-                sealed_key: match &me {
-                    Some(pair) => {
-                        sealed::seal_vault_key_self(pair, &key).map_err(CoreError::from)?
-                    }
-                    None => seal_for(&m.public_key, &key)?,
-                },
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    api.rotate_vault_key(
-        vault_id,
-        &RotateVaultKeyRequest {
-            base_key_version: vault.key_version,
-            members: sealed_for,
-        },
-    )
-    .await?;
+    let req = vault_seal::rotation(api, &*state.store()?, vault_id).await?;
+    api.rotate_vault_key(vault_id, &req).await?;
     Ok(())
 }
 

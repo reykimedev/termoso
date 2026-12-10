@@ -81,7 +81,7 @@ import { Section, SettingRow } from "@/components/Section";
 import { useSnackbar } from "@/components/Snackbar";
 import { UserCell } from "@/components/UserCell";
 import { formatDate, formatRelative } from "@/components/format";
-import { grantPendingKey, newSealedVaultKey } from "@/vaults/keys";
+import { grantPendingKey, newTeamVault, ownMemberKeys } from "@/vaults/keys";
 
 const isAdmin = (r: TeamRole) => r === "owner" || r === "admin";
 
@@ -1151,12 +1151,15 @@ function TeamVaultsSection({ team }: { team: Team }) {
       const chosen = all.filter(
         (m) => m.user_id === me.id || (roles[m.user_id] ?? "none") !== "none",
       );
-      const sealed = await newSealedVaultKey(chosen);
-      const upserts = sealed.map((s) => {
-        const role: VaultRole = s.user_id === me.id ? "manager" : (roles[s.user_id] as VaultRole);
-        return { user_id: s.user_id, role, sealed_key: s.sealed_key };
-      });
-      return teamsApi.createVault(team.id, name.trim(), upserts);
+      const keyed = await Promise.all(
+        chosen.map(async (m) =>
+          m.user_id === me.id
+            ? { ...(await ownMemberKeys(m)), role: "manager" as VaultRole }
+            : { ...m, role: roles[m.user_id] as VaultRole },
+        ),
+      );
+      const v = await newTeamVault(keyed);
+      return teamsApi.createVault(team.id, name.trim(), v.members, v.vaultId);
     },
     onSuccess: async (v: Vault) => {
       setOpen(false);
