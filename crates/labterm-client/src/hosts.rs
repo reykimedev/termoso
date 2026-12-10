@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use labterm_core::model::{
     ClientCertificate, Cluster, Entity, Group, Host, HostChain, HostSnippet, Identity, Proxy,
     S3Config, SerialConfig, Snippet, SshCertificate, SshConfig, SshKey, Tag, TelnetConfig,
-    WebDavConfig,
+    WebDavConfig, WebLinkItem,
 };
 use labterm_core::store::Store;
 use labterm_core::webdav::client_certificate_fingerprint;
@@ -2815,7 +2815,7 @@ pub fn save_tag_form(store: &Store, f: &TagForm) -> Result<TagInfo> {
     tag_update(store, f.id, label, f.color.clone())
 }
 
-/// Delete a group; its hosts, clusters and sub-groups move to the parent.
+/// Delete a group; its hosts, web links, clusters and sub-groups move to the parent.
 pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2830,6 +2830,11 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
         c.data.group_id = g.data.parent_id;
         store.update(c.id, &c.data)?;
     }
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(g.vault_id))?;
+    for mut w in links.into_iter().filter(|w| w.data.group_id == Some(id)) {
+        w.data.group_id = g.data.parent_id;
+        store.update(w.id, &w.data)?;
+    }
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     for mut c in groups.into_iter().filter(|c| c.data.parent_id == Some(id)) {
         c.data.parent_id = g.data.parent_id;
@@ -2840,7 +2845,7 @@ pub fn delete_group(store: &Store, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Delete a group with everything inside it (hosts, clusters and sub-groups).
+/// Delete a group with everything inside it (hosts, web links, clusters and sub-groups).
 pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let Some(g) = store.get::<Group>(id)? else {
         return Ok(());
@@ -2848,6 +2853,7 @@ pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
     let groups: Vec<Entity<Group>> = store.list(Some(g.vault_id))?;
     let hosts: Vec<Entity<Host>> = store.list(Some(g.vault_id))?;
     let clusters: Vec<Entity<Cluster>> = store.list(Some(g.vault_id))?;
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(g.vault_id))?;
     // Children before parents, so a failure never leaves orphans.
     for gid in group_subtree(&groups, id).into_iter().rev() {
         for h in hosts.iter().filter(|h| h.data.group_id == Some(gid)) {
@@ -2855,6 +2861,9 @@ pub fn delete_group_recursive(store: &Store, id: Uuid) -> Result<()> {
         }
         for c in clusters.iter().filter(|c| c.data.group_id == Some(gid)) {
             store.delete(c.id)?;
+        }
+        for w in links.iter().filter(|w| w.data.group_id == Some(gid)) {
+            store.delete(w.id)?;
         }
         delete_group(store, gid)?;
     }
@@ -3376,6 +3385,23 @@ fn copy_group_node(
             &Cluster {
                 group_id: Some(new_id),
                 ..c.data
+            },
+        )?;
+    }
+    let links: Vec<Entity<WebLinkItem>> = store.list(Some(src.vault_id))?;
+    let inside: Vec<_> = links
+        .into_iter()
+        .filter(|w| w.data.group_id == Some(id))
+        .collect();
+    if !inside.is_empty() {
+        crate::webitems::check_group(store, Some(new_id))?;
+    }
+    for w in inside {
+        store.insert(
+            src.vault_id,
+            &WebLinkItem {
+                group_id: Some(new_id),
+                ..w.data
             },
         )?;
     }
@@ -5200,6 +5226,37 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn group_ops_carry_web_links() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let parent = save_group(&s, vault, None, "lab", None).unwrap();
+        let child = save_group(&s, vault, None, "nas", Some(parent.id)).unwrap();
+        let link = |g| {
+            s.insert(
+                vault,
+                &WebLinkItem {
+                    label: "ui".into(),
+                    url: "https://nas.example.com/".into(),
+                    group_id: Some(g),
+                    ..WebLinkItem::default()
+                },
+            )
+            .unwrap()
+        };
+        let w = link(child.id);
+        duplicate_group(&s, child.id).unwrap();
+        let all: Vec<Entity<WebLinkItem>> = s.list(Some(vault)).unwrap();
+        assert_eq!(all.len(), 2);
+        delete_group(&s, child.id).unwrap();
+        assert_eq!(
+            s.require::<WebLinkItem>(w).unwrap().data.group_id,
+            Some(parent.id)
+        );
+        delete_group_recursive(&s, parent.id).unwrap();
+        assert!(s.get::<WebLinkItem>(w).unwrap().is_none());
     }
 
     #[test]

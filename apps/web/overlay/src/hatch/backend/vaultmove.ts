@@ -35,7 +35,8 @@ export type Blocker =
   | "connect_only"
   | "hidden"
   | "restricted"
-  | "cluster";
+  | "cluster"
+  | "web_link";
 
 export type DepAction =
   "reuse" | "copy" | "leave_out" | "unlink" | "move_along" | "rewrite" | "remove" | "breaks";
@@ -53,6 +54,7 @@ export interface TransferPlan {
   hosts: number;
   groups: number;
   clusters: number;
+  webLinks: number;
   blocked: { id: Uuid | null; label: string; reason: Blocker }[];
   dependencies: Dependency[];
 }
@@ -80,6 +82,7 @@ const MESSAGES: Record<Blocker, string> = {
   hidden: "the selection holds hosts hidden from you",
   restricted: "items in a restricted group can't change vaults",
   cluster: "clusters can't go into a restricted group yet",
+  web_link: "web links can't go into a restricted group yet",
 };
 
 /** Placeholder id for records the preview would write. */
@@ -91,6 +94,8 @@ class Transfer {
   hosts: Ent<Host>[] = [];
   /** Clusters inside the groups that go. */
   clusters: Ent<Rec>[] = [];
+  /** Web links inside the groups that go. */
+  links: Ent<Rec>[] = [];
   ids = new Map<Uuid, Uuid>();
   done = new Map<Uuid, Id>();
   tags: Map<string, Uuid> | null = null;
@@ -162,7 +167,9 @@ class Transfer {
       }
     for (const c of list<Rec>("cluster", src))
       if (typeof c.data.group_id === "string" && seen.has(c.data.group_id)) this.clusters.push(c);
-    for (const e of [...this.groups, ...this.hosts, ...this.clusters])
+    for (const w of list<Rec>("web_link", src))
+      if (typeof w.data.group_id === "string" && seen.has(w.data.group_id)) this.links.push(w);
+    for (const e of [...this.groups, ...this.hosts, ...this.clusters, ...this.links])
       this.ids.set(e.id, crypto.randomUUID());
   }
 
@@ -194,7 +201,7 @@ class Transfer {
     for (const g of this.groups)
       if (["none", "connect"].includes(acl.groupAccess(g.vaultId, g.id) ?? ""))
         this.block(g.id, g.data.label, "connect_only");
-    for (const c of this.clusters)
+    for (const c of [...this.clusters, ...this.links])
       if (acl.groupAccess(c.vaultId, (c.data.group_id as Uuid | undefined) ?? null) === "none")
         hidden = true;
     if (hidden) this.block(null, "", "hidden");
@@ -207,6 +214,7 @@ class Transfer {
       hosts: this.hosts.length,
       groups: this.groups.length,
       clusters: this.clusters.length,
+      webLinks: this.links.length,
       blocked: this.blocked,
       dependencies: [...this.deps.entries()]
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -429,6 +437,31 @@ class Transfer {
     });
   }
 
+  /** A web link's routes keep their order; one whose host or network has no match in the
+   *  target is dropped (an empty list means direct). */
+  copyLink(w: Ent<Rec>) {
+    const d = w.data;
+    const tagIds = ((d.tag_ids as Uuid[] | undefined) ?? [])
+      .map((t) => this.tag(t))
+      .filter((t): t is Uuid => !!t);
+    const routes: Rec[] = [];
+    for (const r of (d.routes as Rec[] | undefined) ?? []) {
+      if (r.kind === "ssh") {
+        const host_id = this.hostRef(r.host_id);
+        if (host_id) routes.push({ ...r, host_id });
+      } else if (r.kind === "vpn") {
+        const transport_id = this.dep("transport", r.transport_id as Id);
+        if (transport_id) routes.push({ ...r, transport_id });
+      } else routes.push(r);
+    }
+    this.put("web_link", w.id, {
+      ...d,
+      group_id: this.parentOf(d.group_id as Id),
+      routes,
+      tag_ids: tagIds,
+    });
+  }
+
   /** Port forwarding rules and snippet targets of moved hosts go along. */
   hostLinks() {
     const src = this.src;
@@ -482,6 +515,7 @@ class Transfer {
     for (const g of this.groups) this.copyGroup(g);
     for (const h of this.hosts) this.copyHost(h);
     for (const c of this.clusters) this.copyCluster(c);
+    for (const w of this.links) this.copyLink(w);
     if (this.req.mode === "copy") return;
     this.hostLinks();
     this.overlays();

@@ -57,6 +57,7 @@ fn kind_label(kind: &str) -> &str {
         "ai_key" => "Agent API keys",
         "cluster" => "clusters",
         "project" => "projects",
+        "web_link" => "web links",
         other => other,
     }
 }

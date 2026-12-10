@@ -35,6 +35,7 @@ pub mod vaultmove;
 #[cfg(feature = "vpn")]
 pub mod vpn;
 pub mod webcert;
+pub mod webitems;
 pub mod weblinks;
 #[cfg(feature = "webproxy")]
 pub mod webproxy;
