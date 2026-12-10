@@ -330,8 +330,18 @@ impl AgentServer {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let listener = tokio::net::UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        // Bound under a temporary name and moved into place once its mode is
+        // set, so nobody can connect while it still has the umask's mode.
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".{}.tmp", std::process::id()));
+        let tmp = std::path::PathBuf::from(tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let listener = tokio::net::UnixListener::bind(&tmp)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         let keys: Arc<RwLock<Vec<ServedKey>>> = Arc::default();
         let (k, p) = (keys.clone(), policy.clone());
         let task = tokio::spawn(async move {
@@ -444,10 +454,18 @@ pub fn unix_peer(stream: &tokio::net::UnixStream) -> Peer {
         .map(|s| s.trim().to_string());
     #[cfg(not(target_os = "linux"))]
     let process = None;
+    // The pid is looked up after the fact: a caller that has exited could
+    // have its pid reused by a system unit's process in between. The unit
+    // counts only if the process behind the pid, read after the cgroup, is
+    // still one of the caller's uid.
     #[cfg(target_os = "linux")]
-    let unit = pid
-        .and_then(|p| std::fs::read_to_string(format!("/proc/{p}/cgroup")).ok())
-        .and_then(|s| unit_from_cgroup(&s));
+    let unit = pid.and_then(|p| {
+        let unit = std::fs::read_to_string(format!("/proc/{p}/cgroup"))
+            .ok()
+            .and_then(|s| unit_from_cgroup(&s))?;
+        let status = std::fs::read_to_string(format!("/proc/{p}/status")).ok()?;
+        (status_uids(&status)? == cred.uid()).then_some(unit)
+    });
     #[cfg(not(target_os = "linux"))]
     let unit = None;
     Peer {
@@ -456,6 +474,19 @@ pub fn unix_peer(stream: &tokio::net::UnixStream) -> Peer {
         uid: Some(cred.uid()),
         unit,
     }
+}
+
+/// The real uid on the `Uid:` line of a `/proc/<pid>/status` file, if every
+/// uid on it (real, effective, saved, filesystem) is the same.
+pub fn status_uids(status: &str) -> Option<u32> {
+    let line = status.lines().find_map(|l| l.strip_prefix("Uid:"))?;
+    let ids: Vec<u32> = line
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<std::result::Result<_, _>>()
+        .ok()?;
+    let first = *ids.first()?;
+    ids.iter().all(|u| *u == first).then_some(first)
 }
 
 /// The system unit in a `/proc/<pid>/cgroup` file: on the cgroup v2 line
@@ -1395,6 +1426,14 @@ mod tests {
                     .await
                     .is_err()
             );
+        }
+
+        #[test]
+        fn status_uids_need_one_uid() {
+            let status = "Name:\tx\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\n";
+            assert_eq!(status_uids(status), Some(1000));
+            assert_eq!(status_uids("Uid:\t0\t1000\t0\t0\n"), None);
+            assert_eq!(status_uids("Name:\tx\n"), None);
         }
 
         #[test]
