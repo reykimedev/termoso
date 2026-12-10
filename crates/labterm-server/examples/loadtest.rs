@@ -207,6 +207,7 @@ async fn register(api: &Api, n: usize) -> Result<VirtualUser, String> {
             "/auth/register/start",
             None,
             Some(&RegisterStartRequest {
+                opaque_request_v2: None,
                 email: email.clone(),
                 opaque_request: request,
                 turnstile_token: None,
@@ -229,6 +230,7 @@ async fn register(api: &Api, n: usize) -> Result<VirtualUser, String> {
     let wrap =
         |k: &SymmetricKey, aad: Aad| aead::wrap_key(k, &aad, &secret).map_err(|e| e.to_string());
     let keys = AccountKeysUpload {
+        wrapped_private_key2: None,
         public_key: keypair.public_b64(),
         wrapped_private_key: wrap(&kek, Aad::account_private_key())?,
         recovery_wrapped_private_key: wrap(
@@ -246,6 +248,7 @@ async fn register(api: &Api, n: usize) -> Result<VirtualUser, String> {
             "/auth/register/finish",
             None,
             Some(&RegisterFinishRequest {
+                opaque_upload_v2: None,
                 email,
                 opaque_upload: out.upload_b64,
                 display_name: Some(format!("Load user {n}")),

@@ -12,7 +12,7 @@ import {
   type SshKey,
   type Tag,
 } from "./model";
-import { resolveToConnect, type HostOverlay } from "./overlays";
+import { applyOverlays, type HostOverlay } from "./overlays";
 import * as acl from "./acl";
 import * as policy from "./policy";
 import { get, list, vault, type Ent, type Uuid } from "./state";
@@ -127,7 +127,7 @@ function hostPolicy(
     });
 
   const team0 = resolve(host.id);
-  const r = resolveToConnect(host.id);
+  const r = applyOverlays(host.id);
   const overlayId = r.overlayId ?? r.pausedOverlayId;
   const ov = get<HostOverlay>(overlayId, "host_overlay");
   const overlay = ov

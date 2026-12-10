@@ -185,6 +185,19 @@ impl Server {
     }
 }
 
+/// HKDF-SHA-384 label of the suite 2 account KEK.
+pub const ACCOUNT_KEK_LABEL: &[u8] = b"labterm/v2/account-kek";
+
+/// The account KEK of a suite 2 password: HKDF-SHA-384 of the 48-byte export
+/// key with [`ACCOUNT_KEK_LABEL`] and no salt. Wrap the account secret under it
+/// with [`crate::suite2::encrypt`] (a v2 envelope) and
+/// [`crate::aead::Aad::account_private_key`].
+pub fn account_kek(export_key: &[u8]) -> Result<crate::keys::SymmetricKey, CryptoError> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    crate::suite2::hkdf(export_key, &[], ACCOUNT_KEK_LABEL, key.as_mut_slice())?;
+    Ok(crate::keys::SymmetricKey::from_bytes(*key))
+}
+
 // ───────────────────────────── client ─────────────────────────────
 
 /// Client-side registration state between step 1 and step 3.

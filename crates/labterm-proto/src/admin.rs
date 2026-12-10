@@ -22,6 +22,10 @@ schema! {
         pub active_sessions: i64,
         /// Session logs stored (bytes).
         pub log_storage_bytes: i64,
+        /// Accounts with a password that has only a suite 1 (ristretto255)
+        /// OPAQUE record: they have not signed in with a suite 2 client yet.
+        #[serde(default)]
+        pub password_suite1_only: i64,
     }
 }
 

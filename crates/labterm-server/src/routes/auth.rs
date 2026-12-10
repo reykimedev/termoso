@@ -7,7 +7,7 @@ use axum::extract::{Form, Path, Query, RawQuery, State};
 use axum::http::header;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use labterm_crypto::encoding::{b64, unb64, unb64_array};
-use labterm_crypto::opaque;
+use labterm_crypto::{opaque, opaque2};
 use labterm_proto::auth::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -91,6 +91,106 @@ pub(crate) fn validate_keys(k: &AccountKeysUpload) -> ApiResult<()> {
         }
     }
     Ok(())
+}
+
+/// A suite 2 OPAQUE upload and the account secret wrapped under its KEK come
+/// as a pair or not at all. Returns the record to store and the wrapped copy.
+pub(crate) fn suite2_registration(
+    upload: Option<&String>,
+    wrapped: Option<&String>,
+) -> ApiResult<Option<(Vec<u8>, String)>> {
+    match (upload, wrapped) {
+        (None, None) => Ok(None),
+        (Some(upload), Some(wrapped)) => {
+            check_wrapped2(wrapped)?;
+            let record = opaque2::Server::registration_finish(upload)?;
+            Ok(Some((record, wrapped.clone())))
+        }
+        _ => Err(Error::bad_request(
+            "opaque_upload_v2 and wrapped_private_key2 must be sent together",
+        )),
+    }
+}
+
+/// `wrapped_private_key2` is always a v2 (AES-256-GCM) envelope: the suite 2
+/// copy never uses the suite 1 cipher.
+pub(crate) fn check_wrapped2(wrapped: &str) -> ApiResult<()> {
+    match unb64(wrapped) {
+        Ok(b) if b.len() <= 4096 && b.first() == Some(&labterm_crypto::suite2::ENVELOPE_V2) => {
+            Ok(())
+        }
+        _ => Err(Error::bad_request(
+            "wrapped_private_key2 is not a valid suite 2 wrapped key",
+        )),
+    }
+}
+
+/// Answer a suite 2 `RegistrationRequest` when the client sent one.
+pub(crate) fn suite2_registration_start(
+    state: &AppState,
+    email: &str,
+    request: Option<&String>,
+) -> ApiResult<Option<String>> {
+    request
+        .map(|r| state.opaque2.registration_start(email, r))
+        .transpose()
+        .map_err(Into::into)
+}
+
+/// Which suite the server answers a sign-in or step-up in. Suite 2 needs both
+/// a suite 2 request and a suite 2 record; an unknown account (`known` false)
+/// gets the fixed fake suite for its email.
+fn sign_in_suite(
+    state: &AppState,
+    email: &str,
+    known: bool,
+    record2: Option<&[u8]>,
+    request_v2: Option<&String>,
+) -> u8 {
+    match (request_v2, known) {
+        (None, _) => 1,
+        (Some(_), true) => {
+            if record2.is_some() {
+                2
+            } else {
+                1
+            }
+        }
+        (Some(_), false) => state.fake_opaque_suite(email),
+    }
+}
+
+/// Run OPAQUE login step 2 in `suite`. Returns `(response, server state)`.
+fn opaque_login_start(
+    state: &AppState,
+    suite: u8,
+    email: &str,
+    record: Option<&[u8]>,
+    record2: Option<&[u8]>,
+    request: &str,
+    request_v2: Option<&String>,
+) -> ApiResult<(String, Vec<u8>)> {
+    Ok(match (suite, request_v2) {
+        (2, Some(r)) => state.opaque2.login_start(email, record2, r)?,
+        _ => state.opaque.login_start(email, record, request)?,
+    })
+}
+
+/// OPAQUE login step 4 in `suite`; `true` when the password was right.
+fn opaque_login_finish(suite: u8, email: &str, server_state: &[u8], finalization: &str) -> bool {
+    if suite == 2 {
+        opaque2::Server::login_finish(email, server_state, finalization).is_ok()
+    } else {
+        opaque::Server::login_finish(email, server_state, finalization).is_ok()
+    }
+}
+
+fn suite_field(suite: u8) -> Option<u8> {
+    (suite == 2).then_some(2)
+}
+
+fn default_suite() -> u8 {
+    1
 }
 
 /// Oldest client allowed in: the operator's `LABTERM_MIN_CLIENT_VERSION`,
@@ -307,7 +407,12 @@ pub async fn register_start(
     let opaque_response = state
         .opaque
         .registration_start(&email, &req.opaque_request)?;
-    Ok(Json(RegisterStartResponse { opaque_response }))
+    let opaque_response_v2 =
+        suite2_registration_start(&state, &email, req.opaque_request_v2.as_ref())?;
+    Ok(Json(RegisterStartResponse {
+        opaque_response,
+        opaque_response_v2,
+    }))
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/register/finish", tag = "auth",
@@ -350,6 +455,11 @@ pub async fn register_finish(
     let email_verified = sso_sess.is_some() || invite_matches || state.mailer.is_none();
 
     let record = opaque::Server::registration_finish(&req.opaque_upload)?;
+    let suite2 = suite2_registration(
+        req.opaque_upload_v2.as_ref(),
+        req.keys.wrapped_private_key2.as_ref(),
+    )?;
+    let (record2, wrapped2) = suite2.unzip();
     let user_id = Uuid::new_v4();
     // A SCIM-provisioned account (no password yet) is completed in place when
     // the IdP or an invitation vouches for the email, keeping its id.
@@ -406,6 +516,8 @@ pub async fn register_finish(
     .bind(hash_token(&req.keys.recovery_verifier))
     .bind(is_admin)
     .bind(managed_by)
+    .bind(&record2)
+    .bind(&wrapped2)
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() == 0 {
@@ -473,6 +585,9 @@ struct LoginFlow {
     email: String,
     user_id: Option<Uuid>,
     server_state: String,
+    /// OPAQUE suite `server_state` belongs to (1 for flows from before #391).
+    #[serde(default = "default_suite")]
+    suite: u8,
     device: DeviceInfo,
     sso_verified: bool,
     /// The IdP identity that vouched for this sign-in; linked to the account
@@ -538,10 +653,24 @@ pub async fn login_start(
         .with_details(serde_json::json!({ "provider": provider })));
     }
     let record = user.as_ref().and_then(|u| u.opaque_record.as_deref());
-    let (opaque_response, server_state) =
-        state
-            .opaque
-            .login_start(&email, record, &req.opaque_request)?;
+    let record2 = user.as_ref().and_then(|u| u.opaque_record2.as_deref());
+    // An account that exists but has no password answers like an unknown one.
+    let suite = sign_in_suite(
+        &state,
+        &email,
+        record.is_some(),
+        record2,
+        req.opaque_request_v2.as_ref(),
+    );
+    let (opaque_response, server_state) = opaque_login_start(
+        &state,
+        suite,
+        &email,
+        record,
+        record2,
+        &req.opaque_request,
+        req.opaque_request_v2.as_ref(),
+    )?;
     let login_id = codes::put_flow(
         &state,
         P_LOGIN,
@@ -549,6 +678,7 @@ pub async fn login_start(
             email,
             user_id: user.map(|u| u.id),
             server_state: b64(&server_state),
+            suite,
             device: req.device,
             sso_verified,
             sso: sso_sess,
@@ -559,6 +689,7 @@ pub async fn login_start(
     Ok(Json(LoginStartResponse {
         login_id,
         opaque_response,
+        opaque_suite: suite_field(suite),
     }))
 }
 
@@ -577,7 +708,12 @@ pub async fn login_finish(
         return Err(Error::invalid_credentials());
     };
     let server_state = unb64(&flow.server_state)?;
-    if opaque::Server::login_finish(&flow.email, &server_state, &req.opaque_finalization).is_err() {
+    if !opaque_login_finish(
+        flow.suite,
+        &flow.email,
+        &server_state,
+        &req.opaque_finalization,
+    ) {
         users::security_event(
             &state,
             user_id,
@@ -995,6 +1131,9 @@ struct ReauthFlow {
     method: ReauthMethod,
     /// OPAQUE server login state (`method == password`).
     server_state: Option<String>,
+    /// OPAQUE suite of `server_state`.
+    #[serde(default = "default_suite")]
+    suite: u8,
 }
 
 async fn complete_step_up(
@@ -1031,6 +1170,7 @@ pub async fn reauth_start(
         user_id: user.id,
         method: ReauthMethod::None,
         server_state: None,
+        suite: 1,
     };
     let mut opaque_response = None;
     let mut email_hint = None;
@@ -1039,9 +1179,24 @@ pub async fn reauth_start(
             .opaque_request
             .as_deref()
             .ok_or_else(|| Error::bad_request("opaque_request is required"))?;
-        let (resp, server_state) = state
-            .opaque
-            .login_start(&user.email, Some(record), request)?;
+        let record2 = user.opaque_record2.as_deref();
+        let suite = sign_in_suite(
+            &state,
+            &user.email,
+            true,
+            record2,
+            req.opaque_request_v2.as_ref(),
+        );
+        let (resp, server_state) = opaque_login_start(
+            &state,
+            suite,
+            &user.email,
+            Some(record),
+            record2,
+            request,
+            req.opaque_request_v2.as_ref(),
+        )?;
+        flow.suite = suite;
         flow.method = ReauthMethod::Password;
         flow.server_state = Some(b64(&server_state));
         opaque_response = Some(resp);
@@ -1069,6 +1224,9 @@ pub async fn reauth_start(
     Ok(Json(ReauthStartResponse {
         reauth_id,
         method: flow.method,
+        opaque_suite: opaque_response
+            .as_ref()
+            .and_then(|_| suite_field(flow.suite)),
         opaque_response,
         email_hint,
     }))
@@ -1100,7 +1258,7 @@ pub async fn reauth_finish(
             let (Some(st), Some(fin)) = (&flow.server_state, &req.opaque_finalization) else {
                 return Err(Error::bad_request("opaque_finalization is required"));
             };
-            opaque::Server::login_finish(&user.email, &unb64(st)?, fin).is_ok()
+            opaque_login_finish(flow.suite, &user.email, &unb64(st)?, fin)
         }
         ReauthMethod::Email => {
             let code = req
@@ -1491,7 +1649,12 @@ pub async fn password_start(
     let opaque_response = state
         .opaque
         .registration_start(&user.email, &req.opaque_request)?;
-    Ok(Json(PasswordSetupStartResponse { opaque_response }))
+    let opaque_response_v2 =
+        suite2_registration_start(&state, &user.email, req.opaque_request_v2.as_ref())?;
+    Ok(Json(PasswordSetupStartResponse {
+        opaque_response,
+        opaque_response_v2,
+    }))
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/password/finish", tag = "auth",
@@ -1540,6 +1703,13 @@ pub async fn password_finish(
         }
     };
     let record = opaque::Server::registration_finish(&req.opaque_upload)?;
+    // Without a suite 2 upload the old suite 2 record goes: it would still
+    // open with the old password.
+    let (record2, wrapped2) = suite2_registration(
+        req.opaque_upload_v2.as_ref(),
+        req.wrapped_private_key2.as_ref(),
+    )?
+    .unzip();
 
     let device = match (&auth, &req.device) {
         (Some(a), _) => Some(a.device_id()),
@@ -1548,12 +1718,18 @@ pub async fn password_finish(
     };
 
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE users SET opaque_record = $2, wrapped_private_key = $3, updated_at = now() WHERE id = $1")
-        .bind(user.id)
-        .bind(&record)
-        .bind(&req.wrapped_private_key)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE users SET opaque_record = $2, wrapped_private_key = $3,
+                opaque_record2 = $4, wrapped_private_key2 = $5, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(user.id)
+    .bind(&record)
+    .bind(&req.wrapped_private_key)
+    .bind(&record2)
+    .bind(&wrapped2)
+    .execute(&mut *tx)
+    .await?;
     if let Some(k) = &suite2 {
         sqlx::query(
             "UPDATE users SET suite2_kem_public = $2, suite2_sign_public = $3,
@@ -1874,14 +2050,15 @@ h1{font-size:20px;margin:0 0 8px;color:#F59A23}p{margin:0;color:#A3A39E}</style>
 const USERS_INSERT_SQL: &str =
     "INSERT INTO users (id, email, email_verified, display_name, opaque_record, public_key,
             wrapped_private_key, recovery_wrapped_private_key, recovery_verifier_hash, is_admin,
-            managed_by_team_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            managed_by_team_id, opaque_record2, wrapped_private_key2)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT DO NOTHING";
 const USERS_TAKEOVER_SQL: &str = "UPDATE users SET email = $2, email_verified = $3, display_name = COALESCE($4, display_name),
         opaque_record = $5, public_key = $6, sign_public_key = NULL, sign_key_proof = NULL,
              suite2_kem_public = NULL, suite2_sign_public = NULL, suite2_proof_ed25519 = NULL,
              suite2_proof_ml_dsa = NULL, suite2_fingerprint = NULL, wrapped_private_key = $7, recovery_wrapped_private_key = $8,
-        recovery_verifier_hash = $9, is_admin = $10, managed_by_team_id = COALESCE($11, managed_by_team_id)
+        recovery_verifier_hash = $9, is_admin = $10, managed_by_team_id = COALESCE($11, managed_by_team_id),
+        opaque_record2 = $12, wrapped_private_key2 = $13
      WHERE id = $1 AND opaque_record IS NULL";
 
 #[cfg(test)]

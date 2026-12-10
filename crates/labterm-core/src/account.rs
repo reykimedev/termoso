@@ -134,6 +134,7 @@ impl LoginFlow {
         let (request, state) = opaque::client_login_start(password.as_bytes())?;
         let start = api
             .login_start(&LoginStartRequest {
+                opaque_request_v2: None,
                 email: email.clone(),
                 opaque_request: request,
                 device,
@@ -286,6 +287,7 @@ impl ReauthFlow {
         let (request, state) = opaque::client_login_start(password.as_bytes())?;
         let start = api
             .reauth_start(&ReauthStartRequest {
+                opaque_request_v2: None,
                 opaque_request: Some(request),
             })
             .await?;
@@ -430,6 +432,7 @@ pub async fn register(
     let (request, state) = opaque::client_registration_start(input.password.as_bytes())?;
     let start = api
         .register_start(&RegisterStartRequest {
+            opaque_request_v2: None,
             email: email.clone(),
             opaque_request: request,
             turnstile_token: input.turnstile_token.clone(),
@@ -455,6 +458,7 @@ pub async fn register(
     let personal_vault_id = uuid::Uuid::new_v4();
 
     let keys = AccountKeysUpload {
+        wrapped_private_key2: None,
         public_key: pair.public_b64(),
         wrapped_private_key: secret.wrap(&kek, &Aad::account_private_key())?,
         recovery_wrapped_private_key: secret.wrap(&recovery_kek, &Aad::recovery_private_key())?,
@@ -469,6 +473,7 @@ pub async fn register(
 
     let resp = api
         .register_finish(&RegisterFinishRequest {
+            opaque_upload_v2: None,
             email,
             opaque_upload: out.upload_b64,
             display_name: input.display_name,
@@ -820,6 +825,7 @@ async fn publish_suite2(
         None
     };
     api.put_suite2_keys(&labterm_proto::account::PublishSuite2KeysRequest {
+        wrapped_private_key2: None,
         kem_public: b64(&identity.kem.to_bytes()),
         sign_public: b64(&identity.sign.to_bytes()),
         proof_ed25519: b64(&proof.ed25519),
@@ -1237,6 +1243,7 @@ mod tests {
                 managed_by_team_id: None,
             },
             keys: labterm_proto::account::AccountKeys {
+                wrapped_private_key2: None,
                 public_key: pair.public_b64(),
                 wrapped_private_key: wrapped,
                 key_version: 1,

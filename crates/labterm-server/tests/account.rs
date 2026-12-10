@@ -85,6 +85,7 @@ async fn opaque_new_password(
             "/auth/password/start",
             token,
             Some(&PasswordSetupStartRequest {
+                opaque_request_v2: None,
                 recovery_token: recovery_token.map(String::from),
                 opaque_request: request,
             }),
@@ -199,6 +200,8 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
         "/auth/password/finish",
         None,
         Some(&PasswordSetupFinishRequest {
+            opaque_upload_v2: None,
+            wrapped_private_key2: None,
             recovery_token: Some(start.recovery_token.clone()),
             opaque_upload: upload.clone(),
             wrapped_private_key: rewrap.for_password(&export),
@@ -215,6 +218,8 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
         "/auth/password/finish",
         None,
         Some(&PasswordSetupFinishRequest {
+            opaque_upload_v2: None,
+            wrapped_private_key2: None,
             recovery_token: Some(start.recovery_token.clone()),
             opaque_upload: upload.clone(),
             wrapped_private_key: "%%not-base64%%".into(),
@@ -231,6 +236,8 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
         "/auth/password/finish",
         None,
         Some(&PasswordSetupFinishRequest {
+            opaque_upload_v2: None,
+            wrapped_private_key2: None,
             recovery_token: Some(start.recovery_token.clone()),
             opaque_upload: upload.clone(),
             wrapped_private_key: rewrap.for_password(&export),
@@ -250,6 +257,8 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
         "/auth/password/finish",
         None,
         Some(&PasswordSetupFinishRequest {
+            opaque_upload_v2: None,
+            wrapped_private_key2: None,
             recovery_token: Some("bogus".into()),
             opaque_upload: upload.clone(),
             wrapped_private_key: rewrap.for_password(&export),
@@ -272,6 +281,8 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
             "/auth/password/finish",
             None,
             Some(&PasswordSetupFinishRequest {
+                opaque_upload_v2: None,
+                wrapped_private_key2: None,
                 recovery_token: Some(start.recovery_token.clone()),
                 opaque_upload: upload,
                 wrapped_private_key: rewrap.for_password(&export),
@@ -310,6 +321,7 @@ async fn recovery_phrase_restores_the_account_and_is_single_use() {
         "/auth/password/start",
         None,
         Some(&PasswordSetupStartRequest {
+            opaque_request_v2: None,
             recovery_token: Some(start.recovery_token),
             opaque_request: "AAAA".into(),
         }),
@@ -373,6 +385,7 @@ async fn authenticated_password_change_and_recovery_rotation() {
         "/auth/password/start",
         None,
         Some(&PasswordSetupStartRequest {
+            opaque_request_v2: None,
             recovery_token: None,
             opaque_request: "AAAA".into(),
         }),
@@ -390,6 +403,8 @@ async fn authenticated_password_change_and_recovery_rotation() {
             "/auth/password/finish",
             Some(u.token()),
             Some(&PasswordSetupFinishRequest {
+                opaque_upload_v2: None,
+                wrapped_private_key2: None,
                 recovery_token: None,
                 opaque_upload: upload,
                 wrapped_private_key: rewrap.for_password(&export),
@@ -434,6 +449,8 @@ async fn authenticated_password_change_and_recovery_rotation() {
             "/auth/password/finish",
             Some(&fresh.token),
             Some(&PasswordSetupFinishRequest {
+                opaque_upload_v2: None,
+                wrapped_private_key2: None,
                 recovery_token: None,
                 opaque_upload: upload,
                 wrapped_private_key: rewrap.for_password(&export),
@@ -1008,6 +1025,8 @@ async fn email_change_requires_confirmation_and_password_reset() {
             "/auth/password/finish",
             Some(u.token()),
             Some(&PasswordSetupFinishRequest {
+                opaque_upload_v2: None,
+                wrapped_private_key2: None,
                 recovery_token: None,
                 opaque_upload: upload,
                 wrapped_private_key: rewrap.for_password(&export),

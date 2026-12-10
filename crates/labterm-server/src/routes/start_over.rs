@@ -359,7 +359,15 @@ pub async fn password_start(
     let opaque_response = state
         .opaque
         .registration_start(&user.email, &req.opaque_request)?;
-    Ok(Json(PasswordSetupStartResponse { opaque_response }))
+    let opaque_response_v2 = crate::routes::auth::suite2_registration_start(
+        &state,
+        &user.email,
+        req.opaque_request_v2.as_ref(),
+    )?;
+    Ok(Json(PasswordSetupStartResponse {
+        opaque_response,
+        opaque_response_v2,
+    }))
 }
 
 #[utoipa::path(post, path = "/api/v1/auth/start-over/finish", tag = "auth",
@@ -375,6 +383,11 @@ pub async fn finish(
     validate_device(&req.device)?;
     crate::routes::auth::check_client_version(&state.cfg, &req.device)?;
     let record = opaque::Server::registration_finish(&req.opaque_upload)?;
+    let (record2, wrapped2) = crate::routes::auth::suite2_registration(
+        req.opaque_upload_v2.as_ref(),
+        req.keys.wrapped_private_key2.as_ref(),
+    )?
+    .unzip();
 
     // Everyone who shared a vault with this user must re-issue its key to the
     // new public key (and learns that the old one is gone).
@@ -400,7 +413,7 @@ pub async fn finish(
         "UPDATE users SET opaque_record = $2, public_key = $3, sign_public_key = NULL, sign_key_proof = NULL,
              suite2_kem_public = NULL, suite2_sign_public = NULL, suite2_proof_ed25519 = NULL,
              suite2_proof_ml_dsa = NULL, suite2_fingerprint = NULL,
-             wrapped_private_key = $4,
+             wrapped_private_key = $4, opaque_record2 = $8, wrapped_private_key2 = $9,
              recovery_wrapped_private_key = $5, recovery_verifier_hash = $6,
              key_version = key_version + 1,
              reset_scheduled_for = NULL, reset_finish_hash = NULL, reset_cancel_hash = NULL,
@@ -414,6 +427,8 @@ pub async fn finish(
     .bind(&req.keys.recovery_wrapped_private_key)
     .bind(hash_token(&req.keys.recovery_verifier))
     .bind(hash_token(&req.token))
+    .bind(&record2)
+    .bind(&wrapped2)
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {

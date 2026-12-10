@@ -20,7 +20,7 @@ use crate::users;
 
 #[utoipa::path(get, path = "/api/v1/admin/stats", tag = "admin", responses((status = 200, body = AdminStats)))]
 pub async fn stats(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<AdminStats>> {
-    let (users, active_users_30d, teams, vaults, entities, active_sessions, log_storage_bytes): (i64, i64, i64, i64, i64, i64, i64) =
+    let (users, active_users_30d, teams, vaults, entities, active_sessions, log_storage_bytes, password_suite1_only): (i64, i64, i64, i64, i64, i64, i64, i64) =
         sqlx::query_as(
             "SELECT
                 (SELECT count(*) FROM users),
@@ -29,7 +29,8 @@ pub async fn stats(State(state): State<AppState>, _admin: Admin) -> ApiResult<Js
                 (SELECT count(*) FROM vaults WHERE deleted_at IS NULL),
                 (SELECT count(*) FROM entities WHERE deleted = false),
                 (SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > now()),
-                (SELECT COALESCE(sum(size_bytes), 0)::bigint FROM session_logs WHERE deleted = false)",
+                (SELECT COALESCE(sum(size_bytes), 0)::bigint FROM session_logs WHERE deleted = false),
+                (SELECT count(*) FROM users WHERE opaque_record IS NOT NULL AND opaque_record2 IS NULL)",
         )
         .fetch_one(&state.db)
         .await?;
@@ -41,6 +42,7 @@ pub async fn stats(State(state): State<AppState>, _admin: Admin) -> ApiResult<Js
         entities,
         active_sessions,
         log_storage_bytes,
+        password_suite1_only,
     }))
 }
 

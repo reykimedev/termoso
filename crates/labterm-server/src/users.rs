@@ -18,8 +18,13 @@ pub struct UserRow {
     pub email_verified: bool,
     pub display_name: Option<String>,
     pub opaque_record: Option<Vec<u8>>,
+    /// Suite 2 (P-384) OPAQUE record, next to `opaque_record` (#391).
+    pub opaque_record2: Option<Vec<u8>>,
     pub public_key: String,
     pub wrapped_private_key: String,
+    /// `wrapped_private_key` under the suite 2 account KEK; set exactly when
+    /// `opaque_record2` is.
+    pub wrapped_private_key2: Option<String>,
     pub recovery_wrapped_private_key: String,
     pub recovery_verifier_hash: String,
     pub key_version: i32,
@@ -36,8 +41,8 @@ pub struct UserRow {
 }
 
 const COLUMNS: &str =
-    "id, email, email_verified, display_name, opaque_record, public_key, wrapped_private_key,
-    recovery_wrapped_private_key, recovery_verifier_hash, key_version, totp_secret, totp_enabled,
+    "id, email, email_verified, display_name, opaque_record, opaque_record2, public_key,
+    wrapped_private_key, wrapped_private_key2, recovery_wrapped_private_key, recovery_verifier_hash, key_version, totp_secret, totp_enabled,
     is_admin, disabled, created_at, reset_scheduled_for, presence_hidden, avatar_tag,
     managed_by_team_id, suite2_fingerprint";
 
@@ -216,6 +221,7 @@ pub fn keys(u: &UserRow) -> AccountKeys {
     AccountKeys {
         public_key: u.public_key.clone(),
         wrapped_private_key: u.wrapped_private_key.clone(),
+        wrapped_private_key2: u.wrapped_private_key2.clone(),
         key_version: u.key_version,
         suite2_fingerprint: u.suite2_fingerprint.clone(),
     }

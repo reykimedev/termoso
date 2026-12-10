@@ -72,6 +72,8 @@ impl Modify for BearerAuth {
         crate::routes::account::put_presence,
         crate::routes::account::put_signing_key,
         crate::routes::account::put_suite2_keys,
+        crate::routes::account::opaque_suite2_start,
+        crate::routes::account::opaque_suite2_finish,
         crate::routes::account::put_avatar,
         crate::routes::account::delete_avatar,
         crate::routes::account::user_avatar,

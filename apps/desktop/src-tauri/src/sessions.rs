@@ -2167,6 +2167,7 @@ fn remember_on_identity(
         let vault_id = resolved.host.vault_id;
         let mut identity = Identity {
             is_admin: false,
+            per_member: false,
             domain: None,
             external_id: None,
             label: format!("{username}@{}", resolved.host.data.address),
