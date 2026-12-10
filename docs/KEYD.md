@@ -1,7 +1,8 @@
 # `labterm keyd`: vault keys for automation hosts
 
 Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002-labterm-keyd.md)).
-Nothing here is built yet. A security review comes before any code.
+Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378). Each step gets a
+security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
 key and a few tokens. Today they sit in files with mode 0600. `labterm keyd` keeps them in a
@@ -84,14 +85,17 @@ What keyd adds to the agent:
   agent for a connection: the server's host key, the session id, the server's signature over it,
   and whether the agent is being forwarded. keyd verifies the signature, records the binding for
   that agent connection, and checks that each sign request's session id matches a bound session.
-  Today `agent_server.rs` answers failure to every extension, which `ssh` ignores.
+  It refuses every signature on a connection after a failed bind, like OpenSSH's own agent. The
+  desktop agent gets these checks too.
 - **Host policy.** A key signs only for host keys on its allow list. The list comes from the
   collection's `known_host` pins, so it is signed vault data, not local config. A request with no
-  binding is refused unless the key allows it (for example `git` commit signing). A forwarded
+  binding is refused unless the key allows it (`unbound = true`, for `git` commit signing). That
+  never covers an SSH sign-in: a sign-in always needs a binding, so the pins always hold. A forwarded
   binding is always refused: an automation key is never forwarded.
 - **Caller policy.** `Peer` already reports the pid and exe name. keyd adds the uid
   (`SO_PEERCRED`) and the systemd unit (from `/proc/<pid>/cgroup`). A key lists the units or
-  uids that may use it.
+  uids that may use it; either one is enough. Only system units count (the first unit below
+  `/system.slice`): a user can give units under `/user.slice` any name.
 - **Key types.** ECDSA P-384 (CNSA 1.0, interim) for SSH user keys. OpenSSH has no ML-DSA-87 key
   type yet; Labterm's SSH CNSA mode is CNSA 2.0 step 9.
 
@@ -103,7 +107,7 @@ item = "automation-ecdsa-p384"           # vault item label
 units = ["ansible-pull.service", "labdex-runner.service"]
 uids = ["sv-ansible"]
 hosts = "pins"                           # only host keys pinned in the collection
-unbound = false                          # refuse requests without session-bind
+unbound = false                          # true: also sign non-sign-in data (git); sign-ins always need session-bind
 max_signs_per_minute = 120
 ```
 
@@ -192,7 +196,7 @@ unit:
 | `LABTERM_ITEM` | `automation-ecdsa-p384` |
 | `LABTERM_UNIT` / `LABTERM_UID` / `LABTERM_EXE` | `ansible-pull.service` / `sv-ansible` / `ssh` |
 | `LABTERM_HOSTKEY` | `SHA256:...` of the bound host key |
-| `LABTERM_RESULT` | `ok` / `denied:unbound` / `denied:host` / `denied:rate` |
+| `LABTERM_RESULT` | `ok` / `denied:unbound` / `denied:forwarded` / `denied:host` / `denied:caller` / `denied:rate` / `denied:binding` / `denied:audit` |
 
 The host's log shipper sends the journal to VictoriaLogs, where a rule can alert on refusals or on
 use outside the usual hours. keyd also posts a summary event (counts per item and result, no
@@ -235,7 +239,7 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 | --- | --- | --- |
 | K0 | This design and decision 0002 | done when merged |
 | K1 | `labterm-cli` crate, keyd device type in server and cabinet, enrolment, sync of one collection, `keyd status` | 1-1.5 weeks |
-| K2 | Agent: session-bind, host and caller policy, rate limit, audit to journald | 1 week |
+| K2 | Agent: session-bind, host and caller policy, rate limit, audit to journald (#378) | 1 week |
 | K3 | Secrets: `secret` item kind on all clients, credential socket, `secret get` | 1 week |
 | K4 | Unlock: TPM2 via systemd-creds, remote unlock from the app | 1 week |
 | K5 | age plugin | 0.5-1 week |
