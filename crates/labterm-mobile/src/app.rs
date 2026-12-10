@@ -2407,6 +2407,16 @@ impl LabtermApp {
         RUNTIME.block_on(self.account.rotate_team_vault_key(vault_id))
     }
 
+    /// Our suite 1 vaults that can move to CNSA 2.0 keys.
+    pub fn vault_upgrades(&self) -> Result<Vec<crate::team::VaultUpgrade>> {
+        RUNTIME.block_on(self.account.vault_upgrades())
+    }
+
+    /// Move a vault to CNSA 2.0 keys: new key, every item re-encrypted.
+    pub fn upgrade_vault(&self, vault_id: String) -> Result<()> {
+        RUNTIME.block_on(self.account.upgrade_vault(vault_id))
+    }
+
     // ---- sessions -----------------------------------------------------
 
     /// Open a terminal to a saved host. Returns at once; progress, prompts

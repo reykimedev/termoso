@@ -18,6 +18,9 @@ pub enum Error {
     /// The server or the vault answered something keyd can't use.
     #[error("vault: {0}")]
     Vault(String),
+    /// A secret could not be had.
+    #[error("secret: {0}")]
+    Secret(String),
     /// keyd is not running, or its status file is unreadable.
     #[error("status: {0}")]
     Status(String),

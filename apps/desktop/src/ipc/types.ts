@@ -541,6 +541,21 @@ export interface HostBadges {
   hostKeyTrusted: boolean | null;
   /** An admin credential is set (yours or the team's): offer "Connect as admin". */
   adminLogin: boolean;
+  /** Where the login comes from (SSH hosts). */
+  credential?: HostCredential | null;
+  /** The host uses a team member credential you have not linked yet. */
+  credentialUnlinked?: boolean;
+}
+
+/** The source of a host's login: "YubiKey (Personal) via Ops login". */
+export interface HostCredential {
+  /** null for a login typed on the host itself. */
+  label: string | null;
+  vaultId: Uuid;
+  vaultName: string;
+  vaultKind: "personal" | "local" | "team";
+  /** The team's member credential this fills in (or waits for). */
+  memberLabel: string | null;
 }
 
 /** A host's Docker section: a read-only dashboard read over its SSH connection. */
@@ -1483,6 +1498,12 @@ export interface IdentityCard {
   sshIdKeyType: SshIdKeyType | null;
   /** Admin credential: used only by "Connect as admin", never by plain Connect. */
   isAdmin: boolean;
+  /** Member credential (team vault): a login without a secret each member links their own to. */
+  perMember?: boolean;
+  /** Member credential: your linked credential's label; null while not linked. */
+  linkedLabel?: string | null;
+  /** Your credential: the team logins it is linked to ("Vault · Login"). */
+  linkedTo?: string[];
   /** Windows domain for RDP, if set. */
   domain?: string | null;
   /** Limit from the team's access rules; `null` = vault access. */
@@ -1491,7 +1512,7 @@ export interface IdentityCard {
 }
 
 /** Where a personal overlay applies inside a team vault. */
-export type OverlayScope = "host" | "group" | "tag" | "vault";
+export type OverlayScope = "host" | "group" | "tag" | "vault" | "credential";
 
 /** The member's own credentials for team hosts, kept in their personal or local vault. */
 export interface OverlayCard {
@@ -2374,6 +2395,16 @@ export interface Suite2Status {
   shortFingerprint: string;
   /** The recovery key predates the suite 2 keys: suggest a new one. */
   recoveryNudge: boolean;
+}
+
+/** A suite 1 vault of ours that can move to CNSA 2.0 keys. */
+export interface VaultUpgrade {
+  vaultId: Uuid;
+  name: string;
+  /** The personal vault (else a team vault we manage). */
+  personal: boolean;
+  /** Members still without CNSA 2.0 keys; the upgrade waits for them. */
+  waitingFor: string[];
 }
 
 export interface MfaStatus {

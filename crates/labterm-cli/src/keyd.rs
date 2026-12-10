@@ -12,7 +12,8 @@ use russh::keys::PublicKey;
 
 use crate::config::Config;
 use crate::error::Result;
-use crate::status::{self, ServedKeyStatus, Status};
+use crate::secrets::{EXPIRY_WARNING_DAYS, SecretPolicy, SecretServer, SecretValue};
+use crate::status::{self, SecretStatus, ServedKeyStatus, Status};
 
 /// What keyd reads from its vault on each refresh.
 #[derive(Debug, Default)]
@@ -21,6 +22,8 @@ pub struct Loaded {
     pub keys: Vec<ServedKey>,
     /// Host keys pinned in the vault: the only hosts any key may sign in to.
     pub pins: Vec<PublicKey>,
+    /// `secret` items in the vault, by name.
+    pub secrets: Vec<SecretValue>,
 }
 
 /// Where keys come from. The vault sync implements this once enrolment
@@ -69,6 +72,8 @@ pub struct Keyd {
     config: Config,
     agent: AgentServer,
     policy: Arc<RulePolicy>,
+    secrets: Arc<SecretPolicy>,
+    _secret_server: SecretServer,
     source: Arc<dyn KeySource>,
 }
 
@@ -88,8 +93,19 @@ impl Keyd {
         source: Arc<dyn KeySource>,
         sink: Arc<dyn AuditSink>,
     ) -> Result<Self> {
-        let policy = Arc::new(RulePolicy::new(config.key.clone(), sink)?);
+        let policy = Arc::new(RulePolicy::new(config.key.clone(), sink.clone())?);
+        let secrets = Arc::new(SecretPolicy::new(
+            config.secret.clone(),
+            config.keyd.deny_file.clone(),
+            sink,
+        )?);
         std::fs::create_dir_all(&config.keyd.runtime_dir)?;
+        let secret_server = SecretServer::bind(
+            &config.credential_socket(),
+            &config.secret_socket(),
+            config.keyd.socket_mode,
+            secrets.clone(),
+        )?;
         let agent = AgentServer::bind_unix_mode(
             &config.agent_socket(),
             config.keyd.socket_mode,
@@ -100,6 +116,8 @@ impl Keyd {
             config,
             agent,
             policy,
+            secrets,
+            _secret_server: secret_server,
             source,
         };
         keyd.refresh().await;
@@ -145,6 +163,28 @@ impl Keyd {
             .filter(|r| !keys.iter().any(|k| k.label == r.item))
             .map(|r| r.item.clone())
             .collect();
+        self.secrets.set_values(loaded.secrets);
+        let today = time::OffsetDateTime::now_utc().date();
+        self.secrets.warn_expiring(today);
+        let held = self.secrets.held();
+        let secrets = held
+            .iter()
+            .map(|(name, expires_on)| {
+                let days = expires_on.map(|d| (d - today).whole_days());
+                SecretStatus {
+                    name: name.clone(),
+                    expires_on: expires_on.map(|d| d.to_string()),
+                    expiring: days.is_some_and(|d| (0..=EXPIRY_WARNING_DAYS).contains(&d)),
+                    expired: days.is_some_and(|d| d < 0),
+                }
+            })
+            .collect();
+        let missing_secrets = self
+            .secrets
+            .rule_names()
+            .filter(|n| !held.iter().any(|(h, _)| h == n))
+            .map(String::from)
+            .collect();
         let status = Status {
             version: env!("CARGO_PKG_VERSION").into(),
             enrolled: self.source.enrolled(),
@@ -160,6 +200,8 @@ impl Keyd {
                 .collect(),
             missing,
             pins: loaded.pins.len(),
+            secrets,
+            missing_secrets,
             updated_at: now(),
             error,
         };
@@ -246,6 +288,7 @@ mod tests {
                 deny_file: dir.join("keyd.deny"),
                 ..KeydSection::default()
             },
+            secret: vec![],
             key: vec![KeyRule {
                 item: "auto".into(),
                 units: vec![],
@@ -268,6 +311,7 @@ mod tests {
                 ServedKey::new("other", key()),
             ],
             pins: vec![host.public_key().clone()],
+            secrets: vec![],
         }))));
         let keyd = Keyd::start(cfg.clone(), source.clone(), Arc::new(TracingSink))
             .await

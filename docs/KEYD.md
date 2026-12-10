@@ -1,10 +1,11 @@
 # `labterm keyd`: vault keys for automation hosts
 
 Status: **design accepted by Mike (2026-12-10)** ([decision 0002](decisions/0002-labterm-keyd.md)).
-Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378), and the first part of K1:
-the `labterm` program (`crates/labterm-cli`) with `keyd`, `keyd status`, `keyd.toml` and the deny file.
-The second part of K1 adds the keyd device type (server and cabinet), `labterm keyd enrol` and
-the vault sync, so keyd serves the vault's SSH keys. Each step gets a
+Built so far: K2, the agent policy (`labterm_core::agent_rules`, PR #378), and K1: the `labterm`
+program (`crates/labterm-cli`) with `keyd`, `keyd status`, `keyd.toml` and the deny file, the keyd
+device type (server and cabinet), `labterm keyd enrol` and the vault sync, so keyd serves the
+vault's SSH keys (#383, #396). K3a adds the `secret` item kind and hands secrets
+to systemd units and `labterm secret get`; creating secrets in the apps is K3b. Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -132,39 +133,52 @@ max_signs_per_minute = 120
 
 ## 3. Secrets: `labterm secret get`
 
-A secret is a vault item of kind `secret` (name, value, optional expiry date and notes) inside the
-vault. Expected count: under ten. Examples: a Git hosting project token for a sync job,
-and the Labdex key vault unlock key.
+A secret is a vault item of kind `secret` (name, value, optional expiry date `YYYY-MM-DD`, notes)
+inside the vault. Expected count: under ten. Examples: a Git hosting project token for a sync job,
+and the Labdex key vault unlock key. The name is what the host's rules use, so it must be unique in
+the vault and may only hold letters, digits, `.`, `_`, `-` and `@` (keyd hands out neither of two
+secrets with one name).
 
 Preferred delivery is **systemd credentials**. systemd's `LoadCredential=` can name an
 `AF_UNIX` stream socket. systemd connects to it when the unit starts, from an abstract socket
-whose name carries the unit and credential name, and puts what it reads into
-`$CREDENTIALS_DIRECTORY`, a private, non-swappable directory only that unit can read:
+named `<random>/unit/<unit>/<credential>`, and puts what it reads into
+`$CREDENTIALS_DIRECTORY`, a private, non-swappable directory only that unit can read. The
+credential name is the secret's name:
 
 ```ini
 # gitsync.service (example)
 [Service]
-LoadCredential=gitlab-token:/run/labterm/keyd/cred.sock
-Environment=GITLAB_TOKEN_FILE=%d/gitlab-token
+LoadCredential=gitsync-token:/run/labterm/keyd/cred.sock
+Environment=GITLAB_TOKEN_FILE=%d/gitsync-token
 ```
 
-keyd reads the unit name from the peer address, checks that the peer is PID 1 (`SO_PEERCRED`,
-uid 0), looks the pair up in policy, and writes the value. This fits the handbook rule that
-secrets come in through `*_FILE`. The value is gone when the unit stops.
+keyd reads the unit and the secret name from the peer address, checks that the peer is root
+(`SO_PEERCRED`, uid 0: only systemd starts units, and only root can claim a unit this way),
+looks the pair up in policy, and writes the value. A refusal closes the connection without data,
+so the unit fails to start rather than run without its secret. `cred.sock` has mode 0600. This
+fits the handbook rule that secrets come in through `*_FILE`. The value is gone when the unit
+stops.
 
 For scripts there is `labterm secret get <name>`, which talks to `/run/labterm/keyd/secret.sock`
-and prints the value to stdout. It is checked against the same caller policy and rate limit. It
-is the fallback, not the main path, because a value in a shell variable is easy to leak.
+(the same mode as the agent socket) and prints the value to stdout exactly, with no newline
+added. It is checked against the same caller policy: the caller's uid, or its system unit (only
+units below `/system.slice`, as for SSH keys). It is the fallback, not the main path, because a
+value in a shell variable is easy to leak.
 
 ```toml
 [[secret]]
 item = "gitsync-token"
-units = ["gitsync.service"]       # LoadCredential callers
-uids = []                                # `labterm secret get` callers
+units = ["gitsync.service"]       # LoadCredential= and `secret get` from that unit
+uids = []                         # other `labterm secret get` callers
+max_reads_per_minute = 10         # default 60
 ```
 
-keyd keeps no copy of a value outside the unlocked vault in memory. Values are never logged.
-An item's expiry date raises a warning in `labterm keyd status` and the audit log 14 days ahead.
+Every read is refused unless a rule names the secret and the caller; the deny file stops reads at
+once. keyd writes an audit record (`read`, or `read_refused` with the reason) before the value
+leaves it, and refuses the read if it can't. keyd keeps no copy of a value outside the unlocked
+vault in memory, and wipes values when it drops them. Values are never logged. `labterm keyd
+status` lists the secrets keyd holds with their expiry, marks those that expire within 14 days or
+have expired, and keyd logs a warning once per run for each of them.
 
 ## 4. age plugin for SOPS
 
@@ -211,11 +225,11 @@ unit:
 
 | Field | Example |
 | --- | --- |
-| `MESSAGE_ID` | fixed per event type (`sign`, `refuse`, `secret`, `unlock`, `sync`) |
-| `LABTERM_ITEM` | `automation-ecdsa-p384` |
+| `MESSAGE_ID` | fixed per event type (`list`, `bind`, `sign`, `refuse`, `read`, `read_refused`; later `unlock`, `sync`) |
+| `LABTERM_ITEM` | `automation-ecdsa-p384`, or a secret's name |
 | `LABTERM_UNIT` / `LABTERM_UID` / `LABTERM_EXE` | `ansible-pull.service` / `sv-ansible` / `ssh` |
 | `LABTERM_HOSTKEY` | `SHA256:...` of the bound host key |
-| `LABTERM_RESULT` | `ok` / `denied:unbound` / `denied:forwarded` / `denied:host` / `denied:caller` / `denied:rate` / `denied:binding` / `denied:audit` |
+| `LABTERM_RESULT` | `ok` / `denied:unbound` / `denied:forwarded` / `denied:host` / `denied:caller` / `denied:rate` / `denied:binding` / `denied:audit`; for secrets `denied:no-rule` / `denied:caller` / `denied:not-in-vault` / `denied:rate-limit` / `denied:deny-file` |
 
 The host's log shipper sends the journal to VictoriaLogs, where a rule can alert on refusals or on
 use outside the usual hours. keyd also posts a summary event (counts per item and result, no

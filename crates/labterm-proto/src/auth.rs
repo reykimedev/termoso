@@ -81,8 +81,14 @@ schema! {
         pub recovery_wrapped_private_key: String,
         /// Recovery verifier (base64, 32 bytes). The server stores only its hash.
         pub recovery_verifier: String,
-        /// Personal vault key sealed to `public_key` (base64 sealed box).
+        /// Personal vault key sealed to `public_key` (base64 sealed box), or
+        /// sealed to the account's own suite 2 seed (81 bytes, bound to
+        /// `personal_vault_id`; `docs/CNSA2.md`).
         pub personal_vault_sealed_key: String,
+        /// Id of the personal vault, chosen by the client. Required for a
+        /// suite 2 key, which is bound to it; else the server picks one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub personal_vault_id: Option<Uuid>,
         /// The same account private key wrapped with the suite 2 account KEK
         /// (HKDF-SHA-384 of the suite 2 export key, `labterm/v2/account-kek`).
         /// Sent together with a suite 2 OPAQUE upload, never without one.

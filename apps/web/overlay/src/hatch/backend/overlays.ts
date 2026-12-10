@@ -166,6 +166,31 @@ function requireLinked(i: Ent<Identity> | null, hostVault: Uuid) {
     });
 }
 
+/**
+ * Where a host's login comes from after links (labterm-client `hosts::credential_source`): the
+ * credential, its vault and the team member credential it fills in; `unlinked` while a member
+ * credential waits for your link.
+ */
+export function credentialSource(team: Resolved, connect: ResolvedForConnect) {
+  const member = memberCredential(team.identity?.id, team.host.vaultId);
+  const unlinked = !!member && connect.overlayId === null;
+  const ident = connect.identity;
+  const vaultId = ident?.vaultId ?? null;
+  const v = s().vaults.find((x) => x.id === vaultId);
+  if (!ident || !v) return { credential: null, unlinked };
+  const nil = "00000000-0000-0000-0000-000000000000";
+  return {
+    credential: {
+      label: ident.data.is_visible && ident.id !== nil ? ident.data.label : null,
+      vaultId: v.id,
+      vaultName: v.name,
+      vaultKind: v.kind,
+      memberLabel: member?.data.label ?? null,
+    },
+    unlinked,
+  };
+}
+
 /** The admin credential a link offers: a credential link names exactly one. */
 const adminOf = (o: HostOverlay) =>
   o.scope === "credential" ? (o.identity_id ?? null) : (o.admin_identity_id ?? null);

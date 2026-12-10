@@ -133,6 +133,15 @@ pub async fn rotation(
     store: &Store,
     vault_id: Uuid,
 ) -> Result<RotateVaultKeyRequest> {
+    Ok(rotation_with_suite(api, store, vault_id).await?.0)
+}
+
+/// [`rotation`] and the suite it moves the vault to.
+async fn rotation_with_suite(
+    api: &ApiClient,
+    store: &Store,
+    vault_id: Uuid,
+) -> Result<(RotateVaultKeyRequest, u8)> {
     let vault = store.vault(vault_id)?;
     if !vault.unlocked {
         return Err(CoreError::Invalid(
@@ -142,17 +151,18 @@ pub async fn rotation(
     let key = SymmetricKey::generate();
     let members = api.vault_members(vault_id).await?.members;
     let holders: Vec<_> = members.iter().filter(|m| !m.pending).collect();
-    let sealed_for = if vault.kind == LocalVaultKind::Personal {
+    let (sealed_for, suite) = if vault.kind == LocalVaultKind::Personal {
         // Only we hold it, and our devices only accept a self-sealed key.
         let me = account_secret(store)?;
         let sealed_key = sealed::seal_vault_key_self_any(&me, &vault_id.to_string(), &key)?;
-        holders
+        let sealed_for = holders
             .iter()
             .map(|m| SealedKeyFor {
                 user_id: m.user_id,
                 sealed_key: sealed_key.clone(),
             })
-            .collect()
+            .collect();
+        (sealed_for, if me.seed.is_some() { 2 } else { 1 })
     } else {
         let keys: Vec<Keys> = holders
             .iter()
@@ -163,7 +173,7 @@ pub async fn rotation(
             .collect();
         let current = api.vault(vault_id).await?.suite;
         let suite = sealed::suite_for(keys.iter().map(Keys::as_member)).max(current);
-        holders
+        let sealed_for = holders
             .iter()
             .zip(&keys)
             .map(|(m, k)| {
@@ -172,12 +182,98 @@ pub async fn rotation(
                     sealed_key: seal(k, vault_id, suite, &key)?,
                 })
             })
-            .collect::<Result<Vec<_>>>()?
+            .collect::<Result<Vec<_>>>()?;
+        (sealed_for, suite)
     };
-    Ok(RotateVaultKeyRequest {
-        base_key_version: vault.key_version,
-        members: sealed_for,
-    })
+    Ok((
+        RotateVaultKeyRequest {
+            base_key_version: vault.key_version,
+            members: sealed_for,
+        },
+        suite,
+    ))
+}
+
+/// A vault of ours still in suite 1, which we may move to suite 2.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultUpgrade {
+    /// The vault.
+    pub vault_id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// The personal vault (else a team vault we manage).
+    pub personal: bool,
+    /// Members who hold the key but have no suite 2 account keys yet (their
+    /// display name, else email). The upgrade waits until this is empty.
+    pub waiting_for: Vec<String>,
+}
+
+impl VaultUpgrade {
+    /// Everyone who holds the key can get it in suite 2.
+    pub fn ready(&self) -> bool {
+        self.waiting_for.is_empty()
+    }
+}
+
+/// Our vaults that are still suite 1 and that we may upgrade: the personal
+/// vault and team vaults we manage. Vaults we only use are upgraded by
+/// their managers.
+pub async fn upgrades(api: &ApiClient, store: &Store) -> Result<Vec<VaultUpgrade>> {
+    let me = account_secret(store)?;
+    let mut out = Vec::new();
+    for v in api.vaults().await? {
+        if v.suite >= 2 || v.sealed_key.is_none() {
+            continue;
+        }
+        let personal = v.kind == labterm_proto::vault::VaultKind::Personal;
+        if !personal && v.my_role != VaultRole::Manager {
+            continue;
+        }
+        let waiting_for = if personal {
+            if me.seed.is_some() {
+                Vec::new()
+            } else {
+                vec!["you".to_owned()]
+            }
+        } else {
+            api.vault_members(v.id)
+                .await?
+                .members
+                .into_iter()
+                .filter(|m| !m.pending && m.kem_public_key.is_none())
+                .map(|m| {
+                    m.display_name
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or(m.email)
+                })
+                .collect()
+        };
+        out.push(VaultUpgrade {
+            vault_id: v.id,
+            name: v.name,
+            personal,
+            waiting_for,
+        });
+    }
+    Ok(out)
+}
+
+/// Move `vault_id` to suite 2: a new key sealed with ML-KEM-1024 to every
+/// member who holds the key (self-sealed for the personal vault). The old
+/// key stays readable to an attacker who keeps today's X25519 sealed copies,
+/// so every item is then re-encrypted under the new key: the vault refresh
+/// that callers run next does that ([`crate::store::Store::reencrypt_vault`])
+/// and the following sync pushes the rows.
+pub async fn upgrade(api: &ApiClient, store: &Store, vault_id: Uuid) -> Result<()> {
+    let (req, suite) = rotation_with_suite(api, store, vault_id).await?;
+    if suite < 2 {
+        return Err(CoreError::Invalid(
+            "every member needs an updated Labterm app before this vault can be upgraded".into(),
+        ));
+    }
+    api.rotate_vault_key(vault_id, &req).await?;
+    Ok(())
 }
 
 /// Seal our copy of `vault_id`'s key to a teammate (grant or role change),

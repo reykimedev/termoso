@@ -15,7 +15,9 @@ use labterm_core::model::{Host, Identity};
 use labterm_core::store::{CommandHistory, EntityFilter, LogMeta};
 use labterm_core::sync::{ConflictPolicy, SyncEngine, SyncEvent, SyncOptions};
 use labterm_crypto::keys::{SymmetricKey, public_key_from_b64};
-use labterm_crypto::sealed::{seal_vault_key, seal_vault_key_self};
+use labterm_crypto::sealed::{
+    seal_vault_key, seal_vault_key_self, seal_vault_key_self_v2, seal_vault_key_v2,
+};
 use labterm_proto::auth::MfaCredential;
 use labterm_proto::error::codes;
 use labterm_proto::vault::{RotateVaultKeyRequest, SealedKeyFor};
@@ -630,8 +632,11 @@ async fn vault_key_rotation_reencrypts_and_recovers_stale_rows() {
     // A personal key that arrives in an anonymous envelope could have been
     // minted by anyone holding the public key (the server included): the
     // client keeps its current key and version.
+    // New accounts' personal vaults are suite 2, so the forgery is an
+    // ML-KEM-1024 envelope to the account's public KEM key.
     let me = a.store.account().unwrap().unwrap();
-    let recipient = public_key_from_b64(&me.public_key).unwrap();
+    let secret = labterm_core::vault_seal::account_secret(&a.store).unwrap();
+    let kem_public = secret.seed.as_ref().unwrap().kem().unwrap().public();
     let before = a.store.vault(vault).unwrap().key_version;
     let forged = a
         .api
@@ -641,7 +646,12 @@ async fn vault_key_rotation_reencrypts_and_recovers_stale_rows() {
                 base_key_version: before,
                 members: vec![SealedKeyFor {
                     user_id: me.user_id,
-                    sealed_key: seal_vault_key(&recipient, &SymmetricKey::generate()).unwrap(),
+                    sealed_key: seal_vault_key_v2(
+                        &kem_public,
+                        &vault.to_string(),
+                        &SymmetricKey::generate(),
+                    )
+                    .unwrap(),
                 }],
             },
         )
@@ -653,11 +663,10 @@ async fn vault_key_rotation_reencrypts_and_recovers_stale_rows() {
     assert_eq!(a.store.vault(vault).unwrap().key_version, before);
     assert_eq!(a.store.pending_changes().unwrap(), 0);
 
-    // A rotates the personal vault key (sealed to itself with its own account
-    // key, as clients do) and pushes.
+    // A rotates the personal vault key (sealed to itself under its account
+    // seed, as clients do) and pushes.
     let new_key = SymmetricKey::generate();
-    let pair = a.store.account_secrets().unwrap().private_key;
-    let sealed = seal_vault_key_self(&pair, &new_key).unwrap();
+    let sealed = seal_vault_key_self_v2(&secret, &vault.to_string(), &new_key).unwrap();
     let rotated = a
         .api
         .rotate_vault_key(

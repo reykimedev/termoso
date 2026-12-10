@@ -291,6 +291,7 @@ fn a_ticket_signed_by_the_sponsor_runs_and_nothing_else_does() {
         NOW,
     )
     .unwrap();
+    let fp = w.key.fingerprint();
     let cmd = "systemctl restart nginx";
     let sign = |s: &AccountSigner, id: &str, user: &str| {
         CommandTicket::sign_shell(
@@ -298,6 +299,7 @@ fn a_ticket_signed_by_the_sponsor_runs_and_nothing_else_does() {
             "host-1",
             user,
             "claude/desktop-1",
+            &fp,
             cmd,
             [3; 16],
             NOW,
@@ -314,20 +316,23 @@ fn a_ticket_signed_by_the_sponsor_runs_and_nothing_else_does() {
         panic!("expected a write plan");
     };
     assert_eq!(command, cmd);
-    check_ticket(&cfg, &v.state, "agent-adm", &command, &ticket, NOW + 5).unwrap();
+    check_ticket(&cfg, &v.state, "agent-adm", &fp, &command, &ticket, NOW + 5).unwrap();
 
     // Another command under the same ticket.
-    assert!(check_ticket(&cfg, &v.state, "agent-adm", "id", &ticket, NOW + 5).is_err());
+    assert!(check_ticket(&cfg, &v.state, "agent-adm", &fp, "id", &ticket, NOW + 5).is_err());
     // The agent signs its own ticket: claude is a member but not a signer.
     let own = sign(&w.claude, "claude", "agent-adm");
-    assert!(check_ticket(&cfg, &v.state, "agent-adm", cmd, &own, NOW + 5).is_err());
+    assert!(check_ticket(&cfg, &v.state, "agent-adm", &fp, cmd, &own, NOW + 5).is_err());
     // A key claiming to be mike that the log doesn't pin.
     let forged = sign(&signer(), "mike", "agent-adm");
-    assert!(check_ticket(&cfg, &v.state, "agent-adm", cmd, &forged, NOW + 5).is_err());
+    assert!(check_ticket(&cfg, &v.state, "agent-adm", &fp, cmd, &forged, NOW + 5).is_err());
     // Right signer, wrong Unix user.
-    assert!(check_ticket(&cfg, &v.state, "agent", cmd, &good, NOW + 5).is_err());
+    assert!(check_ticket(&cfg, &v.state, "agent", &fp, cmd, &good, NOW + 5).is_err());
     // Too late.
-    assert!(check_ticket(&cfg, &v.state, "agent-adm", cmd, &good, NOW + 3600).is_err());
+    assert!(check_ticket(&cfg, &v.state, "agent-adm", &fp, cmd, &good, NOW + 3600).is_err());
+    // Another key on the same Unix user (another agent or runner).
+    let other = ssh_key(10).fingerprint();
+    assert!(check_ticket(&cfg, &v.state, "agent-adm", &other, cmd, &good, NOW + 5).is_err());
 }
 
 #[test]

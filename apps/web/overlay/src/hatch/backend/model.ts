@@ -1348,8 +1348,43 @@ export function tagSaveForm(f: ReturnType<typeof tagForm> & DefaultsIn) {
 
 // ── identities ────────────────────────────────────────────────────────────
 
+/**
+ * Your links to member credentials both ways (labterm-client `keychain::credential_links`): member
+ * credential → your linked credential's label, your credential → "Vault · Login" it fills in.
+ * Links live in this browser's vault or a personal vault whose key we sealed ourselves.
+ */
+function credentialLinks() {
+  const own = new Set(
+    s()
+      .vaults.filter((v) => v.kind === "local" || (v.kind === "personal" && v.key && v.key_self))
+      .map((v) => v.id),
+  );
+  const byMember = new Map<Uuid, string>();
+  const byMine = new Map<Uuid, string[]>();
+  for (const o of list<{
+    scope: string;
+    target_vault_id: Uuid;
+    target_id?: Uuid | null;
+    identity_id?: Uuid | null;
+  }>("host_overlay")) {
+    if (!own.has(o.vaultId) || o.data.scope !== "credential") continue;
+    const tv = s().vaults.find((v) => v.id === o.data.target_vault_id);
+    const member = get<Identity>(o.data.target_id, "identity");
+    const mine = get<Identity>(o.data.identity_id, "identity");
+    if (tv?.kind !== "team" || member?.vaultId !== tv.id || !member.data.per_member) continue;
+    if (mine?.vaultId !== o.vaultId) continue;
+    byMember.set(member.id, mine.data.label);
+    byMine.set(
+      mine.id,
+      [...(byMine.get(mine.id) ?? []), `${tv.name} · ${member.data.label}`].sort(),
+    );
+  }
+  return { byMember, byMine };
+}
+
 export function identityCards(vaultId: Uuid | null) {
   const rules = new Map<Uuid, Map<Uuid, acl.Access>>();
+  const links = credentialLinks();
   return list<Identity>("identity", vaultId)
     .filter((i) => i.data.is_visible && acl.itemAccess(rules, i.vaultId, i.id) !== undefined)
     .map((i) => {
@@ -1369,6 +1404,8 @@ export function identityCards(vaultId: Uuid | null) {
         sshIdKeyType: i.data.ssh_id_key_type ?? null,
         isAdmin: !!i.data.is_admin,
         perMember: !!i.data.per_member,
+        linkedLabel: links.byMember.get(i.id) ?? null,
+        linkedTo: links.byMine.get(i.id) ?? [],
         domain: i.data.domain ?? null,
         access: acl.itemAccess(rules, i.vaultId, i.id) ?? null,
         updatedAt: i.updatedAt,

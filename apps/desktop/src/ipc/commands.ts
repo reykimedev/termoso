@@ -221,6 +221,7 @@ import type {
   TransferRequest,
   TransferResult,
   Suite2Status,
+  VaultUpgrade,
 } from "./types";
 import type {
   AccessRequest,
@@ -932,6 +933,8 @@ export const accountSetSecurityKeysOnly = (enabled: boolean) =>
 export const accountCancelRecoveryWait = () => invoke<null>("account_cancel_recovery_wait");
 export const accountSuite2Status = () => invoke<Suite2Status | null>("account_suite2_status");
 export const accountSuite2DismissNudge = () => invoke<null>("account_suite2_dismiss_nudge");
+export const vaultUpgrades = () => invoke<VaultUpgrade[]>("vault_upgrades");
+export const vaultUpgrade = (vaultId: Uuid) => invoke<null>("vault_upgrade", { vaultId });
 export const accountReauthStart = (password: string) =>
   invoke<ReauthOutcome>("account_reauth_start", { password });
 export const accountReauthMfa = (credential: MfaCredential) =>

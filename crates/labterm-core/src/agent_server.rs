@@ -430,8 +430,10 @@ impl Drop for AgentServer {
     }
 }
 
+/// Who is on the other end of a Unix socket: uid and pid from
+/// `SO_PEERCRED`, and on Linux the executable name and system unit.
 #[cfg(unix)]
-fn unix_peer(stream: &tokio::net::UnixStream) -> Peer {
+pub fn unix_peer(stream: &tokio::net::UnixStream) -> Peer {
     let Ok(cred) = stream.peer_cred() else {
         return Peer::default();
     };

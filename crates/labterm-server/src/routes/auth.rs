@@ -523,7 +523,7 @@ pub async fn register_finish(
     if inserted.rows_affected() == 0 {
         return Err(Error::email_taken());
     }
-    users::create_personal_vault(&mut tx, user_id, &req.keys.personal_vault_sealed_key).await?;
+    users::create_personal_vault(&mut tx, user_id, &req.keys).await?;
     if let Some(inv) = &invite
         && invite_matches
     {

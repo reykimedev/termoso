@@ -137,7 +137,8 @@ pub enum LocalVaultKind {
 }
 
 impl LocalVaultKind {
-    fn as_str(self) -> &'static str {
+    /// Lower-case name as stored and shown to clients (`local`, `personal`, `team`).
+    pub fn as_str(self) -> &'static str {
         match self {
             LocalVaultKind::Local => "local",
             LocalVaultKind::Personal => "personal",

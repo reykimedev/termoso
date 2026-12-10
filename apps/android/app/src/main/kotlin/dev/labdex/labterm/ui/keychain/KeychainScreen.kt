@@ -388,12 +388,23 @@ fun keySubtitle(k: KeyItem): String = listOfNotNull(
     if (k.usedBy > 0u) str(R.string.used_by, k.usedBy) else null,
 ).joinToString(" · ")
 
-fun identitySubtitle(id: IdentityItem): String = listOfNotNull(
-    id.username.takeIf { it.isNotBlank() },
-    if (id.hasPassword) str(R.string.password_2) else null,
-    id.sshKeyLabel,
-    if (id.hasCertificate) str(R.string.certificate_2) else null,
-).joinToString(" · ").ifBlank { str(R.string.no_credentials) }
+fun identitySubtitle(id: IdentityItem): String {
+    if (id.perMember) {
+        return listOfNotNull(
+            id.username.takeIf { it.isNotBlank() },
+            id.linkedLabel?.let { str(R.string.credential_member_linked, it) }
+                ?: str(R.string.credential_member_not_linked),
+        ).joinToString(" · ")
+    }
+    val own = listOfNotNull(
+        id.username.takeIf { it.isNotBlank() },
+        if (id.hasPassword) str(R.string.password_2) else null,
+        id.sshKeyLabel,
+        if (id.hasCertificate) str(R.string.certificate_2) else null,
+    ).joinToString(" · ").ifBlank { str(R.string.no_credentials) }
+    return if (id.linkedTo.isEmpty()) own
+    else "$own · ${str(R.string.credential_linked_to, id.linkedTo.joinToString(", "))}"
+}
 
 fun keyTypeLabel(keyType: String, bits: UInt): String {
     val t = keyType.lowercase()

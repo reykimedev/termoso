@@ -16,6 +16,7 @@ use labterm_crypto::encoding::unb64;
 use labterm_crypto::kdf::{Label, derive_key};
 use labterm_crypto::keys::{KeyPair, SymmetricKey, public_key_from_b64};
 use labterm_crypto::opaque::{self, ClientLoginState};
+use labterm_crypto::opaque2;
 use labterm_crypto::recovery::RecoveryKey;
 use labterm_crypto::sealed;
 use labterm_crypto::signing::AccountSigner;
@@ -103,7 +104,12 @@ pub struct LoginFlow {
     api: Arc<ApiClient>,
     store: Arc<Store>,
     email: String,
+    /// OPAQUE suite the server answered in (1 or 2).
+    suite: u8,
     export_key: Zeroizing<Vec<u8>>,
+    /// Kept only after a suite 1 sign-in, to register the same password in
+    /// suite 2 once the session is there; dropped right after.
+    password: Option<Zeroizing<String>>,
     mfa_token: Option<String>,
     approval_token: Option<String>,
 }
@@ -112,6 +118,7 @@ impl std::fmt::Debug for LoginFlow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoginFlow")
             .field("email", &self.email)
+            .field("suite", &self.suite)
             .field("mfa_pending", &self.mfa_token.is_some())
             .field("approval_pending", &self.approval_token.is_some())
             .finish()
@@ -131,30 +138,33 @@ impl LoginFlow {
         turnstile_token: Option<String>,
     ) -> Result<(Self, LoginStep)> {
         let email = email.trim().to_lowercase();
-        let (request, state) = opaque::client_login_start(password.as_bytes())?;
+        let login = LoginStates::start(password)?;
         let start = api
             .login_start(&LoginStartRequest {
-                opaque_request_v2: None,
+                opaque_request_v2: Some(login.request_v2.clone()),
                 email: email.clone(),
-                opaque_request: request,
+                opaque_request: login.request.clone(),
                 device,
                 sso_session,
                 turnstile_token,
             })
             .await?;
-        let out = finish_opaque(state, password, &email, &start.opaque_response)?;
-        let export_key = Zeroizing::new(out.export_key.to_vec());
+        let suite = start.opaque_suite.unwrap_or(1);
+        let (finalization, export_key) =
+            login.finish(suite, password, &email, &start.opaque_response)?;
         let resp = api
             .login_finish(&LoginFinishRequest {
                 login_id: start.login_id,
-                opaque_finalization: out.finalization_b64,
+                opaque_finalization: finalization,
             })
             .await?;
         let mut flow = Self {
             api,
             store,
             email,
+            suite,
             export_key,
+            password: (suite == 1).then(|| Zeroizing::new(password.to_string())),
             mfa_token: None,
             approval_token: None,
         };
@@ -212,10 +222,18 @@ impl LoginFlow {
     async fn handle(&mut self, resp: AuthResponse) -> Result<LoginStep> {
         match resp {
             AuthResponse::Authenticated(session) => {
-                let mut secret = unlock_private_key(&self.export_key, &session)?;
-                let kek = derive_key(&self.export_key, Label::AccountKek)?;
+                let (mut secret, keks) = unlock(self.suite, &self.export_key, &session)?;
                 let signed =
-                    install_session(&self.api, &self.store, &session, &mut secret, &kek).await?;
+                    install_session(&self.api, &self.store, &session, &mut secret, &keks).await?;
+                if let (Some(password), Some(kek)) = (self.password.take(), keks.v1.as_ref()) {
+                    // Best effort: the account keeps working in suite 1 and
+                    // the next sign-in tries again.
+                    if let Err(e) =
+                        move_to_suite2(&self.api, &self.email, &password, kek, &secret).await
+                    {
+                        tracing::warn!("could not move the password to OPAQUE suite 2: {e}");
+                    }
+                }
                 Ok(LoginStep::Done(Box::new(signed)))
             }
             AuthResponse::MfaRequired { mfa_token, methods } => {
@@ -284,13 +302,14 @@ impl ReauthFlow {
         password: &str,
     ) -> Result<(Self, ReauthStep)> {
         let email = email.trim().to_lowercase();
-        let (request, state) = opaque::client_login_start(password.as_bytes())?;
+        let login = LoginStates::start(password)?;
         let start = api
             .reauth_start(&ReauthStartRequest {
-                opaque_request_v2: None,
-                opaque_request: Some(request),
+                opaque_request_v2: Some(login.request_v2.clone()),
+                opaque_request: Some(login.request.clone()),
             })
             .await?;
+        let suite = start.opaque_suite.unwrap_or(1);
         let mut flow = Self {
             api,
             reauth_id: start.reauth_id,
@@ -302,8 +321,8 @@ impl ReauthFlow {
                     .opaque_response
                     .as_deref()
                     .ok_or_else(|| CoreError::Invalid("server sent no OPAQUE response".into()))?;
-                let out = finish_opaque(state, password, &email, response)?;
-                let step = flow.finish(Some(out.finalization_b64), None).await?;
+                let (finalization, _) = login.finish(suite, password, &email, response)?;
+                let step = flow.finish(Some(finalization), None).await?;
                 Ok((flow, step))
             }
             ReauthMethod::Email => Ok((
@@ -430,9 +449,10 @@ pub async fn register(
 ) -> Result<Registered> {
     let email = input.email.trim().to_lowercase();
     let (request, state) = opaque::client_registration_start(input.password.as_bytes())?;
+    let (request2, state2) = opaque2::client_registration_start(input.password.as_bytes())?;
     let start = api
         .register_start(&RegisterStartRequest {
-            opaque_request_v2: None,
+            opaque_request_v2: Some(request2),
             email: email.clone(),
             opaque_request: request,
             turnstile_token: input.turnstile_token.clone(),
@@ -445,8 +465,18 @@ pub async fn register(
         &start.opaque_response,
     )?;
     let export_key = Zeroizing::new(out.export_key.to_vec());
+    // A server that knows suite 2 answers both; an older one only suite 1.
+    let out2 = start
+        .opaque_response_v2
+        .as_deref()
+        .map(|r| opaque2::client_registration_finish(state2, input.password.as_bytes(), &email, r))
+        .transpose()?;
 
     let kek = derive_key(&export_key, Label::AccountKek)?;
+    let kek2 = out2
+        .as_ref()
+        .map(|o| opaque2::account_kek(&o.export_key))
+        .transpose()?;
     let pair = KeyPair::generate();
     let recovery = RecoveryKey::generate();
     let recovery_kek = recovery.kek()?;
@@ -454,19 +484,29 @@ pub async fn register(
     // New accounts get their suite 2 seed from the start, in both copies.
     let mut secret = AccountSecret::from_bytes(&pair.secret_bytes())?;
     secret.ensure_seed();
+    // ...and a suite 2 personal vault, whose key is bound to its id.
+    let personal_vault_id = uuid::Uuid::new_v4();
 
     let keys = AccountKeysUpload {
-        wrapped_private_key2: None,
+        wrapped_private_key2: kek2
+            .as_ref()
+            .map(|k| secret.wrap(k, &Aad::account_private_key()))
+            .transpose()?,
         public_key: pair.public_b64(),
         wrapped_private_key: secret.wrap(&kek, &Aad::account_private_key())?,
         recovery_wrapped_private_key: secret.wrap(&recovery_kek, &Aad::recovery_private_key())?,
         recovery_verifier: recovery.verifier_b64()?,
-        personal_vault_sealed_key: sealed::seal_vault_key_self(&pair, &personal_vault_key)?,
+        personal_vault_sealed_key: sealed::seal_vault_key_self_v2(
+            &secret,
+            &personal_vault_id.to_string(),
+            &personal_vault_key,
+        )?,
+        personal_vault_id: Some(personal_vault_id),
     };
 
     let resp = api
         .register_finish(&RegisterFinishRequest {
-            opaque_upload_v2: None,
+            opaque_upload_v2: out2.map(|o| o.upload_b64),
             email,
             opaque_upload: out.upload_b64,
             display_name: input.display_name,
@@ -482,7 +522,11 @@ pub async fn register(
         ));
     };
     let mut secret = unlock_private_key(&export_key, &session)?;
-    let signed_in = install_session(&api, &store, &session, &mut secret, &kek).await?;
+    let keks = Keks {
+        v1: Some(kek),
+        v2: kek2,
+    };
+    let signed_in = install_session(&api, &store, &session, &mut secret, &keks).await?;
     Ok(Registered {
         signed_in,
         recovery_phrase: Zeroizing::new(recovery.phrase()),
@@ -693,23 +737,160 @@ fn apply_vault_list(store: &Store, me: &AccountSecret, remote: &[Vault]) -> Resu
     Ok(AppliedVaults { unlocked, reseal })
 }
 
-fn finish_opaque(
+/// Both OPAQUE client states of one sign-in: the request goes out in suite 1
+/// and suite 2, and the server's answer is finished in the suite it names.
+struct LoginStates {
+    request: String,
+    request_v2: String,
     state: ClientLoginState,
-    password: &str,
-    email: &str,
-    response_b64: &str,
-) -> Result<opaque::ClientLoginOutput> {
-    opaque::client_login_finish(state, password.as_bytes(), email, response_b64).map_err(|e| {
-        // A wrong password surfaces as an envelope failure on the client side.
-        match e {
-            labterm_crypto::CryptoError::Opaque(_) => CoreError::Api {
-                status: 401,
-                code: labterm_proto::error::codes::INVALID_CREDENTIALS.into(),
-                message: "Invalid email or password".into(),
+    state_v2: opaque2::ClientLoginState,
+}
+
+impl LoginStates {
+    fn start(password: &str) -> Result<Self> {
+        let (request, state) = opaque::client_login_start(password.as_bytes())?;
+        let (request_v2, state_v2) = opaque2::client_login_start(password.as_bytes())?;
+        Ok(Self {
+            request,
+            request_v2,
+            state,
+            state_v2,
+        })
+    }
+
+    /// Finish in `suite`. Returns the finalization and the export key.
+    fn finish(
+        self,
+        suite: u8,
+        password: &str,
+        email: &str,
+        response_b64: &str,
+    ) -> Result<(String, Zeroizing<Vec<u8>>)> {
+        let out = match suite {
+            1 => opaque::client_login_finish(self.state, password.as_bytes(), email, response_b64)
+                .map(|o| (o.finalization_b64, Zeroizing::new(o.export_key.to_vec()))),
+            2 => opaque2::client_login_finish(
+                self.state_v2,
+                password.as_bytes(),
+                email,
+                response_b64,
+            )
+            .map(|o| (o.finalization_b64, Zeroizing::new(o.export_key.to_vec()))),
+            other => {
+                return Err(CoreError::Invalid(format!(
+                    "server answered in unknown OPAQUE suite {other}"
+                )));
+            }
+        };
+        out.map_err(|e| {
+            // A wrong password surfaces as an envelope failure on the client side.
+            match e {
+                labterm_crypto::CryptoError::Opaque(_) => CoreError::Api {
+                    status: 401,
+                    code: labterm_proto::error::codes::INVALID_CREDENTIALS.into(),
+                    message: "Invalid email or password".into(),
+                },
+                other => other.into(),
+            }
+        })
+    }
+}
+
+/// The account KEKs this client holds: suite 1 from a suite 1 export key,
+/// suite 2 from a suite 2 one, both at registration.
+struct Keks {
+    v1: Option<SymmetricKey>,
+    v2: Option<SymmetricKey>,
+}
+
+/// Open the account secret with the copy that matches the sign-in suite.
+fn unlock(suite: u8, export_key: &[u8], session: &Session) -> Result<(AccountSecret, Keks)> {
+    if suite == 2 {
+        let kek = opaque2::account_kek(export_key)?;
+        let wrapped = session
+            .keys
+            .wrapped_private_key2
+            .as_deref()
+            .ok_or_else(|| {
+                CoreError::Invalid(
+                    "server signed in with suite 2 but sent no suite 2 key copy".into(),
+                )
+            })?;
+        let secret = AccountSecret::unwrap(&kek, &Aad::account_private_key(), wrapped)?;
+        check_public_key(&secret, session)?;
+        Ok((
+            secret,
+            Keks {
+                v1: None,
+                v2: Some(kek),
             },
-            other => other.into(),
-        }
+        ))
+    } else {
+        let secret = unlock_private_key(export_key, session)?;
+        let kek = derive_key(export_key, Label::AccountKek)?;
+        Ok((
+            secret,
+            Keks {
+                v1: Some(kek),
+                v2: None,
+            },
+        ))
+    }
+}
+
+/// Register the password a second time in OPAQUE suite 2 right after a
+/// suite 1 sign-in (the new session counts as the step-up), wrapping the
+/// account secret the server holds under the suite 2 KEK. The server keeps the
+/// suite 1 record for older clients (#391).
+async fn move_to_suite2(
+    api: &ApiClient,
+    email: &str,
+    password: &str,
+    kek: &SymmetricKey,
+    installed: &AccountSecret,
+) -> Result<()> {
+    let current = api.account().await?.keys;
+    if current.wrapped_private_key2.is_some() {
+        return Ok(());
+    }
+    // Wrap exactly what the suite 1 copy holds now (it may have just gained
+    // the suite 2 seed), so both copies open to the same secret.
+    let secret = AccountSecret::unwrap(
+        kek,
+        &Aad::account_private_key(),
+        &current.wrapped_private_key,
+    )?;
+    // And only if that is the secret this device just installed, seed and
+    // all: an older copy served back would otherwise end up in suite 2.
+    let same_seed = match (&secret.seed, &installed.seed) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.as_bytes() == b.as_bytes(),
+        _ => false,
+    };
+    if secret.key_pair.public_bytes() != installed.key_pair.public_bytes() || !same_seed {
+        return Err(CoreError::Invalid(
+            "the server's account key copy is not the one this device holds".into(),
+        ));
+    }
+    let (request, state) = opaque2::client_registration_start(password.as_bytes())?;
+    let start = api
+        .opaque_suite2_start(&labterm_proto::account::OpaqueSuite2StartRequest {
+            opaque_request: request,
+        })
+        .await?;
+    let out = opaque2::client_registration_finish(
+        state,
+        password.as_bytes(),
+        email,
+        &start.opaque_response,
+    )?;
+    let kek2 = opaque2::account_kek(&out.export_key)?;
+    api.opaque_suite2_finish(&labterm_proto::account::OpaqueSuite2FinishRequest {
+        opaque_upload: out.upload_b64,
+        wrapped_private_key2: secret.wrap(&kek2, &Aad::account_private_key())?,
+        wrapped_private_key: current.wrapped_private_key,
     })
+    .await
 }
 
 fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<AccountSecret> {
@@ -719,6 +900,11 @@ fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<AccountSec
         &Aad::account_private_key(),
         &session.keys.wrapped_private_key,
     )?;
+    check_public_key(&secret, session)?;
+    Ok(secret)
+}
+
+fn check_public_key(secret: &AccountSecret, session: &Session) -> Result<()> {
     let expected = public_key_from_b64(&session.keys.public_key)?;
     if secret.key_pair.public().as_bytes() != expected.as_bytes() {
         return Err(CoreError::Crypto(labterm_crypto::CryptoError::Key));
@@ -726,7 +912,7 @@ fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<AccountSec
     // Sanity: the server must hand back valid base64 for the public key it
     // claims we own.
     unb64(&session.keys.public_key)?;
-    Ok(secret)
+    Ok(())
 }
 
 /// Give the account its suite 2 (CNSA 2.0) keys if it has none yet, and make
@@ -737,12 +923,12 @@ fn unlock_private_key(export_key: &[u8], session: &Session) -> Result<AccountSec
 /// keeps working with suite 1 and the next sign-in tries again.
 async fn ensure_suite2(
     api: &ApiClient,
-    kek: &SymmetricKey,
+    keks: &Keks,
     session: &Session,
     secret: &mut AccountSecret,
 ) -> bool {
     let added = secret.ensure_seed();
-    if let Err(e) = publish_suite2(api, kek, session, secret, added).await {
+    if let Err(e) = publish_suite2(api, keks, session, secret, added).await {
         tracing::warn!("could not publish suite 2 account keys: {e}");
         if added {
             secret.seed = None;
@@ -788,7 +974,7 @@ pub fn dismiss_suite2_nudge(store: &Store) -> Result<()> {
 
 async fn publish_suite2(
     api: &ApiClient,
-    kek: &SymmetricKey,
+    keks: &Keks,
     session: &Session,
     secret: &AccountSecret,
     added: bool,
@@ -812,13 +998,29 @@ async fn publish_suite2(
     })
     .await?;
     let proof = suite2.binding_proof(&user_id)?;
-    let wrapped_private_key = if added {
-        Some(secret.wrap(kek, &Aad::account_private_key())?)
+    // The new seed goes into every copy the server keeps: with a suite 2
+    // password record that is both, and this client must hold both KEKs.
+    let has_copy2 = session.keys.wrapped_private_key2.is_some();
+    let wrap = |kek: Option<&SymmetricKey>| -> Result<String> {
+        let kek = kek.ok_or_else(|| {
+            CoreError::Invalid("can't re-wrap every copy of the account key here".into())
+        })?;
+        Ok(secret.wrap(kek, &Aad::account_private_key())?)
+    };
+    let (wrapped_private_key, wrapped_private_key2) = if added {
+        (
+            Some(wrap(keks.v1.as_ref())?),
+            if has_copy2 {
+                Some(wrap(keks.v2.as_ref())?)
+            } else {
+                None
+            },
+        )
     } else {
-        None
+        (None, None)
     };
     api.put_suite2_keys(&labterm_proto::account::PublishSuite2KeysRequest {
-        wrapped_private_key2: None,
+        wrapped_private_key2,
         kem_public: b64(&identity.kem.to_bytes()),
         sign_public: b64(&identity.sign.to_bytes()),
         proof_ed25519: b64(&proof.ed25519),
@@ -833,7 +1035,7 @@ async fn install_session(
     store: &Store,
     session: &Session,
     secret: &mut AccountSecret,
-    kek: &SymmetricKey,
+    keks: &Keks,
 ) -> Result<SignedIn> {
     let private_key = &secret.key_pair;
     let account = StoredAccount {
@@ -858,7 +1060,7 @@ async fn install_session(
     }
     store.save_account(&account, &session.token, private_key)?;
     api.set_token(Some(session.token.clone()));
-    if ensure_suite2(api, kek, session, secret).await {
+    if ensure_suite2(api, keks, session, secret).await {
         store.set_meta(crate::store::SUITE2_RECOVERY_NUDGE, "1")?;
     }
     store.set_account_suite2_seed(secret.seed.as_ref())?;
