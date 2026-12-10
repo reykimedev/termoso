@@ -95,6 +95,8 @@ export interface AccountKeys {
   key_version: number;
   /** Account fingerprint v2 (SHA-384 hex) once CNSA 2.0 keys are published. */
   suite2_fingerprint?: string | null;
+  /** The same key wrapped under the OPAQUE suite 2 (P-384) account KEK, once the password has a suite 2 record. */
+  wrapped_private_key2?: string | null;
 }
 
 export interface PublishSigningKeyRequest {
@@ -108,6 +110,8 @@ export interface PublishSuite2KeysRequest {
   proof_ed25519: string;
   proof_ml_dsa: string;
   wrapped_private_key?: string;
+  /** Required with `wrapped_private_key` while the account has a suite 2 password. */
+  wrapped_private_key2?: string;
 }
 
 export interface AccountResponse {
@@ -145,11 +149,13 @@ export interface AccountKeysUpload {
   personal_vault_sealed_key: string;
   /** Client-chosen id; the suite 2 sealed key is bound to it. */
   personal_vault_id?: string;
+  wrapped_private_key2?: string;
 }
 
 export interface RegisterFinishRequest {
   email: string;
   opaque_upload: string;
+  opaque_upload_v2?: string;
   display_name?: string;
   device: DeviceInfo;
   keys: AccountKeysUpload;
@@ -160,6 +166,14 @@ export interface RegisterFinishRequest {
 export interface LoginStartResponse {
   login_id: string;
   opaque_response: string;
+  /** 2 when `opaque_response` is OPAQUE suite 2 (P-384); absent for suite 1. */
+  opaque_suite?: number | null;
+}
+
+/** Answer to a registration or password start that carried a suite 2 request too. */
+export interface RegistrationStartResponse {
+  opaque_response: string;
+  opaque_response_v2?: string | null;
 }
 
 export type MfaMethod = "totp" | "webauthn" | "backup_code" | "email";
@@ -192,6 +206,7 @@ export interface ReauthStartResponse {
   reauth_id: string;
   method: ReauthMethod;
   opaque_response?: string | null;
+  opaque_suite?: number | null;
   email_hint?: string | null;
 }
 
@@ -215,6 +230,7 @@ export interface StartOverStatus {
 export interface StartOverFinishRequest {
   token: string;
   opaque_upload: string;
+  opaque_upload_v2?: string;
   keys: AccountKeysUpload;
   device: DeviceInfo;
 }
@@ -228,6 +244,9 @@ export interface PasswordSetupFinishRequest {
   recovery_token?: string;
   opaque_upload: string;
   wrapped_private_key: string;
+  /** Suite 2 upload and copy for the new password; without them the server drops the suite 2 record. */
+  opaque_upload_v2?: string;
+  wrapped_private_key2?: string;
   new_recovery?: RecoveryRotate;
   revoke_other_sessions: boolean;
   device?: DeviceInfo;
@@ -654,6 +673,8 @@ export interface AdminStats {
   entities: number;
   active_sessions: number;
   log_storage_bytes: number;
+  /** Accounts whose password has only a suite 1 OPAQUE record (no CNSA sign-in yet). */
+  password_suite1_only?: number;
 }
 
 export interface AdminUser {

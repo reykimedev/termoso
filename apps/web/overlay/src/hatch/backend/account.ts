@@ -37,7 +37,15 @@ interface Session {
     wrapped_private_key: string;
     key_version: number;
     suite2_fingerprint?: string | null;
+    /** The same key under the OPAQUE suite 2 (P-384) account KEK, once the password has a suite 2 record. */
+    wrapped_private_key2?: string | null;
   };
+}
+
+/** Export keys this sign-in holds: suite 1 and, after a suite 2 proof or registration, suite 2. */
+interface ExportKeys {
+  v1?: string;
+  v2?: string;
 }
 
 interface Suite2Keys {
@@ -51,12 +59,26 @@ interface Suite2Keys {
 
 /**
  * Gives the account its CNSA 2.0 (suite 2) keys and publishes them, as the
- * desktop does at sign-in (docs/CNSA2.md). Best effort: a failure leaves the
- * account as it was and the next sign-in tries again.
+ * desktop does at sign-in (docs/CNSA2.md). A new seed goes into every copy of
+ * the account key the server keeps (both, once the password has a suite 2
+ * record); without the export keys for them it waits. Best effort: a failure
+ * leaves the account as it was and the next sign-in tries again.
  */
-async function ensureSuite2(a: Account, exportKey: string, published: string | null) {
+async function ensureSuite2(
+  a: Account,
+  exportKeys: ExportKeys,
+  published: string | null,
+  hasCopy2: boolean,
+) {
   try {
-    const k = w.account_suite2_keys(a.privateKey, a.userId, exportKey) as Suite2Keys;
+    if (!w.has_suite2_seed(a.privateKey) && (!exportKeys.v1 || (hasCopy2 && !exportKeys.v2)))
+      return;
+    const k = w.account_suite2_keys(
+      a.privateKey,
+      a.userId,
+      exportKeys.v1,
+      hasCopy2 ? exportKeys.v2 : undefined,
+    ) as Suite2Keys;
     if (published && published !== k.fingerprint) return; // only a recovery reset replaces them
     if (!published) {
       await authed("PUT", "account/signing-key", k.signingKey);
@@ -78,6 +100,38 @@ export function suite2Status(): { shortFingerprint: string; recoveryNudge: boole
   const a = s().account;
   if (!a?.suite2Fingerprint) return null;
   return { shortFingerprint: a.suite2Fingerprint, recoveryNudge: a.suite2Nudge === true };
+}
+
+/**
+ * After a suite 1 sign-in: register the same password in OPAQUE suite 2 and
+ * give the server the account key under the suite 2 KEK, as the desktop does
+ * (#391). Wraps the server's current suite 1 copy, and only if it is the key
+ * this browser holds. Best effort; the next sign-in tries again.
+ */
+async function moveToSuite2(a: Account, password: string, exportKey: string) {
+  const state = new w.OpaqueRegistration2(password);
+  try {
+    const cur = await authed<{ keys: Session["keys"] }>("GET", "account");
+    if (cur.keys.wrapped_private_key2) return;
+    const onServer = w.unlock_account(exportKey, cur.keys.wrapped_private_key, cur.keys.public_key);
+    if (onServer !== s().account?.privateKey) return;
+    const start = await authed<{ opaque_response: string }>("POST", "account/opaque-suite2/start", {
+      opaque_request: state.request,
+    });
+    const out = state.finish(password, a.email.trim().toLowerCase(), start.opaque_response);
+    const upload = out.upload;
+    const exportKey2 = out.export_key;
+    out.free();
+    await authed("POST", "account/opaque-suite2/finish", {
+      opaque_upload: upload,
+      wrapped_private_key2: w.rewrap_private_key2(onServer, exportKey2),
+      wrapped_private_key: cur.keys.wrapped_private_key,
+    });
+  } catch (e) {
+    console.warn("Password not moved to OPAQUE suite 2 yet", e);
+  } finally {
+    state.free();
+  }
 }
 
 export function suite2DismissNudge() {
@@ -113,7 +167,13 @@ export interface AccountCard {
 interface Pending {
   server: string;
   email: string;
+  /** Export key of the suite the password was proven in. */
   exportKey: string;
+  suite: 1 | 2;
+  /** Registration only: the suite 2 export key next to the suite 1 one. */
+  exportKey2?: string;
+  /** Suite 1 sign-in only: to register the password in suite 2 afterwards. */
+  password?: string;
   mfaToken?: string;
   approvalToken?: string;
   outcome: LoginOutcome;
@@ -189,11 +249,21 @@ async function finish(resp: AuthResponse): Promise<LoginOutcome> {
       p.outcome = { step: "deviceApprovalRequired", emailHint: resp.email_hint };
       return p.outcome;
     case "authenticated": {
-      const privateKey = w.unlock_account(
-        p.exportKey,
-        resp.keys.wrapped_private_key,
-        resp.keys.public_key,
-      );
+      let privateKey: string;
+      if (p.suite === 2) {
+        if (!resp.keys.wrapped_private_key2) fail("invalid", "The server sent no suite 2 key copy");
+        privateKey = w.unlock_account2(
+          p.exportKey,
+          resp.keys.wrapped_private_key2,
+          resp.keys.public_key,
+        );
+      } else {
+        privateKey = w.unlock_account(
+          p.exportKey,
+          resp.keys.wrapped_private_key,
+          resp.keys.public_key,
+        );
+      }
       pending = null;
       sso = null;
       const a: Account = {
@@ -210,7 +280,16 @@ async function finish(resp: AuthResponse): Promise<LoginOutcome> {
       };
       s().account = a;
       changed();
-      await ensureSuite2(a, p.exportKey, resp.keys.suite2_fingerprint ?? null);
+      const exportKeys: ExportKeys =
+        p.suite === 2 ? { v2: p.exportKey } : { v1: p.exportKey, v2: p.exportKey2 };
+      await ensureSuite2(
+        a,
+        exportKeys,
+        resp.keys.suite2_fingerprint ?? null,
+        resp.keys.wrapped_private_key2 != null,
+      );
+      if (p.suite === 1 && p.password && !resp.keys.wrapped_private_key2)
+        await moveToSuite2(a, p.password, p.exportKey);
       await refreshVaults();
       void syncNow();
       // Make and publish this browser's SSH ID keys when the account has an SSH ID, as the
@@ -237,23 +316,28 @@ export async function login(form: {
   const email = form.email.trim().toLowerCase();
   const ssoSession = form.sso ? takeSsoSession(server, email) : undefined;
   const state = new w.OpaqueLogin(form.password);
+  const state2 = new w.OpaqueLogin2(form.password);
   try {
-    const start = await call<{ login_id: string; opaque_response: string }>(
-      server,
-      "POST",
-      "auth/login/start",
-      {
-        email,
-        opaque_request: state.request,
-        device: device(),
-        sso_session: ssoSession,
-      },
-    ).catch(apiFail);
-    const out = state.finish(form.password, email, start.opaque_response);
+    const start = await call<{
+      login_id: string;
+      opaque_response: string;
+      opaque_suite?: number | null;
+    }>(server, "POST", "auth/login/start", {
+      email,
+      opaque_request: state.request,
+      opaque_request_v2: state2.request,
+      device: device(),
+      sso_session: ssoSession,
+    }).catch(apiFail);
+    const suite = start.opaque_suite ?? 1;
+    if (suite !== 1 && suite !== 2) fail("invalid", "Unexpected answer from the server");
+    const out = (suite === 2 ? state2 : state).finish(form.password, email, start.opaque_response);
     pending = {
       server,
       email,
       exportKey: out.export_key,
+      suite,
+      password: suite === 1 ? form.password : undefined,
       outcome: { step: "mfaRequired", methods: [] },
     };
     const finalization = out.finalization;
@@ -271,6 +355,7 @@ export async function login(form: {
     throw e;
   } finally {
     state.free();
+    state2.free();
     // The server takes the SSO session once, so the flow ends with this attempt either way.
     if (ssoSession) sso = null;
   }
@@ -290,15 +375,27 @@ export async function register(form: {
   const email = form.email.trim().toLowerCase();
   const ssoSession = form.sso ? takeSsoSession(server, email) : undefined;
   const state = new w.OpaqueRegistration(form.password);
+  const state2 = new w.OpaqueRegistration2(form.password);
   try {
-    const start = await call<{ opaque_response: string }>(server, "POST", "auth/register/start", {
-      email,
-      opaque_request: state.request,
-    }).catch(apiFail);
+    const start = await call<{ opaque_response: string; opaque_response_v2?: string | null }>(
+      server,
+      "POST",
+      "auth/register/start",
+      { email, opaque_request: state.request, opaque_request_v2: state2.request },
+    ).catch(apiFail);
     const out = state.finish(form.password, email, start.opaque_response);
     const upload = out.upload;
     const exportKey = out.export_key;
     out.free();
+    // A server without suite 2 sends no second response; the account then stays on suite 1.
+    let upload2: string | undefined;
+    let exportKey2: string | undefined;
+    if (start.opaque_response_v2) {
+      const out2 = state2.finish(form.password, email, start.opaque_response_v2);
+      upload2 = out2.upload;
+      exportKey2 = out2.export_key;
+      out2.free();
+    }
     const keys = w.create_account_keys(exportKey, crypto.randomUUID()) as {
       publicKey: string;
       wrappedPrivateKey: string;
@@ -307,17 +404,29 @@ export async function register(form: {
       personalVaultSealedKey: string;
       personalVaultId: string;
       recoveryPhrase: string;
+      privateKey: string;
     };
     const name = form.displayName?.trim();
-    pending = { server, email, exportKey, outcome: { step: "mfaRequired", methods: [] } };
+    pending = {
+      server,
+      email,
+      exportKey,
+      suite: 1,
+      exportKey2,
+      outcome: { step: "mfaRequired", methods: [] },
+    };
     const resp = await call<AuthResponse>(server, "POST", "auth/register/finish", {
       email,
       opaque_upload: upload,
+      opaque_upload_v2: upload2,
       display_name: name || undefined, // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing -- "" means none
       device: device(),
       keys: {
         public_key: keys.publicKey,
         wrapped_private_key: keys.wrappedPrivateKey,
+        wrapped_private_key2: exportKey2
+          ? w.rewrap_private_key2(keys.privateKey, exportKey2)
+          : undefined,
         recovery_wrapped_private_key: keys.recoveryWrappedPrivateKey,
         recovery_verifier: keys.recoveryVerifier,
         personal_vault_sealed_key: keys.personalVaultSealedKey,
@@ -334,6 +443,7 @@ export async function register(form: {
     throw e;
   } finally {
     state.free();
+    state2.free();
     if (ssoSession) sso = null;
   }
 }
@@ -907,13 +1017,18 @@ export async function reauthStart(password: string): Promise<ReauthOutcome> {
   reauth = null;
   await loadWasm();
   const state = new w.OpaqueLogin(password);
+  const state2 = new w.OpaqueLogin2(password);
   try {
     const start = await authed<{
       reauth_id: string;
       method: "password" | "email" | "none";
       opaque_response?: string;
+      opaque_suite?: number | null;
       email_hint?: string;
-    }>("POST", "auth/reauth/start", { opaque_request: state.request });
+    }>("POST", "auth/reauth/start", {
+      opaque_request: state.request,
+      opaque_request_v2: state2.request,
+    });
     reauth = { id: start.reauth_id };
     if (start.method === "email")
       return { step: "emailCodeRequired", emailHint: start.email_hint ?? "" };
@@ -921,7 +1036,13 @@ export async function reauthStart(password: string): Promise<ReauthOutcome> {
     if (!start.opaque_response) fail("invalid", "The server sent no OPAQUE response");
     let finalization: string;
     try {
-      const out = state.finish(password, a.email.trim().toLowerCase(), start.opaque_response);
+      const suite = start.opaque_suite ?? 1;
+      if (suite !== 1 && suite !== 2) throw new Error("unknown OPAQUE suite");
+      const out = (suite === 2 ? state2 : state).finish(
+        password,
+        a.email.trim().toLowerCase(),
+        start.opaque_response,
+      );
       finalization = out.finalization;
       out.free();
     } catch {
@@ -932,6 +1053,7 @@ export async function reauthStart(password: string): Promise<ReauthOutcome> {
     return await reauthFinish({ opaque_finalization: finalization });
   } finally {
     state.free();
+    state2.free();
   }
 }
 

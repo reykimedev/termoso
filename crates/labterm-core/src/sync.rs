@@ -58,6 +58,7 @@ fn kind_label(kind: &str) -> &str {
         "cluster" => "clusters",
         "project" => "projects",
         "web_link" => "web links",
+        "secret" => "secrets",
         other => other,
     }
 }

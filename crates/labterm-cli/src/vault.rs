@@ -1,7 +1,7 @@
 //! keyd's one vault: read `/bridge/me`, open the vault key with the device's
 //! ML-KEM-1024 key, check it against the commitment from the enrolment file,
-//! pull the vault and turn its `ssh_key` and `known_host` items into served
-//! keys and host pins.
+//! pull the vault and turn its `ssh_key`, `known_host` and `secret` items
+//! into served keys, host pins and secrets.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -14,13 +14,14 @@ use labterm_crypto::encoding::unb64_array;
 use labterm_crypto::sealed;
 use labterm_crypto::suite2::{KEM_SEED_LEN, KemKeyPair};
 use labterm_proto::bridge::{BridgeKind, KeydEnrolment};
-use labterm_proto::entities::payload::{KnownHost, SshKey};
+use labterm_proto::entities::payload::{KnownHost, Secret, SshKey};
 use labterm_proto::sync::PullRequest;
 use russh::keys::PublicKey;
 use tokio::sync::Mutex;
 
 use crate::error::{Error, Result};
 use crate::keyd::{KeySource, Loaded};
+use crate::secrets::{SecretValue, parse_date, valid_name};
 
 /// Pages pulled per refresh at most; a vault this small never needs more.
 const MAX_PAGES: usize = 50;
@@ -158,7 +159,35 @@ pub fn items(state: &VaultState) -> Loaded {
             PublicKey::from_openssh(&format!("{} {}", h.key_type.trim(), h.public_key.trim())).ok()
         })
         .collect();
-    Loaded { keys, pins }
+    let mut secrets: Vec<SecretValue> = Vec::new();
+    let mut dup_secrets: Vec<String> = Vec::new();
+    for (_, _, s) in state.iter_kind::<Secret>("secret") {
+        if !valid_name(&s.name) {
+            tracing::warn!("skipping a secret with an unusable name");
+            continue;
+        }
+        if secrets.iter().any(|v| v.name == s.name) {
+            dup_secrets.push(s.name.clone());
+        }
+        let expires_on = s.expires_on.as_deref().and_then(|d| {
+            let parsed = parse_date(d);
+            if parsed.is_none() {
+                tracing::warn!(secret = %s.name, "ignoring an expiry date that is not YYYY-MM-DD");
+            }
+            parsed
+        });
+        secrets.push(SecretValue::new(s.name, s.value, expires_on));
+    }
+    // A rule names a secret by name: two with one name are ambiguous.
+    secrets.retain(|v| !dup_secrets.contains(&v.name));
+    for name in &dup_secrets {
+        tracing::warn!(secret = %name, "two secrets share this name; handing out neither");
+    }
+    Loaded {
+        keys,
+        pins,
+        secrets,
+    }
 }
 
 impl KeySource for VaultSource {

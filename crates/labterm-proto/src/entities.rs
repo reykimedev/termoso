@@ -47,6 +47,7 @@ pub const KINDS: &[&str] = &[
     "cluster",
     "project",
     "web_link",
+    "secret",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -100,7 +101,14 @@ pub fn is_valid_kind(kind: &str) -> bool {
 /// to keep these device-local for the Personal vault; see
 /// `SyncOptions::sync_credentials` in `labterm-core`.
 /// `transport` is one because it carries the network's setup key.
-pub const CREDENTIAL_KINDS: &[&str] = &["identity", "ssh_key", "ssh_certificate", "transport"];
+/// `secret` is one because its value is a token or password.
+pub const CREDENTIAL_KINDS: &[&str] = &[
+    "identity",
+    "ssh_key",
+    "ssh_certificate",
+    "transport",
+    "secret",
+];
 
 /// Whether `kind` is one of [`CREDENTIAL_KINDS`].
 pub fn is_credential_kind(kind: &str) -> bool {
@@ -957,6 +965,33 @@ pub mod payload {
 
     /// [`AiKey::provider`] of the Claude API.
     pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
+
+    schema! {
+        /// A named secret value for automation (docs/KEYD.md, section 3): a Git hosting
+        /// token, an unlock key. `labterm keyd` hands it to a systemd unit as a credential
+        /// or to `labterm secret get`, under the host's `[[secret]]` rules, which name it
+        /// by [`Secret::name`].
+        #[derive(Default, PartialEq, Eq)]
+        pub struct Secret {
+            /// Name the host's rules use (`gitsync-token`). Unique within a vault.
+            pub name: String,
+            /// The value, as handed out. Never logged.
+            pub value: String,
+            /// Last day the value is valid (`YYYY-MM-DD`), when it expires. keyd warns
+            /// 14 days ahead.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub expires_on: Option<String>,
+            /// Group.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub group_id: Option<Uuid>,
+            /// Free-form notes (where it comes from, how to rotate it).
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
 
     schema! {
         /// A web UI as an item of its own (docs/WEB_LINKS.md): a URL, the ways to reach it,

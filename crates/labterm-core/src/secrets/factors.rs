@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use labterm_crypto::aead::{self, Aad};
 use labterm_crypto::encoding::{b64, unb64};
-use labterm_crypto::kdf::{self, Label};
+use labterm_crypto::kdf::{self, Label, LabelV2};
 use labterm_crypto::keys::{KEY_LEN, SymmetricKey};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -340,10 +340,26 @@ fn kek(secret: &[u8], record: &FactorRecord) -> Result<SymmetricKey> {
     )?)
 }
 
+/// Suite 2 KEK (HKDF-SHA-384, `labterm/v2/unlock-factor-kek`) over the same
+/// context as [`kek`].
+fn kek_v2(secret: &[u8], record: &FactorRecord) -> Result<SymmetricKey> {
+    let context = format!("{}/{}/{}", record.kind.tag(), record.id, record.salt);
+    Ok(kdf::derive_key_v2(
+        secret,
+        LabelV2::UnlockFactorKek,
+        context.as_bytes(),
+    )?)
+}
+
+/// Open a record's envelope under [`kek_v2`] or [`kek`]. Both write the same
+/// envelope, so the AEAD tag decides. Writers stay on [`kek`] until every
+/// client reads both.
 fn unwrap(record: &FactorRecord, secret: &[u8]) -> Result<SymmetricKey> {
-    let kek = kek(secret, record)?;
+    let aad = record.aad();
+    let (v2, v1) = (kek_v2(secret, record)?, kek(secret, record)?);
     let raw = Zeroizing::new(
-        aead::decrypt_b64(&kek, &record.aad(), &record.wrapped)
+        aead::decrypt_b64(&v2, &aad, &record.wrapped)
+            .or_else(|_| aead::decrypt_b64(&v1, &aad, &record.wrapped))
             .map_err(|_| CoreError::WrongPassword)?,
     );
     let bytes: [u8; KEY_LEN] = raw.as_slice().try_into().map_err(|_| corrupt())?;
@@ -461,6 +477,26 @@ mod tests {
         assert_eq!(unlocked.source, MasterKeySource::Factor);
         assert_eq!(unlocked.key.as_bytes(), key.as_bytes());
         assert!(list(dir.path()).unwrap()[0].last_used_at.is_some());
+    }
+
+    #[test]
+    fn a_suite2_wrapper_opens_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = profile();
+        let key = SymmetricKey::generate();
+        let info = enroll(dir.path(), &profile, &key, &[7u8; 32]);
+        // Re-wrap the entry as a suite 2 writer will: HKDF-SHA-384 KEK, v2 envelope.
+        let mut file = read(dir.path()).unwrap();
+        let record = &mut file.factors[0];
+        let kek2 = kek_v2(&[7u8; 32], record).unwrap();
+        record.wrapped = aead::encrypt_b64(&kek2, &record.aad(), key.as_bytes()).unwrap();
+        write(dir.path(), &file, |_| Ok(())).unwrap();
+        let unlocked = unlock(dir.path(), &profile, &info.id, &[7u8; 32]).unwrap();
+        assert_eq!(unlocked.key.as_bytes(), key.as_bytes());
+        assert!(matches!(
+            unlock(dir.path(), &profile, &info.id, &[8u8; 32]),
+            Err(CoreError::WrongPassword)
+        ));
     }
 
     #[test]
