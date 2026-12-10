@@ -68,6 +68,11 @@ schema! {
         pub public_key: String,
         /// Account private key wrapped with the account KEK.
         pub wrapped_private_key: String,
+        /// The same key wrapped with the suite 2 account KEK, when the account
+        /// has a suite 2 password record. Open the copy that matches the suite
+        /// the client signed in with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wrapped_private_key2: Option<String>,
         /// Monotonic version, bumped on password change / recovery.
         pub key_version: i32,
         /// Hex SHA-384 fingerprint of the published suite 2 identity
@@ -95,6 +100,11 @@ schema! {
         /// its seed; the server stores it only together with the keys.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wrapped_private_key: Option<String>,
+        /// The same secret wrapped with the suite 2 account KEK. Required with
+        /// `wrapped_private_key` while the account has a suite 2 password
+        /// record, refused otherwise: both copies must hold the same secret.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wrapped_private_key2: Option<String>,
     }
 }
 
@@ -302,5 +312,37 @@ schema! {
         pub id: Uuid,
         /// Team name.
         pub name: String,
+    }
+}
+
+schema! {
+    /// `POST /account/opaque-suite2/start`: register the account password a
+    /// second time, with OPAQUE suite 2 (P-384). Needs a fresh step-up.
+    pub struct OpaqueSuite2StartRequest {
+        /// Suite 2 `RegistrationRequest` for the current password.
+        pub opaque_request: String,
+    }
+}
+
+schema! {
+    /// Response to `OpaqueSuite2StartRequest`.
+    pub struct OpaqueSuite2StartResponse {
+        /// Suite 2 `RegistrationResponse`.
+        pub opaque_response: String,
+    }
+}
+
+schema! {
+    /// `POST /account/opaque-suite2/finish`: store the suite 2 record next to
+    /// the suite 1 one, with the account secret wrapped under the suite 2 KEK.
+    pub struct OpaqueSuite2FinishRequest {
+        /// Suite 2 `RegistrationUpload`.
+        pub opaque_upload: String,
+        /// The account secret (the same plaintext as `wrapped_private_key`)
+        /// wrapped with HKDF-SHA-384(export key, `labterm/v2/account-kek`).
+        pub wrapped_private_key2: String,
+        /// The suite 1 copy the client opened, as `AccountKeys` gave it. The
+        /// server refuses the request if it has changed since.
+        pub wrapped_private_key: String,
     }
 }

@@ -867,6 +867,7 @@ pub async fn try_register(
             "/auth/register/start",
             None,
             Some(&RegisterStartRequest {
+                opaque_request_v2: None,
                 email: email.into(),
                 opaque_request: request,
                 turnstile_token: None,
@@ -895,6 +896,7 @@ pub async fn try_register(
             "/auth/register/finish",
             None,
             Some(&RegisterFinishRequest {
+                opaque_upload_v2: None,
                 email: email.into(),
                 opaque_upload: out.upload_b64,
                 display_name: Some("Test User".into()),
@@ -951,6 +953,7 @@ impl FreshKeys {
         let kek = derive_key(export_key, Label::AccountKek).expect("kek");
         let secret = SymmetricKey::from_bytes(self.keypair.secret_bytes());
         AccountKeysUpload {
+            wrapped_private_key2: None,
             public_key: self.keypair.public_b64(),
             wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)
                 .expect("wrap"),
@@ -1004,6 +1007,7 @@ pub async fn login_raw(
             "/auth/login/start",
             None,
             Some(&LoginStartRequest {
+                opaque_request_v2: None,
                 email: email.into(),
                 opaque_request: request,
                 device,

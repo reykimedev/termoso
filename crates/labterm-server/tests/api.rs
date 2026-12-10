@@ -318,6 +318,7 @@ async fn register_login_and_sessions() {
         "/auth/register/start",
         None,
         Some(&labterm_proto::auth::RegisterStartRequest {
+            opaque_request_v2: None,
             email: email.clone(),
             opaque_request: req,
             turnstile_token: None,

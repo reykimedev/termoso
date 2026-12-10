@@ -193,6 +193,7 @@ async fn policies_are_validated_and_enforced() {
             "/auth/login/start",
             None,
             Some(&labterm_proto::auth::LoginStartRequest {
+                opaque_request_v2: None,
                 email: bob_email.clone(),
                 opaque_request: request,
                 device: device("bob laptop"),

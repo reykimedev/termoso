@@ -58,6 +58,7 @@ async fn reauth_with_password(
             "/auth/reauth/start",
             Some(token),
             Some(&ReauthStartRequest {
+                opaque_request_v2: None,
                 opaque_request: Some(request),
             }),
         )
@@ -157,6 +158,7 @@ async fn sensitive_routes_need_a_fresh_step_up() {
             "/auth/reauth/start",
             Some(u.token()),
             Some(&ReauthStartRequest {
+                opaque_request_v2: None,
                 opaque_request: Some(opaque::client_login_start(b"nope").expect("start").0),
             }),
         )
@@ -217,6 +219,7 @@ async fn sensitive_routes_need_a_fresh_step_up() {
             "/auth/reauth/start",
             Some(u.token()),
             Some(&ReauthStartRequest {
+                opaque_request_v2: None,
                 opaque_request: Some(opaque::client_login_start(b"x").expect("start").0),
             }),
         )
@@ -372,6 +375,7 @@ async fn accounts_without_a_password_step_up_by_email() {
             "/auth/reauth/start",
             Some(u.token()),
             Some(&ReauthStartRequest {
+                opaque_request_v2: None,
                 opaque_request: None,
             }),
         )
@@ -626,6 +630,7 @@ async fn start_over_is_delayed_cancellable_and_destroys_the_old_vault() {
         "/auth/start-over/password/start",
         None,
         Some(&StartOverPasswordStartRequest {
+            opaque_request_v2: None,
             token: finish.clone(),
             opaque_request: req,
         }),
@@ -740,6 +745,7 @@ async fn start_over_is_delayed_cancellable_and_destroys_the_old_vault() {
             "/auth/start-over/password/start",
             None,
             Some(&StartOverPasswordStartRequest {
+                opaque_request_v2: None,
                 token: finish.clone(),
                 opaque_request: req,
             }),
@@ -759,6 +765,7 @@ async fn start_over_is_delayed_cancellable_and_destroys_the_old_vault() {
             "/auth/start-over/finish",
             None,
             Some(&StartOverFinishRequest {
+                opaque_upload_v2: None,
                 token: finish.clone(),
                 opaque_upload: out.upload_b64,
                 keys: fresh.upload_for(&out.export_key),

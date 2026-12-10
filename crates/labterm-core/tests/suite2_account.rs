@@ -96,6 +96,7 @@ async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
     let (request, state) = opaque::client_registration_start(PASSWORD.as_bytes()).unwrap();
     let start = api
         .register_start(&RegisterStartRequest {
+            opaque_request_v2: None,
             email: email.clone(),
             opaque_request: request,
             turnstile_token: None,
@@ -116,11 +117,13 @@ async fn existing_accounts_get_suite2_keys_at_next_sign_in() {
     let recovery = RecoveryKey::generate();
     let store = s.store();
     api.register_finish(&RegisterFinishRequest {
+        opaque_upload_v2: None,
         email: email.clone(),
         opaque_upload: out.upload_b64,
         display_name: None,
         device: common::device("old client", &store),
         keys: AccountKeysUpload {
+            wrapped_private_key2: None,
             public_key: pair.public_b64(),
             wrapped_private_key: aead::wrap_key(&kek, &Aad::account_private_key(), &secret)
                 .unwrap(),

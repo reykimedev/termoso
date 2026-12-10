@@ -234,6 +234,32 @@ fn check_seeded_wrap(wrapped: &str) -> ApiResult<()> {
     }
 }
 
+/// The suite 2 copy with its seed: always a v2 envelope.
+fn check_seeded_wrap2(wrapped: &str) -> ApiResult<()> {
+    match unb64(wrapped) {
+        Ok(b) if b.len() == 113 && b[0] == labterm_crypto::suite2::ENVELOPE_V2 => Ok(()),
+        _ => Err(Error::bad_request(
+            "wrapped_private_key2 must be a suite 2 envelope of the account key and its seed",
+        )),
+    }
+}
+
+/// While an account has both password records, its two wrapped copies of the
+/// account secret must hold the same plaintext. Only a client that has the
+/// password holds both KEKs, so a change to one copy must bring the other.
+fn check_both_copies(has_suite2_password: bool, copy1: bool, copy2: bool) -> ApiResult<()> {
+    match (has_suite2_password, copy1, copy2) {
+        (true, a, b) if a != b => Err(Error::conflict(
+            "This account has a suite 2 password: send wrapped_private_key and \
+             wrapped_private_key2 together",
+        )),
+        (false, _, true) => Err(Error::bad_request(
+            "wrapped_private_key2 needs a suite 2 password record",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Publish the account's suite 2 (CNSA 2.0) public keys. The proof is signed
 /// by the published Ed25519 key and by the new ML-DSA-87 key, so only the
 /// holder of the account key can set them, and with them the re-wrapped
@@ -249,13 +275,26 @@ pub async fn put_suite2_keys(
     if let Some(w) = &req.wrapped_private_key {
         check_seeded_wrap(w)?;
     }
-    let (public_key, sign_public_key, current): (String, Option<String>, Option<String>) =
-        sqlx::query_as(
-            "SELECT public_key, sign_public_key, suite2_fingerprint FROM users WHERE id = $1",
-        )
-        .bind(auth.user_id())
-        .fetch_one(&state.db)
-        .await?;
+    if let Some(w) = &req.wrapped_private_key2 {
+        check_seeded_wrap2(w)?;
+    }
+    let (public_key, sign_public_key, current, has_suite2_password): (
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT public_key, sign_public_key, suite2_fingerprint, opaque_record2 IS NOT NULL
+           FROM users WHERE id = $1",
+    )
+    .bind(auth.user_id())
+    .fetch_one(&state.db)
+    .await?;
+    check_both_copies(
+        has_suite2_password,
+        req.wrapped_private_key.is_some(),
+        req.wrapped_private_key2.is_some(),
+    )?;
     let keys = verify_suite2(
         auth.user_id(),
         &public_key,
@@ -275,9 +314,11 @@ pub async fn put_suite2_keys(
     let res = sqlx::query(
         "UPDATE users SET suite2_kem_public = $2, suite2_sign_public = $3,
                 suite2_proof_ed25519 = $4, suite2_proof_ml_dsa = $5, suite2_fingerprint = $6,
-                wrapped_private_key = COALESCE($7, wrapped_private_key), updated_at = now()
+                wrapped_private_key = COALESCE($7, wrapped_private_key),
+                wrapped_private_key2 = COALESCE($10, wrapped_private_key2), updated_at = now()
          WHERE id = $1 AND public_key = $8 AND sign_public_key IS NOT DISTINCT FROM $9
-           AND suite2_fingerprint IS NULL",
+           AND suite2_fingerprint IS NULL
+           AND (opaque_record2 IS NOT NULL) = $11",
     )
     .bind(auth.user_id())
     .bind(&keys.kem_public)
@@ -288,6 +329,8 @@ pub async fn put_suite2_keys(
     .bind(req.wrapped_private_key.as_deref())
     .bind(&public_key)
     .bind(sign_public_key.as_deref())
+    .bind(req.wrapped_private_key2.as_deref())
+    .bind(has_suite2_password)
     .execute(&state.db)
     .await?;
     if res.rows_affected() == 0 {
@@ -300,6 +343,84 @@ pub async fn put_suite2_keys(
         },
     )
     .await?;
+    Ok(NoContent)
+}
+
+// ───────────────────────────── OPAQUE suite 2 ─────────────────────────────
+
+/// Step 1 of moving the account password to OPAQUE suite 2 (P-384, #391).
+/// The client runs it right after a suite 1 sign-in, with the same password.
+#[utoipa::path(post, path = "/api/v1/account/opaque-suite2/start", tag = "account",
+    request_body = OpaqueSuite2StartRequest, responses((status = 200, body = OpaqueSuite2StartResponse)))]
+pub async fn opaque_suite2_start(
+    State(state): State<AppState>,
+    StepUp(auth): StepUp,
+    Body(req): Body<OpaqueSuite2StartRequest>,
+) -> ApiResult<Json<OpaqueSuite2StartResponse>> {
+    let user = users::by_id(&state.db, auth.user_id()).await?;
+    if user.opaque_record.is_none() {
+        return Err(Error::bad_request("Account has no password"));
+    }
+    let opaque_response = state
+        .opaque2
+        .registration_start(&user.email, &req.opaque_request)?;
+    Ok(Json(OpaqueSuite2StartResponse { opaque_response }))
+}
+
+/// Step 2: store the suite 2 record and the account secret wrapped under the
+/// suite 2 KEK, next to the suite 1 record, in one statement. The server can't
+/// check that the new copy holds the same secret; the client derived both
+/// KEKs from the password it just signed in with.
+#[utoipa::path(post, path = "/api/v1/account/opaque-suite2/finish", tag = "account",
+    request_body = OpaqueSuite2FinishRequest, responses((status = 204), (status = 409)))]
+pub async fn opaque_suite2_finish(
+    State(state): State<AppState>,
+    StepUp(auth): StepUp,
+    Body(req): Body<OpaqueSuite2FinishRequest>,
+) -> ApiResult<NoContent> {
+    crate::routes::auth::check_wrapped2(&req.wrapped_private_key2)?;
+    let user = users::by_id(&state.db, auth.user_id()).await?;
+    if user.opaque_record.is_none() {
+        return Err(Error::bad_request("Account has no password"));
+    }
+    // An account with suite 2 keys keeps its seed in the wrapped secret.
+    if user.suite2_fingerprint.is_some() {
+        check_seeded_wrap2(&req.wrapped_private_key2)?;
+    }
+    let record = labterm_crypto::opaque2::Server::registration_finish(&req.opaque_upload)?;
+    // A password change between start and finish signs this session out and
+    // an email change clears the password, so both already fail above. The
+    // conditions here cover a change while this request runs, and the suite 1
+    // copy must be the one the client opened, so both copies hold one secret.
+    let res = sqlx::query(
+        "UPDATE users SET opaque_record2 = $2, wrapped_private_key2 = $3, updated_at = now()
+         WHERE id = $1 AND email = $4 AND opaque_record = $5 AND wrapped_private_key = $6",
+    )
+    .bind(user.id)
+    .bind(&record)
+    .bind(&req.wrapped_private_key2)
+    .bind(&user.email)
+    .bind(&user.opaque_record)
+    .bind(&req.wrapped_private_key)
+    .execute(&state.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(Error::conflict(
+            "The account password changed, sign in again",
+        ));
+    }
+    users::security_event(
+        &state,
+        user.id,
+        "password_suite2",
+        Some(auth.device_id()),
+        auth.ip.as_deref(),
+        auth.user_agent.as_deref(),
+        None,
+    )
+    .await?;
+    session::invalidate_user_cache(&state, user.id).await?;
+    events::publish(&state, Event::AccountUpdated { user_id: user.id }).await?;
     Ok(NoContent)
 }
 
@@ -522,7 +643,9 @@ async fn apply_email_change(state: &AppState, auth: &Auth, new_email: &str) -> A
     // its password via /auth/password/* while still authenticated.
     let old = users::by_id(&state.db, auth.user_id()).await?;
     sqlx::query(
-        "UPDATE users SET email = $2, email_verified = $3, opaque_record = NULL, updated_at = now() WHERE id = $1",
+        "UPDATE users SET email = $2, email_verified = $3, opaque_record = NULL,
+                opaque_record2 = NULL, wrapped_private_key2 = NULL, updated_at = now()
+         WHERE id = $1",
     )
     .bind(auth.user_id())
     .bind(new_email)
