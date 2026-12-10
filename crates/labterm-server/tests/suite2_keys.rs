@@ -32,6 +32,7 @@ fn request(u: &User, s: &AccountSecret, wrapped: Option<String>) -> PublishSuite
     let id = a.identity();
     let proof = a.binding_proof(&u.id().to_string()).unwrap();
     PublishSuite2KeysRequest {
+        wrapped_private_key2: None,
         kem_public: b64(&id.kem.to_bytes()),
         sign_public: b64(&id.sign.to_bytes()),
         proof_ed25519: b64(&proof.ed25519),
@@ -163,6 +164,7 @@ async fn new_password(
             "/auth/password/start",
             None,
             Some(&PasswordSetupStartRequest {
+                opaque_request_v2: None,
                 recovery_token: Some(recovery_token.into()),
                 opaque_request: request,
             }),
@@ -217,6 +219,8 @@ async fn recovery_reset_may_replace_suite2_keys() {
     let kek = derive_key(&export, Label::AccountKek).unwrap();
     let recovery = labterm_crypto::recovery::RecoveryKey::generate();
     let finish = |suite2| PasswordSetupFinishRequest {
+        opaque_upload_v2: None,
+        wrapped_private_key2: None,
         recovery_token: Some(start.recovery_token.clone()),
         opaque_upload: upload.clone(),
         wrapped_private_key: restored.wrap(&kek, &Aad::account_private_key()).unwrap(),
@@ -287,6 +291,8 @@ async fn recovery_without_signing_key_skips_suite2() {
             "/auth/password/finish",
             None,
             Some(&PasswordSetupFinishRequest {
+                opaque_upload_v2: None,
+                wrapped_private_key2: None,
                 recovery_token: Some(start.recovery_token.clone()),
                 opaque_upload: upload,
                 wrapped_private_key: restored.wrap(&kek, &Aad::account_private_key()).unwrap(),
@@ -307,6 +313,8 @@ async fn authenticated_password_change_cannot_replace_suite2_keys() {
     let u = register(s, &unique_email("s2chg"), "pw-suite2-change1").await;
     publish_signing_key(s, &u).await;
     let req = PasswordSetupFinishRequest {
+        opaque_upload_v2: None,
+        wrapped_private_key2: None,
         recovery_token: None,
         opaque_upload: String::new(),
         wrapped_private_key: aead::wrap_key(

@@ -1,7 +1,8 @@
 //! Authentication: OPAQUE registration/login, MFA, device approval, recovery, SSO.
 //!
 //! All `opaque_*` fields are base64-encoded OPAQUE protocol messages produced
-//! by `labterm_crypto::opaque`.
+//! by `labterm_crypto::opaque` (suite 1) or, for the `*_v2` fields,
+//! `labterm_crypto::opaque2` (suite 2, P-384).
 
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -82,6 +83,11 @@ schema! {
         pub recovery_verifier: String,
         /// Personal vault key sealed to `public_key` (base64 sealed box).
         pub personal_vault_sealed_key: String,
+        /// The same account private key wrapped with the suite 2 account KEK
+        /// (HKDF-SHA-384 of the suite 2 export key, `labterm/v2/account-kek`).
+        /// Sent together with a suite 2 OPAQUE upload, never without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wrapped_private_key2: Option<String>,
     }
 }
 
@@ -92,6 +98,10 @@ schema! {
         pub email: String,
         /// OPAQUE `RegistrationRequest`.
         pub opaque_request: String,
+        /// Suite 2 (P-384, `labterm_crypto::opaque2`) `RegistrationRequest` for
+        /// the same password. Clients that know suite 2 send both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_request_v2: Option<String>,
         /// Cloudflare Turnstile response token; required when the server has
         /// Turnstile configured (see `ServerInfo::turnstile_site_key`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +114,9 @@ schema! {
     pub struct RegisterStartResponse {
         /// OPAQUE `RegistrationResponse`.
         pub opaque_response: String,
+        /// Suite 2 `RegistrationResponse`, when `opaque_request_v2` was sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_response_v2: Option<String>,
     }
 }
 
@@ -114,6 +127,9 @@ schema! {
         pub email: String,
         /// OPAQUE `RegistrationUpload`.
         pub opaque_upload: String,
+        /// Suite 2 `RegistrationUpload`; needs `keys.wrapped_private_key2`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_upload_v2: Option<String>,
         /// Optional display name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub display_name: Option<String>,
@@ -137,6 +153,10 @@ schema! {
         pub email: String,
         /// OPAQUE `CredentialRequest`.
         pub opaque_request: String,
+        /// Suite 2 (P-384) `CredentialRequest` for the same password. The
+        /// server answers in suite 2 when the account has a suite 2 record.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_request_v2: Option<String>,
         /// Device performing the login.
         pub device: DeviceInfo,
         /// SSO session (skips new-device email approval).
@@ -154,8 +174,12 @@ schema! {
     pub struct LoginStartResponse {
         /// Opaque handle for the finish step (valid for a short time).
         pub login_id: String,
-        /// OPAQUE `CredentialResponse`.
+        /// OPAQUE `CredentialResponse`, in the suite `opaque_suite` names.
         pub opaque_response: String,
+        /// Which OPAQUE suite `opaque_response` is: 2 for P-384, absent for 1.
+        /// Finish with the same suite's client state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_suite: Option<u8>,
     }
 }
 
@@ -328,6 +352,9 @@ schema! {
         /// account has a password; ignored otherwise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opaque_request: Option<String>,
+        /// Suite 2 `CredentialRequest`, as in `LoginStartRequest`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_request_v2: Option<String>,
     }
 }
 
@@ -341,6 +368,9 @@ schema! {
         /// OPAQUE `CredentialResponse` (`method == password`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opaque_response: Option<String>,
+        /// Suite of `opaque_response`: 2 for P-384, absent for 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_suite: Option<u8>,
         /// Masked email the code was sent to (`method == email`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub email_hint: Option<String>,
@@ -447,6 +477,9 @@ schema! {
         pub token: String,
         /// OPAQUE `RegistrationRequest` for the new password.
         pub opaque_request: String,
+        /// Suite 2 `RegistrationRequest` for the new password.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_request_v2: Option<String>,
     }
 }
 
@@ -458,6 +491,9 @@ schema! {
         pub token: String,
         /// OPAQUE `RegistrationUpload` for the new password.
         pub opaque_upload: String,
+        /// Suite 2 `RegistrationUpload`; needs `keys.wrapped_private_key2`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_upload_v2: Option<String>,
         /// Freshly generated keys (same shape as at registration).
         pub keys: AccountKeysUpload,
         /// Device performing the reset.
@@ -475,14 +511,21 @@ schema! {
         pub recovery_token: Option<String>,
         /// OPAQUE `RegistrationRequest` for the new password.
         pub opaque_request: String,
+        /// Suite 2 `RegistrationRequest` for the new password.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_request_v2: Option<String>,
     }
 }
 
 schema! {
-    /// Response to `PasswordSetupStartRequest`.
+    /// Response to `PasswordSetupStartRequest` (also to
+    /// `StartOverPasswordStartRequest`).
     pub struct PasswordSetupStartResponse {
         /// OPAQUE `RegistrationResponse`.
         pub opaque_response: String,
+        /// Suite 2 `RegistrationResponse`, when `opaque_request_v2` was sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_response_v2: Option<String>,
     }
 }
 
@@ -496,6 +539,15 @@ schema! {
         pub opaque_upload: String,
         /// Account private key re-wrapped with the new account KEK.
         pub wrapped_private_key: String,
+        /// Suite 2 `RegistrationUpload` for the new password. Without it the
+        /// account's suite 2 record is removed: it would still open with the
+        /// old password.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opaque_upload_v2: Option<String>,
+        /// Account private key wrapped with the new suite 2 account KEK; sent
+        /// with `opaque_upload_v2` and only with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wrapped_private_key2: Option<String>,
         /// Optionally rotate the recovery key at the same time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub new_recovery: Option<RecoveryRotate>,

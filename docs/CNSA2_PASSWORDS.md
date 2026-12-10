@@ -73,16 +73,38 @@ the move matters mainly for compliance, and the stretching change matters more f
 
 Readers before writers, as in the rest of #336:
 
-1. Server accepts and stores a second OPAQUE record per account with a `suite` column (1 or 2).
-   Sign-in tries suite 2 when the account has one. Clients that don't know suite 2 keep signing
-   in with suite 1.
-2. Clients, after a successful suite 1 sign-in, run suite 2 registration with the same password,
-   re-wrap the account secret under the new KEK, and send both in one request (like
-   `PUT /account/suite2-keys`). The server swaps the record and the wrapped secret atomically and
-   deletes the suite 1 record.
-3. Password change and recovery reset always write suite 2.
-4. After two releases, `LABTERM_MIN_CLIENT_VERSION` moves past the last suite-1-only client.
-   Accounts that never signed in again keep suite 1 until they do; an admin report lists them.
+Mike decided on 2026-12-10 that the server **keeps both records** until the minimum client version
+moves past the suite-1-only clients (#391).
+
+1. The server stores a second OPAQUE record per account (`users.opaque_record2`, migration 0053)
+   next to the suite 1 one, with the account secret wrapped under the suite 2 KEK
+   (`users.wrapped_private_key2`, HKDF-SHA-384 of the 48-byte export key with
+   `labterm/v2/account-kek`, `labterm_crypto::opaque2::account_kek`) in a v2 envelope
+   (AES-256-GCM, as every envelope since CNSA step 4; the server refuses a v1 one there). Both
+   are set or both are empty. Clients send a suite 2 `CredentialRequest` (`opaque_request_v2`) next to the suite 1
+   one; the server answers in suite 2 when the account has a suite 2 record and says so in
+   `opaque_suite`. Clients that don't know suite 2 keep signing in with suite 1.
+   - An email with no account gets a fake answer in a suite chosen by a keyed hash of the email
+     (keyed from the suite 2 server setup), the same on every attempt, so asking twice doesn't
+     tell "no account" from "account still on suite 1". What is left: someone who watches one
+     email over weeks sees its answer change when that account moves, which tells them it
+     exists. That is the same as watching a registration happen.
+2. Clients, after a successful suite 1 sign-in (the fresh session counts as the step-up), run
+   suite 2 registration with the same password (`POST /account/opaque-suite2/start|finish`),
+   wrap the account secret under the suite 2 KEK and send it with the suite 1 copy they opened.
+   The server stores the record and the copy in one statement and only if the email, the suite 1
+   record and the suite 1 copy are still the ones the client saw. The suite 1 record stays.
+3. Password change, recovery reset, registration and start over write both suites when the
+   client sends both. A password change from a client that sends only suite 1 removes the
+   suite 2 record, which would otherwise still open with the old password. An email change
+   removes both records, as before.
+4. While an account has both records, the two wrapped copies must hold the same secret. Only a
+   client that has the password holds both KEKs, so the server refuses a change to one copy
+   without the other (`PUT /account/suite2-keys` takes `wrapped_private_key2`).
+5. After two releases, `LABTERM_MIN_CLIENT_VERSION` moves past the last suite-1-only client.
+   Accounts that never signed in again keep suite 1 until they do;
+   `GET /admin/stats` counts them (`password_suite1_only`). Only then does suite 1 writing stop
+   and a later change drop the suite 1 record.
 
 Local password wraps, the web lock and backups follow the same rule: read both `kdf` values,
 write only the new one, re-wrap on the next unlock. Old backup files stay readable for good.

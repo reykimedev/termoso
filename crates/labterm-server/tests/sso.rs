@@ -233,6 +233,7 @@ async fn sso_registers_then_logs_in_and_skips_device_approval() {
             "/auth/login/start",
             None,
             Some(&labterm_proto::auth::LoginStartRequest {
+                opaque_request_v2: None,
                 email: other,
                 opaque_request: request,
                 device: device("sso device"),
@@ -264,6 +265,7 @@ async fn sso_registers_then_logs_in_and_skips_device_approval() {
         "/auth/login/start",
         None,
         Some(&labterm_proto::auth::LoginStartRequest {
+            opaque_request_v2: None,
             email: email.clone(),
             opaque_request: request,
             device: device("sso device"),

@@ -155,6 +155,7 @@ async fn home_team_and_sso_only() {
         "/auth/login/start",
         None,
         Some(&LoginStartRequest {
+            opaque_request_v2: None,
             email: carol_email.clone(),
             opaque_request: "AA".into(),
             device: device("corp laptop"),
@@ -225,6 +226,7 @@ async fn claimed_domain_refuses_password_flows() {
         "/auth/login/start",
         None,
         Some(&LoginStartRequest {
+            opaque_request_v2: None,
             email: early_email.clone(),
             opaque_request: "AA".into(),
             device: device("claimed laptop"),
