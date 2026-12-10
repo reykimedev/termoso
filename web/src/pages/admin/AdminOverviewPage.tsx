@@ -16,6 +16,7 @@ import {
 import { tr } from "@/i18n";
 import DevicesOutlinedIcon from "@mui/icons-material/DevicesOutlined";
 import GroupsOutlinedIcon from "@mui/icons-material/GroupsOutlined";
+import KeyOutlinedIcon from "@mui/icons-material/KeyOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PeopleAltOutlinedIcon from "@mui/icons-material/PeopleAltOutlined";
 import StorageOutlinedIcon from "@mui/icons-material/StorageOutlined";
@@ -95,6 +96,13 @@ export function AdminOverviewPage() {
           label={tr("Session log storage")}
           value={formatBytes(s.log_storage_bytes)}
         />
+        {s.password_suite1_only !== undefined && (
+          <Stat
+            icon={<KeyOutlinedIcon />}
+            label={tr("Passwords not on CNSA sign-in yet")}
+            value={s.password_suite1_only}
+          />
+        )}
       </Grid>
       {f && (
         <Section
