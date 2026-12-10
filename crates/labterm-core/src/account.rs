@@ -637,6 +637,19 @@ fn apply_vault_list(store: &Store, me: &AccountSecret, remote: &[Vault]) -> Resu
     let mut reseal = Vec::new();
     for v in remote {
         let existing = local.iter().find(|l| l.id == v.id);
+        // A vault never changes kind. The server names the kind, so a
+        // personal vault it relabels as a team vault would otherwise take a
+        // key from an anonymous envelope, which the server can make: we
+        // would re-encrypt the vault under that key and push it back.
+        if let Some(l) = existing
+            && l.kind != LocalVaultKind::from(v.kind)
+        {
+            tracing::warn!(vault = %v.id, local = l.kind.as_str(), "server changed the kind of a vault; ignoring this entry");
+            if l.unlocked {
+                unlocked.push(l.id);
+            }
+            continue;
+        }
         let offered = match &v.sealed_key {
             // Suite 1 or suite 2; suite 2 envelopes are bound to the vault id.
             Some(sealed) => match sealed::open_vault_key_for(me, &v.id.to_string(), sealed) {
@@ -1365,6 +1378,96 @@ mod tests {
         );
         let row = store.row(host_id).unwrap().unwrap();
         assert!(row.dirty && row.key_version == 2);
+    }
+
+    /// The server says which vault is the personal one. Relabelling the
+    /// personal vault as a team vault must not let an anonymous envelope
+    /// (which the server can make) rotate its key: the local copy would be
+    /// re-encrypted under the server's key and pushed back.
+    #[test]
+    fn personal_vault_relabelled_as_team_keeps_its_key() {
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let me = KeyPair::generate();
+        let real = SymmetricKey::generate();
+        let personal = Uuid::new_v4();
+        apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(
+                personal,
+                VaultKind::Personal,
+                Some(sealed::seal_vault_key_self(&me, &real).unwrap()),
+                1,
+            )],
+        )
+        .unwrap();
+        let host_id = Uuid::new_v4();
+        store
+            .put_raw(
+                personal,
+                "host",
+                host_id,
+                &serde_json::json!({"label": "a"}),
+            )
+            .unwrap();
+        store.mark_pushed(host_id, 1, 1).unwrap();
+
+        // Same vault id, now called a team vault, "rotated" to a server key.
+        let evil = SymmetricKey::generate();
+        let mut relabelled = vault(
+            personal,
+            VaultKind::Team,
+            Some(sealed::seal_vault_key(me.public(), &evil).unwrap()),
+            2,
+        );
+        relabelled.team_id = Some(Uuid::new_v4());
+        apply_vault_list(&store, &acct(&me), &[relabelled]).unwrap();
+
+        assert_eq!(
+            store.vault_key(personal).unwrap().as_bytes(),
+            real.as_bytes(),
+            "the personal vault key was replaced by a server-made key"
+        );
+        let row = store.row(host_id).unwrap().unwrap();
+        assert!(!row.dirty && row.key_version == 1);
+        assert_eq!(
+            store.vault(personal).unwrap().kind,
+            crate::store::LocalVaultKind::Personal
+        );
+        assert!(
+            apply_vault_list(
+                &store,
+                &acct(&me),
+                &[vault(personal, VaultKind::Team, None, 2)]
+            )
+            .unwrap()
+            .unlocked
+            .contains(&personal)
+        );
+    }
+
+    /// The other way round: a team vault relabelled as personal stays a
+    /// team vault, so its pins keep counting only for its own hosts.
+    #[test]
+    fn team_vault_relabelled_as_personal_stays_a_team_vault() {
+        let store = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        let me = KeyPair::generate();
+        let k = SymmetricKey::generate();
+        let team = Uuid::new_v4();
+        let seal = Some(sealed::seal_vault_key(me.public(), &k).unwrap());
+        apply_vault_list(
+            &store,
+            &acct(&me),
+            &[vault(team, VaultKind::Team, seal.clone(), 1)],
+        )
+        .unwrap();
+        let mut relabelled = vault(team, VaultKind::Personal, seal, 1);
+        relabelled.team_id = None;
+        apply_vault_list(&store, &acct(&me), &[relabelled]).unwrap();
+        let v = store.vault(team).unwrap();
+        assert_eq!(v.kind, crate::store::LocalVaultKind::Team);
+        assert!(v.team_id.is_some());
+        assert_eq!(store.vault_key(team).unwrap().as_bytes(), k.as_bytes());
     }
 
     /// Team keys are sealed by a manager (anonymous box), so a rotation is

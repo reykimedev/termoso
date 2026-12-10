@@ -600,6 +600,13 @@ export async function refreshVaults(): Promise<void> {
       }
     }
     const prev = old.get(v.id);
+    // A vault never changes kind (as labterm-core's account.rs). The server names the kind, so a
+    // personal vault it relabels as a team vault would otherwise take a key from an anonymous
+    // envelope, which the server can make, and every row would be pushed again under that key.
+    if (prev && prev.kind !== v.kind) {
+      next.push(prev);
+      continue;
+    }
     const personal = v.kind === "personal";
     // A personal vault key the server could have made up (an anonymous box to our public key) is
     // never used, not even on a new device: everything in that vault would be the server's
