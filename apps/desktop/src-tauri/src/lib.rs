@@ -20,6 +20,7 @@ mod edits;
 mod error;
 mod forwarding;
 mod hello;
+mod host_keys;
 mod import;
 #[cfg(target_os = "linux")]
 mod linux_graphics;
@@ -354,6 +355,9 @@ pub fn run() {
             commands_tools::key_export,
             commands_tools::key_export_file,
             commands_tools::key_export_to_host,
+            host_keys::key_host_scan,
+            host_keys::key_host_import,
+            host_keys::key_host_scan_discard,
             commands_tools::agent_keys,
             commands_tools::key_delete,
             commands_tools::identities_list,
