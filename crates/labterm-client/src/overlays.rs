@@ -2,11 +2,15 @@
 //! team host, group, tag or vault". The rules live in
 //! `labterm_core::store::overlays`; this module adds the save-time checks
 //! and the cards the editors and the Personal links list show.
+//!
+//! A `credential` link fills in a member credential of a team vault (a
+//! login the team names without a secret) with one of your own.
 
 use labterm_core::model::{Entity, Group, Host, HostOverlay, Identity, SshKey, Tag};
 use labterm_core::store::{LocalVaultKind, Store};
 use labterm_proto::entities::{
-    OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST, OVERLAY_SCOPE_TAG, OVERLAY_SCOPE_VAULT,
+    OVERLAY_SCOPE_CREDENTIAL, OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST, OVERLAY_SCOPE_TAG,
+    OVERLAY_SCOPE_VAULT,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -88,6 +92,7 @@ fn target_label(store: &Store, o: &HostOverlay) -> Option<String> {
         OVERLAY_SCOPE_HOST => label::<Host>(store, o.target_id, v, |h| h.label.clone()),
         OVERLAY_SCOPE_GROUP => label::<Group>(store, o.target_id, v, |g| g.label.clone()),
         OVERLAY_SCOPE_TAG => label::<Tag>(store, o.target_id, v, |t| t.label.clone()),
+        OVERLAY_SCOPE_CREDENTIAL => label::<Identity>(store, o.target_id, v, |i| i.label.clone()),
         _ => None,
     }
 }
@@ -192,8 +197,14 @@ pub fn save(store: &Store, f: &OverlayForm) -> Result<OverlayCard> {
         (OVERLAY_SCOPE_HOST, Some(id)) => store.get_in::<Host>(id, tv)?.is_some(),
         (OVERLAY_SCOPE_GROUP, Some(id)) => store.get_in::<Group>(id, tv)?.is_some(),
         (OVERLAY_SCOPE_TAG, Some(id)) => store.get_in::<Tag>(id, tv)?.is_some(),
+        (OVERLAY_SCOPE_CREDENTIAL, Some(id)) => store.member_credential(Some(id), tv)?.is_some(),
         _ => return Err(ClientError::invalid("unknown link target")),
     };
+    if !exists && f.scope == OVERLAY_SCOPE_CREDENTIAL {
+        return Err(ClientError::not_found(
+            "the team's member credential is gone",
+        ));
+    }
     if !exists {
         return Err(ClientError::not_found(
             "the team host, group or tag is gone",
@@ -235,6 +246,23 @@ pub fn save(store: &Store, f: &OverlayForm) -> Result<OverlayCard> {
         return Err(ClientError::invalid(
             "choose credentials, an OpenID key or an admin credential",
         ));
+    }
+    if f.scope == OVERLAY_SCOPE_CREDENTIAL {
+        // A link fills in one login: one credential (or OpenID key), and an
+        // admin login only takes an admin credential.
+        if f.admin_identity_id.is_some() {
+            return Err(ClientError::invalid(
+                "link an admin credential to the team's admin login instead",
+            ));
+        }
+        let target = store
+            .member_credential(f.target_id, tv)?
+            .expect("checked above");
+        if target.data.is_admin && !identity.as_ref().is_some_and(|i| i.data.is_admin) {
+            return Err(ClientError::invalid(
+                "this is an admin login: link one of your admin credentials",
+            ));
+        }
     }
     let host_scope = f.scope == OVERLAY_SCOPE_HOST;
     if !host_scope
@@ -520,5 +548,86 @@ mod tests {
         assert!(!c.paused);
         let route = s.require::<HostOverlay>(c.id).unwrap().data.pinned_route;
         assert!(route.unwrap().contains("proxy.example.net:1080"));
+    }
+
+    #[test]
+    fn credential_links_need_a_member_credential_and_keys() {
+        let (s, team, personal, _, _) = setup();
+        let normal = s
+            .insert(
+                team,
+                &Identity {
+                    label: "shared".into(),
+                    username: "deploy".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let member = s
+            .insert(
+                team,
+                &Identity {
+                    label: "Ops login".into(),
+                    per_member: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let admin_login = s
+            .insert(
+                team,
+                &Identity {
+                    label: "Admin login".into(),
+                    per_member: true,
+                    is_admin: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let key = s
+            .insert(
+                personal,
+                &SshKey {
+                    label: "k".into(),
+                    private_key: "PRIVATE".into(),
+                    key_type: "ed25519".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mine = s
+            .insert(
+                personal,
+                &Identity {
+                    label: "mine".into(),
+                    ssh_key_id: Some(key),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let pw = s
+            .insert(
+                personal,
+                &Identity {
+                    label: "pw".into(),
+                    username: "mike".into(),
+                    password: Some("secret".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let link = |target, i| form(personal, team, OVERLAY_SCOPE_CREDENTIAL, Some(target), i);
+        // Only a member credential can be linked to.
+        assert!(save(&s, &link(normal, mine)).is_err());
+        // Keys only: the team decides which hosts use the login.
+        assert!(save(&s, &link(member, pw)).is_err());
+        // An admin login takes an admin credential only.
+        assert!(save(&s, &link(admin_login, mine)).is_err());
+        let c = save(&s, &link(member, mine)).unwrap();
+        assert_eq!(c.target_label.as_deref(), Some("Ops login"));
+        assert!(c.linked);
+        // Linking again replaces the link instead of stacking.
+        let again = save(&s, &link(member, mine)).unwrap();
+        assert_eq!(again.id, c.id);
     }
 }

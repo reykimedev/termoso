@@ -1144,6 +1144,7 @@ fn ensure_proxy(
             vault_id,
             &Identity {
                 is_admin: false,
+                per_member: false,
                 domain: None,
                 external_id: None,
                 label: format!("{}:{} proxy", p.host, p.port),

@@ -543,6 +543,7 @@ fn remember_on_identity(
             client_certificate: None,
             totp_secret: None,
             is_admin: false,
+            per_member: false,
         };
         edit(&mut identity);
         let identity_id = store.insert(vault_id, &identity)?;

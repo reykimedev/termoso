@@ -1283,6 +1283,7 @@ fn plan_shared_identity(v: &VaultState, external_id: &str, req: &IdentityRequest
         None => None,
     };
     let username = req.username.as_deref().unwrap_or("").trim().to_string();
+    let password = req.password.clone().filter(|p| !p.is_empty());
     let label = req
         .label
         .as_deref()
@@ -1303,7 +1304,7 @@ fn plan_shared_identity(v: &VaultState, external_id: &str, req: &IdentityRequest
             domain: None,
             label,
             username,
-            password: req.password.clone().filter(|p| !p.is_empty()),
+            password: password.clone(),
             ssh_key_id,
             ssh_certificate_id: None,
             is_visible: true,
@@ -1313,6 +1314,9 @@ fn plan_shared_identity(v: &VaultState, external_id: &str, req: &IdentityRequest
             client_certificate: old.client_certificate,
             totp_secret: old.totp_secret,
             is_admin: old.is_admin,
+            // A member credential never holds a secret: one written here
+            // makes it a normal credential again.
+            per_member: old.per_member && password.is_none() && ssh_key_id.is_none(),
             external_id: Some(external_id.to_string()),
         },
     )?;

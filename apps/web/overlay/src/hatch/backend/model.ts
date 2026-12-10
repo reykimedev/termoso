@@ -125,6 +125,8 @@ export interface Identity {
   totp_secret?: string | null;
   /** Admin credential: used only by "Connect as admin". */
   is_admin?: boolean;
+  /** Member credential (team vaults): a login without a secret each member links their own to. */
+  per_member?: boolean;
   /** Windows domain of the login (RDP). */
   domain?: string | null;
   [k: string]: unknown;
@@ -1319,6 +1321,7 @@ export function identityCards(vaultId: Uuid | null) {
         sshId: !!i.data.ssh_id,
         sshIdKeyType: i.data.ssh_id_key_type ?? null,
         isAdmin: !!i.data.is_admin,
+        perMember: !!i.data.per_member,
         domain: i.data.domain ?? null,
         access: acl.itemAccess(rules, i.vaultId, i.id) ?? null,
         updatedAt: i.updatedAt,
@@ -1334,6 +1337,7 @@ export function identitySave(
     label: string;
     domain?: string | null;
     isAdmin?: boolean | null;
+    perMember?: boolean | null;
   },
 ) {
   const prev = f.id ? require<Identity>(f.id, "identity") : null;
@@ -1365,6 +1369,22 @@ export function identitySave(
   };
   if (isAdmin) data.is_admin = true;
   else delete data.is_admin;
+  if (f.perMember ?? !!prev?.data.per_member) {
+    // A member credential names a team login and never holds a secret: each member links their own.
+    if (vault(f.vaultId).kind !== "team")
+      fail("invalid", "member credentials only exist in team vaults");
+    if (
+      data.password ||
+      data.totp_secret ||
+      data.ssh_key_id ||
+      data.ssh_certificate_id ||
+      data.ssh_id ||
+      data.bearer_token ||
+      data.client_certificate
+    )
+      fail("invalid", "a member credential holds no password or key: each member links their own");
+    data.per_member = true;
+  } else delete data.per_member;
   const e = put<Identity>("identity", f.vaultId, prev?.id ?? null, data);
   return (
     identityCards(e.vaultId).find((c) => c.id === e.id) ??

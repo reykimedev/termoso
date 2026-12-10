@@ -219,6 +219,9 @@ pub struct IdentityCard {
     pub access: Option<String>,
     /// An admin login, used only by "Connect as admin".
     pub is_admin: bool,
+    /// A member credential: a login without a secret that each member
+    /// fills in with a link to one of their own credentials.
+    pub per_member: bool,
     #[serde(with = "labterm_proto::timestamp::serde")]
     pub updated_at: OffsetDateTime,
 }
@@ -252,6 +255,10 @@ pub struct IdentityForm {
     /// vault only managers change it.
     #[serde(default)]
     pub is_admin: Option<bool>,
+    /// Make it a member credential (team vaults only, no secrets); `None`
+    /// keeps the stored flag.
+    #[serde(default)]
+    pub per_member: Option<bool>,
     /// Windows domain for RDP; `None` keeps the stored one, `Some("")`
     /// clears it.
     #[serde(default)]
@@ -1190,6 +1197,7 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
             ssh_id: i.data.ssh_id,
             ssh_id_key_type: i.data.ssh_id_key_type,
             is_admin: i.data.is_admin,
+            per_member: i.data.per_member,
             domain: i.data.domain,
             access,
             updated_at: i.updated_at,
@@ -1199,10 +1207,32 @@ pub fn identities(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<IdentityC
     Ok(out)
 }
 
+/// A member credential names a login for a team vault and never holds a
+/// secret: each member links their own. Payloads are end-to-end encrypted,
+/// so every client refuses the same way.
+fn check_member_credential(store: &Store, form: &IdentityForm, has_secret: bool) -> Result<()> {
+    if store.vault(form.vault_id)?.kind != labterm_core::store::LocalVaultKind::Team {
+        return Err(ClientError::invalid(
+            "member credentials only exist in team vaults",
+        ));
+    }
+    if has_secret || form.ssh_key_id.is_some() || form.ssh_certificate_id.is_some() || form.ssh_id {
+        return Err(ClientError::invalid(
+            "a member credential holds no password or key: each member links their own",
+        ));
+    }
+    Ok(())
+}
+
 pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard> {
     let label = label_of(&form.label, "identity")?;
     let username = form.username.trim().to_string();
-    if username.is_empty() && !form.ssh_id {
+    let existing_member = match form.id {
+        Some(id) => store.require::<Identity>(id)?.data.per_member,
+        None => false,
+    };
+    let per_member = form.per_member.unwrap_or(existing_member);
+    if username.is_empty() && !form.ssh_id && !per_member {
         return Err(ClientError::invalid("username is required"));
     }
     // A certificate is only usable together with the key it certifies, so
@@ -1260,6 +1290,9 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
             ));
         }
     }
+    if per_member {
+        check_member_credential(store, form, password.is_some() || totp_secret.is_some())?;
+    }
     let data = Identity {
         external_id: None,
         label,
@@ -1270,12 +1303,17 @@ pub fn save_identity(store: &Store, form: &IdentityForm) -> Result<IdentityCard>
         is_visible: true,
         ssh_id: form.ssh_id,
         ssh_id_key_type: form.ssh_id_key_type.filter(|_| form.ssh_id),
-        bearer_token: existing.as_ref().and_then(|e| e.data.bearer_token.clone()),
+        bearer_token: existing
+            .as_ref()
+            .and_then(|e| e.data.bearer_token.clone())
+            .filter(|_| !per_member),
         client_certificate: existing
             .as_ref()
-            .and_then(|e| e.data.client_certificate.clone()),
+            .and_then(|e| e.data.client_certificate.clone())
+            .filter(|_| !per_member),
         totp_secret,
         is_admin,
+        per_member,
         domain: match &form.domain {
             Some(d) if d.trim().is_empty() => None,
             Some(d) => Some(d.trim().to_owned()),
@@ -1612,6 +1650,7 @@ mod tests {
             store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 id: None,
                 vault_id: vault,
                 label: label.into(),
@@ -1998,6 +2037,7 @@ mod tests {
             &store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: None,
                 vault_id: vault,
@@ -2019,6 +2059,7 @@ mod tests {
             &store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: None,
                 vault_id: vault,
@@ -2053,6 +2094,7 @@ mod tests {
                 &store,
                 &IdentityForm {
                     is_admin: None,
+                    per_member: None,
                     domain: None,
                     id: Some(pinned.id),
                     vault_id: vault,
@@ -2148,6 +2190,7 @@ mod tests {
             &store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: None,
                 vault_id: vault,
@@ -2171,6 +2214,7 @@ mod tests {
             &store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: Some(ident.id),
                 vault_id: vault,
@@ -2190,6 +2234,7 @@ mod tests {
             &store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: Some(ident.id),
                 vault_id: vault,
@@ -2215,6 +2260,7 @@ mod tests {
                 &store,
                 &IdentityForm {
                     is_admin: None,
+                    per_member: None,
                     domain: None,
                     id: None,
                     vault_id: vault,
@@ -2253,6 +2299,7 @@ mod tests {
             store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: None,
                 vault_id: vault,
@@ -2274,6 +2321,7 @@ mod tests {
             store,
             &IdentityForm {
                 is_admin: Some(on),
+                per_member: None,
                 domain: None,
                 id: Some(card.id),
                 vault_id: card.vault_id,
@@ -2315,6 +2363,7 @@ mod tests {
             store,
             &IdentityForm {
                 is_admin: None,
+                per_member: None,
                 domain: None,
                 id: Some(card.id),
                 vault_id: card.vault_id,
@@ -2622,6 +2671,40 @@ mod tests {
         )
         .unwrap();
         assert_ne!(card.id, second.id);
+    }
+
+    #[test]
+    fn member_credentials_live_in_team_vaults_and_hold_no_secret() {
+        let store = store();
+        let vault = store.local_vault().unwrap().id;
+        let team = synced_vault(&store, LocalVaultKind::Team, VaultRole::Editor);
+        let key = make_key(&store, team, None, false);
+        let form = |vault_id, password: Option<&str>, ssh_key_id| IdentityForm {
+            is_admin: None,
+            per_member: Some(true),
+            domain: None,
+            id: None,
+            vault_id,
+            label: "Ops login".into(),
+            username: String::new(),
+            password: password.map(Into::into),
+            totp_secret: None,
+            ssh_key_id,
+            ssh_certificate_id: None,
+            ssh_id: false,
+            ssh_id_key_type: None,
+        };
+        assert!(save_identity(&store, &form(vault, None, None)).is_err());
+        assert!(save_identity(&store, &form(team, Some("pw"), None)).is_err());
+        assert!(save_identity(&store, &form(team, None, Some(key.id))).is_err());
+        let c = save_identity(&store, &form(team, None, None)).unwrap();
+        assert!(c.per_member && !c.has_password && c.ssh_key_id.is_none());
+        assert_eq!(c.username, "");
+        // Saving again without the flag keeps it; a secret is still refused.
+        let mut again = form(team, Some("pw"), None);
+        again.id = Some(c.id);
+        again.per_member = None;
+        assert!(save_identity(&store, &again).is_err());
     }
 }
 

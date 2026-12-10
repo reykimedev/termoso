@@ -1487,6 +1487,7 @@ impl IdentityDraft {
             ssh_id: self.ssh_id,
             ssh_id_key_type: self.ssh_id_key_type.map(Into::into),
             is_admin: self.is_admin,
+            per_member: None,
         })
     }
 }

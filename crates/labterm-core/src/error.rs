@@ -35,6 +35,15 @@ pub enum CoreError {
     /// version a row needs yet.
     #[error("restricted group {0} is locked (no key)")]
     CollectionLocked(uuid::Uuid),
+    /// The host logs in with a member credential of its team vault and the
+    /// member has not linked one of their own credentials to it yet.
+    #[error("link your own credential to \"{label}\" to connect")]
+    CredentialNotLinked {
+        /// The member credential (team vault).
+        identity_id: uuid::Uuid,
+        /// Its label.
+        label: String,
+    },
     /// Our role in this vault only allows viewing.
     #[error("vault {0} is view-only for you")]
     VaultReadOnly(uuid::Uuid),
@@ -189,6 +198,7 @@ impl CoreError {
             CoreError::Invalid(_) => "invalid",
             CoreError::VaultLocked(_) => "vault_locked",
             CoreError::CollectionLocked(_) => "collection_locked",
+            CoreError::CredentialNotLinked { .. } => "credential_not_linked",
             CoreError::VaultReadOnly(_) => "vault_read_only",
             CoreError::Api { .. } => "api",
             CoreError::Http(_) => "network",

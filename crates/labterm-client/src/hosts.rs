@@ -2492,6 +2492,7 @@ fn upsert_identity(
         client_certificate,
         totp_secret,
         is_admin: false,
+        per_member: false,
         domain: existing_inline.and_then(|e| e.data.domain.clone()),
     };
     Ok(Some(match existing_inline {
