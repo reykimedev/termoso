@@ -4858,6 +4858,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "labterm-cli"
+version = "0.12.1"
+dependencies = [
+ "labterm-core",
+ "rand 0.10.4",
+ "russh",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml 1.1.6+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "labterm-client"
 version = "0.12.1"
 dependencies = [
