@@ -27,7 +27,7 @@ export const SERIAL_TAB = "serial";
 
 interface NavState {
   section: Section;
-  /** Settings is a window over the app (Termius style), not a sidebar section. */
+  /** Settings is a full page over the content area (right of the sidebar), not a sidebar section. */
   settingsOpen: boolean;
   /** Settings sub-page (Settings is a page group like Termius' settings window). */
   settingsPage: SettingsPage;
@@ -43,6 +43,8 @@ interface NavState {
   pendingForwardHost: Uuid | null;
   /** Team shown by Settings → Teams (each team has its own entry in the settings sidebar). */
   settingsTeamId: Uuid | null;
+  /** Vault shown by Settings → Vaults (each vault has its own entry); null = the vault list. */
+  settingsVaultId: Uuid | null;
   /** Something the Team / Vaults settings page should open as soon as it shows. */
   pendingSettingsIntent: SettingsIntent | null;
   /** A file the OS opened with the app (Open with… / drop on the icon); the matching page imports it. */
@@ -86,6 +88,7 @@ export const navStore = createStore<NavState>({
   pendingVpnNetwork: null,
   pendingForwardHost: null,
   settingsTeamId: null,
+  settingsVaultId: null,
   pendingSettingsIntent: null,
   pendingOpenFile: null,
 });
@@ -120,7 +123,10 @@ export function toggleNavExpanded() {
 }
 
 export function goToSection(section: Section) {
-  navStore.set((s) => (s.section === section ? s : { ...s, section }));
+  // Settings covers the page: picking a section in the sidebar leaves it.
+  navStore.set((s) =>
+    s.section === section && !s.settingsOpen ? s : { ...s, section, settingsOpen: false },
+  );
   setActiveTab(HOME_TAB);
 }
 
@@ -141,16 +147,35 @@ export function setSettingsTeam(id: Uuid | null) {
   navStore.set((s) => (s.settingsTeamId === id ? s : { ...s, settingsTeamId: id }));
 }
 
+/** Settings → Vaults → this vault, or the vault list for null. */
+export function setSettingsVault(id: Uuid | null) {
+  navStore.set((s) =>
+    s.settingsVaultId === id && s.settingsPage === "vaults"
+      ? s
+      : { ...s, settingsPage: "vaults", settingsVaultId: id },
+  );
+}
+
 export function setSettingsPage(page: SettingsPage) {
   navStore.set((s) => (s.settingsPage === page ? s : { ...s, settingsPage: page }));
 }
 
 /** Open Settings → Team with the invite dialog, or Settings → Vaults on a vault / new vault. */
 export function goToSettingsWith(intent: SettingsIntent) {
+  if (intent.kind === "vault") {
+    navStore.set((s) => ({
+      ...s,
+      settingsOpen: true,
+      settingsPage: "vaults",
+      settingsVaultId: intent.id,
+    }));
+    return;
+  }
   navStore.set((s) => ({
     ...s,
     settingsOpen: true,
     settingsPage: intent.kind === "invite" ? "team" : "vaults",
+    settingsVaultId: intent.kind === "newVault" ? null : s.settingsVaultId,
     pendingSettingsIntent: intent,
   }));
 }

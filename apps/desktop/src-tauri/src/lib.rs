@@ -53,6 +53,7 @@ mod update;
 mod vpn;
 mod web;
 mod webdav;
+mod window_state;
 mod workspaces;
 mod zmodem;
 
@@ -111,6 +112,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(window_state::plugin())
         .setup(|app| {
             let state = AppState::open().map_err(|e| {
                 tracing::error!(error = %e, "cannot open profile");
@@ -156,6 +158,7 @@ pub fn run() {
         })
         .on_page_load(smoke::on_page_load)
         .on_window_event(|window, event| {
+            window_state::on_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {
                 tab_windows::on_destroyed(window.app_handle(), window.label());
             }

@@ -45,6 +45,7 @@ import { MoveServerCard, startMove } from "./MoveServer";
 import { SignInKeysCard } from "./SignInKeysCard";
 import { Suite2Card } from "./Suite2Card";
 import { tr, trn, trx } from "@/i18n";
+import { SETTINGS_MAX_WIDTH } from "@/settings/layout";
 
 // ───────────────────────────── backup ─────────────────────────────
 
@@ -589,7 +590,7 @@ export function AccountPage() {
 
   return (
     <PageBody scrollKey="settings:account">
-      <Stack spacing={1.5} sx={{ maxWidth: 760 }}>
+      <Stack spacing={1.5} sx={{ maxWidth: SETTINGS_MAX_WIDTH, mx: "auto", width: "100%" }}>
         {status.isPending ? (
           <Loading />
         ) : (
