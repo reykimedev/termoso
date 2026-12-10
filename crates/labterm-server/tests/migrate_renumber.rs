@@ -99,7 +99,12 @@ async fn old_numbers_are_moved_without_running_twice() {
     pretend_applied_as(&pool, "connect rdp", 1_000_051).await;
     pretend_applied_as(&pool, "vault suite", rdp).await;
     pretend_applied_as(&pool, "connect rdp", vault).await;
-    assert!(MIGRATOR.run(&pool).await.is_err(), "sqlx alone refuses");
+    // sqlx returns this error while it still holds its session advisory
+    // lock, so run it on a connection of its own and close that: back in the
+    // pool, it would make the next `run` wait for the lock forever.
+    let mut conn = pool.acquire().await.unwrap().detach();
+    assert!(MIGRATOR.run(&mut conn).await.is_err(), "sqlx alone refuses");
+    conn.close().await.unwrap();
 
     // The RDP file is a plain UPDATE and the vault one adds a column, so a
     // second run of either would change rows or fail; `run` must not do that.

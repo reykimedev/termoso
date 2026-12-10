@@ -3,22 +3,29 @@
 //! The relay signs a ticket after it has checked the user's Authentik ID token and the allowlist,
 //! and checks it again when the WebSocket opens. Format: `base64url(claims json).base64url(signature)`.
 //! Not a JWT on purpose: one algorithm, no header to negotiate, nothing to misconfigure.
+//!
+//! The signature is ML-DSA-87 (CNSA 2.0, `docs/CNSA2.md`), with the context string
+//! [`SIGN_CONTEXT`]. Only the relay signs and checks tickets; the browser passes them through.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use labterm_crypto::suite2::{DSA_SIGNATURE_LEN, SigningKeyPair, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 /// Ticket format version; bump when the claims change shape.
 /// 2: `ip` became `ips`, the allowed addresses in dial order.
-pub const TICKET_VERSION: u8 = 2;
+/// 3: signed with ML-DSA-87 instead of Ed25519.
+pub const TICKET_VERSION: u8 = 3;
+/// ML-DSA-87 context string of a ticket signature.
+pub const SIGN_CONTEXT: &[u8] = b"labterm/v2/relay-ticket";
 /// Most addresses one ticket may allow; the relay races them in order.
 pub const MAX_TICKET_IPS: usize = 8;
 /// Longest lifetime a ticket may have, whatever the relay is configured with.
 pub const MAX_TICKET_SECONDS: u64 = 60;
-/// Upper bound on an encoded ticket, checked before any decoding.
-pub const MAX_TICKET_LEN: usize = 2048;
+/// Upper bound on an encoded ticket, checked before any decoding. The ML-DSA-87 signature
+/// alone is 6170 characters of base64url.
+pub const MAX_TICKET_LEN: usize = 8192;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claims {
@@ -56,13 +63,17 @@ pub enum TicketError {
     Version(u8),
     #[error("ticket was issued to another origin")]
     WrongOrigin,
+    #[error("ticket could not be signed")]
+    Sign,
 }
 
 /// Signs `claims` and returns the encoded ticket.
-pub fn sign(key: &SigningKey, claims: &Claims) -> String {
+pub fn sign(key: &SigningKeyPair, claims: &Claims) -> Result<String, TicketError> {
     let body = serde_json::to_vec(claims).expect("claims serialize");
-    let sig = key.sign(&body);
-    format!("{}.{}", B64.encode(&body), B64.encode(sig.to_bytes()))
+    let sig = key
+        .sign(&body, SIGN_CONTEXT)
+        .map_err(|_| TicketError::Sign)?;
+    Ok(format!("{}.{}", B64.encode(&body), B64.encode(sig)))
 }
 
 /// Checks the signature, version, lifetime and origin, and returns the claims.
@@ -78,13 +89,12 @@ pub fn verify(
     }
     let (body_b64, sig_b64) = ticket.split_once('.').ok_or(TicketError::Malformed)?;
     let body = B64.decode(body_b64).map_err(|_| TicketError::Malformed)?;
-    let sig_bytes: [u8; 64] = B64
-        .decode(sig_b64)
-        .map_err(|_| TicketError::Malformed)?
-        .try_into()
-        .map_err(|_| TicketError::Malformed)?;
+    let sig = B64.decode(sig_b64).map_err(|_| TicketError::Malformed)?;
+    if sig.len() != DSA_SIGNATURE_LEN {
+        return Err(TicketError::Malformed);
+    }
     // Signature first: nothing in an unverified body is trusted, not even its version.
-    key.verify(&body, &Signature::from_bytes(&sig_bytes))
+    key.verify(&body, SIGN_CONTEXT, &sig)
         .map_err(|_| TicketError::BadSignature)?;
     let claims: Claims = serde_json::from_slice(&body).map_err(|_| TicketError::Malformed)?;
     if claims.v != TICKET_VERSION {
@@ -108,13 +118,13 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::{OsRng, RngCore as _};
 
-    // ed25519-dalek 3 wants a rand_core 0.10 RNG; the workspace's OsRng is 0.6.
-    fn new_key() -> SigningKey {
-        let mut secret = ed25519_dalek::SecretKey::default();
-        OsRng.fill_bytes(&mut secret);
-        SigningKey::from_bytes(&secret)
+    fn new_key() -> SigningKeyPair {
+        SigningKeyPair::generate()
+    }
+
+    fn sign(key: &SigningKeyPair, claims: &Claims) -> String {
+        super::sign(key, claims).unwrap()
     }
 
     fn claims(exp: u64) -> Claims {
@@ -140,16 +150,13 @@ mod tests {
     fn round_trip() {
         let key = new_key();
         let t = sign(&key, &claims(1_030));
-        assert_eq!(
-            verify(&key.verifying_key(), &t, ORIGIN, 1_000),
-            Ok(claims(1_030))
-        );
+        assert_eq!(verify(&key.public(), &t, ORIGIN, 1_000), Ok(claims(1_030)));
     }
 
     #[test]
     fn rejects_other_key() {
         let t = sign(&new_key(), &claims(1_030));
-        let other = new_key().verifying_key();
+        let other = new_key().public();
         assert_eq!(
             verify(&other, &t, ORIGIN, 1_000),
             Err(TicketError::BadSignature)
@@ -166,7 +173,7 @@ mod tests {
         let body = B64.encode(serde_json::to_vec(&forged).unwrap());
         let t2 = format!("{body}.{sig}");
         assert_eq!(
-            verify(&key.verifying_key(), &t2, ORIGIN, 1_000),
+            verify(&key.public(), &t2, ORIGIN, 1_000),
             Err(TicketError::BadSignature)
         );
     }
@@ -174,7 +181,7 @@ mod tests {
     #[test]
     fn rejects_expired_long_and_wrong_origin() {
         let key = new_key();
-        let vk = key.verifying_key();
+        let vk = key.public();
         assert_eq!(
             verify(&vk, &sign(&key, &claims(1_000)), ORIGIN, 1_000),
             Err(TicketError::Expired)
@@ -197,7 +204,7 @@ mod tests {
     #[test]
     fn address_count_is_bounded() {
         let key = new_key();
-        let vk = key.verifying_key();
+        let vk = key.public();
         let mut none = claims(1_030);
         none.ips.clear();
         assert_eq!(
@@ -224,15 +231,29 @@ mod tests {
         let mut old = claims(1_030);
         old.v = 1;
         assert_eq!(
-            verify(&key.verifying_key(), &sign(&key, &old), ORIGIN, 1_000),
+            verify(&key.public(), &sign(&key, &old), ORIGIN, 1_000),
             Err(TicketError::Version(1))
         );
     }
 
     #[test]
     fn rejects_garbage() {
-        let vk = new_key().verifying_key();
-        for t in ["", ".", "abc", "a.b", &"x".repeat(MAX_TICKET_LEN + 1)] {
+        let key = new_key();
+        let vk = key.public();
+        // An Ed25519-sized signature (version 2 tickets) is refused before any check.
+        let (body, _) = sign(&key, &claims(1_030))
+            .split_once('.')
+            .map(|(b, s)| (b.to_owned(), s.to_owned()))
+            .unwrap();
+        let short = format!("{body}.{}", B64.encode([0u8; 64]));
+        for t in [
+            "",
+            ".",
+            "abc",
+            "a.b",
+            &short,
+            &"x".repeat(MAX_TICKET_LEN + 1),
+        ] {
             assert_eq!(
                 verify(&vk, t, ORIGIN, 1_000),
                 Err(TicketError::Malformed),
