@@ -27,7 +27,7 @@ ignore = [
   # key, on the user's own device (timing not observable remotely at the
   # required precision; Ed25519 is the default key type). Re-evaluate when a
   # fixed rsa release exists.
-  { id = "RUSTSEC-2023-0071", reason = "no upstream fix; server does public-key ops only (SAML private ops run in AWS-LC); residual: local SSH RSA userauth signing in russh" },
+  { id = "RUSTSEC-2023-0071", reason = "no upstream fix; server does public-key ops only (SAML private ops run in AWS-LC); residual: local SSH RSA userauth signing in russh, and sspi/picky (RDP sign-in) pull rsa in but Labterm signs in with NTLM only, so no RSA private key is used there" },
   # Unmaintained transitive crates without a known vulnerability: pulled in by
   # Tauri/tera/gtk tooling, not by Labterm code.
   { id = "RUSTSEC-2024-0370", reason = "proc-macro-error via tauri build tooling; compile-time only" },
@@ -37,6 +37,11 @@ ignore = [
   { id = "RUSTSEC-2025-0098", reason = "unic-* via tera (uniffi-bindgen templates); compile-time only" },
   { id = "RUSTSEC-2025-0100", reason = "unic-* via tera (uniffi-bindgen templates); compile-time only" },
   { id = "RUSTSEC-2026-0374", reason = "basic-toml via askama_derive (uniffi-bindgen templates); compile-time only, parses our own templates" },
+  # Pulled in by sspi (RDP sign-in) through ironrdp-connector, which forces its
+  # `scard` feature; Labterm never uses smart cards or DNS-SD. Drop when sspi
+  # moves off them.
+  { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill via heapless/iso7816/winscard (sspi scard feature forced by ironrdp-connector); smart-card code path unused" },
+  { id = "RUSTSEC-2026-0441", reason = "pin-utils via async-dnssd (sspi, macOS/iOS only); no known vulnerability" },
   # crypto-bigint 0.5 timing variability. Fixed only in the 0.7 line (0.7.6, which
   # we use for russh/rsa); aws-sigv4 and elliptic-curve 0.13 still pin 0.5 and no
   # 0.5.x fix exists. On the server 0.5 only signs S3 requests (SigV4 is HMAC, the

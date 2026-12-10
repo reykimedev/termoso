@@ -24,6 +24,8 @@ pub mod overlays;
 pub mod pins;
 pub mod policy_view;
 pub mod projects;
+#[cfg(feature = "rdp")]
+pub mod rdp;
 #[cfg(feature = "vpn")]
 pub mod reach;
 pub mod snippets;

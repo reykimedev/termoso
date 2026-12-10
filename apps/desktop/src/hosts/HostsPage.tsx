@@ -32,6 +32,7 @@ import {
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import ViewInArRoundedIcon from "@mui/icons-material/ViewInArRounded";
+import DesktopWindowsRoundedIcon from "@mui/icons-material/DesktopWindowsRounded";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
@@ -157,7 +158,7 @@ import {
   type KnownSuggestion,
 } from "./links";
 import { focusFirstHostItem } from "./keyboardNav";
-import { openWebLink } from "./open";
+import { openRdp, openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
 
@@ -560,7 +561,8 @@ export function HostsPage() {
         { background: background || i > 0, tabGroupId, tabGroupIds: hostTabGroups(h) },
       ),
     );
-    // A web-only host opens its first web UI.
+    // An RDP-only host opens its desktop, a web-only host its first web UI.
+    for (const h of list) if (h.protocol === "rdp") openRdp(h);
     for (const h of list) {
       const first = h.protocol === "web" ? h.webLinks?.[0] : undefined;
       if (first) openWebLink(h, first);
@@ -786,6 +788,15 @@ export function HostsPage() {
               disabled: many || !hasSsh(h),
             },
           ]),
+      ...(!many && h.rdpPort != null
+        ? [
+            {
+              label: tr("Open remote desktop"),
+              icon: <DesktopWindowsRoundedIcon fontSize="small" />,
+              onClick: () => openRdp(h),
+            },
+          ]
+        : []),
       ...(many ? [] : webMenuItems(h)),
       ...(!many && h.docker
         ? [

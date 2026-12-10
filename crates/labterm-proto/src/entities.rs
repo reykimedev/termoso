@@ -348,6 +348,11 @@ pub mod payload {
             /// count as having a section.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub docker: Option<HostDocker>,
+            /// The host's RDP section: a remote desktop shown in a Labterm
+            /// tab. A host with only this section is an RDP-only host (a
+            /// Windows box): it opens its desktop and has no terminal.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub rdp: Option<HostRdp>,
             /// Saved on purpose without any connection section yet (an
             /// address and notes; SSH, Telnet and the rest get added later).
             /// Without this flag a host with no section is an older row that
@@ -363,7 +368,8 @@ pub mod payload {
     }
 
     impl Host {
-        /// The host carries no SSH, Telnet, WebDAV, S3, serial or Web section.
+        /// The host carries no SSH, Telnet, WebDAV, S3, serial, Web or RDP
+        /// section.
         pub fn has_no_section(&self) -> bool {
             self.ssh_config_id.is_none()
                 && self.telnet_config_id.is_none()
@@ -371,6 +377,7 @@ pub mod payload {
                 && self.s3_config_id.is_none()
                 && self.serial_config_id.is_none()
                 && self.web.is_none()
+                && self.rdp.is_none()
         }
 
         /// A host with no connection at all: saved without sections on
@@ -419,6 +426,55 @@ pub mod payload {
             /// (`direct-tcpip`), for a UI only that machine can reach.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub via_host_id: Option<Uuid>,
+        }
+    }
+
+    /// [`HostRdp::security`]: NLA (CredSSP) only; the login is checked before
+    /// a session starts.
+    pub const RDP_SECURITY_NLA: &str = "nla";
+    /// [`HostRdp::security`]: TLS with the server's own login screen, for
+    /// servers without NLA (older xrdp). The password still goes inside TLS.
+    pub const RDP_SECURITY_TLS: &str = "tls";
+
+    schema! {
+        /// A host's RDP section: how its remote desktop is reached and shown.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct HostRdp {
+            /// Port (default 3389).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub port: Option<u16>,
+            /// Login (username, password and Windows domain).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub identity_id: Option<Uuid>,
+            /// VPN network ([`Transport`]) to reach the address through,
+            /// when the host has no SSH section to name one.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// SSH host to go through: it connects on to this host's address
+            /// (`direct-tcpip`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub via_host_id: Option<Uuid>,
+            /// Go through this host's own SSH section to `localhost` (an RDP
+            /// server that only listens on loopback, or a host behind jump
+            /// hosts, a proxy or a gateway).
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub via_ssh: bool,
+            /// Empty: let the server pick NLA or TLS (NLA when it can);
+            /// [`RDP_SECURITY_NLA`] or [`RDP_SECURITY_TLS`] to insist.
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub security: String,
+            /// Fixed desktop width; `None` follows the tab's size.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub width: Option<u16>,
+            /// Fixed desktop height; `None` follows the tab's size.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub height: Option<u16>,
+            /// Server keys trusted for this host's RDP port
+            /// (`sha256/<base64>` of the certificate's public key, as web
+            /// link pins). Pasted, or confirmed by fingerprint on the first
+            /// connect; a certificate whose key isn't listed stops the session.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pub cert_pins: Vec<String>,
         }
     }
 
@@ -723,6 +779,10 @@ pub mod payload {
             /// so repeated syncs update instead of duplicating.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub external_id: Option<String>,
+            /// Windows domain the login belongs to (RDP); reused on every
+            /// host this login is used on.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub domain: Option<String>,
         }
     }
 
