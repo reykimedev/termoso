@@ -25,8 +25,11 @@ const SIGN_LABEL: &str = "labterm/v1/agent-command-ticket";
 pub const MAX_TICKET_LIFETIME: u64 = 300;
 /// Clock skew tolerated at both ends of a ticket.
 pub const TICKET_CLOCK_SKEW: u64 = 60;
-/// Longest command a ticket may cover.
+/// Longest command a session may send (read mode included).
 pub const MAX_COMMAND_LEN: usize = 64 * 1024;
+/// Longest command a ticket may cover: short enough for a person to read
+/// all of it on the approval card.
+pub const MAX_TICKET_COMMAND_LEN: usize = 8 * 1024;
 
 const MAX_ID: usize = 64;
 
@@ -39,6 +42,26 @@ fn valid_id(s: &str) -> bool {
         && s.len() <= MAX_ID
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
+
+/// A command a person can read in full: not empty, at most
+/// [`MAX_TICKET_COMMAND_LEN`], and no control characters but newline and
+/// tab (no carriage returns or terminal escapes that hide text).
+pub fn valid_ticket_command(command: &str) -> bool {
+    !command.is_empty()
+        && command.len() <= MAX_TICKET_COMMAND_LEN
+        && !command
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// An OpenSSH `SHA256:` key fingerprint.
+fn valid_fingerprint(s: &str) -> bool {
+    s.strip_prefix("SHA256:").is_some_and(|b| {
+        b.len() == 43
+            && b.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+    })
 }
 
 /// SHA-256 of a shell command exactly as the host receives it.
@@ -80,6 +103,9 @@ pub struct CommandTicket {
     /// The agent and runner that asked, for the logs: `<agent>/<runner>`
     /// (`claude/desktop-1`) or just `<agent>`.
     pub agent: String,
+    /// `SHA256:` fingerprint of the runner's SSH key: only a session that
+    /// logged in with this key may use the ticket.
+    pub key: String,
     /// What is allowed.
     pub action: TicketAction,
     /// Random; each ticket runs once.
@@ -107,6 +133,8 @@ pub struct TicketCheck<'a> {
     pub unix_user: &'a str,
     /// The command the session asked for.
     pub command: &'a str,
+    /// Fingerprint of the key the session logged in with.
+    pub key: &'a str,
     /// Now, Unix seconds.
     pub now: u64,
 }
@@ -119,6 +147,7 @@ impl CommandTicket {
         host_id: &str,
         unix_user: &str,
         agent: &str,
+        key: &str,
         command: &str,
         nonce: [u8; 16],
         not_before: u64,
@@ -126,7 +155,7 @@ impl CommandTicket {
         signer_id: &str,
         signer: &AccountSigner,
     ) -> Result<Self, CryptoError> {
-        if command.is_empty() || command.len() > MAX_COMMAND_LEN {
+        if !valid_ticket_command(command) {
             return Err(err("invalid command"));
         }
         let mut t = Self {
@@ -134,6 +163,7 @@ impl CommandTicket {
             host_id: host_id.to_owned(),
             unix_user: unix_user.to_owned(),
             agent: agent.to_owned(),
+            key: key.to_owned(),
             action: TicketAction::Shell {
                 sha256: command_hash(command),
             },
@@ -154,7 +184,8 @@ impl CommandTicket {
         c.str(&self.vault_id)
             .str(&self.host_id)
             .str(&self.unix_user)
-            .str(&self.agent);
+            .str(&self.agent)
+            .str(&self.key);
         self.action.encode(&mut c);
         c.fixed(&self.nonce)
             .u64(self.not_before)
@@ -172,6 +203,9 @@ impl CommandTicket {
         // `<agent>/<runner>`: two ids.
         if !self.agent.split('/').all(valid_id) || self.agent.matches('/').count() > 1 {
             return Err(err("invalid agent"));
+        }
+        if !valid_fingerprint(&self.key) {
+            return Err(err("invalid key fingerprint"));
         }
         if !crate::loginlog::valid_login_name(&self.unix_user) {
             return Err(err("invalid Unix user"));
@@ -201,6 +235,9 @@ impl CommandTicket {
         if self.unix_user != check.unix_user {
             return Err(err("ticket is for another Unix user"));
         }
+        if self.key != check.key {
+            return Err(err("ticket is for another key"));
+        }
         if check.now.saturating_add(TICKET_CLOCK_SKEW) < self.not_before
             || check.now >= self.not_after.saturating_add(TICKET_CLOCK_SKEW)
         {
@@ -208,7 +245,7 @@ impl CommandTicket {
         }
         match &self.action {
             TicketAction::Shell { sha256 } => {
-                if check.command.len() > MAX_COMMAND_LEN || command_hash(check.command) != *sha256 {
+                if !valid_ticket_command(check.command) || command_hash(check.command) != *sha256 {
                     return Err(err("ticket is for another command"));
                 }
             }
@@ -223,6 +260,8 @@ mod tests {
     use crate::keys::KeyPair;
 
     const NOW: u64 = 1_800_000_000;
+    const KEY: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const OTHER_KEY: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
     fn signer() -> AccountSigner {
         AccountSigner::derive(&KeyPair::generate()).unwrap()
@@ -234,6 +273,7 @@ mod tests {
             "host-1",
             "agent-adm",
             "claude/desktop-1",
+            KEY,
             cmd,
             [7; 16],
             NOW,
@@ -250,6 +290,7 @@ mod tests {
             host_id: "host-1",
             unix_user: "agent-adm",
             command: cmd,
+            key: KEY,
             now: NOW + 10,
         }
     }
@@ -286,6 +327,9 @@ mod tests {
         c.unix_user = "root";
         assert!(t.verify(s.identity(), c).is_err());
         let mut c = check("systemctl restart nginx");
+        c.key = OTHER_KEY;
+        assert!(t.verify(s.identity(), c).is_err());
+        let mut c = check("systemctl restart nginx");
         c.vault_id = "vault-2";
         assert!(t.verify(s.identity(), c).is_err());
         assert!(
@@ -303,6 +347,9 @@ mod tests {
         assert!(u.verify(s.identity(), check("id")).is_err());
         let mut u = t.clone();
         u.agent = "other/runner".into();
+        assert!(u.verify(s.identity(), check("id")).is_err());
+        let mut u = t.clone();
+        u.key = OTHER_KEY.into();
         assert!(u.verify(s.identity(), check("id")).is_err());
         let mut u = t.clone();
         u.nonce = [8; 16];
@@ -328,6 +375,7 @@ mod tests {
             "host-1",
             "agent-adm",
             "claude/desktop-1",
+            KEY,
             "id",
             [7; 16],
             NOW,
@@ -336,5 +384,42 @@ mod tests {
             &s,
         );
         assert!(long.is_err());
+    }
+
+    #[test]
+    fn commands_must_be_readable_and_short() {
+        let s = signer();
+        for bad in [
+            "",
+            "ls\rrm -rf /",
+            "echo \u{1b}[2Khidden",
+            "a\0b",
+            &"x".repeat(MAX_TICKET_COMMAND_LEN + 1),
+        ] {
+            assert!(
+                CommandTicket::sign_shell(
+                    "vault-1",
+                    "host-1",
+                    "agent-adm",
+                    "claude/desktop-1",
+                    KEY,
+                    bad,
+                    [7; 16],
+                    NOW,
+                    60,
+                    "mike",
+                    &s,
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+        }
+        let multi = "cat <<'EOF' > /etc/motd\n\thello\nEOF";
+        let t = ticket(&s, multi);
+        t.verify(s.identity(), check(multi)).unwrap();
+        assert!(!valid_fingerprint("SHA256:short"));
+        assert!(!valid_fingerprint(
+            "MD5:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ));
     }
 }

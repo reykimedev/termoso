@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use labterm_crypto::loginlog::LoginState;
+use labterm_crypto::loginlog::{LoginState, SshKey};
 use labterm_crypto::ticket::{CommandTicket, MAX_COMMAND_LEN, TicketCheck};
 
 use crate::Error;
@@ -124,12 +124,26 @@ pub fn plan(agent: &AgentConfig, mode: Mode, original: Option<&str>) -> Result<P
     }
 }
 
+/// The fingerprint of the one public key the session logged in with, from
+/// the text of sshd's `ExposeAuthInfo` file (`publickey <type> <base64>`
+/// lines). Anything else, or more than one key, gives `None`.
+pub fn auth_info_key(text: &str) -> Option<String> {
+    let mut keys = text.lines().filter_map(|l| l.strip_prefix("publickey "));
+    let key = keys.next()?;
+    if keys.next().is_some() {
+        return None;
+    }
+    SshKey::parse(key.trim_end()).ok().map(|k| k.fingerprint())
+}
+
 /// Check a write plan's ticket: a configured signer, whose identity the
-/// verified login log pins, signed it for this host, user and command.
+/// verified login log pins, signed it for this host, user, command and the
+/// key the session logged in with.
 pub fn check_ticket(
     cfg: &Config,
     state: &LoginState,
     unix_user: &str,
+    key: &str,
     command: &str,
     ticket: &CommandTicket,
     now: u64,
@@ -152,6 +166,7 @@ pub fn check_ticket(
                 host_id: &cfg.host_id,
                 unix_user,
                 command,
+                key,
                 now,
             },
         )
@@ -265,6 +280,20 @@ mod tests {
         assert!(plan(&agent(), Mode::Write, Some("systemctl restart nginx")).is_err());
         assert!(plan(&agent(), Mode::Write, Some("labterm-ticket !!! id")).is_err());
         assert!(plan(&agent(), Mode::Write, Some("labterm-ticket abc")).is_err());
+    }
+
+    #[test]
+    fn auth_info_names_exactly_one_key() {
+        let k = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ";
+        let fp = SshKey::parse(k).unwrap().fingerprint();
+        assert_eq!(auth_info_key(&format!("publickey {k}\n")), Some(fp));
+        assert_eq!(auth_info_key(""), None);
+        assert_eq!(auth_info_key("password\n"), None);
+        assert_eq!(
+            auth_info_key(&format!("publickey {k}\npublickey {k}\n")),
+            None
+        );
+        assert_eq!(auth_info_key("publickey ssh-ed25519 !!!\n"), None);
     }
 
     #[test]
