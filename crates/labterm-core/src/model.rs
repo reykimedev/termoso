@@ -57,6 +57,7 @@ payloads! {
     Cluster => "cluster",
     Project => "project",
     WebLinkItem => "web_link",
+    Secret => "secret",
 }
 
 /// Decrypted entity as handed to the UI.

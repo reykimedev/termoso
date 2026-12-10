@@ -5214,6 +5214,7 @@ dependencies = [
  "labterm-core",
  "labterm-crypto",
  "labterm-proto",
+ "libc",
  "rand 0.10.4",
  "russh",
  "serde",
@@ -5227,6 +5228,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

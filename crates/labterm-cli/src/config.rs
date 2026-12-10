@@ -12,11 +12,17 @@
 //! uids = ["sv-ansible"]
 //! hosts = "pins"
 //! max_signs_per_minute = 120
+//!
+//! [[secret]]
+//! item = "gitsync-token"
+//! units = ["gitsync.service"]
 //! ```
 
 use std::path::{Path, PathBuf};
 
 use labterm_core::agent_rules::KeyRule;
+
+use crate::secrets::SecretRule;
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
@@ -85,12 +91,26 @@ pub struct Config {
     /// offered.
     #[serde(default)]
     pub key: Vec<KeyRule>,
+    /// One table per vault secret keyd may hand out. A secret without one
+    /// is never handed out.
+    #[serde(default)]
+    pub secret: Vec<SecretRule>,
 }
 
 impl Config {
     /// Path of the agent socket.
     pub fn agent_socket(&self) -> PathBuf {
         self.keyd.runtime_dir.join("agent.sock")
+    }
+
+    /// Path of the socket systemd's `LoadCredential=` reads secrets from.
+    pub fn credential_socket(&self) -> PathBuf {
+        self.keyd.runtime_dir.join("cred.sock")
+    }
+
+    /// Path of the socket `labterm secret get` asks.
+    pub fn secret_socket(&self) -> PathBuf {
+        self.keyd.runtime_dir.join("secret.sock")
     }
 
     /// Path of the stored enrolment.
@@ -168,9 +188,19 @@ mod tests {
             hosts = "pins"
             unbound = false
             max_signs_per_minute = 120
+
+            [[secret]]
+            item = "gitsync-token"
+            units = ["gitsync.service"]
             "#,
         )
         .unwrap();
+        assert_eq!(cfg.secret.len(), 1);
+        assert_eq!(cfg.secret[0].units, vec!["gitsync.service".to_string()]);
+        assert_eq!(
+            cfg.credential_socket(),
+            PathBuf::from("/run/labterm/keyd/cred.sock")
+        );
         assert_eq!(cfg.keyd.runtime_dir, PathBuf::from("/run/labterm/keyd"));
         assert_eq!(cfg.key.len(), 1);
         assert_eq!(cfg.key[0].hosts, Hosts::Pins);
@@ -189,6 +219,7 @@ mod tests {
         assert!(parse("[keyd]\nrefresh_seconds = 0\n").is_err());
         assert!(parse("[keyd]\nlisten = \"0.0.0.0:22\"\n").is_err());
         assert!(parse("[[key]]\nitem = \"k\"\nhosts = \"any\"\n").is_err());
+        assert!(parse("[[secret]]\nitem = \"s\"\nhosts = \"pins\"\n").is_err());
         assert!(parse("").unwrap().key.is_empty());
     }
 

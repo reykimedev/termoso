@@ -19,6 +19,19 @@ pub struct ServedKeyStatus {
     pub fingerprint: String,
 }
 
+/// One secret keyd holds. Never the value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretStatus {
+    /// Secret name.
+    pub name: String,
+    /// Last valid day (`YYYY-MM-DD`), if it has one.
+    pub expires_on: Option<String>,
+    /// Expires within 14 days.
+    pub expiring: bool,
+    /// Already expired.
+    pub expired: bool,
+}
+
 /// The whole file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -36,6 +49,12 @@ pub struct Status {
     pub missing: Vec<String>,
     /// Number of pinned host keys.
     pub pins: usize,
+    /// Secrets keyd holds and may hand out.
+    #[serde(default)]
+    pub secrets: Vec<SecretStatus>,
+    /// `[[secret]]` rules whose secret the vault does not hold.
+    #[serde(default)]
+    pub missing_secrets: Vec<String>,
     /// Last refresh, RFC 3339.
     pub updated_at: String,
     /// Why the last refresh failed, if it did.
@@ -71,6 +90,23 @@ impl Status {
         }
         for m in &self.missing {
             out.push_str(&format!("not in the vault: {m}\n"));
+        }
+        if self.secrets.is_empty() {
+            out.push_str("secrets: none\n");
+        } else {
+            out.push_str("secrets:\n");
+            for s in &self.secrets {
+                let note = match (&s.expires_on, s.expired, s.expiring) {
+                    (Some(d), true, _) => format!("  EXPIRED {d}"),
+                    (Some(d), _, true) => format!("  expires soon: {d}"),
+                    (Some(d), _, _) => format!("  expires {d}"),
+                    (None, _, _) => String::new(),
+                };
+                out.push_str(&format!("  {}{note}\n", s.name));
+            }
+        }
+        for m in &self.missing_secrets {
+            out.push_str(&format!("secret not in the vault: {m}\n"));
         }
         out
     }
