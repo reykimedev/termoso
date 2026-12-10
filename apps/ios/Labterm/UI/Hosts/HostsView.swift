@@ -512,14 +512,32 @@ struct HostBadgesRow: View {
     }
 
     private func reachLabel(_ r: HostReachItem) -> String {
+        let stats = r.stats.map { ". " + Self.statsSentence($0) }.joined()
         if r.state == .lan {
-            return "Reachable on this LAN at \(r.lanAddress ?? ""): connects directly, without the VPN"
+            let ms = r.lanUs.map { " (\(Self.formatMs($0)) ms)" } ?? ""
+            return "Reachable on this LAN at \(r.lanAddress ?? ""): connects directly, without the VPN" + ms + stats
         }
         let untrusted = r.lanUntrusted ? ". A LAN address answered with a different server key, so it isn't used" : ""
         let resolved = r.lanResolved.isEmpty
             ? ". Its name doesn't resolve on this network"
             : ". Resolves to \(r.lanResolved.joined(separator: ", ")) here"
-        return "Not on this LAN" + untrusted + resolved
+        return "Not on this LAN" + untrusted + resolved + stats
+    }
+
+    /// Microseconds as milliseconds: one decimal below 10 ms, whole above.
+    static func formatMs(_ us: UInt64) -> String {
+        let ms = Double(us) / 1000
+        return ms < 10 ? String(format: "%.1f", ms) : String(Int(ms.rounded()))
+    }
+
+    /// Min, average, max and loss on one path over the last hour (memory only).
+    static func statsSentence(_ s: HostReachStats) -> String {
+        let name = s.path == "lan" ? "LAN" : "VPN"
+        let minutes = max(1, Int((Double(s.windowSecs) / 60).rounded()))
+        guard s.answered > 0, let lo = s.minUs, let avg = s.avgUs, let hi = s.maxUs else {
+            return "\(name), last \(minutes) min: no answer to \(s.sent) checks"
+        }
+        return "\(name), last \(minutes) min: min \(formatMs(lo)), avg \(formatMs(avg)), max \(formatMs(hi)) ms, \(s.lossPercent)% lost of \(s.sent) checks"
     }
 
     var body: some View {

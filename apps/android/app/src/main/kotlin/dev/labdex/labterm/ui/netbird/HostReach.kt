@@ -31,6 +31,7 @@ import dev.labdex.labterm.R
 import dev.labdex.labterm.core.HostItem
 import dev.labdex.labterm.core.HostReachItem
 import dev.labdex.labterm.core.HostReachState
+import dev.labdex.labterm.core.HostReachStats
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.str
 import dev.labdex.labterm.ui.theme.StatusOk
@@ -92,12 +93,43 @@ fun HostReachItem.detail(): String {
         str(R.string.reach_resolves_to, lanResolved.joinToString(", "))
     }
     val why = (if (lanUntrusted) " " + str(R.string.reach_lan_untrusted) else "") + resolved
-    return when (state) {
-        HostReachState.LAN -> str(R.string.reach_lan_detail, lanAddress ?: "")
+    val base = when (state) {
+        HostReachState.LAN -> str(R.string.reach_lan_detail, lanAddress ?: "") +
+            (lanUs?.let { " " + str(R.string.reach_lan_ms, formatMs(it)) } ?: "")
         HostReachState.VPN -> str(R.string.reach_vpn_detail, (vpnMs ?: 0uL).toLong()) + why
         HostReachState.VPN_OFF -> str(R.string.reach_vpn_off_detail) + why
         HostReachState.UNREACHABLE -> str(R.string.reach_unreachable_detail) + (error?.let { " $it" } ?: "") + why
         HostReachState.CHECKING -> str(R.string.reach_checking_detail)
+    }
+    return base + stats.joinToString("") { " " + it.sentence() }
+}
+
+/** Microseconds as milliseconds: one decimal below 10 ms, whole above. */
+fun formatMs(us: ULong): String {
+    val ms = us.toDouble() / 1000.0
+    return if (ms < 10) String.format(java.util.Locale.ROOT, "%.1f", ms) else Math.round(ms).toString()
+}
+
+/** Min, average, max and loss on one path over the window (memory only). */
+fun HostReachStats.sentence(): String {
+    val name = if (path == "lan") str(R.string.reach_lan) else str(R.string.reach_path_vpn)
+    val minutes = maxOf(1L, Math.round(windowSecs.toDouble() / 60.0))
+    val min = minUs
+    val avg = avgUs
+    val max = maxUs
+    return if (answered == 0u || min == null || avg == null || max == null) {
+        str(R.string.reach_stats_no_answer, name, minutes, sent.toLong())
+    } else {
+        str(
+            R.string.reach_stats,
+            name,
+            minutes,
+            formatMs(min),
+            formatMs(avg),
+            formatMs(max),
+            lossPercent.toLong(),
+            sent.toLong(),
+        )
     }
 }
 

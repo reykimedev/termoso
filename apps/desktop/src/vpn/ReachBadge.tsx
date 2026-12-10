@@ -5,7 +5,7 @@ import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
 import VpnLockRoundedIcon from "@mui/icons-material/VpnLockRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import HourglassEmptyRoundedIcon from "@mui/icons-material/HourglassEmptyRounded";
-import type { HostReach } from "@/ipc/types";
+import type { HostReach, ReachPathStats } from "@/ipc/types";
 import { tr } from "@/i18n";
 
 type Color = "default" | "success" | "error";
@@ -22,6 +22,20 @@ export function reachLook(r: HostReach): {
     ? " " + tr("A LAN address answered with a different server key, so it isn't used.")
     : "";
   const why = untrusted + resolvedNote(r);
+  const look = baseLook(r, why);
+  return { ...look, detail: look.detail + statsNote(r.stats) };
+}
+
+function baseLook(
+  r: HostReach,
+  why: string,
+): {
+  label: string;
+  color: Color;
+  outlined: boolean;
+  icon: typeof HomeRoundedIcon;
+  detail: string;
+} {
   switch (r.state) {
     case "lan":
       return {
@@ -29,9 +43,10 @@ export function reachLook(r: HostReach): {
         color: "success",
         outlined: false,
         icon: HomeRoundedIcon,
-        detail: tr("Reachable on this LAN at {address}: connects directly, without the VPN.", {
-          address: r.lanAddress ?? "",
-        }),
+        detail:
+          tr("Reachable on this LAN at {address}: connects directly, without the VPN.", {
+            address: r.lanAddress ?? "",
+          }) + (r.lanUs != null ? ` (${formatMs(r.lanUs)} ms)` : ""),
       };
     case "vpn":
       return {
@@ -73,6 +88,41 @@ export function reachLook(r: HostReach): {
         detail: tr("Checking whether the host is on this LAN…"),
       };
   }
+}
+
+/** Microseconds as milliseconds: one decimal below 10 ms, whole above. */
+export function formatMs(us: number): string {
+  const ms = us / 1000;
+  return ms < 10 ? ms.toFixed(1) : String(Math.round(ms));
+}
+
+/** One sentence per path: min, average, max and loss over the window. */
+export function statsNote(stats: ReachPathStats[] | undefined): string {
+  return (stats ?? [])
+    .map((s) => {
+      const vars = {
+        path: s.path === "lan" ? tr("LAN") : tr("VPN"),
+        minutes: String(Math.max(1, Math.round(s.windowSecs / 60))),
+        sent: String(s.sent),
+      };
+      if (s.answered === 0 || s.minUs == null || s.avgUs == null || s.maxUs == null) {
+        return " " + tr("{path}, last {minutes} min: no answer to {sent} checks.", vars);
+      }
+      return (
+        " " +
+        tr(
+          "{path}, last {minutes} min: min {min}, avg {avg}, max {max} ms, {loss}% lost of {sent} checks.",
+          {
+            ...vars,
+            min: formatMs(s.minUs),
+            avg: formatMs(s.avgUs),
+            max: formatMs(s.maxUs),
+            loss: String(s.lossPercent),
+          },
+        )
+      );
+    })
+    .join("");
 }
 
 /** Why the host isn't on this LAN: what its name resolves to here. The

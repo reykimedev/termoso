@@ -2207,6 +2207,10 @@
     <string name="reach_lan_untrusted">A LAN address answered with a different server key, so it isn\'t used.</string>
     <string name="reach_resolves_to">Resolves to %1$s here.</string>
     <string name="reach_not_resolved">Its name doesn\'t resolve on this network.</string>
+    <string name="reach_lan_ms">(%1$s ms)</string>
+    <string name="reach_path_vpn">VPN</string>
+    <string name="reach_stats">%1$s, last %2$d min: min %3$s, avg %4$s, max %5$s ms, %6$d%% lost of %7$d checks.</string>
+    <string name="reach_stats_no_answer">%1$s, last %2$d min: no answer to %3$d checks.</string>
     <string name="vpn_direct_first">Connect directly on the host\'s LAN</string>
     <string name="vpn_direct_first_hint">At home: when the host\'s LAN address answers with the host key you already trust, connect without the network.</string>
     <string name="vpn_idle">Stay connected when unused</string>
