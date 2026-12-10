@@ -21,16 +21,17 @@ the key, not just a local setting.
 
 ## Model
 
-- A **vault lock** belongs to one member and one vault. It is an X25519 key pair, the *lock key*
+- A **vault lock** belongs to one member and one vault. It is an ML-KEM-1024 key pair (suite 2, [CNSA2.md](CNSA2.md#vault-locks)), the *lock key*
   (`LK`).
-- `LK`'s private half is stored only wrapped: once per enrolled security key (XChaCha20-Poly1305
-  under HKDF of the `hmac-secret` answer, as in `labterm_core::secrets::factors`, with a new label
+- `LK`'s private half is stored only wrapped: once per enrolled security key (AES-256-GCM
+  under HKDF-SHA-384 of the `hmac-secret` answer, as in `labterm_core::secrets::factors`, with a new label
   `vault-lock-kek` and an AAD naming vault, member and entry), and optionally once under a recovery
   code.
-- The member's copy of the vault key on the server becomes **double sealed**:
-  `seal_account(seal_LK(VK))`. To open it you need the account key (as today) **and** a touch of
-  one of the enrolled keys.
-- `LK`'s public half is published next to the account public key. So whoever hands out the vault
+- The member's copy of the vault key on the server becomes **double sealed**: its wrapping key
+  comes from the account key's and `LK`'s shared secrets together. To open it you need the
+  account key (as today) **and** a touch of one of the enrolled keys.
+- `LK`'s public half is published next to the account public key, signed with the member's
+  ML-DSA-87 account key; sealers check the signature first. So whoever hands out the vault
   key (an invite, a key rotation, a collection key grant) seals directly to it. There is never a
   moment where a plain copy sits on the server waiting to be re-locked.
 - The **lock record** is synced through the server as ciphertext and metadata only: `LK` public,
