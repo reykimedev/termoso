@@ -65,7 +65,7 @@ install time (not at build time).
 
 | Component | Needs |
 |---|---|
-| All Rust code | Rust **stable, 1.94 or newer** via [rustup](https://rustup.rs) (`rust-version` in `Cargo.toml` is the floor; CI uses the current stable). |
+| All Rust code | Rust **stable, 1.95 or newer** via [rustup](https://rustup.rs) (`rust-version` in `Cargo.toml` is the floor; CI uses the current stable). |
 | Desktop, Android, iOS | Also the Rust target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`): the apps build their bundled plugins (`plugins/`, see [PLUGINS.md](PLUGINS.md)) from source. |
 | Server / bridge images | Docker 24+ with BuildKit (default), or Podman 4.4+ — nothing else, the Dockerfiles bring their own toolchains. |
 | Server / bridge binaries | Rust; on Linux `pkg-config` and `libssl-dev` (Debian/Ubuntu) or `openssl-devel` (Fedora). |
@@ -77,7 +77,7 @@ install time (not at build time).
 Check what you have:
 
 ```bash
-rustc --version && cargo --version      # ≥ 1.94
+rustc --version && cargo --version      # ≥ 1.95
 node --version && npm --version         # ≥ 22.12
 wasm-pack --version                     # web cabinet only
 docker --version                        # or: podman --version

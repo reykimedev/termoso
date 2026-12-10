@@ -114,7 +114,7 @@ Distribution notes:
 ## Repository layout
 
 ```
-Cargo.toml              Rust workspace (edition 2024, rust-version 1.94)
+Cargo.toml              Rust workspace (edition 2024, rust-version 1.95)
 crates/
   labterm-crypto        OPAQUE, Argon2id, XChaCha20-Poly1305, X25519 sealed boxes, BIP39-style recovery key
   labterm-proto         API request/response types shared by server and clients
@@ -336,7 +336,7 @@ Prerequisites per component (all optional — work on what you touch):
 
 | Component | Needs |
 |---|---|
-| Rust workspace | Rust 1.94+ (`rustup`), Docker or Podman for the backing services; Linux additionally needs the Tauri system libraries (`libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libudev-dev`) because `apps/desktop/src-tauri` is a workspace member; `mosh` for the Mosh interop tests |
+| Rust workspace | Rust 1.95+ (`rustup`), Docker or Podman for the backing services; Linux additionally needs the Tauri system libraries (`libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libudev-dev`) because `apps/desktop/src-tauri` is a workspace member; `mosh` for the Mosh interop tests |
 | Web cabinet | Node 22.12+, `wasm-pack` (`cargo install wasm-pack`) |
 | Desktop | Node 22.12+, [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) |
 | Android | JDK 17, Android SDK (platform 36, build-tools 36.0.0, NDK 27.2.12479018), `cargo-ndk` 4.x, Rust targets `aarch64-linux-android` (+ `x86_64-linux-android` for the emulator) |
