@@ -322,6 +322,12 @@ pub enum WebTabState {
     /// Point the WebView at `127.0.0.1:proxy_port` and load `url`.
     Ready {
         proxy_port: u16,
+        /// The proxy's own credential: answer its 407 challenge (realm
+        /// `proxy_realm`, from `127.0.0.1:proxy_port`) with it, and no
+        /// other challenge. Other apps can reach the port but not this.
+        proxy_user: String,
+        proxy_password: String,
+        proxy_realm: String,
         url: String,
         label: String,
         /// `LAN`, `direct`, `NetBird "home"`, `SSH`.
@@ -557,6 +563,9 @@ async fn open(
     let proxy = WebProxy::start(target).await?;
     let ready = WebTabState::Ready {
         proxy_port: proxy.addr().port(),
+        proxy_user: proxy.auth().user.clone(),
+        proxy_password: proxy.auth().password.clone(),
+        proxy_realm: proxy.auth().realm.clone(),
         url: weblinks::url(&address, &link),
         label: if link.label.is_empty() {
             format!("{} {}", link.scheme, link.port)
@@ -622,6 +631,9 @@ async fn open_item(
     let proxy = WebProxy::start(Target::new(&plan.host).allow(plan.port, picked.dial)).await?;
     let ready = WebTabState::Ready {
         proxy_port: proxy.addr().port(),
+        proxy_user: proxy.auth().user.clone(),
+        proxy_password: proxy.auth().password.clone(),
+        proxy_realm: proxy.auth().realm.clone(),
         url: plan.url.clone(),
         label: card.label,
         via: picked.via,

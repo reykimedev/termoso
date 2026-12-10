@@ -252,6 +252,7 @@ pub async fn web_open(
             ));
         }
     };
+    hook_proxy_auth(&webview, pane_id, proxy.auth().clone(), proxy.addr());
     hook_certs(&app, &webview, pane_id, check);
     tracing::info!(%pane_id, host = %address, port, %via, "web tab opened");
 
@@ -686,6 +687,112 @@ fn hook_certs<R: Runtime>(
 /// stops the page as before.
 #[cfg(not(any(target_os = "linux", windows)))]
 fn hook_certs<R: Runtime>(_: &AppHandle<R>, _: &Webview<R>, _: Uuid, _: CertCheck) {}
+
+/// The tab's proxy asks for its own password, so other local users and apps
+/// can't use it. Answer only its challenge (its address and random realm);
+/// a page's own login prompt is left to the web view as before.
+///
+/// WebKitGTK: `authenticate`, with `is_for_proxy`.
+#[cfg(target_os = "linux")]
+fn hook_proxy_auth<R: Runtime>(
+    webview: &Webview<R>,
+    pane_id: Uuid,
+    auth: webproxy::ProxyAuth,
+    addr: std::net::SocketAddr,
+) {
+    let res = webview.with_webview(move |pw| {
+        use webkit2gtk::glib::translate::ToGlibPtr;
+        use webkit2gtk::{AuthenticationRequestExt, WebViewExt};
+        pw.inner().connect_authenticate(move |_, req| {
+            let host = req.host().map(|h| h.to_string()).unwrap_or_default();
+            let realm = req.realm().map(|r| r.to_string()).unwrap_or_default();
+            let port = u16::try_from(req.port()).unwrap_or_default();
+            if !req.is_for_proxy() || !auth.is_challenge(&host, port, &realm, addr) {
+                // Not ours: the web view's own handling.
+                return false;
+            }
+            let cred = webkit2gtk::Credential::new(
+                &auth.user,
+                &auth.password,
+                webkit2gtk::CredentialPersistence::ForSession,
+            );
+            // SAFETY: both objects are alive for the call; the safe wrapper
+            // has no `authenticate`.
+            unsafe {
+                webkit2gtk::ffi::webkit_authentication_request_authenticate(
+                    req.to_glib_none().0,
+                    cred.to_glib_none().0,
+                );
+            }
+            true
+        });
+    });
+    if let Err(e) = res {
+        tracing::warn!(%pane_id, "web tab: can't answer the proxy: {e}");
+    }
+}
+
+/// WebView2: `BasicAuthenticationRequested`, which also covers the proxy's
+/// 407. Its URI is the page's, so the random realm tells the two apart.
+#[cfg(windows)]
+fn hook_proxy_auth<R: Runtime>(
+    webview: &Webview<R>,
+    pane_id: Uuid,
+    auth: webproxy::ProxyAuth,
+    _addr: std::net::SocketAddr,
+) {
+    let res = webview.with_webview(move |pw| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_10;
+        use webview2_com::{BasicAuthenticationRequestedEventHandler, take_pwstr};
+        use windows::core::{HSTRING, Interface, PWSTR};
+
+        let expected = format!("realm=\"{}\"", auth.realm);
+        let handler = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            // SAFETY: COM calls on the event's own arguments, on the UI
+            // thread that raised it.
+            unsafe {
+                let challenge = {
+                    let mut c = PWSTR::null();
+                    args.Challenge(&mut c)?;
+                    take_pwstr(c)
+                };
+                if challenge.starts_with("Basic ") && challenge.contains(&expected) {
+                    let response = args.Response()?;
+                    response.SetUserName(&HSTRING::from(auth.user.as_str()))?;
+                    response.SetPassword(&HSTRING::from(auth.password.as_str()))?;
+                }
+            }
+            Ok(())
+        }));
+        // SAFETY: the controller is this web view's, alive for the call.
+        let r: windows::core::Result<()> = unsafe {
+            (|| {
+                let core: ICoreWebView2_10 = pw.controller().CoreWebView2()?.cast()?;
+                let mut token = 0i64;
+                core.add_BasicAuthenticationRequested(&handler, &mut token)
+            })()
+        };
+        if let Err(e) = r {
+            tracing::warn!(%pane_id, "web tab: can't answer the proxy: {e}");
+        }
+    });
+    if let Err(e) = res {
+        tracing::warn!(%pane_id, "web tab: can't answer the proxy: {e}");
+    }
+}
+
+/// macOS: not yet (its builds are off for now).
+#[cfg(not(any(target_os = "linux", windows)))]
+fn hook_proxy_auth<R: Runtime>(
+    _: &Webview<R>,
+    _: Uuid,
+    _: webproxy::ProxyAuth,
+    _: std::net::SocketAddr,
+) {
+}
 
 /// Read the certificate the tab's host shows on `port`, over the host's SSH
 /// connection (whose host key was checked): the tab's own, or a new one
