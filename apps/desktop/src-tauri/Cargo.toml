@@ -69,7 +69,9 @@ webkit2gtk = "3"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.101", features = [
+# Must be the windows version webview2-com (and wry) use: web.rs passes
+# webview2-com's COM types to `windows::core::Interface`. Move both together.
+windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_System_Console",
   "Win32_System_Com",
