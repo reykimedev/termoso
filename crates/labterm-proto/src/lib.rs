@@ -26,6 +26,7 @@ pub mod sync;
 pub mod team;
 pub mod timestamp;
 pub mod vault;
+pub mod vault_log;
 pub mod ws;
 
 /// API version prefix for all REST routes.
