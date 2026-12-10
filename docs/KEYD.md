@@ -240,6 +240,7 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 | K4 | Unlock: TPM2 via systemd-creds, remote unlock from the app | 1 week |
 | K5 | age plugin | 0.5-1 week |
 | K6 | Packaging (deb, systemd units, Ansible role `labterm_keyd`), docs, threat model | 0.5 week |
+| K7 | Runner keys for agent host access (phase 2) served by keyd | 0.5 week |
 
 About 5-6 weeks for one person. K1 waits for CNSA 2.0 step 4b. K3 is the first point where the automation host
 gains something real (its first token); K2 replaces the 0600 automation key.
@@ -252,9 +253,9 @@ gains something real (its first token); K2 replaces the 0600 automation key.
   endpoint in keyd) only if it turns out to be needed; until then SOPS through age is a dated CNSA
   exception.
 
-## Open questions for Mike
-
-1. **Where command tickets meet keyd:** agent runner keys (Agent host access, phase 2) could live in
-   keyd on the runner host. Plan it now or after K2?
-2. **Labdex:** should the Labdex container get its git sync token from keyd on its own host too, which
-   means a second keyd device there?
+- **Runner keys** for agent host access live in keyd, planned after K2 (step K7). keyd never holds
+  a key that signs command tickets: those stay with people (security key and approval in the app),
+  so a compromised automation host can't approve its own commands.
+- **Labdex** gets no keyd device for now. Its git sync token stays in Labdex's own vault. Decide
+  again after K3, depending on how much the manual unlock of Labdex's vault after restarts gets in
+  the way.

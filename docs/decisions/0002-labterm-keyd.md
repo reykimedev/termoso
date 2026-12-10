@@ -27,6 +27,8 @@ secrets would go to OpenBao, and Labdex holds references only.
   the fallback.
 - **SOPS** goes through an age plugin first. A CNSA key service comes only if needed; until then
   SOPS through age is a dated CNSA exception. A key file on the same disk is not an option.
+- **Runner keys** for agent host access live in keyd (after K2); **ticket signer keys never do**.
+- **No keyd device for Labdex** for now; revisit after K3.
 - **Every use is audited** to journald (shipped to VictoriaLogs), with a value-free summary in the
   team audit log.
 - Until keyd exists, automation keys stay 0600 files (no interim TPM step).
