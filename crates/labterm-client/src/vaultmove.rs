@@ -14,7 +14,7 @@ use labterm_core::acl::{Access, VaultRules};
 use labterm_core::model::{
     Cluster, ColorScheme, Entity, Group, Host, HostChain, HostOverlay, HostSnippet, Identity,
     KnownHost, PfRule, PortKnocking, Proxy, S3Config, SerialConfig, Snippet, SshCertificate,
-    SshConfig, Tag, TelnetConfig, Transport, WebDavConfig,
+    SshConfig, Tag, TelnetConfig, Transport, WebDavConfig, WebLinkItem,
 };
 use labterm_core::store::{EntityFilter, LocalVaultKind, Store};
 use labterm_proto::entities::{OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST};
@@ -84,6 +84,8 @@ pub enum Blocker {
     /// A cluster can't go into a restricted group yet: its token or key
     /// would stay under the vault key.
     Cluster,
+    /// A web link can't go into a restricted group yet.
+    WebLink,
 }
 
 /// One reason the transfer is refused.
@@ -151,6 +153,9 @@ pub struct TransferPlan {
     /// Clusters inside the groups that go.
     #[serde(default)]
     pub clusters: u32,
+    /// Web links inside the groups that go.
+    #[serde(default)]
+    pub web_links: u32,
     /// Non-empty = the transfer is refused.
     pub blocked: Vec<Blocked>,
     /// What else is copied, reused, unlinked or rewritten.
@@ -354,6 +359,7 @@ fn blocker_message(b: &Blocked) -> String {
         Blocker::Hidden => "the selection holds hosts hidden from you",
         Blocker::Restricted => "items in a restricted group can't change vaults",
         Blocker::Cluster => "clusters can't go into a restricted group yet",
+        Blocker::WebLink => "web links can't go into a restricted group yet",
     };
     format!("{what}{why}")
 }
@@ -372,6 +378,8 @@ struct Transfer<'a> {
     hosts: Vec<Entity<Host>>,
     /// Clusters inside the groups that go.
     clusters: Vec<Entity<Cluster>>,
+    /// Web links inside the groups that go.
+    links: Vec<Entity<WebLinkItem>>,
     /// New ids of the hosts, clusters and groups, chosen up front so jump chains can
     /// point at hosts not written yet.
     ids: HashMap<Uuid, Uuid>,
@@ -403,6 +411,7 @@ impl<'a> Transfer<'a> {
             groups: Vec::new(),
             hosts: Vec::new(),
             clusters: Vec::new(),
+            links: Vec::new(),
             ids: HashMap::new(),
             done: HashMap::new(),
             tags: None,
@@ -524,6 +533,11 @@ impl<'a> Transfer<'a> {
                 self.clusters.push(c);
             }
         }
+        for w in store.list::<WebLinkItem>(Some(src))? {
+            if w.data.group_id.is_some_and(|g| group_set.contains(&g)) {
+                self.links.push(w);
+            }
+        }
         for g in &self.groups {
             self.ids.insert(g.id, Uuid::new_v4());
         }
@@ -532,6 +546,9 @@ impl<'a> Transfer<'a> {
         }
         for c in &self.clusters {
             self.ids.insert(c.id, Uuid::new_v4());
+        }
+        for w in &self.links {
+            self.ids.insert(w.id, Uuid::new_v4());
         }
         Ok(())
     }
@@ -588,6 +605,10 @@ impl<'a> Transfer<'a> {
             .clusters
             .iter()
             .any(|c| rules.group(c.data.group_id) == Some(Access::None))
+            || self
+                .links
+                .iter()
+                .any(|w| rules.group(w.data.group_id) == Some(Access::None))
         {
             hidden = true;
         }
@@ -604,6 +625,7 @@ impl<'a> Transfer<'a> {
             .map(|g| (g.id, &g.data.label))
             .chain(self.hosts.iter().map(|h| (h.id, &h.data.label)))
             .chain(self.clusters.iter().map(|c| (c.id, &c.data.label)))
+            .chain(self.links.iter().map(|w| (w.id, &w.data.label)))
             .chain(
                 self.req
                     .group_id
@@ -630,6 +652,14 @@ impl<'a> Transfer<'a> {
                 .collect();
             for (id, label) in clusters {
                 self.block(Some(id), &label, Blocker::Cluster);
+            }
+            let links: Vec<_> = self
+                .links
+                .iter()
+                .map(|w| (w.id, w.data.label.clone()))
+                .collect();
+            for (id, label) in links {
+                self.block(Some(id), &label, Blocker::WebLink);
             }
         }
         Ok(())
@@ -660,6 +690,7 @@ impl<'a> Transfer<'a> {
             hosts: self.hosts.len() as u32,
             groups: self.groups.len() as u32,
             clusters: self.clusters.len() as u32,
+            web_links: self.links.len() as u32,
             blocked: self.blocked,
             dependencies: self.deps.into_values().collect(),
         }
@@ -1102,6 +1133,52 @@ impl<'a> Transfer<'a> {
         self.put(self.ids[&c.id], &data)
     }
 
+    fn copy_link(&mut self, w: &Entity<WebLinkItem>) -> Result<()> {
+        let mut data = w.data.clone();
+        data.group_id = match w.data.group_id.and_then(|p| self.ids.get(&p)) {
+            Some(p) => Some(*p),
+            None => self.req.group_id,
+        };
+        // Each route keeps its place; one whose host or network doesn't come
+        // along and has no match in the target is dropped (the editor shows
+        // the rest, and an empty list means direct).
+        let mut routes = Vec::new();
+        for r in &w.data.routes {
+            let mut r = r.clone();
+            match r.kind.as_str() {
+                labterm_proto::entities::WEB_ROUTE_SSH => {
+                    r.host_id = match r.host_id {
+                        Some(h) => match self.ids.get(&h) {
+                            Some(n) => Some(*n),
+                            None => self.dep("host", Some(h))?,
+                        },
+                        None => None,
+                    };
+                    if r.host_id.is_none() {
+                        continue;
+                    }
+                }
+                labterm_proto::entities::WEB_ROUTE_VPN => {
+                    r.transport_id = self.dep("transport", r.transport_id)?;
+                    if r.transport_id.is_none() {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            routes.push(r);
+        }
+        data.routes = routes;
+        let mut tags = Vec::new();
+        for t in &w.data.tag_ids {
+            if let Some(n) = self.tag(*t)? {
+                tags.push(n);
+            }
+        }
+        data.tag_ids = tags;
+        self.put(self.ids[&w.id], &data)
+    }
+
     /// Port forwarding rules and snippet targets of moved hosts go along;
     /// jump chains left behind are reported.
     fn host_links(&mut self) -> Result<()> {
@@ -1240,6 +1317,9 @@ impl<'a> Transfer<'a> {
         for c in self.clusters.clone() {
             self.copy_cluster(&c)?;
         }
+        for w in self.links.clone() {
+            self.copy_link(&w)?;
+        }
         self.pins()?;
         if self.req.mode == TransferMode::Copy {
             return Ok(());
@@ -1265,7 +1345,7 @@ impl<'a> Transfer<'a> {
 #[cfg(test)]
 mod tests {
     use labterm_core::labterm_crypto::keys::SymmetricKey;
-    use labterm_core::model::SshKey;
+    use labterm_core::model::{SshKey, WebRoute};
     use labterm_proto::team::MyAclRule;
     use labterm_proto::vault::VaultRole;
 
@@ -1910,6 +1990,70 @@ mod tests {
         let copied: Vec<Entity<Cluster>> = s.list(Some(team)).unwrap();
         assert_eq!(copied.len(), 1);
         assert_eq!(copied[0].data.token, None);
+    }
+
+    fn web_link(s: &Store, v: Uuid, label: &str, group: Option<Uuid>, via: &[Uuid]) -> Uuid {
+        let mut routes = vec![WebRoute {
+            kind: labterm_proto::entities::WEB_ROUTE_DIRECT.into(),
+            ..WebRoute::default()
+        }];
+        routes.extend(via.iter().map(|h| WebRoute {
+            kind: labterm_proto::entities::WEB_ROUTE_SSH.into(),
+            host_id: Some(*h),
+            ..WebRoute::default()
+        }));
+        s.insert(
+            v,
+            &WebLinkItem {
+                label: label.into(),
+                url: "https://grafana.example.com/".into(),
+                routes,
+                group_id: group,
+                ..WebLinkItem::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn web_links_move_with_their_group() {
+        let (s, personal, team) = setup();
+        let g = group(&s, personal, "Lab", None);
+        let bastion = host(&s, personal, "bastion", Some(g), "pw");
+        let outside = host(&s, personal, "outside", None, "pw");
+        let w = web_link(&s, personal, "grafana", Some(g), &[outside, bastion]);
+
+        let r = req(vec![g], vec![], team, TransferMode::Move);
+        let p = plan(&s, &r).unwrap();
+        assert!(p.blocked.is_empty(), "{:?}", p.blocked);
+        assert_eq!(p.web_links, 1);
+        let out = apply(&s, &r).unwrap();
+        assert!(s.get::<WebLinkItem>(w).unwrap().is_none());
+        let new_g = out.groups.iter().find(|x| x.from == g).unwrap().to;
+        let new_bastion = out.hosts.iter().find(|x| x.from == bastion).unwrap().to;
+        let moved: Vec<Entity<WebLinkItem>> = s.list(Some(team)).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].data.group_id, Some(new_g));
+        // Direct stays, the host left behind drops out, the moved one is relinked.
+        let r = &moved[0].data.routes;
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].kind, "direct");
+        assert_eq!(r[1].host_id, Some(new_bastion));
+    }
+
+    #[test]
+    fn restrict_refuses_a_group_with_web_links() {
+        let (s, team, c) = restricted_setup();
+        let g = group(&s, team, "Prod", None);
+        let w = web_link(&s, team, "grafana", Some(g), &[]);
+        let p = restrict_plan(&s, g, Some(c)).unwrap();
+        assert!(
+            p.blocked
+                .iter()
+                .any(|b| b.reason == Blocker::WebLink && b.id == Some(w))
+        );
+        assert!(restrict_apply(&s, g, c).is_err());
+        assert!(s.get::<WebLinkItem>(w).unwrap().is_some());
     }
 
     #[test]

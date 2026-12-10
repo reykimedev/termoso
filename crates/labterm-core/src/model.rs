@@ -56,6 +56,7 @@ payloads! {
     AiKey => "ai_key",
     Cluster => "cluster",
     Project => "project",
+    WebLinkItem => "web_link",
 }
 
 /// Decrypted entity as handed to the UI.
