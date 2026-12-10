@@ -3,6 +3,8 @@
 // group, tag or the whole team vault and brings credentials from that same vault. References only
 // go one way: `model.resolve` never leaves the host's vault, and only `resolveToConnect` reads
 // overlays, starting from this browser's vault and a personal vault whose key we sealed ourselves.
+// A `credential` link fills in a member credential (a team login without a secret, `per_member`)
+// with one of the member's own: after a host link, before group, tag and vault links, keys only.
 import * as acl from "./acl";
 import { fail } from "./errors";
 import {
@@ -15,11 +17,15 @@ import {
   type Tag,
   resolve,
 } from "./model";
+import * as sshid from "./sshid";
 import { type Ent, type Uuid, get, list, put, remove, require, s } from "./state";
 
 export const OVERLAY_KIND = "host_overlay";
 
-export type OverlayScope = "host" | "group" | "tag" | "vault";
+export type OverlayScope = "host" | "group" | "tag" | "vault" | "credential";
+
+/** Placeholder in a member credential's username: the member's SSH ID handle. */
+export const MEMBER_USERNAME_HANDLE = "{handle}";
 
 export interface HostOverlay {
   label?: string;
@@ -105,25 +111,64 @@ function orderedTags(host: Ent<Host>): Uuid[] {
     .map((t) => t.id);
 }
 
-function rank(o: HostOverlay, hostId: Uuid, groups: Uuid[], tags: Uuid[]): number | null {
+/** `cred` is the member credential the host resolved to: a link to it comes after a host link. */
+function rank(
+  o: HostOverlay,
+  hostId: Uuid,
+  groups: Uuid[],
+  tags: Uuid[],
+  cred: Uuid | null,
+): number | null {
   const t = o.target_id ?? null;
   switch (o.scope) {
     case "host":
       return t === hostId ? 0 : null;
+    case "credential":
+      return t !== null && t === cred ? 1 : null;
     case "group": {
       const i = t ? groups.indexOf(t) : -1;
-      return i < 0 ? null : 1 + i;
+      return i < 0 ? null : 2 + i;
     }
     case "tag": {
       const i = t ? tags.indexOf(t) : -1;
-      return i < 0 ? null : 1 + groups.length + i;
+      return i < 0 ? null : 2 + groups.length + i;
     }
     case "vault":
-      return t === null ? 1 + groups.length + tags.length : null;
+      return t === null ? 2 + groups.length + tags.length : null;
     default:
       return null;
   }
 }
+
+/** The member credential `id` of team vault `vaultId`, if it is one. */
+export function memberCredential(id: Uuid | null | undefined, vaultId: Uuid): Ent<Identity> | null {
+  if (!isTeam(vaultId)) return null;
+  const i = own<Identity>(id, "identity", vaultId);
+  return i?.data.per_member ? i : null;
+}
+
+/** A member credential's username for this member: `{handle}` becomes the SSH ID handle. */
+export function memberUsername(rule: string): string {
+  if (!rule.includes(MEMBER_USERNAME_HANDLE)) return rule;
+  const h = sshid.handle();
+  if (!h) fail("invalid", "this login uses your SSH ID handle: set up your SSH ID first");
+  return rule.split(MEMBER_USERNAME_HANDLE).join(h);
+}
+
+const teamUsername = (t: Ent<Identity>) =>
+  t.data.per_member ? memberUsername(t.data.username) : t.data.username;
+
+/** Refuse to connect with a member credential nothing filled in. */
+function requireLinked(i: Ent<Identity> | null, hostVault: Uuid) {
+  if (i?.vaultId === hostVault && memberCredential(i.id, hostVault))
+    fail("credential_not_linked", 'link your own credential to "{label}" to connect', {
+      label: i.data.label,
+    });
+}
+
+/** The admin credential a link offers: a credential link names exactly one. */
+const adminOf = (o: HostOverlay) =>
+  o.scope === "credential" ? (o.identity_id ?? null) : (o.admin_identity_id ?? null);
 
 /** Trimmed, ASCII letters in lower case: what Rust's `trim().to_ascii_lowercase()` gives. */
 const tidy = (v: string | null | undefined) =>
@@ -188,6 +233,16 @@ function hostMatches(o: HostOverlay, r: Resolved): boolean {
  * overlay pauses when the team changed the address or port since it was made.
  */
 export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
+  const r = applyOverlays(hostId);
+  requireLinked(r.identity, r.host.vaultId);
+  return r;
+}
+
+/**
+ * `resolveToConnect` without refusing an unlinked member credential (labterm-core
+ * `apply_overlays`): for badges and the access overview, which show what would be used.
+ */
+export function applyOverlays(hostId: Uuid): ResolvedForConnect {
   const r: ResolvedForConnect = {
     ...resolve(hostId),
     overlayId: null,
@@ -197,9 +252,11 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
   if (!isTeam(r.host.vaultId)) return r;
   const groups = groupChain(r.host);
   const tags = orderedTags(r.host);
+  const cred =
+    r.identity?.vaultId === r.host.vaultId && r.identity.data.per_member ? r.identity.id : null;
   const candidates = overlaysFor(r.host.vaultId)
     .filter((o) => !!(o.data.identity_id ?? o.data.oidc_key_id))
-    .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags) }))
+    .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags, cred) }))
     .filter((c): c is { o: Ent<HostOverlay>; k: number } => c.k !== null)
     .sort((a, b) => a.k - b.k || cmp(a.o.id, b.o.id));
   for (const { o } of candidates) {
@@ -219,8 +276,7 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
         data.password = null;
         data.totp_secret = null;
       }
-      if (!data.username && !data.ssh_id && r.identity?.data.username)
-        data.username = r.identity.data.username;
+      if (!data.username && !data.ssh_id && r.identity) data.username = teamUsername(r.identity);
       identity = { ...identity, data };
     } else if (r.identity) {
       // The team's username survives an overlay that only brings an OpenID key; its secrets don't.
@@ -230,7 +286,7 @@ export function resolveToConnect(hostId: Uuid): ResolvedForConnect {
         vaultId: o.vaultId,
         data: {
           label: r.identity.data.label,
-          username: r.identity.data.username,
+          username: teamUsername(r.identity),
         },
       };
     }
@@ -270,15 +326,16 @@ export function adminIdentityFor(r: Resolved): Ent<Identity> | null {
   if (isTeam(r.host.vaultId)) {
     const groups = groupChain(r.host);
     const tags = orderedTags(r.host);
+    const cred = memberCredential(r.ssh.admin_identity_id, r.host.vaultId)?.id ?? null;
     const candidates = overlaysFor(r.host.vaultId)
-      .filter((o) => !!o.data.admin_identity_id)
-      .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags) }))
+      .filter((o) => !!adminOf(o.data))
+      .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags, cred) }))
       .filter((c): c is { o: Ent<HostOverlay>; k: number } => c.k !== null)
       .sort((a, b) => a.k - b.k || cmp(a.o.id, b.o.id));
     for (const { o } of candidates) {
       const hostScope = o.data.scope === "host";
       if (hostScope && !hostMatches(o.data, r)) continue;
-      const i = own<Identity>(o.data.admin_identity_id, "identity", o.vaultId);
+      const i = own<Identity>(adminOf(o.data), "identity", o.vaultId);
       if (!isAdmin(i)) continue;
       return hostScope ? i : { ...i, data: { ...i.data, password: null, totp_secret: null } };
     }
@@ -289,9 +346,14 @@ export function adminIdentityFor(r: Resolved): Ent<Identity> | null {
 
 /** `resolveToConnect`, then the admin credential in place of the normal login. */
 export function resolveToConnectAsAdmin(hostId: Uuid): ResolvedForConnect {
-  const r = resolveToConnect(hostId);
-  const admin = adminIdentityFor(r);
+  const r = applyOverlays(hostId);
+  let admin = adminIdentityFor(r);
   if (!admin) fail("invalid", "this host has no admin credential");
+  requireLinked(admin, r.host.vaultId);
+  // Your admin credential linked to the team's admin login takes its username rule when unnamed.
+  const team = memberCredential(r.ssh.admin_identity_id, r.host.vaultId);
+  if (!admin.data.username && !admin.data.ssh_id && team)
+    admin = { ...admin, data: { ...admin.data, username: memberUsername(team.data.username) } };
   const inOwn = <T>(id: Uuid | null | undefined, kind: string) => {
     const e = get<T>(id, kind);
     return e?.vaultId === admin.vaultId ? e : null;
@@ -317,7 +379,9 @@ export function resolveToConnectAsAdmin(hostId: Uuid): ResolvedForConnect {
 
 function targetLabel(o: HostOverlay): string | null {
   const v = o.target_vault_id;
-  const kind = { host: "host", group: "group", tag: "tag", vault: null }[o.scope];
+  const kind = { host: "host", group: "group", tag: "tag", vault: null, credential: "identity" }[
+    o.scope
+  ];
   if (!kind) return null;
   const e = get<{ label: string }>(o.target_id, kind);
   return e?.vaultId === v ? e.data.label : null;
@@ -327,6 +391,7 @@ function linked(o: HostOverlay): boolean {
   const v = s().vaults.find((x) => x.id === o.target_vault_id);
   if (v?.kind !== "team" || !v.key) return false;
   if (o.scope === "vault") return !o.target_id;
+  if (o.scope === "credential") return !!memberCredential(o.target_id, o.target_vault_id);
   const e = get<unknown>(o.target_id, o.scope);
   return e?.vaultId === o.target_vault_id;
 }
@@ -396,7 +461,10 @@ export function overlaySave(f: OverlayForm) {
   const tv = f.targetVaultId;
   if (f.scope === "vault" ? f.targetId !== null : !f.targetId)
     fail("invalid", "unknown link target");
-  if (f.scope !== "vault" && get<unknown>(f.targetId, f.scope)?.vaultId !== tv)
+  if (f.scope === "credential") {
+    if (!memberCredential(f.targetId, tv))
+      fail("not_found", "the team's member credential is gone");
+  } else if (f.scope !== "vault" && get<unknown>(f.targetId, f.scope)?.vaultId !== tv)
     fail("not_found", "the team host, group or tag is gone");
   const identity = f.identityId ? own<Identity>(f.identityId, "identity", f.vaultId) : null;
   if (f.identityId && !identity)
@@ -409,6 +477,11 @@ export function overlaySave(f: OverlayForm) {
     fail("invalid", "the admin credential must be one of yours marked admin, in the link's vault");
   if (!identity && !f.oidcKeyId && !admin)
     fail("invalid", "choose credentials, an OpenID key or an admin credential");
+  if (f.scope === "credential") {
+    if (admin) fail("invalid", "link an admin credential to the team's admin login instead");
+    if (memberCredential(f.targetId, tv)?.data.is_admin && !identity?.data.is_admin)
+      fail("invalid", "this is an admin login: link one of your admin credentials");
+  }
   const hostScope = f.scope === "host";
   for (const i of [identity, admin])
     if (!hostScope && i && !(i.data.ssh_key_id || i.data.ssh_certificate_id || i.data.ssh_id))

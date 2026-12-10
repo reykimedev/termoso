@@ -66,6 +66,12 @@ pub const OVERLAY_SCOPE_GROUP: &str = "group";
 pub const OVERLAY_SCOPE_TAG: &str = "tag";
 /// Every host of the team vault.
 pub const OVERLAY_SCOPE_VAULT: &str = "vault";
+/// Every host whose credential resolves to one member credential
+/// ([`payload::Identity::per_member`]): the link that fills it in.
+pub const OVERLAY_SCOPE_CREDENTIAL: &str = "credential";
+/// Placeholder in a member credential's username: the connecting member's
+/// SSH ID handle.
+pub const MEMBER_USERNAME_HANDLE: &str = "{handle}";
 
 /// Whether `kind` is a known entity kind.
 pub fn is_known_kind(kind: &str) -> bool {
@@ -779,6 +785,14 @@ pub mod payload {
             /// managers set or clear it.
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             pub is_admin: bool,
+            /// A member credential (team vaults): names a login but holds no
+            /// secret. Each member links one of their own credentials to it
+            /// with a [`HostOverlay`] of scope
+            /// [`super::OVERLAY_SCOPE_CREDENTIAL`]. `username` is empty (use
+            /// the member's), a fixed name, or may contain
+            /// [`super::MEMBER_USERNAME_HANDLE`].
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub per_member: bool,
             /// Authenticate with the account's SSH ID passkeys (this device's
             /// keys plus the FIDO2 keys attached to the SSH ID). The username
             /// falls back to the SSH ID handle when empty.
@@ -1416,9 +1430,11 @@ pub mod payload {
             pub label: String,
             /// The team vault whose hosts this applies to.
             pub target_vault_id: Uuid,
-            /// [`super::OVERLAY_SCOPE_HOST`], `group`, `tag` or `vault`.
+            /// [`super::OVERLAY_SCOPE_HOST`], `group`, `tag`, `vault` or
+            /// `credential`.
             pub scope: String,
-            /// Host, group or tag in the team vault; `None` for `vault`.
+            /// Host, group, tag or member credential in the team vault;
+            /// `None` for `vault`.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub target_id: Option<Uuid>,
             /// Credentials in the overlay's own vault.

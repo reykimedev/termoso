@@ -18,9 +18,18 @@
 //!   the team changes any of them: the same address behind another proxy is
 //!   another machine;
 //! - agent and X11 forwarding come from the overlay, never from the team.
+//!
+//! A member credential ([`Identity::per_member`]) in the team vault names a
+//! login without a secret. A `credential` overlay links one of the member's
+//! own credentials to it; it applies wherever the host resolves to that
+//! member credential, after a host overlay and before group, tag and vault
+//! overlays. Like those it carries keys only, because the team decides which
+//! hosts use the login. A host that resolves to a member credential nothing
+//! fills in is refused with [`CoreError::CredentialNotLinked`].
 
 use labterm_proto::entities::{
-    OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST, OVERLAY_SCOPE_TAG, OVERLAY_SCOPE_VAULT,
+    MEMBER_USERNAME_HANDLE, OVERLAY_SCOPE_CREDENTIAL, OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST,
+    OVERLAY_SCOPE_TAG, OVERLAY_SCOPE_VAULT,
 };
 use uuid::Uuid;
 
@@ -31,19 +40,39 @@ use crate::model::{
     SshKey, Tag, Transport,
 };
 
-/// Rank of an overlay for a host: lower wins.
-fn rank(o: &HostOverlay, host: &Entity<Host>, groups: &[Uuid], tags: &[Uuid]) -> Option<usize> {
+/// Rank of an overlay for a host: lower wins. `cred` is the member
+/// credential the host resolved to, if any: a link to it comes right after
+/// a host overlay.
+fn rank(
+    o: &HostOverlay,
+    host: &Entity<Host>,
+    groups: &[Uuid],
+    tags: &[Uuid],
+    cred: Option<Uuid>,
+) -> Option<usize> {
     let target = o.target_id;
     match o.scope.as_str() {
         OVERLAY_SCOPE_HOST if target == Some(host.id) => Some(0),
+        OVERLAY_SCOPE_CREDENTIAL if target.is_some() && target == cred => Some(1),
         OVERLAY_SCOPE_GROUP => target
             .and_then(|t| groups.iter().position(|g| *g == t))
-            .map(|i| 1 + i),
+            .map(|i| 2 + i),
         OVERLAY_SCOPE_TAG => target
             .and_then(|t| tags.iter().position(|g| *g == t))
-            .map(|i| 1 + groups.len() + i),
-        OVERLAY_SCOPE_VAULT if target.is_none() => Some(1 + groups.len() + tags.len()),
+            .map(|i| 2 + groups.len() + i),
+        OVERLAY_SCOPE_VAULT if target.is_none() => Some(2 + groups.len() + tags.len()),
         _ => None,
+    }
+}
+
+/// The admin credential an overlay offers to "Connect as admin": its
+/// `admin_identity_id`, or for a link to a member credential the one
+/// credential it names (the link is for that login, admin or not).
+fn admin_of(o: &HostOverlay) -> Option<Uuid> {
+    if o.scope == OVERLAY_SCOPE_CREDENTIAL {
+        o.identity_id
+    } else {
+        o.admin_identity_id
     }
 }
 
@@ -102,8 +131,69 @@ impl Store {
                 self.get_in::<Group>(id, tv).ok().flatten().is_some()
             }
             (OVERLAY_SCOPE_TAG, Some(id)) => self.get_in::<Tag>(id, tv).ok().flatten().is_some(),
+            (OVERLAY_SCOPE_CREDENTIAL, Some(id)) => self.member_credential(Some(id), tv)?.is_some(),
             _ => false,
         })
+    }
+
+    /// The member credential `id` of team vault `vault`, if it is one.
+    pub fn member_credential(
+        &self,
+        id: Option<Uuid>,
+        vault: Uuid,
+    ) -> Result<Option<Entity<Identity>>> {
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        if !matches!(self.vault(vault), Ok(v) if v.kind == LocalVaultKind::Team) {
+            return Ok(None);
+        }
+        Ok(self
+            .get_in::<Identity>(id, vault)
+            .ok()
+            .flatten()
+            .filter(|i| i.data.per_member))
+    }
+
+    /// A member credential's username for the connecting member: the
+    /// [`MEMBER_USERNAME_HANDLE`] placeholder becomes their SSH ID handle.
+    pub fn member_username(&self, rule: &str) -> Result<String> {
+        if !rule.contains(MEMBER_USERNAME_HANDLE) {
+            return Ok(rule.to_owned());
+        }
+        match crate::sshid::handle(self)? {
+            Some(h) => Ok(rule.replace(MEMBER_USERNAME_HANDLE, &h)),
+            None => Err(CoreError::Invalid(
+                "this login uses your SSH ID handle: set up your SSH ID first".into(),
+            )),
+        }
+    }
+
+    /// The username a team identity hands down to a member's own
+    /// credential that has none: a member credential's rule filled in for
+    /// this member, anything else as stored.
+    fn team_username(&self, t: &Entity<Identity>) -> Result<String> {
+        if t.data.per_member {
+            self.member_username(&t.data.username)
+        } else {
+            Ok(t.data.username.clone())
+        }
+    }
+
+    /// Refuse to connect with a member credential nothing filled in.
+    fn require_linked(&self, i: Option<&Entity<Identity>>, host_vault: Uuid) -> Result<()> {
+        match i {
+            Some(i)
+                if i.vault_id == host_vault
+                    && self.member_credential(Some(i.id), host_vault)?.is_some() =>
+            {
+                Err(CoreError::CredentialNotLinked {
+                    identity_id: i.id,
+                    label: i.data.label.clone(),
+                })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Group ids from the host's group up to the root (nearest first).
@@ -158,6 +248,7 @@ impl Store {
         let mut r = self.resolve_host_in(host_id, vault_id)?;
         crate::acl::check_connect(self, &r.host)?;
         self.apply_overlays(&mut r)?;
+        self.require_linked(r.identity.as_ref(), r.host.vault_id)?;
         // After the overlays: the member's own credentials replace hidden ones.
         crate::acl::check_credentials(self, &r)?;
         Ok(r)
@@ -176,11 +267,21 @@ impl Store {
         let mut r = self.resolve_host_in(host_id, vault_id)?;
         crate::acl::check_connect(self, &r.host)?;
         self.apply_overlays(&mut r)?;
-        let Some(admin) = self.admin_identity_for(&r)? else {
+        let Some(mut admin) = self.admin_identity_for(&r)? else {
             return Err(CoreError::Invalid(
                 "this host has no admin credential".into(),
             ));
         };
+        let host_vault = r.host.vault_id;
+        self.require_linked(Some(&admin), host_vault)?;
+        // Your own admin credential linked to the team's admin member
+        // credential takes its username rule when it has no name itself.
+        if admin.data.username.is_empty()
+            && !admin.data.ssh_id
+            && let Some(t) = self.member_credential(r.ssh.admin_identity_id, host_vault)?
+        {
+            admin.data.username = self.member_username(&t.data.username)?;
+        }
         let own = admin.vault_id;
         let key = match admin.data.ssh_key_id {
             Some(id) => self.get_in::<SshKey>(id, own)?,
@@ -222,18 +323,21 @@ impl Store {
         if matches!(self.vault(host_vault), Ok(v) if v.kind == LocalVaultKind::Team) {
             let groups = self.group_chain(&r.host)?;
             let tags = self.ordered_tags(&r.host)?;
+            let cred = self
+                .member_credential(r.ssh.admin_identity_id, host_vault)?
+                .map(|i| i.id);
             let mut candidates: Vec<(usize, Entity<HostOverlay>)> = self
                 .overlays_for_vault(host_vault)?
                 .into_iter()
-                .filter(|o| o.data.admin_identity_id.is_some())
-                .filter_map(|o| rank(&o.data, &r.host, &groups, &tags).map(|k| (k, o)))
+                .filter(|o| admin_of(&o.data).is_some())
+                .filter_map(|o| rank(&o.data, &r.host, &groups, &tags, cred).map(|k| (k, o)))
                 .collect();
             candidates.sort_by_key(|(k, o)| (*k, o.id));
             for (_, o) in candidates {
                 if o.data.scope == OVERLAY_SCOPE_HOST && !self.host_overlay_matches(&o.data, r) {
                     continue;
                 }
-                let id = o.data.admin_identity_id.unwrap_or_default();
+                let id = admin_of(&o.data).unwrap_or_default();
                 let mut i = self.get_in::<Identity>(id, o.vault_id).ok().flatten();
                 if is_admin(&i) {
                     if o.data.scope != OVERLAY_SCOPE_HOST {
@@ -272,10 +376,14 @@ impl Store {
         }
         let groups = self.group_chain(&r.host)?;
         let tags = self.ordered_tags(&r.host)?;
+        let cred = match &r.identity {
+            Some(i) if i.vault_id == host_vault && i.data.per_member => Some(i.id),
+            _ => None,
+        };
         let mut candidates: Vec<(usize, Entity<HostOverlay>)> = overlays
             .into_iter()
             .filter(|o| o.data.identity_id.is_some() || o.data.oidc_key_id.is_some())
-            .filter_map(|o| rank(&o.data, &r.host, &groups, &tags).map(|k| (k, o)))
+            .filter_map(|o| rank(&o.data, &r.host, &groups, &tags, cred).map(|k| (k, o)))
             .collect();
         candidates.sort_by_key(|(k, o)| (*k, o.id));
 
@@ -387,9 +495,9 @@ impl Store {
             }
             if i.data.username.is_empty()
                 && !i.data.ssh_id
-                && let Some(u) = r.identity.as_ref().map(|t| t.data.username.clone())
+                && let Some(t) = r.identity.as_ref()
             {
-                i.data.username = u;
+                i.data.username = self.team_username(t)?;
             }
         }
         let key = match identity.as_ref().and_then(|i| i.data.ssh_key_id) {
@@ -421,7 +529,7 @@ impl Store {
                 vault_id: own,
                 data: Identity {
                     label: t.data.label.clone(),
-                    username: t.data.username.clone(),
+                    username: self.team_username(t)?,
                     ..Default::default()
                 },
                 ..t.clone()
@@ -1011,5 +1119,198 @@ mod tests {
         // A plain connect still uses the team login: the overlay has no normal credential.
         let plain = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
         assert_eq!(plain.identity.unwrap().data.username, "deploy");
+    }
+
+    /// Turn the fixture host's team credential into a member credential.
+    fn make_member_credential(f: &Fx, username: &str) {
+        let mut i = f.s.require::<Identity>(f.team_identity).unwrap().data;
+        i.label = "Ops login".into();
+        i.username = username.into();
+        i.password = None;
+        i.per_member = true;
+        f.s.update(f.team_identity, &i).unwrap();
+    }
+
+    #[test]
+    fn member_credential_without_a_link_is_refused() {
+        let f = fx();
+        make_member_credential(&f, "deploy");
+        match f.s.resolve_host_to_connect(f.host, Some(f.team)) {
+            Err(CoreError::CredentialNotLinked { identity_id, label }) => {
+                assert_eq!(identity_id, f.team_identity);
+                assert_eq!(label, "Ops login");
+            }
+            other => panic!("expected CredentialNotLinked, got {other:?}"),
+        }
+        // Editors and exports still see the team's record.
+        let plain = f.s.resolve_host_in(f.host, Some(f.team)).unwrap();
+        assert_eq!(plain.identity.unwrap().id, f.team_identity);
+    }
+
+    #[test]
+    fn link_fills_in_a_member_credential_with_keys_only() {
+        let f = fx();
+        make_member_credential(&f, "deploy");
+        let (me, key) = my_key_identity(&f, "", Some("my-secret"));
+        let o = overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(f.team_identity), me);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        let ident = r.identity.as_ref().unwrap();
+        assert_eq!(ident.id, me);
+        assert_eq!(ident.data.username, "deploy");
+        assert!(ident.data.password.is_none());
+        assert!(ident.data.totp_secret.is_none());
+        assert_eq!(r.key.as_ref().unwrap().id, key);
+        assert_eq!(r.overlay_id, Some(o));
+        assert_eq!(r.credential_vault(), f.personal);
+        assert!(!r.ssh.agent_forwarding);
+        assert!(
+            f.s.overlays()
+                .unwrap()
+                .iter()
+                .any(|(x, linked)| x.id == o && *linked)
+        );
+    }
+
+    #[test]
+    fn link_only_applies_to_its_own_member_credential() {
+        let f = fx();
+        make_member_credential(&f, "deploy");
+        let other =
+            f.s.insert(
+                f.team,
+                &Identity {
+                    label: "Other login".into(),
+                    per_member: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (me, _) = my_key_identity(&f, "mike", None);
+        overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(other), me);
+        assert!(matches!(
+            f.s.resolve_host_to_connect(f.host, Some(f.team)),
+            Err(CoreError::CredentialNotLinked { .. })
+        ));
+        // A link to a normal team credential does nothing either.
+        let mut i = f.s.require::<Identity>(f.team_identity).unwrap().data;
+        i.per_member = false;
+        i.password = Some("team-secret".into());
+        f.s.update(f.team_identity, &i).unwrap();
+        overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(f.team_identity), me);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().id, f.team_identity);
+        assert!(r.overlay_id.is_none());
+    }
+
+    #[test]
+    fn host_overlay_beats_link_and_link_beats_group() {
+        let f = fx();
+        make_member_credential(&f, "deploy");
+        let (by_group, _) = my_key_identity(&f, "group", None);
+        let (by_link, _) = my_key_identity(&f, "link", None);
+        let (by_host, _) = my_key_identity(&f, "host", None);
+        overlay(&f, OVERLAY_SCOPE_GROUP, Some(f.group), by_group);
+        overlay(&f, OVERLAY_SCOPE_VAULT, None, by_group);
+        let link = overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(f.team_identity), by_link);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().id, by_link);
+        assert_eq!(r.overlay_id, Some(link));
+        overlay(&f, OVERLAY_SCOPE_HOST, Some(f.host), by_host);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().id, by_host);
+        // Without the link a group overlay still fills the member credential.
+        f.s.delete(link).unwrap();
+        let hosts = f.s.list::<HostOverlay>(Some(f.personal)).unwrap();
+        for o in hosts.iter().filter(|o| o.data.scope == OVERLAY_SCOPE_HOST) {
+            f.s.delete(o.id).unwrap();
+        }
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().id, by_group);
+    }
+
+    #[test]
+    fn deleted_personal_credential_asks_to_link_again() {
+        let f = fx();
+        make_member_credential(&f, "deploy");
+        let (me, _) = my_key_identity(&f, "mike", None);
+        let o = overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(f.team_identity), me);
+        f.s.delete(me).unwrap();
+        assert!(matches!(
+            f.s.resolve_host_to_connect(f.host, Some(f.team)),
+            Err(CoreError::CredentialNotLinked { .. })
+        ));
+        // Deleting the member credential leaves the link, listed as unlinked.
+        f.s.delete(f.team_identity).unwrap();
+        assert!(
+            f.s.overlays()
+                .unwrap()
+                .iter()
+                .any(|(x, linked)| x.id == o && !*linked)
+        );
+    }
+
+    #[test]
+    fn member_username_rule_uses_the_ssh_id_handle() {
+        let f = fx();
+        make_member_credential(&f, "{handle}-ops");
+        let (me, _) = my_key_identity(&f, "", None);
+        overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(f.team_identity), me);
+        assert!(f.s.resolve_host_to_connect(f.host, Some(f.team)).is_err());
+        f.s.set_meta("sshid.handle", "mke").unwrap();
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().data.username, "mke-ops");
+        // Your own username wins over the rule.
+        let mut i = f.s.require::<Identity>(me).unwrap().data;
+        i.username = "mike".into();
+        f.s.update(me, &i).unwrap();
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().data.username, "mike");
+    }
+
+    #[test]
+    fn admin_member_credential_takes_only_an_admin_link() {
+        let f = fx();
+        f.s.set_meta("sshid.handle", "mke").unwrap();
+        let team_admin =
+            f.s.insert(
+                f.team,
+                &Identity {
+                    label: "Admin login".into(),
+                    username: "{handle}-adm".into(),
+                    is_admin: true,
+                    per_member: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut cfg = f.s.require::<SshConfig>(f.team_cfg).unwrap().data;
+        cfg.admin_identity_id = Some(team_admin);
+        f.s.update(f.team_cfg, &cfg).unwrap();
+        assert!(matches!(
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team)),
+            Err(CoreError::CredentialNotLinked { .. })
+        ));
+        // A normal credential linked to the admin login does not count.
+        let (plain, _) = my_key_identity(&f, "", None);
+        let link = overlay(&f, OVERLAY_SCOPE_CREDENTIAL, Some(team_admin), plain);
+        assert!(
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .is_err()
+        );
+        let mut i = f.s.require::<Identity>(plain).unwrap().data;
+        i.is_admin = true;
+        f.s.update(plain, &i).unwrap();
+        let r =
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .unwrap();
+        assert!(r.admin);
+        let ident = r.identity.unwrap();
+        assert_eq!(ident.id, plain);
+        assert_eq!(ident.data.username, "mke-adm");
+        assert!(ident.data.password.is_none());
+        // The admin link never touches a plain connect.
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().id, f.team_identity);
+        assert_ne!(r.overlay_id, Some(link));
     }
 }

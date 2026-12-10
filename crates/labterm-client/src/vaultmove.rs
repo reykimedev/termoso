@@ -17,7 +17,7 @@ use labterm_core::model::{
     SshConfig, Tag, TelnetConfig, Transport, WebDavConfig, WebLinkItem,
 };
 use labterm_core::store::{EntityFilter, LocalVaultKind, Store};
-use labterm_proto::entities::{OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST};
+use labterm_proto::entities::{OVERLAY_SCOPE_CREDENTIAL, OVERLAY_SCOPE_GROUP, OVERLAY_SCOPE_HOST};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -788,6 +788,9 @@ impl<'a> Transfer<'a> {
             }
             "identity" => {
                 let i = store.require::<Identity>(id)?;
+                // A member credential holds no secret: it always travels,
+                // so the moved hosts keep asking for the same login.
+                let creds = creds || (i.data.per_member && i.data.is_visible);
                 if !creds {
                     if i.data.is_visible {
                         self.note(kind, id, label, DepAction::LeaveOut);
@@ -1230,6 +1233,10 @@ impl<'a> Transfer<'a> {
                 continue;
             }
             for o in store.list::<HostOverlay>(Some(v.id))? {
+                if o.data.target_vault_id == src && o.data.scope == OVERLAY_SCOPE_CREDENTIAL {
+                    self.copy_credential_link(&o, to_team)?;
+                    continue;
+                }
                 if o.data.target_vault_id != src
                     || !matches!(
                         o.data.scope.as_str(),
@@ -1270,6 +1277,39 @@ impl<'a> Transfer<'a> {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A link to a member credential the moved hosts use gets a twin for
+    /// the copy in the target, so the moved hosts keep your credential. The
+    /// original stays: the member credential and its other hosts stay too.
+    fn copy_credential_link(&mut self, o: &Entity<HostOverlay>, to_team: bool) -> Result<()> {
+        let Some(Some(new)) = o.data.target_id.and_then(|t| self.done.get(&t).copied()) else {
+            return Ok(());
+        };
+        if !to_team || o.data.target_id == Some(new) {
+            return Ok(());
+        }
+        self.note("host_overlay", o.id, o.data.label.clone(), DepAction::Copy);
+        if self.dry {
+            return Ok(());
+        }
+        let store = self.store;
+        let dst = self.req.vault_id;
+        let exists = store
+            .overlays_for_vault(dst)?
+            .iter()
+            .any(|x| x.data.scope == OVERLAY_SCOPE_CREDENTIAL && x.data.target_id == Some(new));
+        if !exists {
+            store.insert(
+                o.vault_id,
+                &HostOverlay {
+                    target_vault_id: dst,
+                    target_id: Some(new),
+                    ..o.data.clone()
+                },
+            )?;
         }
         Ok(())
     }
@@ -1688,6 +1728,72 @@ mod tests {
                 .iter()
                 .any(|d| d.action == DepAction::Remove)
         );
+    }
+
+    #[test]
+    fn credential_links_get_a_twin_when_hosts_move_with_a_member_credential() {
+        let (s, personal, team) = setup();
+        let other = vault(&s, LocalVaultKind::Team, VaultRole::Editor);
+        let member = s
+            .insert(
+                team,
+                &Identity {
+                    label: "Ops login".into(),
+                    per_member: true,
+                    is_visible: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cfg = s
+            .insert(
+                team,
+                &SshConfig {
+                    identity_id: Some(member),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let h = s
+            .insert(
+                team,
+                &Host {
+                    label: "db".into(),
+                    address: "db.example.com".into(),
+                    ssh_config_id: Some(cfg),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let link = s
+            .insert(
+                personal,
+                &HostOverlay {
+                    target_vault_id: team,
+                    scope: OVERLAY_SCOPE_CREDENTIAL.into(),
+                    target_id: Some(member),
+                    identity_id: Some(Uuid::new_v4()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // Logins are left out, but a member credential holds no secret and travels.
+        let mut r = req(vec![], vec![h], other, TransferMode::Move);
+        r.with_credentials = false;
+        let out = apply(&s, &r).unwrap();
+        let moved = s.resolve_host_in(out.hosts[0].to, Some(other)).unwrap();
+        let copy = moved.identity.unwrap();
+        assert!(copy.data.per_member);
+        assert_eq!(copy.vault_id, other);
+        // The original link stays; a twin follows the copy.
+        assert_eq!(
+            s.require::<HostOverlay>(link).unwrap().data.target_id,
+            Some(member)
+        );
+        let twin = s.overlays_for_vault(other).unwrap();
+        assert_eq!(twin.len(), 1);
+        assert_eq!(twin[0].vault_id, personal);
+        assert_eq!(twin[0].data.target_id, Some(copy.id));
     }
 
     #[test]
