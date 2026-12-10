@@ -182,6 +182,16 @@ fn load_keys(state: &AppState) -> Result<(Vec<ServedKey>, Vec<SkippedKey>)> {
         if k.ssh_id {
             continue;
         }
+        // Any local program can use a served key, outside the team's other
+        // rules (jump host, forwarded ports): a team that keeps its data
+        // inside Labterm keeps its keys out of the agent too.
+        if labterm_core::policy::export_denied(&store, e.vault_id) {
+            skipped.push(SkippedKey {
+                label: k.label.clone(),
+                reason: "team policy: keys of this vault stay inside Labterm".into(),
+            });
+            continue;
+        }
         if k.fido2_credential_id.is_some() || k.key_type.starts_with("sk-") {
             skipped.push(SkippedKey {
                 label: k.label.clone(),
