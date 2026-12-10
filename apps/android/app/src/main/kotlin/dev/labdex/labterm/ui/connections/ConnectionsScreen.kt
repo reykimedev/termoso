@@ -46,6 +46,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -157,6 +163,23 @@ fun ConnectionsScreen(
     }
     LaunchedEffect(revision, tunnels.keys) {
         pfRules = if (tunnels.isEmpty()) emptyList() else runCatching { shell.repo.read { pfRules(null) } }.getOrDefault(emptyList())
+    }
+
+    val context = LocalContext.current
+    // The connection log as JSON lines (metadata only), to a file the user picks.
+    val exportLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-ndjson")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = shell.repo.read { connectionLogJsonl() }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
+                        ?: error(str(R.string.could_not_write_the_file))
+                }
+                text.lines().count { it.isNotBlank() }
+            }.onSuccess { shell.notify(str(R.string.connection_log_exported, it)) }
+                .onFailure { shell.notify(it.message ?: str(R.string.could_not_write_the_file)) }
+        }
     }
 
     var joinDialog by remember { mutableStateOf(false) }
@@ -483,7 +506,12 @@ fun ConnectionsScreen(
             }
 
             if (recent.isNotEmpty()) {
-                SectionLabel(stringResource(R.string.recent))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionLabel(stringResource(R.string.recent)) }
+                    TextButton(onClick = { exportLog.launch("labterm-connections.jsonl") }) {
+                        Text(stringResource(R.string.export_connection_log))
+                    }
+                }
                 SectionCard {
                     recent.forEachIndexed { i, h ->
                         if (i > 0) RowDivider()
@@ -731,14 +759,49 @@ private fun FileProtocol.icon(): ImageVector = when (this) {
 
 fun historySubtitle(h: HistoryItem): String {
     val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(h.startedAt))
-    val duration = h.durationSecs?.let { s ->
+    val failure = h.failure
+    val duration = if (failure != null) null else h.durationSecs?.let { s ->
         when {
             s < 60u -> str(R.string.duration_s, s.toLong())
             s < 3600u -> str(R.string.duration_m, (s / 60u).toLong())
             else -> str(R.string.duration_h_m, (s / 3600u).toLong(), ((s % 3600u) / 60u).toLong())
         }
     }
-    return listOfNotNull(h.target, time, duration, h.error).joinToString(" · ")
+    val reason = failure?.let { failureLabel(it) }
+    return listOfNotNull(h.target, time, duration, historyRoute(h).ifBlank { null }, reason, h.error).joinToString(" · ")
+}
+
+/** Why an attempt failed, from the fixed list in labterm-core (`failure_reason`). */
+fun failureLabel(reason: String): String = when (reason) {
+    "dns" -> str(R.string.failure_dns)
+    "refused" -> str(R.string.failure_refused)
+    "unreachable" -> str(R.string.reach_unreachable)
+    "timeout" -> str(R.string.failure_timeout)
+    "host_key" -> str(R.string.failure_host_key)
+    "auth" -> str(R.string.failure_auth)
+    "vpn" -> str(R.string.reach_path_vpn)
+    "closed" -> str(R.string.failure_closed)
+    "cancelled" -> str(R.string.failure_cancelled)
+    else -> str(R.string.failure_other)
+}
+
+/** "connected in 240 ms via VPN home as ops key": how the attempt went. */
+fun historyRoute(h: HistoryItem): String {
+    val parts = mutableListOf<String>()
+    h.connectMs?.let { ms ->
+        parts += if (h.failure != null) str(R.string.history_failed_after_ms, ms.toLong()) else str(R.string.history_connected_in_ms, ms.toLong())
+    }
+    val via = h.via.joinToString(" → ")
+    when (h.path) {
+        "lan" -> parts += str(R.string.history_on_lan)
+        "vpn" -> parts += if (via.isEmpty()) str(R.string.history_via_vpn_plain) else str(R.string.history_via_vpn, via)
+        "jump" -> parts += str(R.string.history_via, via)
+        "gateway" -> parts += str(R.string.history_via_gateway)
+        "proxy" -> parts += str(R.string.history_via_proxy)
+        "direct" -> parts += str(R.string.history_direct)
+    }
+    h.identity?.let { parts += str(R.string.history_as, it) }
+    return parts.joinToString(" ")
 }
 
 /** A live port-forwarding tunnel, so Connections lists every kind of active connection like Termius. */

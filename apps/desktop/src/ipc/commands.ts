@@ -364,6 +364,9 @@ export const historyRecordCommand = (hostId: Uuid | null, command: string) =>
 export const historyDelete = (id: Uuid) => invoke<null>("history_delete", { id });
 export const historyClearCommands = () => invoke<null>("history_clear_commands");
 export const historyClearConnections = () => invoke<null>("history_clear_connections");
+/** Write the connection log as JSON lines to `path` (a download on the web); returns the count. */
+export const historyConnectionsExport = (path: string) =>
+  invoke<number>("history_connections_export", { path });
 
 /** Directory listing as the session sees it (path completion). */
 export const terminalListDir = (id: Uuid, cwd: string | null, path: string) =>

@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -98,6 +99,9 @@ import dev.labdex.labterm.ui.components.HostAvatar
 import dev.labdex.labterm.ui.components.IconPickerSheet
 import dev.labdex.labterm.ui.components.IconCatalog
 import dev.labdex.labterm.ui.components.SectionLabel
+import dev.labdex.labterm.ui.components.IconTile
+import dev.labdex.labterm.core.HistoryItem
+import dev.labdex.labterm.ui.connections.historySubtitle
 import dev.labdex.labterm.ui.components.SegmentedLabel
 import dev.labdex.labterm.ui.components.SwitchRow
 import dev.labdex.labterm.ui.keychain.KeyTextArea
@@ -651,6 +655,8 @@ private fun HostForm(
             Spacer(Modifier.height(12.dp))
             SectionCard { ConnectionSection(state, draft, vm, rememberVpnNetworks(repo, draft.vaultId)) }
         }
+
+        draft.id?.let { id -> RecentConnections(repo, id) }
 
 
         Row(
@@ -1807,6 +1813,31 @@ private fun ExtraAddressRows(value: List<String>, onChange: (List<String>) -> Un
         TextButton(onClick = { onChange(value + "") }) {
             Icon(Icons.Filled.Add, contentDescription = null)
             Text(stringResource(R.string.add_address))
+        }
+    }
+}
+
+/** The host's last connection attempts with their path, timing and failure reason. */
+@Composable
+private fun RecentConnections(repo: VaultRepository, hostId: String) {
+    val revision by repo.revision.collectAsStateWithLifecycle()
+    var items by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+    LaunchedEffect(revision, hostId) {
+        items = runCatching { repo.read { history(500u) } }.getOrDefault(emptyList())
+            .filter { it.hostId == hostId }
+            .take(10)
+    }
+    if (items.isEmpty()) return
+    SectionLabel(stringResource(R.string.recent_connections))
+    SectionCard {
+        items.forEachIndexed { i, h ->
+            if (i > 0) RowDivider()
+            ListRow(
+                title = h.label.ifBlank { h.target },
+                subtitle = historySubtitle(h),
+                leading = { IconTile(Icons.Filled.History) },
+                titleColor = if (h.error != null || h.failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

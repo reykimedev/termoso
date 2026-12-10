@@ -515,6 +515,17 @@ pub async fn history_connections(
         .connections_by_vault(limit.unwrap_or(50).clamp(1, 1000))?)
 }
 
+/// Write the connection log as JSON lines (oldest first, metadata only:
+/// no session content, secrets or key material) to `path`, which the user
+/// picked in the save dialog. Returns how many records were written.
+#[tauri::command]
+pub async fn history_connections_export(state: State<'_, AppState>, path: String) -> Result<usize> {
+    let text = state.store()?.connections_jsonl()?;
+    std::fs::write(&path, &text)
+        .map_err(|e| crate::error::DesktopError::new("io", e.to_string()))?;
+    Ok(text.lines().count())
+}
+
 /// Record a command line the user ran in a session. Called by the terminal
 /// when the shell's OSC 133 markers delimit a finished command; only the
 /// command text is stored (encrypted at rest), never the output.

@@ -224,6 +224,7 @@ pub fn run() {
             commands::tag_delete,
             commands::tags_merge,
             commands::history_connections,
+            commands::history_connections_export,
             commands::history_commands,
             commands::history_record_command,
             commands::history_delete,
