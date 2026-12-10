@@ -1520,21 +1520,60 @@ async fn run(
         }
     }
 
-    let connect = connect_resolved(&inner.conn, &settings, target.clone(), resolved.as_ref());
-    let (client, jumps) = tokio::select! {
-        r = connect => match r {
-            Ok(c) => c,
-            Err(e) => {
-                let e = inner.conn.map_error(e);
-                finish(Some(e.to_string()));
-                set_state(&inner, SessionState::Failed { kind: e.kind(), message: e.to_string() });
+    // "Wake before connecting": send the packet, then retry while the host
+    // doesn't answer yet (see labterm_client::wol).
+    let wake = resolved
+        .as_ref()
+        .and_then(|r| {
+            labterm_client::wol::plan(&inner.store, r.host.id)
+                .ok()
+                .flatten()
+        })
+        .filter(|p| p.before_connect);
+    if let Some(plan) = &wake {
+        let waking = ConnectStage::ConnectingTo {
+            target: "Wake-on-LAN".into(),
+        };
+        set_state(&inner, SessionState::connecting(waking, None));
+        if let Err(e) = send_wake(&inner, &settings, plan).await {
+            tracing::info!("wake before connecting: {e}");
+        }
+    }
+    let deadline = Instant::now() + labterm_client::wol::WAKE_WAIT;
+    let (client, jumps) = loop {
+        let connect = connect_resolved(&inner.conn, &settings, target.clone(), resolved.as_ref());
+        tokio::select! {
+            r = connect => match r {
+                Ok(c) => break c,
+                Err(e) => {
+                    let e = inner.conn.map_error(e);
+                    if wake.is_some()
+                        && labterm_client::wol::retryable(&e.kind(), &e.to_string())
+                        && Instant::now() + labterm_client::wol::RETRY_EVERY < deadline
+                    {
+                        let waiting = ConnectStage::ConnectingTo {
+                            target: "Wake-on-LAN: waiting for the host to start".into(),
+                        };
+                        set_state(&inner, SessionState::connecting(waiting, None));
+                        tokio::select! {
+                            _ = tokio::time::sleep(labterm_client::wol::RETRY_EVERY) => continue,
+                            _ = inner.closed.notified() => {
+                                finish(Some("cancelled".into()));
+                                set_state(&inner, SessionState::Closed { reason: None });
+                                return;
+                            }
+                        }
+                    }
+                    finish(Some(e.to_string()));
+                    set_state(&inner, SessionState::Failed { kind: e.kind(), message: e.to_string() });
+                    return;
+                }
+            },
+            _ = inner.closed.notified() => {
+                finish(Some("cancelled".into()));
+                set_state(&inner, SessionState::Closed { reason: None });
                 return;
             }
-        },
-        _ = inner.closed.notified() => {
-            finish(Some("cancelled".into()));
-            set_state(&inner, SessionState::Closed { reason: None });
-            return;
         }
     };
 
@@ -1621,6 +1660,36 @@ async fn run(
     }
     inner.finish_recording();
     set_state(&inner, SessionState::Closed { reason });
+}
+
+/// Send `plan`'s magic packet: from this phone, or over SSH from its "wake
+/// through" host (prompts for that host go to this session's listener).
+async fn send_wake(
+    inner: &Inner,
+    settings: &MobileSettings,
+    plan: &labterm_client::wol::WakePlan,
+) -> Result<()> {
+    let Some(via) = plan.via_host_id else {
+        plan.send_local().await?;
+        return Ok(());
+    };
+    let resolved = inner.store.resolve_host_to_connect(via, None)?;
+    let target = crate::app::ssh_target(&resolved);
+    let (client, jumps) = connect_resolved(&inner.conn, settings, target, Some(&resolved)).await?;
+    let out = client.exec(&plan.remote_command()?, None).await;
+    let _ = client.disconnect().await;
+    for j in jumps.into_iter().rev() {
+        let _ = j.disconnect().await;
+    }
+    let out = out?;
+    if out.exit_code.is_some_and(|c| c != 0) {
+        return Err(MobileError::invalid(format!(
+            "sending the Wake-on-LAN packet from {} failed: {}",
+            resolved.host.data.label,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(())
 }
 
 /// Recording metadata for the connection `row`, sized to the current view.

@@ -43,5 +43,6 @@ pub mod webitems;
 pub mod weblinks;
 #[cfg(feature = "webproxy")]
 pub mod webproxy;
+pub mod wol;
 
 pub use error::{ClientError, Result};

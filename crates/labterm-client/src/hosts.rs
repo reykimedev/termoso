@@ -93,6 +93,9 @@ pub struct HostCard {
     /// "Open RDP").
     #[serde(default)]
     pub rdp_port: Option<u16>,
+    /// The host has a MAC address: its menus offer "Wake".
+    #[serde(default)]
+    pub wake: bool,
     pub dirty: bool,
 }
 
@@ -223,6 +226,24 @@ pub struct WebForm {
     /// SSH host that connects on to this host's address.
     #[serde(default)]
     pub via_host_id: Option<Uuid>,
+}
+
+/// A host's Wake-on-LAN settings in the editor (with `mac_address`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WolForm {
+    /// Broadcast address (`192.0.2.255`); empty = 255.255.255.255.
+    #[serde(default)]
+    pub broadcast: Option<String>,
+    /// UDP port; empty = 9 and 7.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// SSH host to send the packet from.
+    #[serde(default)]
+    pub via_host_id: Option<Uuid>,
+    /// Wake the host before connecting, then retry until it answers.
+    #[serde(default)]
+    pub before_connect: bool,
 }
 
 /// A host's RDP section in the editor.
@@ -423,6 +444,9 @@ pub struct HostForm {
     /// MAC address for Wake-on-LAN.
     #[serde(default)]
     pub mac_address: Option<String>,
+    /// Wake-on-LAN settings besides the MAC.
+    #[serde(default)]
+    pub wol: Option<WolForm>,
     /// Telnet section, when the host is also (or only) reachable over Telnet.
     #[serde(default)]
     pub telnet: Option<TelnetForm>,
@@ -1271,6 +1295,35 @@ pub struct TagInfo {
     pub priority: i32,
 }
 
+/// The stored Wake-on-LAN settings for the form's, or none when they say
+/// nothing beyond the defaults.
+fn clean_wol(
+    w: Option<&WolForm>,
+    host_id: Option<Uuid>,
+) -> Result<Option<labterm_core::model::HostWol>> {
+    let Some(w) = w else {
+        return Ok(None);
+    };
+    let broadcast =
+        labterm_core::wol::parse_broadcast(w.broadcast.as_deref())?.map(|ip| ip.to_string());
+    if w.port == Some(0) {
+        return Err(labterm_core::error::CoreError::Invalid("Wake-on-LAN port 0".into()).into());
+    }
+    if w.via_host_id.is_some() && w.via_host_id == host_id {
+        return Err(labterm_core::error::CoreError::Invalid(
+            "a host can't wake itself: pick another host to send the packet from".into(),
+        )
+        .into());
+    }
+    let out = labterm_core::model::HostWol {
+        broadcast,
+        port: w.port,
+        via_host_id: w.via_host_id,
+        before_connect: w.before_connect,
+    };
+    Ok((out != labterm_core::model::HostWol::default()).then_some(out))
+}
+
 /// Newest connection per saved host.
 fn last_connections(store: &Store) -> Result<HashMap<Uuid, OffsetDateTime>> {
     let mut out = HashMap::new();
@@ -1465,6 +1518,11 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             web_via,
             docker: h.data.docker.is_some(),
             rdp_port,
+            wake: h
+                .data
+                .mac_address
+                .as_deref()
+                .is_some_and(|m| !m.trim().is_empty()),
             dirty: h.dirty,
         });
     }
@@ -1818,6 +1876,12 @@ pub fn form(store: &Store, id: Uuid) -> Result<HostForm> {
         notes: host.data.notes,
         os_name: host.data.os_name,
         mac_address: host.data.mac_address,
+        wol: host.data.wol.as_ref().map(|w| WolForm {
+            broadcast: w.broadcast.clone(),
+            port: w.port,
+            via_host_id: w.via_host_id,
+            before_connect: w.before_connect,
+        }),
         icon: host.data.icon,
         color: host.data.color,
         ip_version: ip_version_of(&host.data.ip_version),
@@ -2377,6 +2441,10 @@ pub fn save(store: &Store, f: &HostForm) -> Result<HostCard> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    if let Some(mac) = &host.mac_address {
+        labterm_core::wol::parse_mac(mac)?;
+    }
+    host.wol = clean_wol(f.wol.as_ref(), f.id)?;
     host.icon = clean_icon(&f.icon)?;
     host.color = clean_color(f.color.clone())?;
     host.backspace = clean_scheme(&f.backspace);
@@ -3604,6 +3672,7 @@ mod tests {
             proxy_id: None,
             gateway_id: None,
             mac_address: None,
+            wol: None,
             telnet: None,
             webdav: None,
             s3: None,

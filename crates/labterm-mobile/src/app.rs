@@ -3379,13 +3379,58 @@ impl LabtermApp {
             QuietLaunch {
                 store: self.store.clone(),
                 secrets: self.secrets.clone(),
-                snippet_id: parse_id(&id)?,
+                job: crate::quiet::QuietJob::Snippet {
+                    id: parse_id(&id)?,
+                    vars,
+                },
                 host_ids: crate::quiet::parse_ids(&host_ids)?,
-                vars,
                 settings: MobileSettings::load(&self.store)?,
                 listener,
             },
         )
+    }
+
+    /// Wake a saved host whose Wake-on-LAN settings name a host to send the
+    /// packet from: runs the send command there like a quiet run (prompts
+    /// and the result come through `listener`). Hosts that wake from this
+    /// phone use [`Self::wake_saved_host`].
+    pub fn start_host_wake(
+        &self,
+        host_id: String,
+        listener: Arc<dyn QuietRunListener>,
+    ) -> Result<Arc<QuietRun>> {
+        let id = parse_id(&host_id)?;
+        let plan = labterm_client::wol::plan(&self.store, id)?
+            .ok_or_else(|| MobileError::invalid("this host has no MAC address for Wake-on-LAN"))?;
+        let via = plan
+            .via_host_id
+            .ok_or_else(|| MobileError::invalid("this host wakes from this device"))?;
+        let vault_id = self
+            .store
+            .require::<labterm_core::model::Host>(via)?
+            .vault_id;
+        QuietRun::launch(
+            RUNTIME.handle().clone(),
+            QuietLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                job: crate::quiet::QuietJob::Command {
+                    command: plan.remote_command()?,
+                    vault_id,
+                },
+                host_ids: vec![via],
+                settings: MobileSettings::load(&self.store)?,
+                listener,
+            },
+        )
+    }
+
+    /// Wake a saved host from this phone with its stored broadcast address
+    /// and port. Returns how many packets went out.
+    pub fn wake_saved_host(&self, host_id: String) -> Result<u32> {
+        let plan = labterm_client::wol::plan(&self.store, parse_id(&host_id)?)?
+            .ok_or_else(|| MobileError::invalid("this host has no MAC address for Wake-on-LAN"))?;
+        Ok(RUNTIME.block_on(plan.send_local())? as u32)
     }
 
     /// Type a snippet into the given live sessions.

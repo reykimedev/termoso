@@ -16,6 +16,9 @@ mod sftp;
 mod transport;
 mod webauthn;
 mod webauthn_sig;
+/// Wake-on-LAN values and command: the same file labterm-core uses.
+#[path = "../../labterm-core/src/wol_command.rs"]
+mod wol_command;
 
 // Linked for its exports: labterm-wasm's OPAQUE, key and entity functions end up in this module.
 use labterm_wasm as _;

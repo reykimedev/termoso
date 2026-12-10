@@ -581,7 +581,7 @@ pub async fn open<R: Runtime>(
 
     state.prompts.set_unattended(id, unattended);
     let result = tokio::select! {
-        r = connect(&app, id, &target, size) => r,
+        r = connect_waking(&app, id, &target, size) => r,
         _ = cancel.cancelled() => Err(CoreError::Cancelled.into()),
     };
     state.prompts.set_unattended(id, false);
@@ -811,6 +811,96 @@ pub async fn close<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Result<()> {
         crate::presence::refresh(app);
     }
     Ok(())
+}
+
+/// [`connect`], but for a saved host with "wake before connecting": send the
+/// Wake-on-LAN packet first, then try again every few seconds while the
+/// host doesn't answer yet, until [`labterm_client::wol::WAKE_WAIT`] passes.
+async fn connect_waking<R: Runtime>(
+    app: &AppHandle<R>,
+    id: Uuid,
+    target: &OpenTarget,
+    size: TermSize,
+) -> Result<Opened> {
+    let plan = match target {
+        OpenTarget::Host { host_id, .. } => app
+            .state::<AppState>()
+            .store()
+            .ok()
+            .and_then(|s| labterm_client::wol::plan(&s, *host_id).ok().flatten())
+            .filter(|p| p.before_connect),
+        _ => None,
+    };
+    let Some(plan) = plan else {
+        return connect(app, id, target, size).await;
+    };
+    let progress = |via: String| {
+        let _ = app.emit(
+            SESSION_EVENT,
+            SessionEvent::Progress {
+                id,
+                hop: None,
+                phase: ConnectPhase::Connecting { via },
+            },
+        );
+    };
+    progress("Wake-on-LAN".into());
+    if let Err(e) = send_wake(app, &plan).await {
+        // Still try: the host may be awake already.
+        let _ = app.emit(
+            SESSION_EVENT,
+            SessionEvent::Notice {
+                id,
+                message: format!("Wake-on-LAN failed: {}", e.message),
+            },
+        );
+    }
+    let deadline = std::time::Instant::now() + labterm_client::wol::WAKE_WAIT;
+    loop {
+        match connect(app, id, target, size).await {
+            Err(e)
+                if labterm_client::wol::retryable(e.kind, &e.message)
+                    && std::time::Instant::now() + labterm_client::wol::RETRY_EVERY < deadline =>
+            {
+                progress("Wake-on-LAN: waiting for the host to start".into());
+                tokio::time::sleep(labterm_client::wol::RETRY_EVERY).await;
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Send `plan`'s magic packet: from this device, or over SSH from its
+/// "wake through" host. Returns a line for the user.
+pub async fn send_wake<R: Runtime>(
+    app: &AppHandle<R>,
+    plan: &labterm_client::wol::WakePlan,
+) -> Result<String> {
+    match plan.via_host_id {
+        None => {
+            let n = plan.send_local().await?;
+            Ok(format!(
+                "Sent {n} Wake-on-LAN packet{}",
+                if n == 1 { "" } else { "s" }
+            ))
+        }
+        Some(via) => {
+            let command = plan.remote_command()?;
+            let conn = connect_host(app, Uuid::new_v4(), via, None).await?;
+            let out = conn.client.exec(&command, None).await;
+            let label = conn.label.clone();
+            conn.close().await;
+            let out = out?;
+            if out.exit_code.is_some_and(|c| c != 0) {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(DesktopError::new(
+                    "wol",
+                    format!("Sending the Wake-on-LAN packet from {label} failed: {err}"),
+                ));
+            }
+            Ok(format!("Sent the Wake-on-LAN packet from {label}"))
+        }
+    }
 }
 
 /// Close every terminal session and abort every pending connection.
