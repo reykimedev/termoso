@@ -1106,15 +1106,17 @@ impl LabtermApp {
         crate::netbird::sign_in_only(&self.store, &vault_id)
     }
 
-    /// The NetBird network to sign in to before this host can connect, if
-    /// any (no setup key and this device has not joined it yet).
+    /// The VPN network to sign in to before this host can connect, if any:
+    /// this device never joined it, or its login expired and could not
+    /// renew itself. Starts the network on the way (blocks while it does),
+    /// so call it off the main thread.
     pub fn host_transport_sign_in(
         &self,
         host_id: String,
         vault_id: String,
     ) -> Result<Option<crate::TransportItem>> {
         let resolved = self.resolve_host_in(&host_id, &vault_id)?;
-        Ok(crate::netbird::needs_sign_in(&self.store, &resolved))
+        RUNTIME.block_on(crate::netbird::prepare(&self.store, &resolved))
     }
 
     /// Start signing in to a VPN network, then call

@@ -65,10 +65,7 @@ impl Inner {
             .connect(&cfg.database_url)
             .await
             .context("connecting to PostgreSQL")?;
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .context("running migrations")?;
+        crate::migrate::run(&db).await?;
 
         let cache = Cache::connect(&cfg.redis_url, &cfg.redis_prefix)
             .await

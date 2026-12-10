@@ -27,6 +27,7 @@ pub mod jobs;
 pub mod live;
 pub mod mail;
 pub mod metrics;
+pub mod migrate;
 pub mod openapi;
 pub mod policy;
 pub mod presence;

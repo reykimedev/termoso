@@ -21,13 +21,21 @@ import (
 //
 //export tnb_dial
 func tnb_dial(h C.uintptr_t, host *C.char, port C.int, timeoutMs C.int, errOut **C.char) C.int {
+	return tnb_dial_family(h, host, port, timeoutMs, C.int(famAuto), errOut)
+}
+
+// tnb_dial_family is tnb_dial with the host's IP version setting (see
+// family): which address families a name may use, and which goes first.
+//
+//export tnb_dial_family
+func tnb_dial_family(h C.uintptr_t, host *C.char, port C.int, timeoutMs C.int, fam C.int, errOut **C.char) C.int {
 	*errOut = nil
 	n, ok := lookup(h)
 	if !ok {
 		*errOut = cstr("node is not running")
 		return -1
 	}
-	remote, err := dialRemote(n, C.GoString(host), int(port), int(timeoutMs))
+	remote, err := dialRemote(n, C.GoString(host), int(port), int(timeoutMs), family(fam))
 	if err != nil {
 		*errOut = cstr(err.Error())
 		return -1

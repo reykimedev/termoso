@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use ed25519_dalek::SigningKey;
 use futures_util::{SinkExt, StreamExt};
-use labterm_relay_proto::{Claims, TICKET_VERSION};
+use labterm_relay_proto::{Claims, MAX_TICKET_IPS, TICKET_VERSION};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -117,13 +117,67 @@ async fn metrics(State(r): State<Arc<Relay>>) -> String {
 pub struct TicketRequest {
     pub host: String,
     pub port: u16,
+    /// The host's IP version setting: "" or "auto", "prefer4", "prefer6", "4", "6".
+    /// Optional, so clients that don't send it keep working.
+    #[serde(default, rename = "ipVersion")]
+    pub ip_version: Option<String>,
+}
+
+/// Which address families to use and which goes first, from the host's IP version setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    /// IPv6 first, then IPv4 (RFC 8305).
+    Auto,
+    Prefer4,
+    Prefer6,
+    Only4,
+    Only6,
+}
+
+impl Family {
+    /// None for anything but the five known spellings.
+    pub fn parse(s: Option<&str>) -> Option<Family> {
+        Some(match s.unwrap_or("") {
+            "" | "auto" => Family::Auto,
+            "prefer4" => Family::Prefer4,
+            "prefer6" => Family::Prefer6,
+            "4" => Family::Only4,
+            "6" => Family::Only6,
+            _ => return None,
+        })
+    }
+
+    /// Drops the family the setting excludes and interleaves the rest, preferred family first,
+    /// so a dead family costs one attempt delay and not the whole dial timeout.
+    pub fn arrange(self, addrs: &[IpAddr]) -> Vec<IpAddr> {
+        let (v4, v6): (Vec<IpAddr>, Vec<IpAddr>) = addrs.iter().partition(|a| a.is_ipv4());
+        let (first, second) = match self {
+            Family::Only4 => (v4, vec![]),
+            Family::Only6 => (v6, vec![]),
+            Family::Prefer4 => (v4, v6),
+            Family::Auto | Family::Prefer6 => (v6, v4),
+        };
+        let mut out = Vec::with_capacity(first.len() + second.len());
+        let (mut a, mut b) = (first.into_iter(), second.into_iter());
+        loop {
+            match (a.next(), b.next()) {
+                (None, None) => break,
+                (x, y) => out.extend(x.into_iter().chain(y)),
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketResponse {
     pub ticket: String,
+    /// The first address in dial order; kept for older clients.
     pub ip: IpAddr,
+    /// Every address the ticket allows, in dial order.
+    #[serde(default)]
+    pub ips: Vec<IpAddr>,
     pub port: u16,
     pub expires_in: u64,
 }
@@ -186,14 +240,16 @@ async fn issue_ticket(
         deny("request");
         return fail(StatusCode::BAD_REQUEST, "request", "expected {host, port}");
     };
-    if !valid_host(&req.host) || req.port == 0 {
+    let family = Family::parse(req.ip_version.as_deref());
+    if !valid_host(&req.host) || req.port == 0 || family.is_none() {
         deny("request");
         return fail(
             StatusCode::BAD_REQUEST,
             "request",
-            "not a valid host or port",
+            "not a valid host, port or IP version",
         );
     }
+    let family = family.unwrap_or(Family::Auto);
     if !r.take_rate(&who.sub).await {
         deny("rate");
         tracing::info!(target: "audit", event = "ticket.denied", reason = "rate", sub = %who.sub, user = %who.name);
@@ -223,20 +279,24 @@ async fn issue_ticket(
             format!("cannot resolve {}", req.host),
         );
     }
+    // Every allowed address goes on the ticket, so the connect step can fall back between them.
     let mut verdict = Verdict::NotListed;
-    let mut chosen = None;
+    let mut allowed: Vec<IpAddr> = vec![];
     for a in &addrs {
         match r.allowlist.check(a.ip(), a.port(), &who.groups) {
             Verdict::Allowed => {
-                chosen = Some(*a);
-                break;
+                if !allowed.contains(&a.ip()) {
+                    allowed.push(a.ip());
+                }
             }
             Verdict::Denied => verdict = Verdict::Denied,
             Verdict::NotListed => {}
         }
     }
+    let mut ips = family.arrange(&allowed);
+    ips.truncate(MAX_TICKET_IPS);
     let target = format!("{}:{}", req.host, req.port);
-    let Some(addr) = chosen else {
+    let Some(&first) = ips.first() else {
         let reason = if verdict == Verdict::Denied {
             "denied"
         } else {
@@ -257,8 +317,8 @@ async fn issue_ticket(
         sub: who.sub.clone(),
         groups: who.groups.clone(),
         target: target.clone(),
-        ip: addr.ip(),
-        port: addr.port(),
+        ips: ips.clone(),
+        port: req.port,
         origin: origin.clone(),
         exp: now() + r.limits.ticket_seconds,
         jti: random_id(),
@@ -266,11 +326,12 @@ async fn issue_ticket(
     let ticket = labterm_relay_proto::sign(&r.key, &claims);
     r.metrics.tickets_issued.fetch_add(1, Ordering::Relaxed);
     tracing::info!(target: "audit", event = "ticket.issued", sub = %who.sub, user = %who.name,
-        groups = ?who.groups, %target, ip = %addr.ip(), port = addr.port(), %origin);
+        groups = ?who.groups, %target, ips = ?ips, port = req.port, %origin);
     Json(TicketResponse {
         ticket,
-        ip: addr.ip(),
-        port: addr.port(),
+        ip: first,
+        ips,
+        port: req.port,
         expires_in: r.limits.ticket_seconds,
     })
     .into_response()
@@ -373,8 +434,13 @@ async fn connect(
         tracing::info!(target: "audit", event = "connect.denied", reason = "reused", sub = %claims.sub);
         return fail(StatusCode::FORBIDDEN, "ticket", "ticket was already used");
     }
-    // Checked again: a ticket must never outlive a rule that allowed it.
-    if r.allowlist.check(claims.ip, claims.port, &claims.groups) != Verdict::Allowed {
+    // Checked again: a ticket must never outlive a rule that allowed it. Addresses a rule no
+    // longer allows are dropped; the rest stay in their order.
+    let mut claims = claims;
+    claims
+        .ips
+        .retain(|ip| r.allowlist.check(*ip, claims.port, &claims.groups) == Verdict::Allowed);
+    if claims.ips.is_empty() {
         r.metrics.connect_denied("not_allowed");
         return fail(
             StatusCode::FORBIDDEN,
@@ -416,19 +482,21 @@ async fn close(
 async fn pipe(r: Arc<Relay>, c: Claims, socket: WebSocket, limits: Limits) {
     let started = std::time::Instant::now();
     let (mut ws_tx, mut ws_rx) = socket.split();
-    let addr = SocketAddr::new(c.ip, c.port);
-    let tcp = match tokio::time::timeout(limits.dial_timeout, tokio::net::TcpStream::connect(addr))
-        .await
-    {
+    let addrs: Vec<SocketAddr> = c
+        .ips
+        .iter()
+        .map(|ip| SocketAddr::new(*ip, c.port))
+        .collect();
+    let (tcp, addr) = match tokio::time::timeout(limits.dial_timeout, dial_any(&addrs)).await {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => {
-            tracing::info!(target: "audit", event = "connect.failed", sub = %c.sub, target = %c.target, ip = %c.ip, port = c.port, error = %e);
+            tracing::info!(target: "audit", event = "connect.failed", sub = %c.sub, target = %c.target, ips = ?c.ips, port = c.port, error = %e);
             r.metrics.connect_denied("dial");
             close(&mut ws_tx, 1011, "cannot connect to the host").await;
             return;
         }
         Err(_) => {
-            tracing::info!(target: "audit", event = "connect.failed", sub = %c.sub, target = %c.target, ip = %c.ip, port = c.port, error = "timeout");
+            tracing::info!(target: "audit", event = "connect.failed", sub = %c.sub, target = %c.target, ips = ?c.ips, port = c.port, error = "timeout");
             r.metrics.connect_denied("dial");
             close(&mut ws_tx, 1011, "the host did not answer").await;
             return;
@@ -437,7 +505,7 @@ async fn pipe(r: Arc<Relay>, c: Claims, socket: WebSocket, limits: Limits) {
     let _ = tcp.set_nodelay(true);
     r.metrics.connections.fetch_add(1, Ordering::Relaxed);
     tracing::info!(target: "audit", event = "connect.open", sub = %c.sub, groups = ?c.groups, target = %c.target,
-        ip = %c.ip, port = c.port, origin = %c.origin);
+        ip = %addr.ip(), port = c.port, origin = %c.origin);
 
     let (mut tcp_r, mut tcp_w) = tcp.into_split();
     let mut buf = vec![0u8; 32 * 1024];
@@ -489,13 +557,110 @@ async fn pipe(r: Arc<Relay>, c: Claims, socket: WebSocket, limits: Limits) {
     let _ = tcp_w.shutdown().await;
     r.metrics.bytes_up.fetch_add(up, Ordering::Relaxed);
     r.metrics.bytes_down.fetch_add(down, Ordering::Relaxed);
-    tracing::info!(target: "audit", event = "connect.close", sub = %c.sub, target = %c.target, ip = %c.ip,
+    tracing::info!(target: "audit", event = "connect.close", sub = %c.sub, target = %c.target, ip = %addr.ip(),
         port = c.port, reason, bytes_up = up, bytes_down = down, seconds = started.elapsed().as_secs());
+}
+
+/// How long one address gets before the next one starts as well (RFC 8305).
+const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+
+/// Dials the addresses in order, Happy Eyeballs style: the next one starts when the one before
+/// fails or after [`ATTEMPT_DELAY`], the first to connect wins and the rest are dropped.
+/// The caller bounds the whole race with the dial timeout.
+async fn dial_any(addrs: &[SocketAddr]) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    let mut set = tokio::task::JoinSet::new();
+    let mut next = 0;
+    let mut last = None;
+    loop {
+        if let Some(&a) = addrs.get(next) {
+            next += 1;
+            set.spawn(async move { (a, tokio::net::TcpStream::connect(a).await) });
+        }
+        let delay = tokio::time::sleep(ATTEMPT_DELAY);
+        tokio::pin!(delay);
+        loop {
+            if set.is_empty() {
+                if next < addrs.len() {
+                    break;
+                }
+                return Err(last.unwrap_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address to dial")
+                }));
+            }
+            tokio::select! {
+                Some(done) = set.join_next() => match done {
+                    // Dropping the set aborts the attempts still running.
+                    Ok((a, Ok(s))) => return Ok((s, a)),
+                    Ok((_, Err(e))) => {
+                        last = Some(e);
+                        if next < addrs.len() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        if next < addrs.len() {
+                            break;
+                        }
+                    }
+                },
+                _ = &mut delay, if next < addrs.len() => break,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn family_arranges_and_filters() {
+        let ips: Vec<IpAddr> = ["192.0.2.1", "192.0.2.2", "2001:db8::1"]
+            .iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let s = |v: Vec<IpAddr>| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            s(Family::Auto.arrange(&ips)),
+            ["2001:db8::1", "192.0.2.1", "192.0.2.2"]
+        );
+        assert_eq!(
+            s(Family::Prefer4.arrange(&ips)),
+            ["192.0.2.1", "2001:db8::1", "192.0.2.2"]
+        );
+        assert_eq!(s(Family::Only4.arrange(&ips)), ["192.0.2.1", "192.0.2.2"]);
+        assert_eq!(s(Family::Only6.arrange(&ips)), ["2001:db8::1"]);
+        for (raw, f) in [
+            (None, Family::Auto),
+            (Some("auto"), Family::Auto),
+            (Some(""), Family::Auto),
+            (Some("prefer6"), Family::Prefer6),
+            (Some("4"), Family::Only4),
+        ] {
+            assert_eq!(Family::parse(raw), Some(f));
+        }
+        for bad in ["ipv4", "v6", "4 ", "x"] {
+            assert_eq!(Family::parse(Some(bad)), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dial_any_falls_back_past_a_refused_address() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let good = listener.local_addr().unwrap();
+        // A port nothing listens on: bind, note it, close.
+        let dead = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap()
+        };
+        let started = std::time::Instant::now();
+        let (_s, won) = dial_any(&[dead, good]).await.unwrap();
+        assert_eq!(won, good);
+        // A refused address starts the next one at once, not after the attempt delay.
+        assert!(started.elapsed() < ATTEMPT_DELAY);
+        assert!(dial_any(&[dead]).await.is_err());
+        assert!(dial_any(&[]).await.is_err());
+    }
 
     #[test]
     fn host_names() {

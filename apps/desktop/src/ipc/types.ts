@@ -3437,6 +3437,9 @@ export interface VpnNetwork {
   signedIn: boolean;
   /** The account this device signs in as (kept on this device only). */
   account: string | null;
+  /** The login renews by itself (saved refresh token); false = this device
+   *  signs in again when the server's login expiry runs out. */
+  renews: boolean;
   /** Try a host's LAN address directly first ("direct at home"). */
   directFirst: boolean;
   /** Seconds it stays up without a connection; null = the default

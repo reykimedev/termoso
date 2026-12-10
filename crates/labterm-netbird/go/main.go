@@ -240,12 +240,12 @@ func lookup(h C.uintptr_t) (*node, bool) {
 
 // dialRemote opens host:port inside the node's network and tracks the
 // connection, so tnb_stop closes it.
-func dialRemote(n *node, host string, port int, timeoutMs int) (net.Conn, error) {
+func dialRemote(n *node, host string, port int, timeoutMs int, fam family) (net.Conn, error) {
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(withFamily(context.Background(), fam), timeout)
 	defer cancel()
 	remote, err := n.client.Dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {

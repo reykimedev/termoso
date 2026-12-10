@@ -347,6 +347,8 @@ pub fn link_target(
                     dials.push(Arc::new(SshDial::through(c.clone(), via, to)));
                 }
             }
+            // A web item has no host and so no IP version setting: Auto,
+            // both families raced, IPv6 first.
             _ => dials.push(Arc::new(DirectDial {
                 pin: None,
                 ip_version: Default::default(),
