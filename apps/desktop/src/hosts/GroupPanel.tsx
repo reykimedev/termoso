@@ -36,7 +36,6 @@ import { useActiveVault } from "@/app/vault";
 import { sizes } from "@/theme/theme";
 import { SshDefaultsSections } from "./SshDefaultsSections";
 import { CloudSyncSection } from "./CloudSyncSection";
-import { WebLinksSection } from "./WebLinksSection";
 import { IconPicker } from "./IconPicker";
 import { tr, trn } from "@/i18n";
 import { inheritedSource } from "./inheritedSource";
@@ -293,11 +292,6 @@ function GroupEditor({
         />
 
         {groupId && <MyCredentialsSection vaultId={vaultId} scope="group" targetId={groupId} />}
-
-        <WebLinksSection
-          owner={groupId ? { kind: "group", id: groupId } : null}
-          readOnly={readOnly}
-        />
 
         {node && <CloudSyncSection group={node} readOnly={readOnly} />}
       </Box>

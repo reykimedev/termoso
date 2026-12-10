@@ -137,7 +137,8 @@ fun ClusterScreen(
     clusterId: String,
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
-    onOpenGrafana: (hostId: String, scheme: String, port: UShort) -> Unit = { _, _, _ -> },
+    /** A web link item's id, or (before links were items) a host's link by scheme and port. */
+    onOpenGrafana: (webLinkId: String?, hostId: String?, scheme: String, port: UShort) -> Unit = { _, _, _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val bridge = remember(clusterId) { ClusterBridge() }
@@ -251,8 +252,8 @@ fun ClusterScreen(
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
                         }
                         val g = cluster
-                        if (g?.grafanaHostId != null && g.grafanaPort > 0u) {
-                            IconButton(onClick = { onOpenGrafana(g.grafanaHostId!!, g.grafanaScheme, g.grafanaPort) }) {
+                        if (g != null && (g.grafanaWebLinkId != null || (g.grafanaHostId != null && g.grafanaPort > 0u))) {
+                            IconButton(onClick = { onOpenGrafana(g.grafanaWebLinkId, g.grafanaHostId, g.grafanaScheme, g.grafanaPort) }) {
                                 Icon(Icons.Filled.Insights, contentDescription = stringResource(R.string.cluster_open_grafana))
                             }
                         }

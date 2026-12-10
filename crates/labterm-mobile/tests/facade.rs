@@ -658,6 +658,7 @@ fn keychain_and_identities() {
     let ident = app
         .save_identity(IdentityDraft {
             is_admin: None,
+            per_member: None,
             id: None,
             vault_id: vault.clone(),
             label: "deploy".into(),
@@ -703,6 +704,7 @@ fn sshid_identity_and_signed_out_view() {
     let ident = app
         .save_identity(IdentityDraft {
             is_admin: None,
+            per_member: None,
             id: None,
             vault_id: vault.clone(),
             label: "me".into(),

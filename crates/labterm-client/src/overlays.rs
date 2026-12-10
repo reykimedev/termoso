@@ -170,6 +170,45 @@ pub fn for_target(
         }))
 }
 
+/// The team's member credential a connect is waiting for, so the client
+/// can offer to link one of the member's own credentials to it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlinkedCredential {
+    /// The member credential (team vault).
+    pub id: Uuid,
+    pub vault_id: Uuid,
+    pub label: String,
+    /// An admin login: only admin credentials can be linked to it.
+    pub is_admin: bool,
+}
+
+/// The member credential connecting to `host_id` (as admin when `admin`)
+/// still needs a link for, or `None` when nothing is missing.
+pub fn unlinked_for_host(
+    store: &Store,
+    host_id: Uuid,
+    admin: bool,
+) -> Result<Option<UnlinkedCredential>> {
+    let resolved = if admin {
+        store.resolve_host_to_connect_as_admin(host_id, None)
+    } else {
+        store.resolve_host_to_connect(host_id, None)
+    };
+    match resolved {
+        Err(labterm_core::error::CoreError::CredentialNotLinked { identity_id, .. }) => {
+            let i = store.require::<Identity>(identity_id)?;
+            Ok(Some(UnlinkedCredential {
+                id: i.id,
+                vault_id: i.vault_id,
+                label: i.data.label,
+                is_admin: i.data.is_admin,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Whether an identity can be used where only keys are allowed.
 fn key_based(i: &Identity) -> bool {
     i.ssh_key_id.is_some() || i.ssh_certificate_id.is_some() || i.ssh_id
@@ -629,5 +668,72 @@ mod tests {
         // Linking again replaces the link instead of stacking.
         let again = save(&s, &link(member, mine)).unwrap();
         assert_eq!(again.id, c.id);
+    }
+
+    #[test]
+    fn connect_names_the_member_credential_still_to_link() {
+        let (s, team, personal, _, _) = setup();
+        let member = s
+            .insert(
+                team,
+                &Identity {
+                    label: "Ops login".into(),
+                    per_member: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cfg = s
+            .insert(
+                team,
+                &SshConfig {
+                    identity_id: Some(member),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let host = s
+            .insert(
+                team,
+                &Host {
+                    label: "web".into(),
+                    address: "web.example.com".into(),
+                    ssh_config_id: Some(cfg),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let missing = unlinked_for_host(&s, host, false).unwrap().unwrap();
+        assert_eq!(missing.id, member);
+        assert_eq!(missing.vault_id, team);
+        assert_eq!(missing.label, "Ops login");
+        assert!(!missing.is_admin);
+        let key = s
+            .insert(
+                personal,
+                &SshKey {
+                    label: "k".into(),
+                    private_key: "PRIVATE".into(),
+                    key_type: "ed25519".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mine = s
+            .insert(
+                personal,
+                &Identity {
+                    label: "mine".into(),
+                    ssh_key_id: Some(key),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        save(
+            &s,
+            &form(personal, team, OVERLAY_SCOPE_CREDENTIAL, Some(member), mine),
+        )
+        .unwrap();
+        assert_eq!(unlinked_for_host(&s, host, false).unwrap(), None);
     }
 }

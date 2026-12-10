@@ -343,6 +343,7 @@ struct ClusterEditorView: View {
             alertmanager: alertmanager.trimmingCharacters(in: .whitespaces),
             victorialogs: victorialogs.trimmingCharacters(in: .whitespaces),
             // Grafana is not edited here: send back what the cluster has.
+            grafanaWebLinkId: c?.grafanaWebLinkId,
             grafanaHostId: c?.grafanaHostId,
             grafanaScheme: c?.grafanaScheme ?? "",
             grafanaPort: c?.grafanaPort ?? 0

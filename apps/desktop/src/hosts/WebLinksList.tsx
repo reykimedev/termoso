@@ -1,105 +1,194 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Box,
+  Button,
+  IconButton,
   List,
   ListItemButton,
   ListItemIcon,
   ListItemText,
   ListSubheader,
+  Stack,
+  Tooltip,
 } from "@mui/material";
 import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
+import AddRoundedIcon from "@mui/icons-material/AddRounded";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import * as ipc from "@/ipc/commands";
+import { useGroups } from "@/ipc/hooks";
+import type { Uuid, WebItemCard } from "@/ipc/types";
 import { EmptyState } from "@/components/EmptyState";
-import type { HostCard, WebLinkView } from "@/ipc/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Loading } from "@/components/ui";
+import { toast } from "@/components/Snackbar";
 import { tr } from "@/i18n";
-import { HostAvatar } from "./HostAvatar";
-import { openWebLink } from "./open";
+import { openWebItem } from "./open";
+import { WebItemEditDialog, webItemsKey } from "./WebItemEditDialog";
 
-interface Row {
-  host: HostCard;
-  link: WebLinkView;
-}
-
-/** How a link is reached, shown next to its URL. */
-function way(h: HostCard, l: WebLinkView): string | null {
-  if (h.webVia) return tr("via {host}", { host: h.webVia });
-  if (l.viaSsh) return tr("through SSH");
-  return h.vpn?.label ?? null;
+/** How a link is reached: its routes in order. */
+function ways(w: WebItemCard): string {
+  return w.routes.map((r) => r.label).join(tr(", then "));
 }
 
 /**
- * The Hosts page's Web links view: the links of these hosts (own and
- * inherited) like bookmarks, grouped by host group; a click opens the tab.
- * `query` also matches a link's label and URL. Links are edited on their
- * host, group or tag.
+ * The Hosts page's Web links view: the vault's web link items under the open
+ * group (`groups`, null = all), tag- and text-filtered, grouped by group. A
+ * click opens the link in a tab.
  */
-export function WebLinksList({ hosts, query }: { hosts: HostCard[]; query: string }) {
+export function WebLinksList({
+  vaultId,
+  groups: scope,
+  groupId,
+  tagIds,
+  query,
+  readOnly,
+}: {
+  vaultId: Uuid | null;
+  /** Groups to show; null = the whole vault. */
+  groups: Set<Uuid> | null;
+  /** The open group, for new links. */
+  groupId: Uuid | null;
+  tagIds: Uuid[];
+  query: string;
+  readOnly: boolean;
+}) {
+  const qc = useQueryClient();
+  const items = useQuery({
+    queryKey: [...webItemsKey, vaultId],
+    queryFn: () => ipc.webItemsList(vaultId),
+  });
+  const groupList = useGroups(vaultId);
+  const [editing, setEditing] = useState<WebItemCard | null | undefined>(undefined);
+  const [deleting, setDeleting] = useState<WebItemCard | null>(null);
   const q = query.trim().toLowerCase();
-  const groups = useMemo(() => {
-    const rows: Row[] = hosts.flatMap((host) =>
-      (host.webLinks ?? []).map((link) => ({ host, link })),
+
+  const sections = useMemo(() => {
+    const label = new Map((groupList.data ?? []).map((g) => [g.id, g.label]));
+    const shown = (items.data ?? []).filter(
+      (w) =>
+        (!scope || (w.group_id !== null && scope.has(w.group_id))) &&
+        tagIds.every((t) => w.tag_ids.includes(t)) &&
+        (!q ||
+          [w.label, w.url, w.notes, ...w.routes.map((r) => r.label)]
+            .join(" ")
+            .toLowerCase()
+            .includes(q)),
     );
-    const hit = (r: Row) =>
-      !q ||
-      [r.host.label, r.host.address, r.link.label, r.link.url, ...r.host.groupPath, ...r.host.tags]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
-    const byGroup = new Map<string, Row[]>();
-    for (const r of rows.filter(hit)) {
-      const key = r.host.groupPath.join(" / ");
-      byGroup.set(key, [...(byGroup.get(key) ?? []), r]);
+    const byGroup = new Map<string, WebItemCard[]>();
+    for (const w of shown) {
+      const key = w.group_id ? (label.get(w.group_id) ?? "") : "";
+      byGroup.set(key, [...(byGroup.get(key) ?? []), w]);
     }
     return [...byGroup.entries()].sort(([a], [b]) =>
-      // Hosts without a group first, as on the Hosts page.
       a === "" ? -1 : b === "" ? 1 : a.localeCompare(b),
     );
-  }, [hosts, q]);
+  }, [items.data, groupList.data, scope, tagIds, q]);
 
-  if (groups.length === 0)
-    return (
-      <EmptyState
-        icon={<LanguageRoundedIcon />}
-        title={q ? tr("No web links match") : tr("No web links here yet")}
-        description={
-          q
-            ? undefined
-            : tr("Add web UIs on a host, group or tag under Web links, or add a web-only host.")
-        }
-      />
-    );
+  const remove = async () => {
+    if (!deleting) return;
+    try {
+      await ipc.webItemDelete(deleting.id);
+      await qc.invalidateQueries({ queryKey: webItemsKey });
+    } catch (e) {
+      toast(String(e), "error");
+    }
+    setDeleting(null);
+  };
+
   return (
     <Box>
-      {groups.map(([group, rows]) => (
-        <List
-          key={group}
-          dense
-          subheader={
-            <ListSubheader disableSticky sx={{ bgcolor: "transparent", px: 0 }}>
-              {group || tr("No group")}
-            </ListSubheader>
+      {!readOnly && (
+        <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+          <Button
+            startIcon={<AddRoundedIcon />}
+            variant="contained"
+            onClick={() => setEditing(null)}
+          >
+            {tr("New web link")}
+          </Button>
+        </Stack>
+      )}
+      {items.isLoading ? (
+        <Loading />
+      ) : sections.length === 0 ? (
+        <EmptyState
+          icon={<LanguageRoundedIcon />}
+          title={q ? tr("No web links match") : tr("No web links here yet")}
+          description={
+            q
+              ? undefined
+              : tr(
+                  "Add the web UIs you use: an address and how to reach it, directly, over a VPN network or through one of your SSH hosts.",
+                )
           }
-        >
-          {rows.map(({ host, link }) => {
-            const via = way(host, link);
-            return (
-              <ListItemButton
-                key={`${host.id}-${link.scheme}-${link.port}`}
-                onClick={() => openWebLink(host, link)}
-                sx={{ borderRadius: 1 }}
-              >
+        />
+      ) : (
+        sections.map(([group, rows]) => (
+          <List
+            key={group}
+            dense
+            subheader={
+              <ListSubheader disableSticky sx={{ bgcolor: "transparent", px: 0 }}>
+                {group || tr("No group")}
+              </ListSubheader>
+            }
+          >
+            {rows.map((w) => (
+              <ListItemButton key={w.id} onClick={() => openWebItem(w)} sx={{ borderRadius: 1 }}>
                 <ListItemIcon sx={{ minWidth: 44 }}>
-                  <HostAvatar host={host} size={32} />
+                  <LanguageRoundedIcon />
                 </ListItemIcon>
                 <ListItemText
-                  primary={`${host.label || host.address} · ${link.label}`}
-                  secondary={via ? `${link.url} · ${via}` : link.url}
+                  primary={w.label}
+                  secondary={`${w.url} · ${ways(w)}`}
                   slotProps={{ secondary: { noWrap: true } }}
                 />
+                {!readOnly && (
+                  <>
+                    <Tooltip title={tr("Edit")}>
+                      <IconButton
+                        size="small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditing(w);
+                        }}
+                      >
+                        <EditOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title={tr("Delete")}>
+                      <IconButton
+                        size="small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleting(w);
+                        }}
+                      >
+                        <DeleteOutlineRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </>
+                )}
               </ListItemButton>
-            );
-          })}
-        </List>
-      ))}
+            ))}
+          </List>
+        ))
+      )}
+      {editing !== undefined && (
+        <WebItemEditDialog item={editing} groupId={groupId} onClose={() => setEditing(undefined)} />
+      )}
+      <ConfirmDialog
+        open={!!deleting}
+        title={tr("Delete web link?")}
+        danger
+        confirmLabel={tr("Delete")}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => void remove()}
+      >
+        {tr("{name} is removed from the vault.", { name: deleting?.label ?? "" })}
+      </ConfirmDialog>
     </Box>
   );
 }

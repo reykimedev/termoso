@@ -10,8 +10,11 @@ The API Bridge is a small container you run **in your own infrastructure**. It h
 
 ## Setting it up
 
-1. In the cabinet, open **API Bridge → New bridge**, name it and pick the vaults it may write to. The key pair is generated in your browser and each vault key is sealed to it there.
-2. Download the credentials file. It is shown **once** and contains the bridge's private key and token.
+1. In the cabinet, open **API Bridge → New bridge**, name it and pick the vaults it may write to. The key pairs (X25519, and ML-KEM-1024 for vaults with CNSA 2.0 keys) are generated in your browser and each vault key is sealed to them there.
+2. Download the credentials file. It is shown **once** and contains the bridge's private keys and token.
+
+> [!NOTE]
+> Bridges made before CNSA 2.0 keys (credentials file version 1) keep working for vaults with classic keys, but cannot get vaults that use CNSA 2.0 keys. The cabinet marks them **Classic keys only**; make a new bridge to replace one.
 3. Run the container next to your automation:
 
 ```bash

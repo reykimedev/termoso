@@ -53,6 +53,10 @@ pub struct ClusterCard {
 /// A host's web link that opens Grafana (the in-app browser reaches it like any web link).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrafanaLink {
+    /// The web link item that opens Grafana.
+    #[serde(default)]
+    pub web_link_id: Option<Uuid>,
+    /// Before links were items: the host whose web link opens it.
     pub host_id: Option<Uuid>,
     /// `https` or `http`.
     pub scheme: String,
@@ -161,7 +165,14 @@ fn card(store: &Store, e: &Entity<Cluster>) -> ClusterCard {
             .iter()
             .find(|t| t.kind == CLUSTER_TOOL_GRAFANA && !t.off)
             .and_then(|t| {
+                if t.web_link_id.is_some() {
+                    return Some(GrafanaLink {
+                        web_link_id: t.web_link_id,
+                        ..GrafanaLink::default()
+                    });
+                }
                 Some(GrafanaLink {
+                    web_link_id: None,
                     host_id: Some(t.host_id?),
                     scheme: if t.link_scheme.is_empty() {
                         "https".into()
@@ -323,7 +334,13 @@ fn apply(d: &mut Cluster, f: &ClusterForm) -> Result<()> {
     }
     if let Some(g) = &f.grafana {
         d.tools.retain(|x| x.kind != CLUSTER_TOOL_GRAFANA);
-        if let Some(host_id) = g.host_id {
+        if let Some(id) = g.web_link_id {
+            d.tools.push(ClusterTool {
+                kind: CLUSTER_TOOL_GRAFANA.into(),
+                web_link_id: Some(id),
+                ..Default::default()
+            });
+        } else if let Some(host_id) = g.host_id {
             d.tools.push(ClusterTool {
                 kind: CLUSTER_TOOL_GRAFANA.into(),
                 host_id: Some(host_id),
@@ -1162,6 +1179,7 @@ mod tests {
             alertmanager: Some("https://monitoring/kps-alertmanager:http-web/am/".into()),
             victorialogs: Some("off".into()),
             grafana: Some(GrafanaLink {
+                web_link_id: None,
                 host_id: Some(host),
                 scheme: "https".into(),
                 port: 3000,
