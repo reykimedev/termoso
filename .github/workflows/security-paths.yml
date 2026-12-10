@@ -1,0 +1,54 @@
+# Pull requests that touch the crypto core, vault key handling or the SAML verifier need a person's
+# review before they merge (docs/SECURITY_REVIEW.md). This check stays red until the maintainer adds
+# the `security-reviewed` label, so auto-merge can't land such a change on its own. Agents never add
+# that label.
+name: Security review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    name: security review for sensitive paths
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    steps:
+      - name: Check the changed files
+        # No checkout: this job only reads PR metadata, never PR code.
+        run: |
+          set -euo pipefail
+          # Keep in step with docs/SECURITY_REVIEW.md and .github/CODEOWNERS.
+          pattern='^(crates/labterm-crypto/|crates/labterm-server/src/saml/|crates/labterm-core/src/account\.rs$|crates/labterm-core/src/vault_seal\.rs$|crates/labterm-core/src/store/collections\.rs$|fuzz/fuzz_targets/saml_)'
+          files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=1" --jq '.[].filename')
+          page=2
+          while batch=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename') && [ -n "$batch" ]; do
+            files="$files"$'\n'"$batch"
+            page=$((page + 1))
+          done
+          hits=$(printf '%s\n' "$files" | grep -E "$pattern" || true)
+          if [ -z "$hits" ]; then
+            echo "No security-sensitive paths changed."
+            exit 0
+          fi
+          echo "Security-sensitive paths changed:"
+          printf '%s\n' "$hits" | sed 's/^/  /'
+          if printf '%s' "$LABELS" | jq -e 'index("security-reviewed") != null' >/dev/null; then
+            echo "Labelled security-reviewed."
+            exit 0
+          fi
+          echo "::error::This PR changes security-sensitive code. The maintainer reviews it and adds the 'security-reviewed' label (docs/SECURITY_REVIEW.md)."
+          exit 1
