@@ -94,7 +94,7 @@ export const sizes = {
   tile: 40,
   tileSmall: 32,
   sidebar: 216,
-  /** Icon-only sidebar next to terminals. */
+  /** Icon-only (collapsed) sidebar. */
   sidebarStrip: 52,
   panel: 440,
   topbar: 44,

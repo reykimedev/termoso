@@ -105,7 +105,7 @@ export const COMMANDS: Command[] = [
   // Navigation
   {
     id: "nav.toggleSidebar",
-    title: msg("Expand or collapse the sidebar next to terminals"),
+    title: msg("Expand or collapse the sidebar"),
     group: "Navigation",
     keywords: "sidebar navigation strip icons",
     keys: ["ctrl+shift+b"],
