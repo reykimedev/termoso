@@ -15,7 +15,7 @@ OPAQUE and Argon2id. This page does, and lists the HKDF-SHA-256 derivations stil
 | Local password wrap (`labterm-core/src/secrets.rs`) | Argon2id + `kdf::password_key` | Same as above |
 | Labterm Web lock (`labterm-web-wasm/src/lock.rs`) | Argon2id | Same |
 | Portable backups (`labterm-client` and `labterm-web-wasm` `backup.rs`) | Argon2id, header `kdf = "argon2id"` | Same |
-| Recovery KEK, local database key, unlock-factor KEK | HKDF-SHA-256 labels in `kdf.rs` | SHA-256 |
+| Recovery KEK, unlock-factor KEK, recovery verifier | HKDF-SHA-256 labels in `kdf.rs` | SHA-256 |
 | Vault lock KEK | HKDF-SHA-256 | Covered by #336 step 6 |
 
 ## What the standards say
@@ -89,11 +89,22 @@ write only the new one, re-wrap on the next unlock. Old backup files stay readab
 
 ### 4. The other HKDF-SHA-256 labels
 
-Recovery KEK, local database key and unlock-factor KEK move to HKDF-SHA-384 with `labterm/v2/`
-labels when the thing they wrap is next written: a new recovery key, a new local database key at
-unlock, a re-enrolled unlock factor. The unlock factors' own secrets (Windows Hello signature,
-FIDO2 `hmac-secret`) are fixed by the authenticator and stay outside CNSA, like passkeys in
+Recovery KEK and unlock-factor KEK move to HKDF-SHA-384 with `labterm/v2/` labels
+(`kdf::LabelV2`, `labterm/v2/recovery-kek` and `labterm/v2/unlock-factor-kek`, empty salt, the
+same context as before) when the thing they wrap is next written: a new recovery key, a
+re-enrolled unlock factor. The unlock factors' own secrets (Windows Hello signature, FIDO2
+`hmac-secret`) are fixed by the authenticator and stay outside CNSA, like passkeys in
 [CNSA2.md](CNSA2.md#what-labterm-can-and-cannot-claim).
+
+- Every envelope is already v2 (AES-256-GCM) since CNSA step 4, so the envelope does not say which
+  label made its key. Readers (`RecoveryKey::unwrap_account`, `unlock_with_recovery` in
+  labterm-wasm, `secrets::factors`) try the v2 key, then the v1 one; the AEAD tag decides.
+- Readers ship first (#401). Writers move one release later, like the other steps.
+- The local database key needs nothing: it is a random key wrapped by the password
+  (`master.pw`, step 2) or an unlock factor. `Label::LocalDatabase` is not used anywhere.
+- The recovery verifier stays HKDF-SHA256 for now: the server keeps only `blake3(verifier)`, so
+  moving it needs a second hash per account. It proves the phrase to the server and wraps
+  nothing.
 
 ## Compatibility period
 
