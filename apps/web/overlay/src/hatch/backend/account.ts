@@ -650,6 +650,15 @@ export async function refreshVaults(): Promise<void> {
   // As labterm-core's reencrypt_vault: after a rotation every row is pushed again under the new
   // key, so the server stops holding rows that only the old key opens.
   for (const e of Object.values(st.entities)) if (rotated.has(e.vaultId)) e.dirty = true;
+  // As labterm-core: our personal vault never goes on the server's word alone (unpushed edits,
+  // and the server could offer a vault of its own instead). It goes once another personal vault
+  // opened with a key our account sealed (a new account after starting over).
+  const newPersonal = next.some(
+    (v) => v.kind === "personal" && v.key && v.key_self && old.get(v.id)?.kind !== "personal",
+  );
+  for (const prev of old.values())
+    if (prev.kind === "personal" && !newPersonal && !next.some((v) => v.id === prev.id))
+      next.push(prev);
   const gone = new Set([...old.keys()].filter((id) => !next.some((v) => v.id === id)));
   for (const [id, e] of Object.entries(st.entities)) if (gone.has(e.vaultId)) drop(id);
   if (next.some((v) => v.kind === "personal"))
