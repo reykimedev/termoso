@@ -165,7 +165,8 @@ import { openHostAsAdmin, openRdp, openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
 
-const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
+// Labterm Web can't read Labdex yet (no CORS on Labdex's API). Not `IS_WEB`: the web build patch imports that name here.
+const LAB_VIEW = import.meta.env.VITE_LABTERM_WEB !== "1";
 
 type Panel =
   | { mode: "closed" }
@@ -1174,7 +1175,7 @@ export function HostsPage() {
                   {tr("Clusters")}
                 </ToggleButton>
                 {/* Labterm Web can't read Labdex yet (no CORS on Labdex's API). */}
-                {!IS_WEB && (
+                {LAB_VIEW && (
                   <ToggleButton value="lab" sx={{ gap: 0.5, px: 1.25 }}>
                     <InventoryRoundedIcon sx={{ fontSize: 18 }} />
                     {tr("Lab")}
