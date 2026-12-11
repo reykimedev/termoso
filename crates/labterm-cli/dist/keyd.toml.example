@@ -1,0 +1,35 @@
+# /etc/labterm/keyd.toml: what labterm keyd may serve on this host, and to whom.
+# Root-owned, not group- or world-writable (keyd refuses it otherwise). It only
+# narrows what the vault allows: an item without a rule here is never served.
+# Full reference: docs/KEYD.md in the Labterm repository
+
+[keyd]
+# runtime_dir = "/run/labterm/keyd"      # sockets and status.json (RuntimeDirectory=)
+# socket_mode = 0o660                    # callers join the labterm-keyd group
+# state_dir = "/var/lib/labterm/keyd"    # enrolment and vault mirror
+# deny_file = "/etc/labterm/keyd.deny"   # while it exists keyd serves nothing
+# refresh_seconds = 60
+
+# An SSH key, through agent.sock (SSH_AUTH_SOCK=/run/labterm/keyd/agent.sock).
+# A caller passes when its unit is in `units` or its user is in `uids`.
+#[[key]]
+#item = "automation-ecdsa-p384"
+#units = ["ansible-pull.service"]
+#uids = ["sv-ansible"]
+#hosts = "pins"                 # or ["SHA256:..."]; always also pinned
+#unbound = false                # true allows signing that is not an SSH sign-in
+#max_signs_per_minute = 60
+
+# A secret, through LoadCredential=NAME:/run/labterm/keyd/cred.sock or
+# `labterm secret get NAME`.
+#[[secret]]
+#item = "gitsync-token"
+#units = ["gitsync.service"]
+#max_reads_per_minute = 60
+
+# An age identity for SOPS, through age-plugin-labterm. Write the identity
+# line with `age-plugin-labterm identity sops-age > /etc/labterm/sops-age.txt`
+# and point SOPS_AGE_KEY_FILE at it. An item is either a [[secret]] or an [[age]].
+#[[age]]
+#item = "sops-age"
+#uids = ["sv-ansible"]

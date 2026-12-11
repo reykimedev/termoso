@@ -1,0 +1,64 @@
+# labterm keyd: vault keys and secrets for this automation host (docs/KEYD.md).
+# Installed by the labterm-keyd package. Change it with `systemctl edit
+# labterm-keyd`, not here.
+#
+# The enrolment is loaded by a drop-in that `labterm keyd enrol` asks for:
+#   /etc/systemd/system/labterm-keyd.service.d/enrolment.conf
+#   [Service]
+#   LoadCredentialEncrypted=enrolment:/var/lib/labterm/keyd/enrolment.cred
+# (the package ships it as /usr/share/labterm-keyd/enrolment.conf). Without
+# it keyd starts not enrolled and serves nothing.
+
+[Unit]
+Description=Labterm keyd (vault keys and secrets for this host)
+Documentation=https://github.com/reykimedev/termoso/blob/main/docs/KEYD.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/labterm keyd --config /etc/labterm/keyd.toml
+Restart=on-failure
+RestartSec=5s
+
+User=labterm-keyd
+Group=labterm-keyd
+# Sockets are 0660 (socket_mode): callers join the labterm-keyd group.
+RuntimeDirectory=labterm/keyd
+RuntimeDirectoryMode=0750
+# /var/lib/labterm/keyd comes from tmpfiles.d, not StateDirectory=: systemd
+# would chown the root-owned enrolment.cred and enrolment.recovery in it.
+ReadWritePaths=/var/lib/labterm/keyd
+UMask=0077
+
+# Key material in memory: no core dumps, no swap-in by debuggers.
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# keyd reads /proc/<pid>/cgroup of its callers to learn their unit, so no
+# ProtectProc=invisible and no ProcSubset=pid.
+# Unix sockets for callers and journald; TCP for the Labterm server.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

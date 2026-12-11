@@ -45,7 +45,8 @@ pub struct KeydSection {
     /// File mode of the agent socket. Never open to other users.
     #[serde(default = "d_mode")]
     pub socket_mode: u32,
-    /// Directory for the enrolment (systemd's `StateDirectory=labterm/keyd`).
+    /// Directory for the enrolment and vault mirror (tmpfiles.d makes it,
+    /// owned by keyd; not `StateDirectory=`, which would chown the sealed files).
     #[serde(default = "d_state")]
     pub state_dir: PathBuf,
     /// While this file exists keyd serves no keys (the local kill switch).
@@ -248,6 +249,28 @@ mod tests {
             age.age_socket(),
             PathBuf::from("/run/labterm/keyd/age.sock")
         );
+    }
+
+    /// The example the package ships parses as it is, and with every
+    /// rule switched on.
+    #[test]
+    fn packaged_example_parses() {
+        let text = include_str!("../dist/keyd.toml.example");
+        let cfg = parse(text).unwrap();
+        assert_eq!(cfg.keyd, KeydSection::default());
+        assert!(cfg.key.is_empty() && cfg.secret.is_empty() && cfg.age.is_empty());
+
+        let on: String = text
+            .lines()
+            .map(|l| match l.strip_prefix('#') {
+                Some(rest) if rest.starts_with("[[") || rest.contains(" = ") => rest,
+                _ => l,
+            })
+            .flat_map(|l| [l, "\n"])
+            .collect();
+        let cfg = parse(&on).unwrap();
+        assert_eq!(cfg.keyd, KeydSection::default());
+        assert_eq!((cfg.key.len(), cfg.secret.len(), cfg.age.len()), (1, 1, 1));
     }
 
     #[cfg(unix)]
