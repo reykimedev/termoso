@@ -1,13 +1,21 @@
 # The labterm-keyd .deb (docs/KEYD.md, "Install") for amd64 and arm64. Called by devel-keyd.yml
 # for every main commit that changes keyd, and by release.yml for a tag; it only builds and
-# uploads the packages as the artifact `keyd-deb-<arch>`, the caller publishes them.
+# uploads the packages as the artifact `keyd-deb-<arch>`, the caller publishes them. Pull
+# requests that change the package or this workflow run it too, so packaging breaks before merge.
 #
 # Built on Ubuntu 22.04 runners, like the desktop bundles: glibc 2.35 there, so the package
-# installs on Debian 12 (2.36) and Ubuntu 22.04 or newer. A newer runner would raise the
-# package's libc6 dependency; the check below fails the build if that happens.
+# installs on Debian 12 (glibc 2.36, systemd 252) and Ubuntu 24.04 or newer. A newer runner would
+# raise the package's libc6 dependency; the check below fails the build if that happens. Ubuntu
+# 22.04 itself can't run keyd (systemd 249, no systemd-creds), so the install test runs in a
+# Debian 12 container.
 name: keyd deb
 
 on:
+  pull_request:
+    paths:
+      - crates/labterm-cli/Cargo.toml
+      - crates/labterm-cli/dist/**
+      - .github/workflows/keyd-deb.yml
   workflow_call:
     inputs:
       ref:
@@ -43,6 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Empty on pull_request: the PR's merge commit.
           ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
@@ -72,13 +81,18 @@ jobs:
                    ./usr/share/labterm-keyd/keyd.toml.example ./usr/share/labterm-keyd/enrolment.conf; do
             dpkg-deb -c "$deb" | awk '{print $6}' | grep -qx "$f" || { echo "::error::$deb lacks $f"; exit 1; }
           done
-          # Install it here: user, directories, and the program runs.
-          sudo apt-get install -y "./$deb"
-          id labterm-keyd
-          sudo systemd-tmpfiles --create labterm-keyd.conf
-          stat -c '%U:%G %a %n' /var/lib/labterm/keyd | tee /dev/stderr | grep -qx 'labterm-keyd:labterm-keyd 750 /var/lib/labterm/keyd'
-          labterm --version
-          systemd-analyze verify /usr/lib/systemd/system/labterm-keyd.service
+          # Install it on the oldest system it is for: user, directories, and the program runs.
+          docker run --rm -v "$PWD/target/debian:/debs:ro" -e DEB="/debs/$(basename "$deb")" debian:12 bash -euo pipefail -c '
+            apt-get update -qq
+            apt-get install -y -qq "$DEB" > /dev/null
+            id labterm-keyd
+            systemd-tmpfiles --create labterm-keyd.conf
+            stat -c "%U:%G %a %n" /var/lib/labterm/keyd
+            [ "$(stat -c "%U:%G %a" /var/lib/labterm/keyd)" = "labterm-keyd:labterm-keyd 750" ]
+            labterm --version
+            { age-plugin-labterm 2>&1 || true; } | grep -q "age-plugin-labterm identity NAME"
+            systemd-analyze verify /usr/lib/systemd/system/labterm-keyd.service
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keyd-deb-${{ matrix.arch }}
