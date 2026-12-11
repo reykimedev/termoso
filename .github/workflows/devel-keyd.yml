@@ -1,0 +1,131 @@
+# Devel for labterm keyd: after CI passed on a push to main, builds the labterm-keyd .deb for
+# amd64 and arm64 (keyd-deb.yml) and publishes the prerelease `devel-<build>-keyd`, when the
+# commit or any commit since this workflow's last successful run changed what keyd is made of;
+# see `paths` below. Stable packages come with the release tag (release.yml).
+#
+# The package version is X.Y.(Z+1)~dev.<build>: apt sorts it after the last release and before
+# the next one. `<build>` is CI's run number, shared by all clients. One run at a time.
+name: Devel (keyd)
+# devel-plan reads the commit of the last successful run from this title.
+run-name: keyd devel build for ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devel-keyd
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: build number + changes
+    # Only a passing CI run of a push to main (or of a manual CI run on main) in this repository.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+      number: ${{ steps.plan.outputs.number }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          filter: blob:none
+      - id: plan
+        uses: ./.github/actions/devel-plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          # labterm-cli, the crates it links and the build.
+          paths: '^(crates/labterm-(cli|core|bridge|client|crypto|proto)/|crates/sshplug-|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/(devel-keyd|keyd-deb)\.yml$|\.github/actions/devel-plan/)'
+      - id: v
+        env:
+          DESKTOP_VERSION: ${{ steps.plan.outputs.desktop_version }}
+        run: echo "version=${DESKTOP_VERSION/-dev./~dev.}" | tee -a "$GITHUB_OUTPUT"
+
+  deb:
+    name: deb
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/keyd-deb.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      deb-version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    name: publish devel release (keyd)
+    needs: [plan, deb]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      BUILD: ${{ needs.plan.outputs.number }}
+      TAG: devel-${{ needs.plan.outputs.number }}-keyd
+      VERSION: ${{ needs.plan.outputs.version }}
+      COMMIT: ${{ needs.plan.outputs.sha }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: keyd-deb-*
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd out
+          for a in amd64 arm64; do
+            test -f "labterm-keyd_${VERSION}-1_$a.deb" || { echo "::error::missing labterm-keyd_${VERSION}-1_$a.deb"; ls -l; exit 1; }
+          done
+          sha256sum -- *.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*.deb
+      - name: Are this commit's workflows still main's?
+        id: fresh
+        uses: ./.github/actions/devel-fresh
+        with:
+          commit: ${{ needs.plan.outputs.sha }}
+      - name: Create the devel release
+        if: steps.fresh.outputs.publish == 'true'
+        run: |
+          {
+            echo "labterm-keyd $VERSION build $BUILD from commit \`$COMMIT\` on main, for Debian 12,"
+            echo "Ubuntu 22.04 and newer (amd64, arm64)."
+            echo
+            echo "For testing, not for production. Install with \`sudo apt install ./labterm-keyd_*.deb\`;"
+            echo "setup is in docs/KEYD.md (\"Install\"). Verify a download with"
+            echo "\`sha256sum -c SHA256SUMS.txt\` and \`gh attestation verify <file> -R $REPO\`."
+            echo
+            echo '```'
+            cat out/SHA256SUMS.txt
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" --prerelease --latest=false --target "$COMMIT" \
+            --title "Labterm devel $BUILD (keyd)" --notes-file notes.md \
+            out/*.deb out/SHA256SUMS.txt
+      - name: Keep the newest 10 keyd devel releases
+        if: steps.fresh.outputs.publish == 'true'
+        uses: ./.github/actions/devel-prune
+        with:
+          suffix: keyd
