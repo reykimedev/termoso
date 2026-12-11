@@ -85,12 +85,24 @@ func underDomain(name, domain string) bool {
 
 // pickServers returns the tunnel-reachable servers of the group that
 // answers name: the group with the longest matching domain, else the
-// primary groups. Names in the peer domain (peer names) and names whose
-// group has no server inside the tunnel get none: NetBird resolves those.
-// matched reports that a group covers name.
-func pickServers(name, peerDomain string, groups []nsGroup, tunnel []netip.Prefix) (servers []netip.AddrPort, matched bool) {
+// primary groups. Peer names and names whose group has no server inside
+// the tunnel get none: NetBird resolves those. matched reports that a group
+// covers name.
+//
+// The peer domain can be a parent of a nameserver group's domain (peers
+// under example.com, a home DNS for local.example.com). NetBird's own
+// client asks its peer zone first and goes on to the match domain when the
+// name is no peer, so here only actual peer names (peers, lowercased FQDNs
+// without the final dot) stay with NetBird. Other names in the peer domain
+// use a group only when one names a domain that covers them, never a
+// primary group, which NetBird doesn't ask for its own zone either.
+func pickServers(name, peerDomain string, peers map[string]bool, groups []nsGroup, tunnel []netip.Prefix) (servers []netip.AddrPort, matched bool) {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
-	if !strings.Contains(name, ".") || underDomain(name, peerDomain) {
+	if !strings.Contains(name, ".") {
+		return nil, false
+	}
+	inPeerZone := underDomain(name, peerDomain)
+	if inPeerZone && (peers[name] || name == strings.TrimSuffix(strings.ToLower(peerDomain), ".")) {
 		return nil, false
 	}
 	best, bestLen := -1, 0
@@ -104,7 +116,7 @@ func pickServers(name, peerDomain string, groups []nsGroup, tunnel []netip.Prefi
 	var chosen []nsGroup
 	if best >= 0 {
 		chosen = groups[best : best+1]
-	} else {
+	} else if !inPeerZone {
 		for _, g := range groups {
 			if len(g.Domains) == 0 {
 				chosen = append(chosen, g)
@@ -257,8 +269,12 @@ func tunnelServers(c *embed.Client, host string) nsPick {
 		groups = append(groups, nsGroup{Servers: g.Servers, Domains: g.Domains})
 	}
 	var connected, all [][]string
+	peers := map[string]bool{}
 	for i := range st.Peers {
 		p := &st.Peers[i]
+		if f := strings.TrimSuffix(strings.ToLower(p.FQDN), "."); f != "" {
+			peers[f] = true
+		}
 		row := []string{p.IP}
 		for r := range p.GetRoutes() {
 			row = append(row, r)
@@ -268,16 +284,19 @@ func tunnelServers(c *embed.Client, host string) nsPick {
 			connected = append(connected, row)
 		}
 	}
-	return pickFor(host, peerDomain(st.LocalPeerState.FQDN), st.LocalPeerState.IP, groups, connected, all)
+	if f := strings.TrimSuffix(strings.ToLower(st.LocalPeerState.FQDN), "."); f != "" {
+		peers[f] = true
+	}
+	return pickFor(host, peerDomain(st.LocalPeerState.FQDN), peers, st.LocalPeerState.IP, groups, connected, all)
 }
 
-// pickFor is [tunnelServers] without the client: connected and all are
-// peers as IP and routes (see [tunnelPrefixes]).
-func pickFor(host, domain, localIP string, groups []nsGroup, connected, all [][]string) nsPick {
+// pickFor is [tunnelServers] without the client: peers are the peer FQDNs,
+// connected and all are peers as IP and routes (see [tunnelPrefixes]).
+func pickFor(host, domain string, peers map[string]bool, localIP string, groups []nsGroup, connected, all [][]string) nsPick {
 	out := nsPick{groups: len(groups)}
-	out.servers, out.matched = pickServers(host, domain, groups, tunnelPrefixes(localIP, connected))
+	out.servers, out.matched = pickServers(host, domain, peers, groups, tunnelPrefixes(localIP, connected))
 	if out.matched && len(out.servers) == 0 {
-		out.pending, _ = pickServers(host, domain, groups, tunnelPrefixes(localIP, all))
+		out.pending, _ = pickServers(host, domain, peers, groups, tunnelPrefixes(localIP, all))
 	}
 	return out
 }
