@@ -232,8 +232,9 @@ through an SSH host, or a VPN network), like a cluster's API server.
 
 The tab reads every 30 seconds while visible. Labdex runs its drift checks on
 its own schedule; checks that only run by hand get a note that their result
-may be old. Labterm Web does not show the Lab view yet (Labdex's API sends no
-CORS headers); Android follows (#521).
+may be old. On Android the Hosts screen has a **Lab** tab with the same list
+and screen, read every 30 seconds while it is in front. Labterm Web does not
+show the Lab view yet (Labdex's API sends no CORS headers); iOS follows later.
 
 ## Trust
 
@@ -293,7 +294,8 @@ tab or locking the vault closes the connection.
 - Labdex: `labterm_dash::labdex` (requests, answers, rendering),
   `LabdexSource` in labterm-proto (kind `labdex`), `labterm_client::labdex`
   (list/save/delete; `read` with feature `dashboards`); desktop
-  `src-tauri/src/labdex.rs` and `src/dashboard/Labdex*.tsx`.
+  `src-tauri/src/labdex.rs` and `src/dashboard/Labdex*.tsx`; mobile
+  `labterm-mobile` `labdex` (`LabdexView`), Android `ui/clusters/Labdex*.kt`.
 - Resources: `labterm_dash::resources` (discovery, `Table` and kubectl text
   parsing, YAML with hidden Secret values), `labterm_client::clusters`
   `kinds_*`, `list_*`, `object_*`; desktop `cluster_kinds`, `cluster_list`,
