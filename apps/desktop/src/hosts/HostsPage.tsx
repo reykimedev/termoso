@@ -128,7 +128,9 @@ import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
 import { WebLinksList } from "./WebLinksList";
 import { ClustersList } from "@/dashboard/ClustersList";
+import { LabdexList } from "@/dashboard/LabdexList";
 import HubRoundedIcon from "@mui/icons-material/HubRounded";
+import InventoryRoundedIcon from "@mui/icons-material/InventoryRounded";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -162,6 +164,8 @@ import { focusFirstHostItem } from "./keyboardNav";
 import { openHostAsAdmin, openRdp, openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
+
+const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 type Panel =
   | { mode: "closed" }
@@ -297,7 +301,9 @@ export function HostsPage() {
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
   /** Hosts, or their web links like bookmarks (same group, search and tags). */
-  const [show, setShow] = useState<"hosts" | "web" | "clusters">("hosts");
+  const [show, setShow] = useState<"hosts" | "web" | "clusters" | "lab">("hosts");
+  // The Clusters and Lab views list their own items, with their own buttons.
+  const ownList = show === "clusters" || show === "lab";
   // Each group is its own page: opening one starts at the top, going back up to the parent
   // (back, breadcrumbs) lands where the parent was.
   const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${show}:${group ?? ""}`;
@@ -1101,20 +1107,22 @@ export function HostsPage() {
             placeholder={
               show === "clusters"
                 ? tr("Search clusters")
-                : groupId
-                  ? tr("Search this group, or type user@host:port and press Enter to connect")
-                  : tr(
-                      "Search hosts, or type user@host:port / ssh:// / telnet:// and press Enter to connect",
-                    )
+                : show === "lab"
+                  ? tr("Search Labdex sources")
+                  : groupId
+                    ? tr("Search this group, or type user@host:port and press Enter to connect")
+                    : tr(
+                        "Search hosts, or type user@host:port / ssh:// / telnet:// and press Enter to connect",
+                      )
             }
             value={search}
             onChange={updateSearch}
             onEnter={() => {
-              // Enter connects to hosts; in the Clusters view it only searches.
-              if (show !== "clusters") onSearchEnter();
+              // Enter connects to hosts; in the Clusters and Lab views it only searches.
+              if (!ownList) onSearchEnter();
             }}
           />
-          {show !== "clusters" && (
+          {!ownList && (
             <Tooltip
               title={
                 liveLink
@@ -1149,7 +1157,7 @@ export function HostsPage() {
               <ToggleButtonGroup
                 exclusive
                 value={show}
-                onChange={(_e, v: "hosts" | "web" | "clusters" | null) => {
+                onChange={(_e, v: "hosts" | "web" | "clusters" | "lab" | null) => {
                   if (v) setShow(v);
                 }}
               >
@@ -1165,6 +1173,13 @@ export function HostsPage() {
                   <HubRoundedIcon sx={{ fontSize: 18 }} />
                   {tr("Clusters")}
                 </ToggleButton>
+                {/* Labterm Web can't read Labdex yet (no CORS on Labdex's API). */}
+                {!IS_WEB && (
+                  <ToggleButton value="lab" sx={{ gap: 0.5, px: 1.25 }}>
+                    <InventoryRoundedIcon sx={{ fontSize: 18 }} />
+                    {tr("Lab")}
+                  </ToggleButton>
+                )}
               </ToggleButtonGroup>
               {show === "hosts" && (
                 <ToggleButtonGroup
@@ -1180,7 +1195,7 @@ export function HostsPage() {
                   </ToggleButton>
                 </ToggleButtonGroup>
               )}
-              {show !== "clusters" && (
+              {!ownList && (
                 <ToolIconButton
                   title={tr("Filter by tag")}
                   active={tagFilter.length > 0}
@@ -1189,7 +1204,7 @@ export function HostsPage() {
                   <SellOutlinedIcon fontSize="small" />
                 </ToolIconButton>
               )}
-              {show !== "clusters" && (
+              {!ownList && (
                 <Button
                   variant="text"
                   size="small"
@@ -1203,8 +1218,8 @@ export function HostsPage() {
             </>
           }
         >
-          {/* The Clusters view has its own "New cluster" and "Import kubeconfig". */}
-          {show !== "clusters" && (
+          {/* The Clusters and Lab views have their own "New" buttons. */}
+          {!ownList && (
             <SplitButton
               label={tr("New host")}
               icon={<AddRoundedIcon />}
@@ -1272,7 +1287,7 @@ export function HostsPage() {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
-        {show !== "clusters" && (
+        {!ownList && (
           <Box sx={{ px: 3, pt: 1.5, pb: 1 }}>
             {knownSuggestions.length > 0 && (
               <Box
@@ -1561,6 +1576,8 @@ export function HostsPage() {
             />
           ) : show === "clusters" ? (
             <ClustersList query={deferredSearch} vaultId={vaultId} />
+          ) : show === "lab" ? (
+            <LabdexList query={deferredSearch} vaultId={vaultId} />
           ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
             <EmptyState
               icon={<DnsRoundedIcon />}
