@@ -138,6 +138,8 @@ interface Plan {
   password?: string;
   /** Jump hosts, first hop first; each signs in with its own credentials and pins. */
   hops?: Plan[];
+  /** Name of the key or identity it signs in with, for the connection log. */
+  identity?: string | null;
 }
 
 const display = (p: Plan) => `${p.username}@${p.address}${p.port === 22 ? "" : `:${p.port}`}`;
@@ -178,6 +180,7 @@ function legPlan(r: Resolved, keepAlive: number): Plan {
     colorScheme: r.ssh.color_scheme ?? null,
     keepAlive: r.ssh.keep_alive_interval ?? keepAlive,
     keysOnly,
+    identity: r.key?.data.label ?? r.identity?.data.label ?? null,
     ...(r.identity?.data.password && !keysOnly ? { password: r.identity.data.password } : {}),
   };
 }
@@ -501,11 +504,12 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     );
   } catch (e) {
     debuglog.warn("ssh", `${targetStr()}: failed after ${since()} ms: ${debuglog.errorText(e)}`);
-    const entry = { host_id: plan.hostId, label: plan.label, target: targetStr(), protocol: "ssh" };
+    const entry = { ...logEntry(plan, targetStr(), relayHost), connect_ms: since() };
     try {
       return await connectFailed(id, targetStr(), e);
     } catch (err) {
-      history.connected(entry, asDesktopError(err).message);
+      const d = asDesktopError(err);
+      history.connected(entry, { kind: d.kind, message: d.message });
       throw err;
     }
   }
@@ -515,10 +519,8 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     return;
   }
   sess.historyId = history.connected({
-    host_id: plan.hostId,
-    label: plan.label,
-    target: targetStr(),
-    protocol: "ssh",
+    ...logEntry(plan, targetStr(), relayHost),
+    connect_ms: since(),
   });
   sess.info = { ...sess.info, state: "connected" };
   sessionEvent({ type: "connected", id, info: sess.info });
@@ -528,6 +530,20 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     s().settings["hatch.lastConnected"] = { ...map, [plan.hostId]: new Date().toISOString() };
     changed();
   }
+}
+
+/** What the connection log keeps about an attempt: target, path and login, no secrets. */
+function logEntry(plan: Plan, target: string, relayHost: string) {
+  const hops = plan.hops ?? [];
+  return {
+    host_id: plan.hostId,
+    label: plan.label,
+    target,
+    protocol: "ssh",
+    path: hops.length ? "jump" : "relay",
+    via: hops.length ? hops.map((h) => h.label) : [relayHost],
+    identity: plan.identity ?? null,
+  };
 }
 
 function finish(id: Uuid) {

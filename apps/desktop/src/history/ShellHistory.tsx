@@ -20,7 +20,8 @@ import DataObjectRoundedIcon from "@mui/icons-material/DataObjectRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { CommandHistory, HistoryItem, Uuid } from "@/ipc/types";
+import { save as saveFile } from "@tauri-apps/plugin-dialog";
+import type { CommandHistory, ConnectionHistory, HistoryItem, Uuid } from "@/ipc/types";
 import { errorMessage } from "@/ipc/types";
 import * as ipc from "@/ipc/commands";
 import { keys, useCommandHistory, useHistory, useHosts } from "@/ipc/hooks";
@@ -31,7 +32,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { useSnackbar } from "@/components/Snackbar";
 import { Loading, SearchField, SidePanel } from "@/components/ui";
 import { copyText, dropHistoryCache, openTerminal } from "@/terminal/store";
-import { tr } from "@/i18n";
+import { tr, trn } from "@/i18n";
 
 export type HostFilter = { kind: "all" } | { kind: "local" } | { kind: "host"; id: Uuid };
 
@@ -346,6 +347,69 @@ export function CommandHistoryList({
   );
 }
 
+/** Why an attempt failed, from the fixed list in labterm-core (`failure_reason`). */
+export function failureLabel(reason: string): string {
+  switch (reason) {
+    case "dns":
+      return tr("Name not found");
+    case "refused":
+      return tr("Refused");
+    case "unreachable":
+      return tr("Unreachable");
+    case "timeout":
+      return tr("Timed out");
+    case "host_key":
+      return tr("Host key");
+    case "auth":
+      return tr("Sign-in refused");
+    case "vpn":
+      return tr("VPN");
+    case "closed":
+      return tr("Closed by server");
+    case "cancelled":
+      return tr("Cancelled");
+    default:
+      return tr("Failed");
+  }
+}
+
+/** "connected in 240 ms via VPN home": how the attempt went, for the list's second line. */
+export function routeText(c: ConnectionHistory): string {
+  const parts: string[] = [];
+  if (c.connect_ms != null)
+    parts.push(
+      c.failure
+        ? tr("failed after {ms} ms", { ms: String(c.connect_ms) })
+        : tr("connected in {ms} ms", { ms: String(c.connect_ms) }),
+    );
+  const via = (c.via ?? []).join(" → ");
+  switch (c.path) {
+    case "lan":
+      parts.push(tr("on the LAN"));
+      break;
+    case "vpn":
+      parts.push(via ? tr("via VPN {name}", { name: via }) : tr("via VPN"));
+      break;
+    case "jump":
+      parts.push(tr("via {hosts}", { hosts: via }));
+      break;
+    case "gateway":
+      parts.push(tr("via gateway"));
+      break;
+    case "proxy":
+      parts.push(tr("via proxy"));
+      break;
+    case "relay":
+      parts.push(via ? tr("via relay {name}", { name: via }) : tr("via relay"));
+      break;
+    case "direct":
+      parts.push(tr("direct"));
+      break;
+  }
+  if (c.identity) parts.push(tr("as {name}", { name: c.identity }));
+  return parts.join(" ");
+}
+
 /** Recent connections: when, where, how long, and why it failed. Click reopens the host. */
 export function ConnectionHistoryList({
   query,
@@ -361,6 +425,22 @@ export function ConnectionHistoryList({
   const qc = useQueryClient();
   const snackbar = useSnackbar();
   const [confirmClear, setConfirmClear] = useState(false);
+  const [failedOnly, setFailedOnly] = useState(false);
+  const exportLog = useMutation({
+    mutationFn: async () => {
+      const day = new Date().toISOString().slice(0, 10);
+      const path = await saveFile({
+        defaultPath: `labterm-connections-${day}.jsonl`,
+        filters: [{ name: tr("JSON lines"), extensions: ["jsonl"] }],
+      });
+      return path ? ipc.historyConnectionsExport(path) : null;
+    },
+    onSuccess: (n) => {
+      if (n !== null)
+        snackbar.notify(trn(n, "Exported {count} connection", "Exported {count} connections"));
+    },
+    onError: (e) => snackbar.error(errorMessage(e)),
+  });
   const clear = useMutation({
     mutationFn: () => ipc.historyClearConnections(),
     onSuccess: async () => {
@@ -374,12 +454,35 @@ export function ConnectionHistoryList({
   const items = scopedTo(history.data ?? [], vault.data).filter(
     (i) =>
       matchesHost(i.data.host_id, host) &&
+      (!failedOnly || !!i.data.failure || !!i.data.error) &&
       (!q || i.data.label.toLowerCase().includes(q) || i.data.target.toLowerCase().includes(q)),
   );
   return (
     <>
-      {!hideClear && (
-        <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+      <Stack direction="row" sx={{ justifyContent: "flex-end", gap: 0.5 }}>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={failedOnly ? "failed" : "all"}
+          onChange={(_, v: "all" | "failed" | null) => v && setFailedOnly(v === "failed")}
+          sx={{ mr: "auto" }}
+        >
+          <ToggleButton value="all">{tr("All")}</ToggleButton>
+          <ToggleButton value="failed">{tr("Failed")}</ToggleButton>
+        </ToggleButtonGroup>
+        <Tooltip title={tr("Save the connection log as JSON lines (no session content)")}>
+          <span>
+            <Button
+              size="small"
+              color="inherit"
+              disabled={(history.data ?? []).length === 0 || exportLog.isPending}
+              onClick={() => exportLog.mutate()}
+            >
+              {tr("Export")}
+            </Button>
+          </span>
+        </Tooltip>
+        {!hideClear && (
           <Button
             size="small"
             color="inherit"
@@ -388,8 +491,8 @@ export function ConnectionHistoryList({
           >
             {tr("Delete all")}
           </Button>
-        </Stack>
-      )}
+        )}
+      </Stack>
       {history.isPending ? (
         <Loading pt={4} />
       ) : history.error ? (
@@ -430,7 +533,17 @@ export function ConnectionHistoryList({
                 )}
                 <ListItemText
                   primary={item.data.label}
-                  secondary={`${item.data.target} · ${new Date(item.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · ${duration(item.data.duration_secs)}`}
+                  secondary={[
+                    item.data.target,
+                    new Date(item.created_at).toLocaleString([], {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    }),
+                    item.data.failure ? null : duration(item.data.duration_secs),
+                    routeText(item.data) || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                   slotProps={{
                     primary: { variant: "body2", noWrap: true, sx: { fontWeight: 600 } },
                   }}
@@ -438,8 +551,14 @@ export function ConnectionHistoryList({
                 <Chip
                   size="small"
                   variant="outlined"
-                  color={item.data.error ? "error" : "default"}
-                  label={item.data.error ? tr("Failed") : item.data.protocol.toUpperCase()}
+                  color={item.data.error || item.data.failure ? "error" : "default"}
+                  label={
+                    item.data.failure
+                      ? failureLabel(item.data.failure)
+                      : item.data.error
+                        ? tr("Failed")
+                        : item.data.protocol.toUpperCase()
+                  }
                 />
               </ListItemButton>
             </Tooltip>
