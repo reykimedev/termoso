@@ -1,0 +1,3 @@
+# The keyd service user. Members of the group may use keyd's sockets; the
+# [[key]], [[secret]] and [[age]] rules in keyd.toml still decide what they get.
+u labterm-keyd - "Labterm keyd" /var/lib/labterm/keyd /usr/sbin/nologin

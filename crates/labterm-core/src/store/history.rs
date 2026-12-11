@@ -23,8 +23,10 @@ pub struct CommandHistory {
     pub command: String,
 }
 
-/// A connection that was made.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// A connection attempt: one that was made, or one that failed before the
+/// session opened (`failure` set, `duration_secs` = 0). Connection
+/// metadata only: never session content, secrets or key material.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConnectionHistory {
     /// Host (if it was a saved host).
     pub host_id: Option<Uuid>,
@@ -38,6 +40,123 @@ pub struct ConnectionHistory {
     pub duration_secs: Option<u64>,
     /// Ended with an error.
     pub error: Option<String>,
+    /// Milliseconds from starting to connect until the session opened (or
+    /// the attempt failed). Missing in records from older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_ms: Option<u64>,
+    /// Which way it went: `direct`, `lan` (a VPN host reached on its LAN),
+    /// `vpn` or `jump`. Missing when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The VPN network's name, or the jump hosts in order, for `path`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<String>,
+    /// Why it failed, from [`failure_reason`]; `None` when it didn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// Name of the identity or key used to sign in (never key material).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+impl ConnectionHistory {
+    /// Fill in how a saved host's connection went (`path`, `via`) and which
+    /// login it used (`identity`). `reached_on_lan`: a host on a VPN network
+    /// with "connect directly on the LAN" was reached on its LAN address
+    /// (the SSH client's peer address is set).
+    pub fn with_route(mut self, r: &crate::model::ResolvedHost, reached_on_lan: bool) -> Self {
+        let (path, via) = if !r.chain.is_empty() {
+            (
+                "jump",
+                r.chain.iter().map(|h| h.data.label.clone()).collect(),
+            )
+        } else if r.gateway_id.is_some() {
+            ("gateway", Vec::new())
+        } else if let Some(t) = &r.transport {
+            let path = if reached_on_lan { "lan" } else { "vpn" };
+            (path, vec![t.data.label.clone()])
+        } else if r.proxy.is_some() {
+            ("proxy", Vec::new())
+        } else {
+            ("direct", Vec::new())
+        };
+        self.path = Some(path.to_owned());
+        self.via = via;
+        self.identity = r
+            .key
+            .as_ref()
+            .map(|k| k.data.label.clone())
+            .or_else(|| r.identity.as_ref().map(|i| i.data.label.clone()))
+            .filter(|l| !l.trim().is_empty());
+        self
+    }
+}
+
+/// How long connection records are kept: 30 days, and at most
+/// [`CONNECTION_LOG_MAX`] of them per device (Mike, 2026-12-01).
+pub const CONNECTION_LOG_DAYS: i64 = 30;
+/// Most connection records kept per device.
+pub const CONNECTION_LOG_MAX: usize = 10_000;
+
+/// Failure reasons, a fixed list the UI can filter on (the raw text stays
+/// in `error`).
+pub const FAILURE_REASONS: &[&str] = &[
+    "dns",
+    "refused",
+    "unreachable",
+    "timeout",
+    "host_key",
+    "auth",
+    "vpn",
+    "closed",
+    "cancelled",
+    "other",
+];
+
+/// Sort a failed attempt into one of [`FAILURE_REASONS`], from the error's
+/// kind (`CoreError::kind`, or the shells' own kinds) and its text.
+pub fn failure_reason(kind: &str, message: &str) -> &'static str {
+    match kind {
+        "host_key_rejected" | "host_key" | "certificate_rejected" => return "host_key",
+        "auth_failed" | "auth" | "wrong_password" | "credential_not_linked" => return "auth",
+        "cancelled" | "needs_user" => return "cancelled",
+        "closed" => return "closed",
+        "transport" | "vpn" | "vpn_sign_in" => return "vpn",
+        _ => {}
+    }
+    let m = message.to_ascii_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
+    if has(&[
+        "failed to lookup",
+        "name or service not known",
+        "nodename nor servname",
+        "no such host",
+        "dns",
+        "could not resolve",
+        "no address",
+    ]) {
+        "dns"
+    } else if has(&["timed out", "timeout", "deadline"]) {
+        "timeout"
+    } else if has(&["refused"]) {
+        "refused"
+    } else if has(&["unreachable", "no route", "network is down", "host is down"]) {
+        "unreachable"
+    } else if has(&["host key", "hostkey"]) {
+        "host_key"
+    } else if has(&["auth", "permission denied", "password"]) {
+        "auth"
+    } else if has(&[
+        "closed",
+        "reset by peer",
+        "broken pipe",
+        "disconnect",
+        "eof",
+    ]) {
+        "closed"
+    } else {
+        "other"
+    }
 }
 
 /// Decrypted history record.
@@ -128,9 +247,67 @@ impl Store {
         self.record_history(HistoryKind::Command, data)
     }
 
-    /// Record a connection.
+    /// Record a connection. Prunes old records first (see
+    /// [`Store::prune_connections`]); a failed prune doesn't stop the record.
     pub fn record_connection(&self, data: &ConnectionHistory) -> Result<Uuid> {
+        let _ = self.prune_connections(OffsetDateTime::now_utc());
         self.record_history(HistoryKind::Connection, data)
+    }
+
+    /// Drop connection records older than [`CONNECTION_LOG_DAYS`] and all but
+    /// the newest [`CONNECTION_LOG_MAX`]. Synced rows become tombstones like
+    /// any delete. Returns how many went.
+    pub fn prune_connections(&self, now: OffsetDateTime) -> Result<usize> {
+        let cutoff =
+            labterm_proto::timestamp::to_rfc3339(now - time::Duration::days(CONNECTION_LOG_DAYS));
+        // Ordered like `list_history`: RFC 3339 UTC strings sort by time.
+        let old = "SELECT id FROM history WHERE kind = 'connection' AND deleted = 0 AND (
+                created_at < ?1 OR id NOT IN (
+                    SELECT id FROM history WHERE kind = 'connection' AND deleted = 0
+                    ORDER BY created_at DESC LIMIT ?2))";
+        let conn = self.conn();
+        let max = CONNECTION_LOG_MAX as i64;
+        let tombstoned = conn.execute(
+            &format!(
+                "UPDATE history SET deleted = 1, dirty = 1, data = '' WHERE seq > 0 AND id IN ({old})"
+            ),
+            params![cutoff, max],
+        )?;
+        let dropped = conn.execute(
+            &format!("DELETE FROM history WHERE seq = 0 AND id IN ({old})"),
+            params![cutoff, max],
+        )?;
+        Ok(tombstoned + dropped)
+    }
+
+    /// The connection log as JSON lines, oldest first, for a log file or a
+    /// download: one object per attempt with its time, host, target,
+    /// protocol, path, timings and failure. Metadata only.
+    pub fn connections_jsonl(&self) -> Result<String> {
+        let mut items = self.connections(CONNECTION_LOG_MAX)?;
+        items.reverse();
+        let mut out = String::new();
+        for i in items {
+            let line = serde_json::json!({
+                "time": labterm_proto::timestamp::to_rfc3339(i.created_at),
+                "id": i.id,
+                "host_id": i.data.host_id,
+                "label": i.data.label,
+                "target": i.data.target,
+                "protocol": i.data.protocol,
+                "ok": i.data.failure.is_none() && i.data.error.is_none(),
+                "connect_ms": i.data.connect_ms,
+                "duration_secs": i.data.duration_secs,
+                "path": i.data.path,
+                "via": i.data.via,
+                "identity": i.data.identity,
+                "failure": i.data.failure,
+                "error": i.data.error,
+            });
+            out.push_str(&serde_json::to_string(&line)?);
+            out.push('\n');
+        }
+        Ok(out)
     }
 
     fn list_history<T: serde::de::DeserializeOwned>(
@@ -446,6 +623,7 @@ mod tests {
             protocol: "ssh".into(),
             duration_secs: Some(3),
             error: None,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(s.connections(5).unwrap()[0].data.target, "root@1.2.3.4:22");
@@ -476,6 +654,7 @@ mod tests {
                 protocol: "ssh".into(),
                 duration_secs: None,
                 error: None,
+                ..Default::default()
             })
             .unwrap()
         };
@@ -535,6 +714,7 @@ mod tests {
             protocol: "ssh".into(),
             duration_secs: None,
             error: None,
+            ..Default::default()
         })
         .unwrap();
         let all = s.connections_by_vault(10).unwrap();
@@ -606,5 +786,120 @@ mod tests {
         };
         assert_eq!(s.apply_remote_history(&[gone]).unwrap(), 1);
         assert_eq!(s.commands(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn failure_reasons_from_kind_and_text() {
+        assert_eq!(failure_reason("host_key_rejected", ""), "host_key");
+        assert_eq!(failure_reason("auth_failed", "whatever"), "auth");
+        assert_eq!(failure_reason("cancelled", ""), "cancelled");
+        assert_eq!(failure_reason("transport", "sign-in needed"), "vpn");
+        assert_eq!(
+            failure_reason(
+                "ssh",
+                "failed to lookup address information: Name or service not known"
+            ),
+            "dns"
+        );
+        assert_eq!(
+            failure_reason("io", "Connection refused (os error 111)"),
+            "refused"
+        );
+        assert_eq!(failure_reason("ssh", "connection timed out"), "timeout");
+        assert_eq!(
+            failure_reason("io", "No route to host (os error 113)"),
+            "unreachable"
+        );
+        assert_eq!(failure_reason("ssh", "Connection reset by peer"), "closed");
+        assert_eq!(failure_reason("ssh", "something new"), "other");
+        for k in ["host_key", "auth", "dns", "other"] {
+            assert!(FAILURE_REASONS.contains(&k));
+        }
+    }
+
+    fn attempt(label: &str, failure: Option<&str>) -> ConnectionHistory {
+        ConnectionHistory {
+            label: label.into(),
+            target: format!("admin@{label}.example.com:22"),
+            protocol: "ssh".into(),
+            duration_secs: failure.map(|_| 0),
+            error: failure.map(|f| format!("raw {f}")),
+            connect_ms: Some(42),
+            path: Some("jump".into()),
+            via: vec!["bastion.example.com".into()],
+            failure: failure.map(str::to_owned),
+            identity: Some("ops key".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn connection_log_round_trips_new_fields_and_reads_old_records() {
+        let s = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        s.record_connection(&attempt("nas", Some("auth"))).unwrap();
+        let got = &s.connections(10).unwrap()[0].data;
+        assert_eq!(got.failure.as_deref(), Some("auth"));
+        assert_eq!(got.connect_ms, Some(42));
+        assert_eq!(got.via, vec!["bastion.example.com".to_string()]);
+        // A record written by an older version has none of the new fields.
+        let old: ConnectionHistory = serde_json::from_str(
+            r#"{"host_id":null,"label":"a","target":"a","protocol":"ssh","duration_secs":5,"error":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.connect_ms, None);
+        assert!(old.via.is_empty());
+    }
+
+    #[test]
+    fn connection_log_export_is_jsonl_oldest_first_with_metadata_only() {
+        let s = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        s.record_connection(&attempt("first", None)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        s.record_connection(&attempt("second", Some("timeout")))
+            .unwrap();
+        let out = s.connections_jsonl().unwrap();
+        let lines: Vec<serde_json::Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["label"], "first");
+        assert_eq!(lines[0]["ok"], true);
+        assert_eq!(lines[1]["failure"], "timeout");
+        assert_eq!(lines[1]["ok"], false);
+        let keys: Vec<_> = lines[1].as_object().unwrap().keys().cloned().collect();
+        for k in &keys {
+            assert!(
+                [
+                    "time",
+                    "id",
+                    "host_id",
+                    "label",
+                    "target",
+                    "protocol",
+                    "ok",
+                    "connect_ms",
+                    "duration_secs",
+                    "path",
+                    "via",
+                    "identity",
+                    "failure",
+                    "error",
+                ]
+                .contains(&k.as_str()),
+                "unexpected field {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn connection_log_prunes_by_age() {
+        let s = Store::open_in_memory(SymmetricKey::generate()).unwrap();
+        s.record_connection(&attempt("a", None)).unwrap();
+        s.record_connection(&attempt("b", None)).unwrap();
+        assert_eq!(s.prune_connections(OffsetDateTime::now_utc()).unwrap(), 0);
+        let later = OffsetDateTime::now_utc() + time::Duration::days(CONNECTION_LOG_DAYS + 1);
+        assert_eq!(s.prune_connections(later).unwrap(), 2);
+        assert!(s.connections(10).unwrap().is_empty());
     }
 }

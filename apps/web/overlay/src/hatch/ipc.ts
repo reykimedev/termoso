@@ -607,6 +607,11 @@ const commands: Record<string, Handler> = {
   prompt_answer: (a) => term.promptAnswer(a.id, a.answer),
   sessions_list: () => term.list(),
   history_connections: (a) => history.connections(a.limit),
+  history_connections_export: (a) => {
+    const text = history.connectionsJsonl();
+    files.write(String(a.path ?? ""), new TextEncoder().encode(text), "application/x-ndjson");
+    return text.split("\n").filter(Boolean).length;
+  },
   history_commands: (a) => history.commands(a.limit),
   history_record_command: (a) => history.recordCommand(a.hostId ?? null, String(a.command ?? "")),
   history_delete: (a) => history.remove(a.id),

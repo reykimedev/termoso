@@ -79,9 +79,9 @@ pub use forward::{
 pub use keys::{KeyMods, SpecialKey, control_code, encode_key, encode_text};
 pub use live::{LiveEndReason, LiveListener, LiveParticipantCard, LiveShare, is_live_link};
 pub use netbird::{
-    HostReachItem, HostReachState, TransportActive, TransportDetails, TransportDnsGroup,
-    TransportHost, TransportHostTest, TransportIdleStop, TransportItem, TransportPeer,
-    TransportSignIn, TransportState,
+    HostReachItem, HostReachState, HostReachStats, TransportActive, TransportDetails,
+    TransportDnsGroup, TransportHost, TransportHostTest, TransportIdleStop, TransportItem,
+    TransportPeer, TransportSignIn, TransportState,
 };
 pub use oidc::{OidcKeyChoice, OidcProviderItem, OidcSessionItem, UrlOpener, set_url_opener};
 pub use presence::{PresenceEntryCard, PresenceSessionCard, TeamPresenceCard};

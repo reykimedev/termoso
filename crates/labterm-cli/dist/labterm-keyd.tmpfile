@@ -1,0 +1,7 @@
+# Config stays root's; keyd only reads it (it refuses a group- or
+# world-writable keyd.toml).
+d /etc/labterm 0755 root root -
+# Vault mirror and enrolment. Not recursive: enrolment.cred and
+# enrolment.recovery stay root-owned.
+d /var/lib/labterm 0755 root root -
+d /var/lib/labterm/keyd 0750 labterm-keyd labterm-keyd -

@@ -44,6 +44,7 @@ import { RdpSectionCard, rdpSectionValid } from "./RdpSectionCard";
 import { OidcKeyField } from "./OidcKeyField";
 import { VpnNetworkField } from "@/vpn/VpnNetworkField";
 import { ReachLine } from "@/vpn/ReachBadge";
+import { ConnectionHistoryList } from "@/history/ShellHistory";
 import {
   Field,
   Loading,
@@ -1651,6 +1652,11 @@ function HostEditor({
             )
           )}
           {id !== null && !readOnly && <LocalCopiesSection hostId={id} />}
+          {id !== null && (
+            <SectionCard title={tr("Recent connections")}>
+              <ConnectionHistoryList query="" host={{ kind: "host", id }} hideClear />
+            </SectionCard>
+          )}
         </Box>
 
         <TagsPopover

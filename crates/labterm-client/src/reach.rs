@@ -16,8 +16,12 @@
 //! and checks in the background. Each host is checked at most once per
 //! [`TTL`] (sooner when its address or its network's state changes), and at
 //! most [`PARALLEL`] checks run at a time.
+//!
+//! Each check's round trips are also kept, in memory only, for the last
+//! [`STATS_WINDOW`], so the badge can show min, average, max and loss per
+//! path ([`PathStats`]). That adds no traffic: it is the same ping.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +43,13 @@ pub const PARALLEL: usize = 16;
 const VPN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Ping of one LAN address: on the same LAN an answer takes milliseconds.
 const LAN_PING_TIMEOUT: Duration = Duration::from_millis(800);
+/// How far back the round-trip statistics reach. Kept in memory only: they
+/// start fresh when the app restarts.
+pub const STATS_WINDOW: Duration = Duration::from_secs(60 * 60);
+/// Upper bound on samples per path, so a list left open for a long time
+/// with a short [`TTL`] can't grow without end (an hour at one check every
+/// 5 s is 720).
+const STATS_MAX_SAMPLES: usize = 1000;
 
 /// What the last check found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +103,111 @@ pub struct HostReach {
     pub error: Option<String>,
     /// Seconds since the check that produced this, `None` while checking.
     pub checked_secs_ago: Option<u64>,
+    /// Ping round trip of the LAN address that answered, in microseconds
+    /// (LAN answers are often well under a millisecond).
+    pub lan_us: Option<u64>,
+    /// Round-trip statistics per path over the last [`STATS_WINDOW`]; a
+    /// path shows up once it was tried at least once.
+    pub stats: Vec<PathStats>,
+}
+
+/// Which way a ping went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathKind {
+    /// To the host's LAN addresses, from this device.
+    Lan,
+    /// Through the host's VPN network.
+    Vpn,
+}
+
+/// Round trips on one path over the window. Times are microseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathStats {
+    pub path: PathKind,
+    /// Checks on this path in the window.
+    pub sent: u32,
+    /// Of those, how many answered.
+    pub answered: u32,
+    /// Lost checks in percent, rounded.
+    pub loss_percent: u32,
+    pub min_us: Option<u64>,
+    pub avg_us: Option<u64>,
+    pub max_us: Option<u64>,
+    /// Seconds the samples cover, from the oldest to now.
+    pub window_secs: u64,
+}
+
+/// One check on one path: `None` = no answer in time.
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    at: Instant,
+    rtt_us: Option<u64>,
+}
+
+/// The samples of one host. Reset when the address, port or network
+/// changes, since the old numbers were for another target.
+#[derive(Default)]
+struct History {
+    target: Option<(String, u16, Uuid)>,
+    paths: HashMap<PathKind, VecDeque<Sample>>,
+}
+
+impl History {
+    fn record(&mut self, target: (String, u16, Uuid), path: PathKind, sample: Sample) {
+        if self.target.as_ref() != Some(&target) {
+            self.target = Some(target);
+            self.paths.clear();
+        }
+        let q = self.paths.entry(path).or_default();
+        q.push_back(sample);
+        while q.len() > STATS_MAX_SAMPLES {
+            q.pop_front();
+        }
+        prune(q, sample.at);
+    }
+
+    fn stats(&mut self, now: Instant) -> Vec<PathStats> {
+        let mut out = Vec::new();
+        for path in [PathKind::Lan, PathKind::Vpn] {
+            if let Some(q) = self.paths.get_mut(&path) {
+                prune(q, now);
+                if let Some(s) = path_stats(path, q, now) {
+                    out.push(s);
+                }
+            }
+        }
+        out
+    }
+}
+
+fn prune(q: &mut VecDeque<Sample>, now: Instant) {
+    while q
+        .front()
+        .is_some_and(|s| now.saturating_duration_since(s.at) > STATS_WINDOW)
+    {
+        q.pop_front();
+    }
+}
+
+fn path_stats(path: PathKind, q: &VecDeque<Sample>, now: Instant) -> Option<PathStats> {
+    let first = q.front()?;
+    let rtts: Vec<u64> = q.iter().filter_map(|s| s.rtt_us).collect();
+    let sent = q.len() as u32;
+    let answered = rtts.len() as u32;
+    let lost = sent - answered;
+    Some(PathStats {
+        path,
+        sent,
+        answered,
+        loss_percent: (lost * 100 + sent / 2) / sent,
+        min_us: rtts.iter().copied().min(),
+        avg_us: (!rtts.is_empty())
+            .then(|| (rtts.iter().sum::<u64>() + answered as u64 / 2) / answered as u64),
+        max_us: rtts.iter().copied().max(),
+        window_secs: now.saturating_duration_since(first.at).as_secs(),
+    })
 }
 
 /// What a result was computed for: a change means it no longer applies.
@@ -111,6 +227,11 @@ struct Found {
     lan_resolved: Vec<String>,
     vpn_ms: Option<u64>,
     error: Option<String>,
+    lan_us: Option<u64>,
+    /// What this check adds to the statistics: `None` for a path that
+    /// wasn't tried (no LAN address to ping, network not running).
+    lan_sample: Option<Option<u64>>,
+    vpn_sample: Option<Option<u64>>,
 }
 
 struct Entry {
@@ -123,6 +244,7 @@ struct Entry {
 struct Cache {
     entries: HashMap<Uuid, Entry>,
     running: HashSet<Uuid>,
+    history: HashMap<Uuid, History>,
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
@@ -185,6 +307,11 @@ pub fn states(
                 .get(&id)
                 .filter(|e| e.key == p.key)
                 .map(|e| (e.at.elapsed(), e.found.clone()));
+            let target = (p.key.address.clone(), p.key.port, p.key.network);
+            let stats = match cache.history.get_mut(&id) {
+                Some(h) if h.target.as_ref() == Some(&target) => h.stats(Instant::now()),
+                _ => Vec::new(),
+            };
             out.push(match &fresh {
                 Some((age, f)) => HostReach {
                     host_id: id,
@@ -195,6 +322,8 @@ pub fn states(
                     vpn_ms: f.vpn_ms,
                     error: f.error.clone(),
                     checked_secs_ago: Some(age.as_secs()),
+                    lan_us: f.lan_us,
+                    stats,
                 },
                 None => HostReach {
                     host_id: id,
@@ -205,6 +334,8 @@ pub fn states(
                     vpn_ms: None,
                     error: None,
                     checked_secs_ago: None,
+                    lan_us: None,
+                    stats,
                 },
             });
             let stale = fresh.is_none_or(|(age, _)| age >= TTL);
@@ -222,6 +353,17 @@ pub fn states(
             let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
             cache.running.remove(&id);
             if let Some(found) = found {
+                let at = Instant::now();
+                let target = (p.key.address.clone(), p.key.port, p.key.network);
+                let history = cache.history.entry(id).or_default();
+                for (path, sample) in [
+                    (PathKind::Lan, found.lan_sample),
+                    (PathKind::Vpn, found.vpn_sample),
+                ] {
+                    if let Some(rtt_us) = sample {
+                        history.record(target.clone(), path, Sample { at, rtt_us });
+                    }
+                }
                 cache.entries.insert(
                     id,
                     Entry {
@@ -255,17 +397,31 @@ async fn check(p: &Plan) -> Found {
         lan_resolved: resolved.iter().map(|ip| ip.to_string()).collect(),
         vpn_ms: None,
         error: None,
+        lan_us: None,
+        lan_sample: None,
+        vpn_sample: None,
     };
+    if !lan.is_empty() {
+        // Lost unless an address answers below.
+        found.lan_sample = Some(None);
+    }
     // All LAN addresses at once: a name with a dead address first (split
     // DNS, an old IPv6 lease) would otherwise cost a timeout per address.
     let mut pings = tokio::task::JoinSet::new();
     for ip in lan {
-        pings.spawn(async move { labterm_ping::ping(ip, LAN_PING_TIMEOUT).await.map(|_| ip) });
+        pings.spawn(async move {
+            labterm_ping::ping(ip, LAN_PING_TIMEOUT)
+                .await
+                .map(|rtt| (ip, rtt))
+        });
     }
     while let Some(done) = pings.join_next().await {
-        if let Ok(Ok(ip)) = done {
+        if let Ok(Ok((ip, rtt))) = done {
+            let us = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
             found.state = Reach::Lan;
             found.lan_address = Some(std::net::SocketAddr::new(ip, p.key.port).to_string());
+            found.lan_us = Some(us);
+            found.lan_sample = Some(Some(us));
             return found;
         }
     }
@@ -278,10 +434,12 @@ async fn check(p: &Plan) -> Found {
         Some(Ok(ms)) => {
             found.state = Reach::Vpn;
             found.vpn_ms = Some(ms);
+            found.vpn_sample = Some(Some(ms.saturating_mul(1000)));
         }
         Some(Err(e)) => {
             found.state = Reach::Unreachable;
             found.error = Some(e);
+            found.vpn_sample = Some(None);
         }
     }
     found
@@ -348,5 +506,128 @@ mod tests {
 
         recheck(host);
         assert_eq!(states(&store, &[host], true, &rt)[0].state, Reach::Checking);
+    }
+
+    fn at(base: Instant, secs: u64) -> Instant {
+        base + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn stats_count_min_avg_max_and_loss() {
+        let base = Instant::now();
+        let target = ("192.0.2.10".to_owned(), 22, Uuid::nil());
+        let mut h = History::default();
+        for (i, rtt) in [Some(1000), None, Some(3000), Some(2000)]
+            .into_iter()
+            .enumerate()
+        {
+            h.record(
+                target.clone(),
+                PathKind::Lan,
+                Sample {
+                    at: at(base, i as u64 * 30),
+                    rtt_us: rtt,
+                },
+            );
+        }
+        let s = h.stats(at(base, 100));
+        assert_eq!(s.len(), 1);
+        let lan = &s[0];
+        assert_eq!(lan.path, PathKind::Lan);
+        assert_eq!((lan.sent, lan.answered, lan.loss_percent), (4, 3, 25));
+        assert_eq!(
+            (lan.min_us, lan.avg_us, lan.max_us),
+            (Some(1000), Some(2000), Some(3000))
+        );
+        assert_eq!(lan.window_secs, 100);
+    }
+
+    #[test]
+    fn stats_all_lost_has_no_round_trip() {
+        let base = Instant::now();
+        let mut h = History::default();
+        let target = ("192.0.2.10".to_owned(), 22, Uuid::nil());
+        for i in 0..3 {
+            h.record(
+                target.clone(),
+                PathKind::Vpn,
+                Sample {
+                    at: at(base, i),
+                    rtt_us: None,
+                },
+            );
+        }
+        let s = &h.stats(at(base, 3))[0];
+        assert_eq!(s.path, PathKind::Vpn);
+        assert_eq!((s.sent, s.answered, s.loss_percent), (3, 0, 100));
+        assert_eq!((s.min_us, s.avg_us, s.max_us), (None, None, None));
+    }
+
+    #[test]
+    fn stats_drop_samples_older_than_the_window() {
+        let base = Instant::now();
+        let mut h = History::default();
+        let target = ("192.0.2.10".to_owned(), 22, Uuid::nil());
+        h.record(
+            target.clone(),
+            PathKind::Lan,
+            Sample {
+                at: base,
+                rtt_us: None,
+            },
+        );
+        h.record(
+            target.clone(),
+            PathKind::Lan,
+            Sample {
+                at: at(base, STATS_WINDOW.as_secs()),
+                rtt_us: Some(500),
+            },
+        );
+        let s = &h.stats(at(base, STATS_WINDOW.as_secs() + 1))[0];
+        assert_eq!((s.sent, s.answered, s.loss_percent), (1, 1, 0));
+        // Nothing left once the window has passed the last one too.
+        assert!(h.stats(at(base, 3 * STATS_WINDOW.as_secs())).is_empty());
+    }
+
+    #[test]
+    fn stats_restart_when_the_target_changes() {
+        let base = Instant::now();
+        let mut h = History::default();
+        let sample = Sample {
+            at: base,
+            rtt_us: Some(700),
+        };
+        h.record(
+            ("192.0.2.10".into(), 22, Uuid::nil()),
+            PathKind::Lan,
+            sample,
+        );
+        h.record(
+            ("192.0.2.11".into(), 22, Uuid::nil()),
+            PathKind::Lan,
+            sample,
+        );
+        let s = &h.stats(base)[0];
+        assert_eq!(s.sent, 1);
+        assert_eq!(h.target.as_ref().map(|t| t.0.as_str()), Some("192.0.2.11"));
+    }
+
+    #[test]
+    fn stats_keep_at_most_the_sample_cap() {
+        let base = Instant::now();
+        let mut h = History::default();
+        let target = ("192.0.2.10".to_owned(), 22, Uuid::nil());
+        for _ in 0..STATS_MAX_SAMPLES + 10 {
+            h.record(
+                target.clone(),
+                PathKind::Lan,
+                Sample {
+                    at: base,
+                    rtt_us: Some(1),
+                },
+            );
+        }
+        assert_eq!(h.stats(base)[0].sent as usize, STATS_MAX_SAMPLES);
     }
 }

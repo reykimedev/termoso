@@ -580,6 +580,7 @@ pub async fn open<R: Runtime>(
     let cancel = state.sessions.begin(id)?;
 
     state.prompts.set_unattended(id, unattended);
+    let connect_started = std::time::Instant::now();
     let result = tokio::select! {
         r = connect_waking(&app, id, &target, size) => r,
         _ = cancel.cancelled() => Err(CoreError::Cancelled.into()),
@@ -598,6 +599,9 @@ pub async fn open<R: Runtime>(
     let opened = match result {
         Ok(o) => o,
         Err(e) => {
+            if e.kind != "cancelled" && e.kind != NEEDS_USER {
+                record_failed_attempt(&state, &target, &e, connect_started.elapsed());
+            }
             if still_wanted && e.kind != "cancelled" {
                 let _ = app.emit(
                     SESSION_EVENT,
@@ -637,14 +641,20 @@ pub async fn open<R: Runtime>(
     } else {
         state
             .store()?
-            .record_connection(&ConnectionHistory {
-                host_id: info.host_id,
-                label: info.title.clone(),
-                target: info.target.clone(),
-                protocol: info.protocol.clone(),
-                duration_secs: None,
-                error: None,
-            })
+            .record_connection(&route_of(
+                &state,
+                ConnectionHistory {
+                    host_id: info.host_id,
+                    label: info.title.clone(),
+                    target: info.target.clone(),
+                    protocol: info.protocol.clone(),
+                    duration_secs: None,
+                    error: None,
+                    connect_ms: Some(connect_started.elapsed().as_millis() as u64),
+                    ..Default::default()
+                },
+                opened.client.as_deref(),
+            ))
             .ok()
     };
     let recorder = if viewer {
@@ -913,6 +923,95 @@ pub async fn close_all<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Add how a saved host's connection went (path, login) to its record.
+/// Quick connects, local shells and serial lines have no route to show
+/// beyond "direct".
+fn route_of(
+    state: &AppState,
+    row: ConnectionHistory,
+    client: Option<&SshClient>,
+) -> ConnectionHistory {
+    let resolved = row
+        .host_id
+        .and_then(|h| state.store().ok().and_then(|s| s.resolve_host(h).ok()));
+    match resolved {
+        Some(r) if row.protocol == "ssh" || row.protocol == "mosh" => {
+            // A plain TCP peer on a VPN host means its LAN address answered.
+            let on_lan = r.transport.is_some() && client.is_some_and(|c| c.peer_addr().is_some());
+            row.with_route(&r, on_lan)
+        }
+        _ => ConnectionHistory {
+            path: Some("direct".into()),
+            ..row
+        },
+    }
+}
+
+/// Log an attempt that failed before the session opened (connection
+/// metadata only: the host, the target, the reason and how long it took).
+fn record_failed_attempt(
+    state: &AppState,
+    target: &OpenTarget,
+    e: &DesktopError,
+    took: std::time::Duration,
+) {
+    let Ok(store) = state.store() else {
+        return;
+    };
+    let (host_id, label, address, protocol) = match target {
+        OpenTarget::Host {
+            host_id, protocol, ..
+        } => {
+            let Ok(r) = store.resolve_host(*host_id) else {
+                return;
+            };
+            let protocol = protocol.clone().unwrap_or_else(|| "ssh".into());
+            let address = format!("{}:{}", r.host.data.address, r.port());
+            (Some(*host_id), r.host.data.label.clone(), address, protocol)
+        }
+        OpenTarget::Quick {
+            address,
+            username,
+            port,
+            protocol,
+        } => {
+            let user = username
+                .as_deref()
+                .map(|u| format!("{u}@"))
+                .unwrap_or_default();
+            let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+            (
+                None,
+                address.clone(),
+                format!("{user}{address}{port}"),
+                protocol.clone().unwrap_or_else(|| "ssh".into()),
+            )
+        }
+        OpenTarget::Serial { path, host_id, .. } => {
+            (*host_id, path.clone(), path.clone(), "serial".into())
+        }
+        OpenTarget::Local | OpenTarget::Live { .. } => return,
+    };
+    let row = ConnectionHistory {
+        host_id,
+        label,
+        target: address,
+        protocol: protocol.clone(),
+        duration_secs: Some(0),
+        error: Some(e.message.clone()),
+        connect_ms: Some(took.as_millis() as u64),
+        failure: Some(labterm_core::store::failure_reason(e.kind, &e.message).to_owned()),
+        ..Default::default()
+    };
+    let row = match host_id.and_then(|h| store.resolve_host(h).ok()) {
+        // Whether a VPN host's LAN address would have answered is unknown
+        // once it failed, so it counts as the VPN path.
+        Some(r) if protocol == "ssh" => row.with_route(&r, false),
+        _ => row,
+    };
+    let _ = store.record_connection(&row);
+}
+
 fn finish_history(state: &AppState, history_id: Uuid, info: &SessionInfo, error: Option<String>) {
     let duration = (OffsetDateTime::now_utc() - info.started_at)
         .whole_seconds()
@@ -929,6 +1028,7 @@ fn finish_history(state: &AppState, history_id: Uuid, info: &SessionInfo, error:
             protocol: info.protocol.clone(),
             duration_secs: Some(duration),
             error,
+            ..Default::default()
         },
     );
 }

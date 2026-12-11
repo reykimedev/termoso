@@ -48,14 +48,20 @@ vault keys ("Team vault keys too"). This record says how.
   `AddManager` entries name today's members with the keys the manager confirms (fingerprints), and
   the first `Rotate` moves to a fresh key sealed with scoped envelopes. Rotating on adoption drops
   any key the server may already have planted, and lets the log's versions start clean.
-  - The log's versions start at 1 while the vault's `key_version` is already N. The client pins
-    `base = N` at adoption and maps log version `v` to vault `key_version` `N + v`. `Create` stays
-    as it is (no new field), which keeps the frozen formats frozen (M8).
-  - **Proof of the old key:** with `Create`, the adopting manager also uploads the vault's *current*
-    key in a scoped envelope to each member. A member's client that holds the current key accepts a
-    new log for a vault it already knows only if that envelope opens to the key it holds. The
-    server doesn't know the key, so it can't make up a log for an existing vault and get members to
-    pin itself as creator.
+  - **Versions:** a new log is at version 1. On adoption, log version 1 stands for the vault's
+    *current* key (`key_version` N) and the adopting `Rotate` moves to version 2 (N + 1). The
+    client pins `base = N - 1` at adoption and maps log version `v` to `key_version` `base + v`.
+    `Create` stays as it is (no new field), which keeps formats unchanged (M8).
+  - **Proof of the old key:** with `Create`, the adopting manager also uploads the vault's current
+    key in a scoped envelope at log version 1 to each member. A member's client that holds the
+    current key accepts a new log for a vault it already knows only if that envelope opens to the
+    key it holds. The server doesn't know the key, so it can't make up a log for an existing vault
+    and get members to pin itself as creator. `crates/labterm-crypto/tests/vault_log.rs` walks
+    through this.
+  - **Rows in `Rotate`:** a collection's `Rotate` lists every re-encrypted row. A team vault can
+    hold far more rows, and today other members' clients re-encrypt after a vault rotation, so a
+    vault's `Rotate` carries an empty list and the row rule stays a collection rule. To be settled
+    in phase 3.
 - **Vaults without a log** keep today's rule during the migration, with one change: a rotation from
   an anonymous envelope is shown in the apps ("team vault key changed, not signed") and recorded,
   instead of being silent.

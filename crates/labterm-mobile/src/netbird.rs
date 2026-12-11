@@ -452,6 +452,24 @@ pub struct HostReachItem {
     pub vpn_ms: Option<u64>,
     pub error: Option<String>,
     pub checked_secs_ago: Option<u64>,
+    /// LAN ping round trip in microseconds.
+    pub lan_us: Option<u64>,
+    /// Round trips per path over the last hour (in memory only).
+    pub stats: Vec<HostReachStats>,
+}
+
+/// Round trips on one path over the window; times in microseconds.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostReachStats {
+    /// `lan` or `vpn`.
+    pub path: String,
+    pub sent: u32,
+    pub answered: u32,
+    pub loss_percent: u32,
+    pub min_us: Option<u64>,
+    pub avg_us: Option<u64>,
+    pub max_us: Option<u64>,
+    pub window_secs: u64,
 }
 
 /// Badges for `host_ids` from the cache; stale ones are checked in the
@@ -480,6 +498,25 @@ pub(crate) fn host_reach(
             vpn_ms: r.vpn_ms,
             error: r.error,
             checked_secs_ago: r.checked_secs_ago,
+            lan_us: r.lan_us,
+            stats: r
+                .stats
+                .into_iter()
+                .map(|s| HostReachStats {
+                    path: match s.path {
+                        reach::PathKind::Lan => "lan",
+                        reach::PathKind::Vpn => "vpn",
+                    }
+                    .to_owned(),
+                    sent: s.sent,
+                    answered: s.answered,
+                    loss_percent: s.loss_percent,
+                    min_us: s.min_us,
+                    avg_us: s.avg_us,
+                    max_us: s.max_us,
+                    window_secs: s.window_secs,
+                })
+                .collect(),
         })
         .collect()
 }

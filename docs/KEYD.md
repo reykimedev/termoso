@@ -10,7 +10,9 @@ Android create, edit, copy and delete secrets in the Keychain (Secrets section).
 no Keychain screen yet; secrets come with it. K4a seals the enrolment with the TPM through
 systemd-creds (`labterm keyd enrol --seal`, `labterm keyd seal`), and K4b adds a recovery code
 for when the TPM no longer opens it (`labterm keyd unlock`). K5 lets SOPS decrypt with an age
-identity that stays inside keyd (`age-plugin-labterm`). Each step gets a
+identity that stays inside keyd (`age-plugin-labterm`). K6a packages it as `labterm-keyd` (a
+.deb with a hardened systemd unit) and adds the [threat model](threat-model.md#labterm-keyd).
+Each step gets a
 security review before it is pushed.
 
 An automation host (a VM that runs Ansible, OpenTofu or a sync job on a schedule) needs an SSH
@@ -370,6 +372,45 @@ alive and what it did.
 - `/etc/labterm/keyd.deny` stops keyd at once without the server, like `/etc/labterm/deny` for
   host access.
 
+## 8. Install (K6)
+
+`cargo deb -p labterm-cli` builds the `labterm-keyd` package. It installs:
+
+| Path | What |
+| --- | --- |
+| `/usr/bin/labterm`, `/usr/bin/age-plugin-labterm` | The programs |
+| `/usr/lib/systemd/system/labterm-keyd.service` | The service: user `labterm-keyd`, no capabilities, read-only system, no core dumps |
+| `/usr/lib/sysusers.d/labterm-keyd.conf` | The `labterm-keyd` user and group |
+| `/usr/lib/tmpfiles.d/labterm-keyd.conf` | `/etc/labterm` (root) and `/var/lib/labterm/keyd` (0750, keyd) |
+| `/usr/share/labterm-keyd/keyd.toml.example` | A commented config |
+| `/usr/share/labterm-keyd/enrolment.conf` | The drop-in that loads the sealed enrolment |
+
+The service is neither enabled nor started on install. On a new host:
+
+```sh
+sudo apt install ./labterm-keyd_*.deb
+sudo install -m 644 /usr/share/labterm-keyd/keyd.toml.example /etc/labterm/keyd.toml
+sudoedit /etc/labterm/keyd.toml                 # rules for this host
+sudo labterm keyd enrol /path/to/enrolment.json  # from the cabinet; shows the recovery code once
+sudo install -D -m 644 /usr/share/labterm-keyd/enrolment.conf \
+    /etc/systemd/system/labterm-keyd.service.d/enrolment.conf   # not with --seal none
+sudo systemctl daemon-reload
+sudo systemctl enable --now labterm-keyd
+sudo usermod -aG labterm-keyd sv-ansible         # each caller that needs a socket
+labterm keyd status
+```
+
+The state directory comes from tmpfiles.d, not from `StateDirectory=`: systemd would chown
+everything in it to keyd, and `enrolment.cred` and `enrolment.recovery` stay root's. The unit
+keeps `/proc` visible (no `ProtectProc=invisible`) because keyd reads its callers' cgroups to
+learn their unit. Change the unit only with `systemctl edit labterm-keyd`.
+
+Every main commit that changes keyd publishes the package as the prerelease `devel-<build>-keyd`
+(`devel-keyd.yml`), and a release tag adds `labterm-keyd_<version>-1_{amd64,arm64}.deb` to the
+release (`keyd-deb.yml`, called by `release.yml`). Both are built on Ubuntu 22.04, so they install
+on Debian 12 (glibc 2.36) and Ubuntu 22.04 or newer; the build fails if the package ever needs a
+newer glibc. Still to come (K6b): the Ansible role `labterm_keyd` in the infrastructure repo.
+
 ## Threat model
 
 | Attacker | Gets today (0600 file) | Gets with keyd |
@@ -385,9 +426,8 @@ The main gain is that root on the automation host no longer gets a key it can ta
 for ever, and every use leaves a line in the logs. The main new risk is a bug in keyd's policy
 code; it is small, local-only and covered by the same review rule as `labterm-host`.
 
-The handbook asks for one threat model page per app (`docs/threat-model.md`). Labterm has one for
-Labterm Web only ([docs/web/threat-model.md](web/threat-model.md)); the first implementation PR adds
-keyd to a repo-wide `docs/threat-model.md`.
+The full threat model, with what keyd does not protect against, is in
+[threat-model.md](threat-model.md#labterm-keyd).
 
 ## Steps and size
 
@@ -401,7 +441,7 @@ Each step is its own PR. Crypto, sync and host-side code merge by hand after a s
 | K3 | Secrets: `secret` item kind on all clients, credential socket, `secret get` | 1 week |
 | K4 | Unlock: TPM2 via systemd-creds (K4a), recovery code (K4b) | 1 week |
 | K5 | age plugin | 0.5-1 week |
-| K6 | Packaging (deb, systemd units, Ansible role `labterm_keyd`), docs, threat model | 0.5 week |
+| K6 | Packaging: deb and systemd unit, docs, threat model (K6a); devel and release builds, Ansible role `labterm_keyd` (K6b) | 0.5 week |
 | K7 | Runner keys for agent host access (phase 2) served by keyd | 0.5 week |
 
 About 5-6 weeks for one person. K1 waits for CNSA 2.0 step 4b. K3 is the first point where the automation host

@@ -2523,6 +2523,16 @@ export interface ConnectionHistory {
   protocol: string;
   duration_secs: number | null;
   error: string | null;
+  /** Milliseconds until the session opened or the attempt failed (newer records only). */
+  connect_ms?: number | null;
+  /** `direct`, `lan`, `vpn`, `jump`, `gateway`, `proxy` or (web) `relay`. */
+  path?: string | null;
+  /** The VPN network, the jump hosts in order, or the relay, for `path`. */
+  via?: string[];
+  /** Why an attempt failed before the session opened (`dns`, `timeout`, `auth`, …). */
+  failure?: string | null;
+  /** Name of the key or identity used; never key material. */
+  identity?: string | null;
 }
 
 /**
@@ -3644,6 +3654,22 @@ export interface HostReach {
   vpnMs: number | null;
   error: string | null;
   checkedSecsAgo: number | null;
+  /** LAN ping round trip in microseconds. */
+  lanUs: number | null;
+  /** Round trips per path over the last hour, kept in memory only. */
+  stats: ReachPathStats[];
+}
+
+/** Round trips on one path of the reachability check; times in microseconds. */
+export interface ReachPathStats {
+  path: "lan" | "vpn";
+  sent: number;
+  answered: number;
+  lossPercent: number;
+  minUs: number | null;
+  avgUs: number | null;
+  maxUs: number | null;
+  windowSecs: number;
 }
 
 export interface VpnHost {

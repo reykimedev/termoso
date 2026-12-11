@@ -53,3 +53,32 @@ path = "src/main.rs"
 [[bin]]
 name = "age-plugin-labterm"
 path = "src/bin/age_plugin_labterm.rs"
+
+# `cargo deb -p labterm-cli` (K6): the labterm-keyd package for automation
+# hosts. Not the desktop app's package (that one is `labterm`).
+[package.metadata.deb]
+name = "labterm-keyd"
+maintainer = "Labterm contributors"
+copyright = "Termoso and Labterm contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+labterm keyd serves SSH keys, secrets and age identities from a Labterm team \
+vault to the units and users of this host that keyd.toml allows, with an \
+audit line for every use. The private keys never leave keyd. Example config: \
+/usr/share/labterm-keyd/keyd.toml.example."""
+section = "admin"
+priority = "optional"
+depends = "$auto, systemd (>= 252)"
+recommends = "tpm2-tools"
+suggests = "age, sops"
+maintainer-scripts = "dist/"
+assets = [
+    ["target/release/labterm", "usr/bin/", "755"],
+    ["target/release/age-plugin-labterm", "usr/bin/", "755"],
+    ["dist/enrolment.conf", "usr/share/labterm-keyd/", "644"],
+    ["dist/keyd.toml.example", "usr/share/labterm-keyd/", "644"],
+    ["../../docs/KEYD.md", "usr/share/doc/labterm-keyd/", "644"],
+]
+# Off until the host is enrolled and keyd.toml is written: `systemctl enable
+# --now labterm-keyd` then (the Ansible role does it).
+systemd-units = { unit-name = "labterm-keyd", enable = false, start = false }
