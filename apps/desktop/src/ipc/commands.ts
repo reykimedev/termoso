@@ -878,6 +878,8 @@ export const hostsExportAs = (
 ) => invoke<CsvExportReport>("hosts_export_as", { vaultId, format, path });
 export const gatewaysList = () => invoke<GatewayInfo[]>("gateways_list");
 
+/** Wake a saved host with its stored settings (from here, or through its "wake through" host). */
+export const hostWake = (hostId: Uuid) => invoke<string>("host_wake", { hostId });
 export const wakeHost = (mac: string, broadcast: string | null) =>
   invoke<number>("wake_host", { mac, broadcast });
 /** `keepOpen` also keeps the backup open for `backupRestore`, as after `backupInspect`. */

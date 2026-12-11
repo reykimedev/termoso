@@ -1161,6 +1161,21 @@ pub async fn hosts_export_as(
     backup::export_hosts_as(&*state.store()?, vault_id, &format, &path)
 }
 
+/// Wake a saved host with its stored Wake-on-LAN settings: from this
+/// device, or through its "wake through" host over SSH. Returns a line
+/// saying what was sent.
+#[tauri::command]
+pub async fn host_wake<R: Runtime>(app: AppHandle<R>, host_id: Uuid) -> Result<String> {
+    let plan = {
+        let state = app.state::<AppState>();
+        labterm_client::wol::plan(&*state.store()?, host_id)?
+    }
+    .ok_or_else(|| {
+        crate::error::DesktopError::invalid("This host has no MAC address for Wake-on-LAN")
+    })?;
+    crate::sessions::send_wake(&app, &plan).await
+}
+
 /// Wake-on-LAN: send the magic packet for the host's MAC (optionally to a
 /// specific broadcast address). Returns how many datagrams went out.
 #[tauri::command]

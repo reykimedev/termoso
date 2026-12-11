@@ -304,6 +304,10 @@ pub mod payload {
             /// MAC address for Wake-on-LAN (`aa:bb:cc:dd:ee:ff`), if the host sleeps.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub mac_address: Option<String>,
+            /// How the Wake-on-LAN packet is sent and whether connecting wakes
+            /// the host first. Only used with [`Host::mac_address`].
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub wol: Option<HostWol>,
             /// Group.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub group_id: Option<Uuid>,
@@ -456,6 +460,28 @@ pub mod payload {
             /// Only show containers of this Compose project.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub project: Option<String>,
+        }
+    }
+
+    schema! {
+        /// Wake-on-LAN settings of a host (besides its MAC address).
+        #[derive(Default, PartialEq, Eq)]
+        pub struct HostWol {
+            /// Broadcast address to send to (`192.0.2.255`); none = the
+            /// limited broadcast 255.255.255.255.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub broadcast: Option<String>,
+            /// UDP port; none = ports 9 and 7.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub port: Option<u16>,
+            /// SSH host to send the packet from, for a host on another subnet
+            /// (and the only way from Labterm Web, which can't send UDP).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub via_host_id: Option<Uuid>,
+            /// Send the packet before connecting, then retry until the host
+            /// answers or the wait ends.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub before_connect: bool,
         }
     }
 

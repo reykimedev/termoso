@@ -13,6 +13,7 @@ import * as policy from "./policy";
 import { type Host, type Resolved, type SshKey, ipVersion, isBare, pins } from "./model";
 import { resolveToConnect, resolveToConnectAsAdmin } from "./overlays";
 import * as vpn from "./vpn";
+import * as wol from "./wol";
 import * as webauthn from "./webauthn";
 import { type Uuid, changed, get, isUnlocked, require, s } from "./state";
 import { loadWasm, w } from "./wasm";
@@ -487,8 +488,22 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
         break;
     }
   };
-  try {
-    sess.ssh = await w.connect(
+  // "Wake before connecting": the packet goes out from the host's "wake through" host, then the
+  // connection is retried while the host doesn't answer yet.
+  const waking = wol.beforeConnect(plan.hostId);
+  const wakeProgress = (via: string) =>
+    sessionEvent({ type: "progress", id, hop: null, phase: { kind: "connecting", via } });
+  if (waking && plan.hostId) {
+    wakeProgress("Wake-on-LAN");
+    try {
+      await wol.wake(plan.hostId, id);
+    } catch (e) {
+      debuglog.warn("wol", `${targetStr()}: ${debuglog.errorText(e)}`);
+    }
+  }
+  const deadline = Date.now() + wol.WAKE_WAIT_MS;
+  const connectOnce = () =>
+    w.connect(
       {
         ...options,
         term:
@@ -502,6 +517,24 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
       onEvent,
       prompt,
     );
+  try {
+    for (;;) {
+      try {
+        sess.ssh = await connectOnce();
+        break;
+      } catch (e) {
+        const d = asDesktopError(e);
+        if (
+          !waking ||
+          sess.closed ||
+          !wol.retryable(d.kind, d.message) ||
+          Date.now() + wol.RETRY_EVERY_MS >= deadline
+        )
+          throw e;
+        wakeProgress("Wake-on-LAN: waiting for the host to start");
+        await new Promise((r) => setTimeout(r, wol.RETRY_EVERY_MS));
+      }
+    }
   } catch (e) {
     debuglog.warn("ssh", `${targetStr()}: failed after ${since()} ms: ${debuglog.errorText(e)}`);
     const entry = { ...logEntry(plan, targetStr(), relayHost), connect_ms: since() };

@@ -21,6 +21,8 @@ import dev.labdex.labterm.ui.components.FormField
 import dev.labdex.labterm.ui.components.PickerRow
 import dev.labdex.labterm.ui.components.RowDivider
 import dev.labdex.labterm.ui.components.SwitchRow
+import dev.labdex.labterm.ui.terminal.PromptDialog
+import androidx.compose.ui.text.input.KeyboardType
 import dev.labdex.labterm.core.HostChainDraft
 import dev.labdex.labterm.core.HostChainItem
 import dev.labdex.labterm.core.HostDraft
@@ -131,12 +133,14 @@ fun ConnectionSection(state: HostEditorState, draft: HostDraft, vm: HostEditorVi
                 stringResource(R.string.mac_address),
                 placeholder = "aa:bb:cc:dd:ee:ff",
                 trailing = if (mac.isBlank()) null else {
-                    { TextButton(onClick = { vm.wake(mac, sent) }) { Text(stringResource(R.string.wake)) } }
+                    { TextButton(onClick = { vm.wake(sent) }) { Text(stringResource(R.string.wake)) } }
                 },
             )
             state.notice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            state.wakePrompt?.let { p -> PromptDialog(p) { answer -> vm.answerWake(p, answer) } }
+            if (mac.isNotBlank()) WakeOptions(state, draft, vm)
         }
         if (draft.ssh) PickerRow(
             label = stringResource(R.string.color_scheme),
@@ -196,4 +200,49 @@ private fun canonicalThemeId(id: String?): String? = when (id) {
     "termoso-dark" -> "labterm-dark" // rename:keep
     "termoso-light" -> "labterm-light" // rename:keep
     else -> id
+}
+
+/** Wake-on-LAN details: broadcast, port, the host that sends it, wake before connecting. */
+@Composable
+private fun WakeOptions(state: HostEditorState, draft: HostDraft, vm: HostEditorViewModel) {
+    FormField(
+        draft.wolBroadcast.orEmpty(),
+        { v -> vm.update { it.copy(wolBroadcast = v.ifBlank { null }) } },
+        stringResource(R.string.wol_broadcast),
+        placeholder = "255.255.255.255",
+    )
+    var port by remember(draft.id) { mutableStateOf(draft.wolPort?.toString().orEmpty()) }
+    FormField(
+        port,
+        { v ->
+            port = v.filter { it.isDigit() }.take(5)
+            vm.update { it.copy(wolPort = port.toIntOrNull()?.takeIf { p -> p in 1..65535 }?.toUShort()) }
+        },
+        stringResource(R.string.wol_port),
+        placeholder = "9",
+        keyboard = KeyboardType.Number,
+    )
+    val thisDevice = stringResource(R.string.wol_from_this_device)
+    val senders = state.hosts.filter { it.protocol == "ssh" && it.id != draft.id }
+    PickerRow(
+        label = stringResource(R.string.wol_send_from),
+        value = senders.firstOrNull { it.id == draft.wolViaHostId }?.label ?: thisDevice,
+        options = listOf<Pair<String?, String>>(null to thisDevice) + senders.map { it.id to it.label },
+        selected = draft.wolViaHostId,
+        onPick = { id -> vm.update { it.copy(wolViaHostId = id) } },
+        empty = null,
+    )
+    if (draft.wolViaHostId != null && draft.id == null) {
+        Text(
+            stringResource(R.string.wol_save_first),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    SwitchRow(
+        title = stringResource(R.string.wake_before_connect),
+        subtitle = stringResource(R.string.wake_before_connect_hint),
+        checked = draft.wakeBeforeConnect,
+        onCheckedChange = { on -> vm.update { it.copy(wakeBeforeConnect = on) } },
+    )
 }
