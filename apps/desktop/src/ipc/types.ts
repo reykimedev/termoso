@@ -3627,6 +3627,22 @@ export interface HostReach {
   vpnMs: number | null;
   error: string | null;
   checkedSecsAgo: number | null;
+  /** LAN ping round trip in microseconds. */
+  lanUs: number | null;
+  /** Round trips per path over the last hour, kept in memory only. */
+  stats: ReachPathStats[];
+}
+
+/** Round trips on one path of the reachability check; times in microseconds. */
+export interface ReachPathStats {
+  path: "lan" | "vpn";
+  sent: number;
+  answered: number;
+  lossPercent: number;
+  minUs: number | null;
+  avgUs: number | null;
+  maxUs: number | null;
+  windowSecs: number;
 }
 
 export interface VpnHost {

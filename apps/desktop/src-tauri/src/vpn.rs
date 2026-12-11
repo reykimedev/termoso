@@ -677,6 +677,10 @@ pub struct HostReachDto {
     pub vpn_ms: Option<u64>,
     pub error: Option<String>,
     pub checked_secs_ago: Option<u64>,
+    /// LAN ping round trip in microseconds.
+    pub lan_us: Option<u64>,
+    /// Round trips per path over the last hour, in memory only.
+    pub stats: Vec<labterm_client::reach::PathStats>,
 }
 
 /// Reachability badges for hosts whose network connects directly on the
@@ -700,6 +704,8 @@ pub async fn host_reach(state: State<'_, AppState>, ids: Vec<Uuid>) -> Result<Ve
                 vpn_ms: r.vpn_ms,
                 error: r.error,
                 checked_secs_ago: r.checked_secs_ago,
+                lan_us: r.lan_us,
+                stats: r.stats,
             })
             .collect())
     }
