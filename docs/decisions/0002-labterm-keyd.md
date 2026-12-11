@@ -37,6 +37,10 @@ secrets would go to OpenBao, and Labdex holds references only.
 collection, until collection grants move to CNSA keys (CNSA 2.0 step 5). See
 [KEYD.md, Enrolment](../KEYD.md#1-enrolment).
 
+**Amended by [0005](0005-one-product-two-zones.md) (Mike, 2026-12-11):** keyd will read several
+sources (its own signed links and the host groups it belongs to) under a signed link policy that
+`keyd.toml` only narrows, and the planner gets a limited device of its own. Not built yet.
+
 ## Alternatives
 
 - **Keep 0600 files:** simple, but no audit, no revocation and keys that leak for ever.
