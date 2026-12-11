@@ -3,7 +3,7 @@
 # uploads the packages as the artifact `keyd-deb-<arch>`, the caller publishes them.
 #
 # Built on Ubuntu 22.04 runners, like the desktop bundles: glibc 2.35 there, so the package
-# installs on Debian 12 (2.36) and Ubuntu 22.04 or newer. A newer runner would raise the
+# installs on Debian 12 (2.36) and Ubuntu 24.04. A newer runner would raise the
 # package's libc6 dependency; the check below fails the build if that happens.
 name: keyd deb
 
@@ -72,16 +72,40 @@ jobs:
                    ./usr/share/labterm-keyd/keyd.toml.example ./usr/share/labterm-keyd/enrolment.conf; do
             dpkg-deb -c "$deb" | awk '{print $6}' | grep -qx "$f" || { echo "::error::$deb lacks $f"; exit 1; }
           done
-          # Install it here: user, directories, and the program runs.
-          sudo apt-get install -y "./$deb"
-          id labterm-keyd
-          sudo systemd-tmpfiles --create labterm-keyd.conf
-          stat -c '%U:%G %a %n' /var/lib/labterm/keyd | tee /dev/stderr | grep -qx 'labterm-keyd:labterm-keyd 750 /var/lib/labterm/keyd'
-          labterm --version
-          systemd-analyze verify /usr/lib/systemd/system/labterm-keyd.service
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keyd-deb-${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 14
           path: target/debian/labterm-keyd_*_${{ matrix.arch }}.deb
+
+  # The package needs systemd 252 or newer (credentials over a socket), which Ubuntu 22.04 lacks
+  # (249), so the install check runs on Ubuntu 24.04 (systemd 255), like a Debian 12 host would.
+  install:
+    name: labterm-keyd deb install (${{ matrix.arch }})
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keyd-deb-${{ matrix.arch }}
+          path: debian
+      - name: Install (user, directories, and the program runs)
+        run: |
+          set -euo pipefail
+          deb=$(ls debian/labterm-keyd_*_${{ matrix.arch }}.deb)
+          sudo apt-get install -y "./$deb"
+          id labterm-keyd
+          sudo systemd-tmpfiles --create labterm-keyd.conf
+          stat -c '%U:%G %a %n' /var/lib/labterm/keyd | tee /dev/stderr | grep -qx 'labterm-keyd:labterm-keyd 750 /var/lib/labterm/keyd'
+          labterm --version
+          systemd-analyze verify /usr/lib/systemd/system/labterm-keyd.service

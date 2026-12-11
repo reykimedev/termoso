@@ -407,9 +407,10 @@ learn their unit. Change the unit only with `systemctl edit labterm-keyd`.
 
 Every main commit that changes keyd publishes the package as the prerelease `devel-<build>-keyd`
 (`devel-keyd.yml`), and a release tag adds `labterm-keyd_<version>-1_{amd64,arm64}.deb` to the
-release (`keyd-deb.yml`, called by `release.yml`). Both are built on Ubuntu 22.04, so they install
-on Debian 12 (glibc 2.36) and Ubuntu 22.04 or newer; the build fails if the package ever needs a
-newer glibc. Still to come (K6b): the Ansible role `labterm_keyd` in the infrastructure repo.
+release (`keyd-deb.yml`, called by `release.yml`). Both are built on Ubuntu 22.04 to keep the glibc
+need low, and need systemd 252 or newer, so they install on Debian 12 and Ubuntu 24.04 or newer, not
+on Ubuntu 22.04 (systemd 249). The build fails if the package ever needs a newer glibc than Debian 12
+has, and CI installs it on Ubuntu 24.04 to check the user, directories and unit. Still to come (K6b): the Ansible role `labterm_keyd` in the infrastructure repo.
 
 ## Threat model
 
