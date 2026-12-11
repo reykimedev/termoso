@@ -58,6 +58,7 @@ payloads! {
     Project => "project",
     WebLinkItem => "web_link",
     Secret => "secret",
+    LabdexSource => "labdex",
 }
 
 /// Decrypted entity as handed to the UI.

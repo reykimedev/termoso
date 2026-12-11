@@ -27,6 +27,7 @@ mod forward;
 mod import;
 mod keyexport;
 mod keys;
+mod labdex;
 mod linux;
 mod live;
 mod netbird;
@@ -77,6 +78,7 @@ pub use forward::{
     PfKind, PfRuleDraft, PfRuleItem, PfTunnel, TunnelListener, TunnelState, TunnelStats,
 };
 pub use keys::{KeyMods, SpecialKey, control_code, encode_key, encode_text};
+pub use labdex::{LabdexDraft, LabdexItem, LabdexView};
 pub use live::{LiveEndReason, LiveListener, LiveParticipantCard, LiveShare, is_live_link};
 pub use netbird::{
     HostReachItem, HostReachState, HostReachStats, TransportActive, TransportDetails,

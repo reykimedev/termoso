@@ -203,6 +203,39 @@ The desktop tab reads every 15 seconds while visible; Android and iOS do the
 same while the screen is in front. Labterm Web reads both sources too, over
 its own SSH connection per tab.
 
+## Labdex (Lab view)
+
+The Hosts page's **Lab** view lists saved **Labdex sources** (vault kind
+`labdex`). Opening one shows a read-only tab with your whole lab from a
+[Labdex](https://github.com/labdex-app/labdex) inventory: cards for hosts,
+hosts that are down, checks that drifted and checks that failed, then a hosts
+table (zone, site, status, up or down; filter by zone) and a drift table (each
+Labdex check: in sync, drift, applied, failed or not checked, how many
+changes, since when; filter by site). Problems sort first. Only an *active*
+host that is down counts as failing.
+
+A source holds the Labdex address (`https://labdex.example.com`, a path
+prefix like `https://example.com/labdex` works too), a **read-only** Labdex
+API token (`ldx_…`), an optional pinned CA and how to reach it (directly,
+through an SSH host, or a VPN network), like a cluster's API server.
+
+- **Read-only only.** Labterm reads `GET /api/auth/status`, then
+  `/api/hosts?fields=name,zone,zone_long,site,status,function,live` and
+  `/api/drift`. If the token's Labdex user is not read-only, the read stops
+  after the first request and asks for a read-only token, so what Labterm
+  stores can never change Labdex.
+- **No addresses.** Hosts are asked for without their interfaces, so no host
+  address reaches the tab or a log.
+- **Trust.** With a pinned CA only that CA is trusted; without one, the
+  shipped public roots (`webpki-roots`). The token is sent only after the
+  TLS handshake checked the certificate.
+
+The tab reads every 30 seconds while visible. Labdex runs its drift checks on
+its own schedule; checks that only run by hand get a note that their result
+may be old. On Android the Hosts screen has a **Lab** tab with the same list
+and screen, read every 30 seconds while it is in front. Labterm Web does not
+show the Lab view yet (Labdex's API sends no CORS headers); iOS follows later.
+
 ## Trust
 
 The API source never trusts on first use. The cluster's CA (PEM) must be
@@ -258,6 +291,11 @@ tab or locking the vault closes the connection.
   `src/dashboard/DockerPane.tsx`; Labterm Web `Sftp.dockerRead` and overlay
   `backend/docker.ts`; mobile `labterm-mobile` `docker` (`DockerView`),
   Android `ui/clusters/DockerScreen.kt`, iOS `DockerDashboardView.swift`.
+- Labdex: `labterm_dash::labdex` (requests, answers, rendering),
+  `LabdexSource` in labterm-proto (kind `labdex`), `labterm_client::labdex`
+  (list/save/delete; `read` with feature `dashboards`); desktop
+  `src-tauri/src/labdex.rs` and `src/dashboard/Labdex*.tsx`; mobile
+  `labterm-mobile` `labdex` (`LabdexView`), Android `ui/clusters/Labdex*.kt`.
 - Resources: `labterm_dash::resources` (discovery, `Table` and kubectl text
   parsing, YAML with hidden Secret values), `labterm_client::clusters`
   `kinds_*`, `list_*`, `object_*`; desktop `cluster_kinds`, `cluster_list`,

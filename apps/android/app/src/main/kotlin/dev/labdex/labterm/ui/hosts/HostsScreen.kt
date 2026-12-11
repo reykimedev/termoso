@@ -173,6 +173,10 @@ fun HostsScreen(
     onEditWebItem: (id: String?, groupId: String?) -> Unit = { _, _ -> },
     onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
+    /** A Labdex source's Lab screen, from the Lab tab. */
+    onOpenLabdex: (String) -> Unit = {},
+    /** Edit a Labdex source, or add one (null). */
+    onEditLabdex: (String?) -> Unit = {},
 ) {
     val vm: HostsViewModel = viewModel(key = "hosts/${groupId ?: "root"}/${tag ?: ""}") {
         HostsViewModel(shell.repo, shell.selectedVaultId, groupId, tag)
@@ -326,6 +330,9 @@ fun HostsScreen(
                         if (tab == 1) {
                             // The Web links tab adds web links only.
                             DropdownMenuItem(text = { Text(stringResource(R.string.web_item_new)) }, onClick = { fabMenu = false; onEditWebItem(null, groupId) })
+                        } else if (tab == 4) {
+                            // The Lab tab adds Labdex sources only.
+                            DropdownMenuItem(text = { Text(stringResource(R.string.labdex_new)) }, onClick = { fabMenu = false; onEditLabdex(null) })
                         } else if (tab == 2) {
                             // The Clusters tab adds clusters only.
                             DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
@@ -352,7 +359,7 @@ fun HostsScreen(
             targetState = tab,
             transitionSpec = { tabSlide() },
             label = "hostsTab",
-            modifier = Modifier.fillMaxSize().swipeTabs(tab, 4, enabled = !state.selecting) { tab = it },
+            modifier = Modifier.fillMaxSize().swipeTabs(tab, 5, enabled = !state.selecting) { tab = it },
         ) { shown ->
             when {
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -377,6 +384,14 @@ fun HostsScreen(
                     onEdit = onEditCluster,
                     onNew = onNewCluster,
                     onImport = { clusterImport = true },
+                )
+                shown == 4 -> dev.labdex.labterm.ui.clusters.LabdexList(
+                    shell = shell,
+                    query = state.query,
+                    padding = padding,
+                    onOpen = onOpenLabdex,
+                    onEdit = { onEditLabdex(it) },
+                    onNew = { onEditLabdex(null) },
                 )
                 shown == 3 -> dev.labdex.labterm.ui.claude.ProjectsList(
                     shell = shell,
@@ -1036,10 +1051,10 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Hosts / Web links switch under the top bar. */
+/** Hosts / Web links / Clusters / Projects / Lab switch under the top bar. */
 @Composable
 private fun HostsTabSwitch(tab: Int, onChange: (Int) -> Unit) {
-    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters, R.string.projects)
+    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters, R.string.projects, R.string.labdex_tab)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         labels.forEachIndexed { i, label ->
             SegmentedButton(selected = tab == i, onClick = { onChange(i) }, shape = SegmentedButtonDefaults.itemShape(i, labels.size)) {
