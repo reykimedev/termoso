@@ -410,7 +410,7 @@ export function patchClusterPane(
   patch: Partial<Pick<Pane, "title" | "subtitle" | "status" | "message">>,
 ) {
   const kind = terminalStore.get().panes[id]?.target.kind;
-  if (kind === "cluster" || kind === "docker") patchPane(id, patch);
+  if (kind === "cluster" || kind === "docker" || kind === "labdex") patchPane(id, patch);
 }
 
 /** A remote desktop pane reports its title and state. */
@@ -1808,6 +1808,8 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
       return { title: target.label ?? tr("Cluster"), subtitle: tr("dashboard") };
     case "docker":
       return { title: target.label ?? tr("Docker"), subtitle: tr("Docker") };
+    case "labdex":
+      return { title: target.label ?? tr("Lab"), subtitle: tr("Labdex") };
   }
 }
 
@@ -1855,6 +1857,7 @@ function startSession(paneId: Uuid, target: OpenTarget, unattended = false) {
     target.kind === "web" ||
     target.kind === "cluster" ||
     target.kind === "docker" ||
+    target.kind === "labdex" ||
     target.kind === "rdp"
   )
     return;
@@ -2849,6 +2852,7 @@ export async function closePane(paneId: Uuid) {
   if (pane.target.kind === "web") await ipc.webClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "cluster") await ipc.clusterClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "docker") await ipc.dockerClose(paneId).catch(() => undefined);
+  else if (pane.target.kind === "labdex") await ipc.labdexClose(paneId).catch(() => undefined);
   else if (pane.target.kind === "rdp") await ipc.rdpClose(paneId).catch(() => undefined);
   else await ipc.terminalClose(paneId).catch(() => undefined);
 }

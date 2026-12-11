@@ -22,6 +22,7 @@ mod forwarding;
 mod hello;
 mod host_keys;
 mod import;
+mod labdex;
 #[cfg(target_os = "linux")]
 mod linux_graphics;
 mod logs;
@@ -131,6 +132,7 @@ pub fn run() {
             app.manage(web::WebTabs::default());
             app.manage(rdp::RdpTabs::default());
             app.manage(clusters::Dashboards::default());
+            app.manage(labdex::LabTabs::default());
             app.manage(projects::ProjectHosts::default());
             app.manage(docker::DockerTabs::default());
             app.manage(quick::LaunchFiles::from_args(std::env::args().skip(1)));
@@ -616,6 +618,11 @@ pub fn run() {
             docker::docker_read,
             docker::docker_close,
             clusters::cluster_read_ca,
+            labdex::labdex_list,
+            labdex::labdex_save,
+            labdex::labdex_delete,
+            labdex::labdex_read,
+            labdex::labdex_close,
             projects::projects_list,
             projects::project_save,
             projects::project_delete,

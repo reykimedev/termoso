@@ -2690,6 +2690,13 @@ export type OpenTarget =
       host_id: Uuid;
       vault_id?: Uuid | null;
       label?: string | null;
+    }
+  /** A Labdex inventory (see `LabdexCard`): hosts and drift, read-only, no terminal session. */
+  | {
+      kind: "labdex";
+      source_id: Uuid;
+      vault_id?: Uuid | null;
+      label?: string | null;
     };
 
 // ───────────────────────────── multiplayer ─────────────────────────────
@@ -4111,6 +4118,37 @@ export interface ClusterForm {
   victorialogs?: string | null;
   /** Leave out to keep; a link without a host removes it. */
   grafana?: GrafanaLink | null;
+}
+
+// labterm_client::labdex (docs/DASHBOARDS.md, "Labdex").
+
+/** A saved Labdex connection; the token never leaves the backend. */
+export interface LabdexCard {
+  id: Uuid;
+  vault_id: Uuid;
+  label: string;
+  url: string;
+  has_token: boolean;
+  has_ca: boolean;
+  tls_server_name: string | null;
+  host_id: Uuid | null;
+  host_label: string | null;
+  transport_id: Uuid | null;
+  notes: string;
+}
+
+/** `token: null` keeps the stored token; `ca_pem: ""` removes the pinned CA. */
+export interface LabdexForm {
+  id?: Uuid | null;
+  vault_id?: Uuid | null;
+  label: string;
+  url: string;
+  token?: string | null;
+  ca_pem?: string | null;
+  tls_server_name?: string | null;
+  host_id?: Uuid | null;
+  transport_id?: Uuid | null;
+  notes?: string;
 }
 
 /** A Service that serves Alertmanager or VictoriaLogs. */

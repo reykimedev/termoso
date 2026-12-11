@@ -102,6 +102,7 @@ async fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     crate::sessions::close_all(app).await;
     crate::web::close_all(app).await;
     crate::clusters::close_all(app).await;
+    crate::labdex::close_all(app).await;
     crate::projects::close_all(app).await;
     crate::sftp::close_all(app).await;
     crate::forwarding::stop_all(app).await;
