@@ -25,7 +25,7 @@ stays two zones with a wall between them, because the two halves need opposite t
 11. [Keys](#11-keys)
 12. [Failures and attacks](#12-failures-and-attacks)
 13. [What changes in today's code](#13-what-changes-in-todays-code)
-14. [Phases](#14-phases)
+14. [Milestones](#14-milestones)
 15. [Gaps and open points](#15-gaps-and-open-points)
 
 ## 1. The rule
@@ -300,21 +300,29 @@ or the server.
 | Labdex vault | Fernet store with its own items | Imported, read-only, removed |
 | Install | Two installs | One bundle, two zones |
 
-## 14. Phases
+## 14. Milestones
 
-Rough sizes for one person, not estimates. Each phase is useful on its own.
+Ordered by what helps with day-to-day lab upkeep first (Mike, 2026-12-11): see the lab, approve fixes
+from the app, signed runs, hosts holding their own keys, the vault move, one host program. Each
+milestone is useful on its own. Rough sizes for one person, not estimates. Milestones 1 and 2 are
+un-parked; the rest start on Mike's go. The epic [#502](https://github.com/reykimedev/termoso/issues/502)
+keeps the live list.
 
-| Phase | What it gives | Size | Issues |
+| Milestone | What it gives | Size | Issues |
 | --- | --- | --- | --- |
-| 0 · Feel like one | One sign-in, shared look, links both ways, one docs site | 1-2 weeks | #504, labdex-app/labdex#127 |
-| 1 · One install | One compose and Helm bundle, two zones, two databases, one backup | 1-2 weeks | #505, labdex-app/labdex#128 |
-| 2 · Host groups and links | Host devices, signed links, multi-source keyd, Unix groups, leases, device signing keys, required security-key unlock, link UI | 3-4 weeks | #507-#513 |
-| 2b · Vault moves over | Structured items, field links, planner device, Labdex import and removal, `vault://` references | 2-3 weeks | #514, #515, labdex-app/labdex#130, #131 |
-| 3 · Signed runs | Agent mode, approval card, planner proposes | 4-6 weeks | #516, #517, labdex-app/labdex#132 |
-| 4 · One app | Planner screens in the apps; one host package; Labdex agent retired | 4+ weeks | #518, #519, labdex-app/labdex#133 |
+| 1 · See the whole lab | One sign-in, shared look, links both ways; a read-only Lab panel with hosts, status and drift from the planner. Touches no key | 2-3 weeks | #504, #521, #118, labdex-app/labdex#127, #94 |
+| 2 · Approve fixes from the app, one install | Approve planner plans from the app (interim: the planner's own rules and a scoped token); zone colours; one bundle with two zones and two databases | 3-4 weeks | #123, #120, #505, labdex-app/labdex#97, #98, #128 |
+| 3 · Signed runs | Host devices, device signing keys, security-key unlock, agent mode, approval card that signs; the planner proposes | 5-7 weeks | #507, #511, #512, #516, #517, labdex-app/labdex#132 |
+| 4 · Hosts hold their own keys | Signed links, multi-source keyd, Unix groups, leases, link UI | 3-4 weeks | #508, #509, #510, #513 |
+| 5 · Vault moves over | Structured items, field links, planner device, Labdex import and removal, `vault://` references | 2-3 weeks | #514, #515, labdex-app/labdex#130, #131 |
+| 6 · One app, one host program | All planner screens in the apps; one host package; Labdex agent retired | 4+ weeks | #518, #519, labdex-app/labdex#133 |
 
-Across all phases: shared API contracts and one release train (#506, labdex-app/labdex#129).
-Prerequisites in flight: keyd packaging (#484), the team vault key log (#473).
+Across all milestones: shared API contracts and one release train (#506, labdex-app/labdex#129),
+starting with the read-only endpoints milestone 1 reads. Prerequisites in flight: keyd packaging
+(#484), the team vault key log (#473).
+
+The interim approvals in milestone 2 trust the planner and its sign-in, as the planner's web UI does
+today. Milestone 3 replaces them with runs a person signs on a device.
 
 ## 15. Gaps and open points
 
