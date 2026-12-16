@@ -39,6 +39,7 @@ import {
 } from "@/app/navigation";
 import { vaultName } from "@/app/vault";
 import { EmptyState } from "@/components/EmptyState";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Page, PageBody } from "@/components/PageHeader";
 import { useSnackbar } from "@/components/Snackbar";
 import { Loading, Mono, SectionCard, SettingRow } from "@/components/ui";
@@ -1192,6 +1193,7 @@ export function SettingsView() {
 
 function SettingsFrame() {
   const ref = useRef<HTMLDivElement>(null);
+  const page = useNav((s) => s.settingsPage);
   // Take focus from the terminal underneath, so typing goes to the page, not the shell.
   useEffect(() => {
     const el = ref.current;
@@ -1217,7 +1219,9 @@ function SettingsFrame() {
         outline: "none",
       }}
     >
-      <SettingsPage />
+      <ErrorBoundary resetKey={page}>
+        <SettingsPage />
+      </ErrorBoundary>
     </Box>
   );
 }
