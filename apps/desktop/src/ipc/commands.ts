@@ -9,6 +9,8 @@ import type {
   ProjectSessions,
   ClusterCard,
   ClusterForm,
+  LabdexCard,
+  LabdexForm,
   Dashboard,
   PolicyDirection,
   PolicySource,
@@ -1126,6 +1128,16 @@ export const clusterTools = (paneId: Uuid, clusterId: Uuid) =>
 export const dockerRead = (paneId: Uuid, hostId: Uuid) =>
   invoke<Dashboard>("docker_read", { paneId, hostId });
 export const dockerClose = (paneId: Uuid) => invoke<null>("docker_close", { paneId });
+
+// Labdex sources and their Lab tabs (src-tauri/src/labdex.rs).
+export const labdexList = (vaultId?: Uuid | null) =>
+  invoke<LabdexCard[]>("labdex_list", { vaultId: vaultId ?? null });
+export const labdexSave = (form: LabdexForm) => invoke<LabdexCard>("labdex_save", { form });
+export const labdexDelete = (id: Uuid) => invoke<null>("labdex_delete", { id });
+/** Read Labdex for the Lab tab `paneId` (keeps an SSH connection between reads, if any). */
+export const labdexRead = (paneId: Uuid, sourceId: Uuid) =>
+  invoke<Dashboard>("labdex_read", { paneId, sourceId });
+export const labdexClose = (paneId: Uuid) => invoke<null>("labdex_close", { paneId });
 
 /** Open a host's remote desktop; screen updates arrive on `onFrame` (binary). */
 export const rdpOpen = (

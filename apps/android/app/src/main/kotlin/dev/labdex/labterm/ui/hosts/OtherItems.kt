@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.FilterChip
@@ -34,8 +35,11 @@ import dev.labdex.labterm.core.WebItem
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.ui.shell.ShellViewModel
 
-/** Which kinds the Items list shows. Projects are not group items, so they keep their own list. */
-enum class ItemKind { ALL, HOSTS, WEB, CLUSTERS, PROJECTS }
+/**
+ * Which kinds the Items list shows. Projects and Labdex sources (Lab) are not group items, so they
+ * keep their own lists.
+ */
+enum class ItemKind { ALL, HOSTS, WEB, CLUSTERS, PROJECTS, LAB }
 
 /** A web link or cluster in the Items list, next to the groups and hosts. */
 sealed interface OtherItem {
@@ -100,7 +104,7 @@ fun List<OtherItem>.shown(kind: ItemKind, query: String): List<OtherItem> {
     }
 }
 
-/** All / Hosts / Web links / Clusters / Projects chips under the top bar. */
+/** All / Hosts / Web links / Clusters / Projects / Lab chips under the top bar. */
 @Composable
 fun ItemKindChips(kind: ItemKind, onChange: (ItemKind) -> Unit) {
     val chips: List<Triple<ItemKind, Int, ImageVector>> = listOf(
@@ -109,6 +113,7 @@ fun ItemKindChips(kind: ItemKind, onChange: (ItemKind) -> Unit) {
         Triple(ItemKind.WEB, R.string.web_links, Icons.Filled.Language),
         Triple(ItemKind.CLUSTERS, R.string.clusters, Icons.Filled.Hub),
         Triple(ItemKind.PROJECTS, R.string.projects, Icons.Filled.Terminal),
+        Triple(ItemKind.LAB, R.string.labdex_tab, Icons.Filled.Inventory),
     )
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),

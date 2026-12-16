@@ -7,6 +7,7 @@ import { WebPane } from "./WebPane";
 import { RdpPane } from "./RdpPane";
 import { ClusterPane } from "@/dashboard/ClusterPane";
 import { DockerPane } from "@/dashboard/DockerPane";
+import { LabdexPane } from "@/dashboard/LabdexPane";
 import { useTerminal } from "./store";
 
 // Every session's pane is rendered exactly once, into a DOM node of its own that
@@ -46,6 +47,8 @@ const PanePortal = memo(function PanePortal({ paneId }: { paneId: Uuid }) {
       <ClusterPane paneId={paneId} />
     ) : kind === "docker" ? (
       <DockerPane paneId={paneId} />
+    ) : kind === "labdex" ? (
+      <LabdexPane paneId={paneId} />
     ) : (
       <TerminalPane paneId={paneId} />
     ),

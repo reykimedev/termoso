@@ -266,6 +266,7 @@ fn validate_payload(kind: &str, data: &serde_json::Value) -> Result<()> {
         "transport" => m::Transport,
         "ai_key" => m::AiKey,
         "cluster" => m::Cluster,
+        "labdex" => m::LabdexSource,
         "project" => m::Project,
         "web_link" => m::WebLinkItem,
     }
