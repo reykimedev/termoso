@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One Items list: hosts, web links and clusters in the same groups. -->
+    <string name="items">Items</string>
+    <string name="items_all">All</string>
+    <string name="items_kind">Show</string>
+    <string name="items_none">Nothing here yet</string>
+    <string name="item_actions">Item actions</string>
+</resources>
