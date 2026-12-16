@@ -180,7 +180,7 @@ fun ClustersList(
  * Kotlin model.
  */
 @Composable
-private fun KubeconfigImportDialog(shell: ShellViewModel, vaultId: String?, onClose: () -> Unit) {
+internal fun KubeconfigImportDialog(shell: ShellViewModel, vaultId: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }

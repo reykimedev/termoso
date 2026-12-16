@@ -466,6 +466,10 @@
     <string name="add_tag">Add tag</string>
     <string name="done">Done</string>
     <string name="hosts">Hosts</string>
+    <!-- The Items page (hosts, web links, clusters in one list) and its kind chips. -->
+    <string name="items">Items</string>
+    <string name="items_all">All</string>
+    <string name="items_web">Web</string>
     <string name="tools">Tools</string>
     <string name="search">Search</string>
     <string name="add">Add</string>
