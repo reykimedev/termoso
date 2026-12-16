@@ -21,7 +21,7 @@ import { useGroups } from "@/ipc/hooks";
 import type { Uuid, WebItemCard } from "@/ipc/types";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Loading } from "@/components/ui";
+import { Loading, SectionTitle } from "@/components/ui";
 import { toast } from "@/components/Snackbar";
 import { tr } from "@/i18n";
 import { openWebItem } from "./open";
@@ -44,6 +44,9 @@ export function WebLinksList({
   tagIds,
   query,
   readOnly,
+  embedded = false,
+  level,
+  newRequest = 0,
 }: {
   vaultId: Uuid | null;
   /** Groups to show; null = the whole vault. */
@@ -53,6 +56,12 @@ export function WebLinksList({
   tagIds: Uuid[];
   query: string;
   readOnly: boolean;
+  /** A section of the Items page's All view: a title instead of the button, nothing when empty. */
+  embedded?: boolean;
+  /** Only links directly in this group (null = top level); undefined = use `groups`. */
+  level?: Uuid | null;
+  /** Bumped by the page's "New web link" to open the editor. */
+  newRequest?: number;
 }) {
   const qc = useQueryClient();
   const items = useQuery({
@@ -62,13 +71,21 @@ export function WebLinksList({
   const groupList = useGroups(vaultId);
   const [editing, setEditing] = useState<WebItemCard | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<WebItemCard | null>(null);
+  // A new request from the page's New menu opens the editor (state adjusted while rendering).
+  const [seenNew, setSeenNew] = useState(newRequest);
+  if (newRequest !== seenNew) {
+    setSeenNew(newRequest);
+    setEditing(null);
+  }
   const q = query.trim().toLowerCase();
 
   const sections = useMemo(() => {
     const label = new Map((groupList.data ?? []).map((g) => [g.id, g.label]));
     const shown = (items.data ?? []).filter(
       (w) =>
-        (!scope || (w.group_id !== null && scope.has(w.group_id))) &&
+        (level !== undefined
+          ? w.group_id === level
+          : !scope || (w.group_id !== null && scope.has(w.group_id))) &&
         tagIds.every((t) => w.tag_ids.includes(t)) &&
         (!q ||
           [w.label, w.url, w.notes, ...w.routes.map((r) => r.label)]
@@ -84,7 +101,7 @@ export function WebLinksList({
     return [...byGroup.entries()].sort(([a], [b]) =>
       a === "" ? -1 : b === "" ? 1 : a.localeCompare(b),
     );
-  }, [items.data, groupList.data, scope, tagIds, q]);
+  }, [items.data, groupList.data, scope, level, tagIds, q]);
 
   const remove = async () => {
     if (!deleting) return;
@@ -97,9 +114,30 @@ export function WebLinksList({
     setDeleting(null);
   };
 
+  const dialogs = (
+    <>
+      {editing !== undefined && (
+        <WebItemEditDialog item={editing} groupId={groupId} onClose={() => setEditing(undefined)} />
+      )}
+      <ConfirmDialog
+        open={!!deleting}
+        title={tr("Delete web link?")}
+        danger
+        confirmLabel={tr("Delete")}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => void remove()}
+      >
+        {tr("{name} is removed from the vault.", { name: deleting?.label ?? "" })}
+      </ConfirmDialog>
+    </>
+  );
+
+  if (embedded && sections.length === 0) return dialogs;
+
   return (
-    <Box>
-      {!readOnly && (
+    <Box sx={embedded ? { mt: 3 } : undefined}>
+      {embedded && <SectionTitle>{tr("Web links")}</SectionTitle>}
+      {!readOnly && !embedded && (
         <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
           <Button
             startIcon={<AddRoundedIcon />}
@@ -130,9 +168,11 @@ export function WebLinksList({
             key={group}
             dense
             subheader={
-              <ListSubheader disableSticky sx={{ bgcolor: "transparent", px: 0 }}>
-                {group || tr("No group")}
-              </ListSubheader>
+              embedded ? undefined : (
+                <ListSubheader disableSticky sx={{ bgcolor: "transparent", px: 0 }}>
+                  {group || tr("No group")}
+                </ListSubheader>
+              )
             }
           >
             {rows.map((w) => (
@@ -176,19 +216,7 @@ export function WebLinksList({
           </List>
         ))
       )}
-      {editing !== undefined && (
-        <WebItemEditDialog item={editing} groupId={groupId} onClose={() => setEditing(undefined)} />
-      )}
-      <ConfirmDialog
-        open={!!deleting}
-        title={tr("Delete web link?")}
-        danger
-        confirmLabel={tr("Delete")}
-        onCancel={() => setDeleting(null)}
-        onConfirm={() => void remove()}
-      >
-        {tr("{name} is removed from the vault.", { name: deleting?.label ?? "" })}
-      </ConfirmDialog>
+      {dialogs}
     </Box>
   );
 }

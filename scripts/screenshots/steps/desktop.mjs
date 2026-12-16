@@ -6,7 +6,7 @@ const text = (page, t) => page.getByText(t, { exact: true }).filter({ visible: t
 export async function connect(page, label, { group = "Production", wait = true } = {}) {
   if (group) {
     await text(page, group).click();
-    await page.getByText("All hosts").filter({ visible: true }).first().waitFor();
+    await page.getByText("All items").filter({ visible: true }).first().waitFor();
   }
   await text(page, label).click();
   await page.getByRole("button", { name: "Connect", exact: true }).last().click();
@@ -61,7 +61,7 @@ export const desktopShots = {
   "desktop-group-view": {
     run: async (page) => {
       await text(page, "Production").click();
-      await page.getByText("All hosts").filter({ visible: true }).first().waitFor();
+      await page.getByText("All items").filter({ visible: true }).first().waitFor();
       await text(page, "web-01").waitFor();
     },
   },

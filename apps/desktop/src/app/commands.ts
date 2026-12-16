@@ -128,9 +128,9 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "nav.hosts",
-    title: msg("Go to Hosts"),
+    title: msg("Go to Items"),
     group: "Navigation",
-    keywords: "vaults home",
+    keywords: "hosts web links clusters vaults home",
     keys: ["ctrl+shift+h"],
     run: () => goToSection("hosts"),
   },

@@ -51,7 +51,7 @@ export function PhoneNav() {
           else goToSection(v as (typeof main)[number]);
         }}
       >
-        <BottomNavigationAction value="hosts" label={tr("Hosts")} icon={<DnsRoundedIcon />} />
+        <BottomNavigationAction value="hosts" label={tr("Items")} icon={<DnsRoundedIcon />} />
         <BottomNavigationAction value="keychain" label={tr("Keychain")} icon={<KeyRoundedIcon />} />
         <BottomNavigationAction
           value="knownHosts"

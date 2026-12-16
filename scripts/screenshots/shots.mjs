@@ -70,7 +70,7 @@ await browser.close();
 process.exit(failed ? 1 : 0);
 
 async function ready(page) {
-  await page.getByText("All hosts").first().waitFor({ timeout: 20_000 });
+  await page.getByText("All items").first().waitFor({ timeout: 20_000 });
   await settle(page);
 }
 

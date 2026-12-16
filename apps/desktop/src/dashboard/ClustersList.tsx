@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ipc from "@/ipc/commands";
 import { useGroups } from "@/ipc/hooks";
 import type { ClusterCard, Uuid } from "@/ipc/types";
-import { CardGrid, EntityCard, IconTile, Loading } from "@/components/ui";
+import { CardGrid, EntityCard, IconTile, Loading, SectionTitle } from "@/components/ui";
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { toast } from "@/components/Snackbar";
@@ -30,8 +30,31 @@ function how(c: ClusterCard): string {
   return c.server;
 }
 
-/** The Hosts page's Clusters view. */
-export function ClustersList({ query, vaultId }: { query: string; vaultId: Uuid | null }) {
+/** The Items page's clusters: the Clusters chip on its own, or a section of All. */
+export function ClustersList({
+  query,
+  vaultId,
+  embedded = false,
+  level,
+  scope = null,
+  newRequest = 0,
+  importRequest = 0,
+  tagIds = [],
+}: {
+  query: string;
+  vaultId: Uuid | null;
+  /** A section of the All view: a title instead of its own buttons, nothing when empty. */
+  embedded?: boolean;
+  /** Only clusters directly in this group (null = top level); undefined = use `scope`. */
+  level?: Uuid | null;
+  /** Groups to show (a group and those below it); null = the whole vault. */
+  scope?: Set<Uuid> | null;
+  /** Bumped by the page's "New cluster" / "Import kubeconfig" to open those dialogs. */
+  newRequest?: number;
+  importRequest?: number;
+  /** Every one of these tags must be on the cluster. */
+  tagIds?: Uuid[];
+}) {
   const qc = useQueryClient();
   const clusters = useQuery({
     queryKey: [...clustersKey, vaultId],
@@ -42,18 +65,30 @@ export function ClustersList({ query, vaultId }: { query: string; vaultId: Uuid 
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<ClusterCard | null>(null);
 
+  // Requests from the page's New menu open the dialogs (state adjusted while rendering).
+  const [seen, setSeen] = useState({ newRequest, importRequest });
+  if (newRequest !== seen.newRequest || importRequest !== seen.importRequest) {
+    if (newRequest !== seen.newRequest) setEditing(null);
+    if (importRequest !== seen.importRequest) setImporting(true);
+    setSeen({ newRequest, importRequest });
+  }
+
   const q = query.trim().toLowerCase();
   const shown = useMemo(
     () =>
       (clusters.data ?? []).filter(
         (c) =>
-          !q ||
-          [c.label, c.server, c.host_label ?? "", c.context ?? "", ...c.namespaces]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
+          (level !== undefined
+            ? c.group_id === level
+            : !scope || (c.group_id !== null && scope.has(c.group_id))) &&
+          tagIds.every((t) => c.tag_ids.includes(t)) &&
+          (!q ||
+            [c.label, c.server, c.host_label ?? "", c.context ?? "", ...c.namespaces]
+              .join(" ")
+              .toLowerCase()
+              .includes(q)),
       ),
-    [clusters.data, q],
+    [clusters.data, q, level, scope, tagIds],
   );
   const groupName = (id: Uuid | null) =>
     id ? (groups.data ?? []).find((g) => g.id === id)?.label : undefined;
@@ -69,16 +104,54 @@ export function ClustersList({ query, vaultId }: { query: string; vaultId: Uuid 
     setDeleting(null);
   };
 
+  const dialogs = (
+    <>
+      {editing !== undefined && (
+        <ClusterEditDialog
+          open
+          cluster={editing ?? null}
+          onClose={(saved) => {
+            setEditing(undefined);
+            if (saved && !editing) openCluster(saved);
+          }}
+        />
+      )}
+      {importing && <KubeconfigImportDialog open onClose={() => setImporting(false)} />}
+      <ConfirmDialog
+        open={!!deleting}
+        title={tr("Delete cluster?")}
+        danger
+        confirmLabel={tr("Delete")}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => void remove()}
+      >
+        {tr("{name} is removed from the vault. Nothing changes in the cluster.", {
+          name: deleting?.label ?? "",
+        })}
+      </ConfirmDialog>
+    </>
+  );
+
+  if (embedded && shown.length === 0) return dialogs;
+
   return (
-    <Box>
-      <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
-        <Button startIcon={<AddRoundedIcon />} variant="contained" onClick={() => setEditing(null)}>
-          {tr("New cluster")}
-        </Button>
-        <Button startIcon={<UploadFileRoundedIcon />} onClick={() => setImporting(true)}>
-          {tr("Import kubeconfig")}
-        </Button>
-      </Stack>
+    <Box sx={embedded ? { mt: 3 } : undefined}>
+      {embedded ? (
+        <SectionTitle>{tr("Clusters")}</SectionTitle>
+      ) : (
+        <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+          <Button
+            startIcon={<AddRoundedIcon />}
+            variant="contained"
+            onClick={() => setEditing(null)}
+          >
+            {tr("New cluster")}
+          </Button>
+          <Button startIcon={<UploadFileRoundedIcon />} onClick={() => setImporting(true)}>
+            {tr("Import kubeconfig")}
+          </Button>
+        </Stack>
+      )}
       {clusters.isLoading ? (
         <Loading />
       ) : shown.length === 0 ? (
@@ -138,29 +211,7 @@ export function ClustersList({ query, vaultId }: { query: string; vaultId: Uuid 
           ))}
         </CardGrid>
       )}
-      {editing !== undefined && (
-        <ClusterEditDialog
-          open
-          cluster={editing ?? null}
-          onClose={(saved) => {
-            setEditing(undefined);
-            if (saved && !editing) openCluster(saved);
-          }}
-        />
-      )}
-      {importing && <KubeconfigImportDialog open onClose={() => setImporting(false)} />}
-      <ConfirmDialog
-        open={!!deleting}
-        title={tr("Delete cluster?")}
-        danger
-        confirmLabel={tr("Delete")}
-        onCancel={() => setDeleting(null)}
-        onConfirm={() => void remove()}
-      >
-        {tr("{name} is removed from the vault. Nothing changes in the cluster.", {
-          name: deleting?.label ?? "",
-        })}
-      </ConfirmDialog>
+      {dialogs}
     </Box>
   );
 }

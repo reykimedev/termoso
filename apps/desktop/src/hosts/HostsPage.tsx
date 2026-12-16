@@ -69,6 +69,7 @@ import AdminPanelSettingsOutlinedIcon from "@mui/icons-material/AdminPanelSettin
 import { EmptyState } from "@/components/EmptyState";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CONNECT_ALL_CONFIRM_ABOVE, groupSubtree, hostsInGroup } from "@/hosts/groupHosts";
+import { useQuery } from "@tanstack/react-query";
 import * as ipc from "@/ipc/commands";
 import { useSnackbar } from "@/components/Snackbar";
 import {
@@ -128,6 +129,8 @@ import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
 import { WebLinksList } from "./WebLinksList";
 import { ClustersList } from "@/dashboard/ClustersList";
+import { clustersKey } from "@/dashboard/ClusterEditDialog";
+import { webItemsKey } from "./WebItemEditDialog";
 import HubRoundedIcon from "@mui/icons-material/HubRounded";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
@@ -168,6 +171,15 @@ type Panel =
   | { mode: "new"; groupId: Uuid | null; draft?: HostDraft | null }
   | { mode: "edit"; id: Uuid }
   | { mode: "group"; id: Uuid | null; parentId: Uuid | null };
+
+/** The Items page's kind chips: All (one view of everything) or one kind. */
+type ItemsShow = "all" | "hosts" | "web" | "clusters";
+const ITEM_CHIPS: { value: ItemsShow; label: string; icon?: ReactElement }[] = [
+  { value: "all", label: msg("All") },
+  { value: "hosts", label: msg("Hosts"), icon: <DnsRoundedIcon /> },
+  { value: "web", label: msg("Web"), icon: <LanguageRoundedIcon /> },
+  { value: "clusters", label: msg("Clusters"), icon: <HubRoundedIcon /> },
+];
 
 type SortKey = "manual" | "label" | "address" | "updated" | "lastConnected";
 
@@ -296,8 +308,14 @@ export function HostsPage() {
   const moveHosts = useMoveHosts();
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
-  /** Hosts, or their web links like bookmarks (same group, search and tags). */
-  const [show, setShow] = useState<"hosts" | "web" | "clusters">("hosts");
+  /** Which kinds the Items page shows: all of them in one view, or one kind (same group, search and tags). */
+  const [show, setShow] = useState<ItemsShow>("all");
+  // "New web link", "New cluster" and "Import kubeconfig" from the New menu open the
+  // embedded lists' own dialogs.
+  const [webNew, setWebNew] = useState(0);
+  const [clusterNew, setClusterNew] = useState(0);
+  const [clusterImport, setClusterImport] = useState(0);
+  const listsHosts = show === "all" || show === "hosts";
   // Each group is its own page: opening one starts at the top, going back up to the parent
   // (back, breadcrumbs) lands where the parent was.
   const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${show}:${group ?? ""}`;
@@ -399,6 +417,29 @@ export function HostsPage() {
   );
   const scope = filtering && !searchEverywhere ? subtree : null;
   const scopedToGroup = scope !== null;
+  // Web links and clusters at this level, so All only says "empty" when nothing is here.
+  const webItems = useQuery({
+    queryKey: [...webItemsKey, vaultId],
+    queryFn: () => ipc.webItemsList(vaultId),
+    enabled: show === "all",
+  });
+  const clusterItems = useQuery({
+    queryKey: [...clustersKey, vaultId],
+    queryFn: () => ipc.clustersList(vaultId),
+    enabled: show === "all",
+  });
+  const othersHere = useMemo(() => {
+    if (show !== "all") return false;
+    const q = search.trim().toLowerCase();
+    return [
+      ...(webItems.data ?? []).map((w) => ({ g: w.group_id, text: `${w.label} ${w.url}` })),
+      ...(clusterItems.data ?? []).map((c) => ({ g: c.group_id, text: `${c.label} ${c.server}` })),
+    ].some((i) =>
+      filtering
+        ? (!scope || (i.g !== null && scope.has(i.g))) && (!q || i.text.toLowerCase().includes(q))
+        : i.g === groupId,
+    );
+  }, [show, search, webItems.data, clusterItems.data, filtering, scope, groupId]);
   const childGroups = useMemo(
     () =>
       filtering
@@ -511,7 +552,7 @@ export function HostsPage() {
   const onDropMove = useCallback(
     (ids: Uuid[], target: Uuid | null) => {
       if (!vaultId || readOnly) return;
-      const dest = target ? (groupById.get(target)?.label ?? tr("group")) : tr("All hosts");
+      const dest = target ? (groupById.get(target)?.label ?? tr("group")) : tr("All items");
       moveHosts.mutate(
         { ids, groupId: target, vaultId },
         {
@@ -1110,7 +1151,7 @@ export function HostsPage() {
             value={search}
             onChange={updateSearch}
             onEnter={() => {
-              // Enter connects to hosts; in the Clusters view it only searches.
+              // Enter connects to hosts; with only clusters shown it only searches.
               if (show !== "clusters") onSearchEnter();
             }}
           />
@@ -1146,27 +1187,22 @@ export function HostsPage() {
         <Toolbar
           trailing={
             <>
-              <ToggleButtonGroup
-                exclusive
-                value={show}
-                onChange={(_e, v: "hosts" | "web" | "clusters" | null) => {
-                  if (v) setShow(v);
-                }}
-              >
-                <ToggleButton value="hosts" sx={{ gap: 0.5, px: 1.25 }}>
-                  <DnsRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Hosts")}
-                </ToggleButton>
-                <ToggleButton value="web" sx={{ gap: 0.5, px: 1.25 }}>
-                  <LanguageRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Web links")}
-                </ToggleButton>
-                <ToggleButton value="clusters" sx={{ gap: 0.5, px: 1.25 }}>
-                  <HubRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Clusters")}
-                </ToggleButton>
-              </ToggleButtonGroup>
-              {show === "hosts" && (
+              <Stack direction="row" spacing={0.75} role="radiogroup" aria-label={tr("Show")}>
+                {ITEM_CHIPS.map((c) => (
+                  <Chip
+                    key={c.value}
+                    role="radio"
+                    aria-checked={show === c.value}
+                    icon={c.icon}
+                    label={tr(c.label)}
+                    color={show === c.value ? "primary" : "default"}
+                    variant={show === c.value ? "filled" : "outlined"}
+                    onClick={() => setShow(c.value)}
+                    sx={{ "& .MuiChip-icon": { fontSize: 16 } }}
+                  />
+                ))}
+              </Stack>
+              {listsHosts && (
                 <ToggleButtonGroup
                   exclusive
                   value={view}
@@ -1203,7 +1239,7 @@ export function HostsPage() {
             </>
           }
         >
-          {/* The Clusters view has its own "New cluster" and "Import kubeconfig". */}
+          {/* Clusters on their own have their own "New cluster" and "Import kubeconfig". */}
           {show !== "clusters" && (
             <SplitButton
               label={tr("New host")}
@@ -1225,6 +1261,28 @@ export function HostsPage() {
                   disabled: readOnly,
                   onClick: () => setPanel({ mode: "group", id: null, parentId: groupId }),
                 },
+                ...(show === "all"
+                  ? [
+                      {
+                        label: tr("New web link"),
+                        icon: <LanguageRoundedIcon fontSize="small" />,
+                        disabled: readOnly,
+                        onClick: () => setWebNew((n) => n + 1),
+                      },
+                      {
+                        label: tr("New cluster"),
+                        icon: <HubRoundedIcon fontSize="small" />,
+                        disabled: readOnly,
+                        onClick: () => setClusterNew((n) => n + 1),
+                      },
+                      {
+                        label: tr("Import kubeconfig"),
+                        icon: <HubOutlinedIcon fontSize="small" />,
+                        disabled: readOnly,
+                        onClick: () => setClusterImport((n) => n + 1),
+                      },
+                    ]
+                  : []),
                 {
                   label: tr("Import…"),
                   icon: <FileDownloadOutlinedIcon fontSize="small" />,
@@ -1466,7 +1524,7 @@ export function HostsPage() {
                         sx={crumbSx(dnd.dropping === "root")}
                         {...(groupId ? dnd.dropInto(null) : {})}
                       >
-                        {tr("All hosts")}
+                        {tr("All items")}
                       </Link>
                       {crumbs.map((g, i) => {
                         const last = i === crumbs.length - 1;
@@ -1542,7 +1600,7 @@ export function HostsPage() {
         )}
 
         <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
-          {show === "hosts" && !filtering && groupId === null && <TeamSteps />}
+          {listsHosts && !filtering && groupId === null && <TeamSteps />}
           {loading ? (
             <Loading />
           ) : loadError ? (
@@ -1561,7 +1619,7 @@ export function HostsPage() {
             />
           ) : show === "clusters" ? (
             <ClustersList query={deferredSearch} vaultId={vaultId} />
-          ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
+          ) : childGroups.length === 0 && visibleHosts.length === 0 && !othersHere ? (
             <EmptyState
               icon={<DnsRoundedIcon />}
               title={
@@ -1569,7 +1627,9 @@ export function HostsPage() {
                   ? tr("Nothing matches")
                   : groupId
                     ? tr("This group is empty")
-                    : tr("No hosts yet")
+                    : show === "all"
+                      ? tr("Nothing here yet")
+                      : tr("No hosts yet")
               }
               description={
                 filtering
@@ -1598,10 +1658,35 @@ export function HostsPage() {
                 )
               }
             />
-          ) : view === "grid" ? (
+          ) : childGroups.length === 0 && visibleHosts.length === 0 ? null : view === "grid" ? (
             <HostGrid {...collection} />
           ) : (
             <HostList {...collection} />
+          )}
+          {show === "all" && !loading && !loadError && (
+            <>
+              <WebLinksList
+                vaultId={vaultId}
+                groups={scope}
+                level={filtering ? undefined : groupId}
+                groupId={groupId}
+                tagIds={[...tagFilterIds]}
+                query={deferredSearch}
+                readOnly={readOnly}
+                embedded
+                newRequest={webNew}
+              />
+              <ClustersList
+                vaultId={vaultId}
+                query={deferredSearch}
+                scope={scope}
+                level={filtering ? undefined : groupId}
+                tagIds={[...tagFilterIds]}
+                embedded
+                newRequest={clusterNew}
+                importRequest={clusterImport}
+              />
+            </>
           )}
         </Box>
       </Box>

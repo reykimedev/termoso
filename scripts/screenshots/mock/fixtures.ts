@@ -79,6 +79,28 @@ const g = (id: string, label: string, hostCount: number, icon: string | null = n
 });
 export const groups = [g("g-prod", "Production", 4), g("g-lab", "Lab", 3), g("g-net", "Network", 2)];
 
+// Web link items and clusters, so the Items page's All view shows every kind.
+const webItem = (id: string, label: string, url: string, groupId: string | null) => ({
+  id, vault_id: V, label, url, cert_pins: [], group_id: groupId, tag_ids: [], icon: null, color: null,
+  notes: "", sort_order: 0,
+  routes: [{ kind: "direct", transport_id: null, host_id: null, target: null, label: "direct" }],
+});
+export const webItems = [
+  webItem("w-grafana", "Grafana", "https://grafana.example.com", null),
+  webItem("w-router", "Router admin", "https://192.0.2.1", "g-net"),
+  webItem("w-app", "App status", "https://status.example.com", "g-prod"),
+];
+const cluster = (id: string, label: string, server: string, groupId: string | null) => ({
+  id, vault_id: V, label, source: "api", server, tls_server_name: null, auth: "token", has_token: true,
+  has_client_cert: false, has_ca: true, host_id: null, host_label: null, transport_id: null, context: null,
+  namespaces: ["default"], group_id: groupId, tag_ids: [], icon: null, color: null, notes: "", sort_order: 0,
+  alertmanager: "", victorialogs: "", grafana: null,
+});
+export const clusters = [
+  cluster("c-home", "home-k3s", "https://192.0.2.40:6443", null),
+  cluster("c-prod", "prod", "https://k8s.example.com:6443", "g-prod"),
+];
+
 const h = (
   id: string, label: string, address: string, groupId: string | null, username: string, tags: string[], osName: string | null,
   extra: Record<string, unknown> = {},
@@ -146,6 +168,8 @@ export const fixtures: Record<string, unknown> = {
   }),
   hosts_list: (a: any) => hosts.filter((x) => !a?.vaultId || x.vaultId === a.vaultId),
   groups_list: (a: any) => groups.filter((x) => !a?.vaultId || x.vaultId === a.vaultId),
+  web_items_list: (a: any) => webItems.filter((x) => !a?.vaultId || x.vault_id === a.vaultId),
+  clusters_list: (a: any) => clusters.filter((x) => !a?.vaultId || x.vault_id === a.vaultId),
   launch_files: [],
   launch_links: [],
   local_drives: [],
