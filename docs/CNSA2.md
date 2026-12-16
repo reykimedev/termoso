@@ -21,6 +21,7 @@ there are no FIPS 140-3 validated modules and no NIAP evaluation.
 | VPN networks (NetBird, Tailscale) | No: WireGuard |
 | SOPS through keyd's age plugin | No: age wraps with X25519 or ML-KEM-768 + X25519 and ChaCha20-Poly1305 (dated exception until a CNSA key service, [KEYD.md](KEYD.md) section 4) |
 | keyd's enrolment at rest (systemd-creds, TPM) | No: AES-256-GCM, but SHA-256 key derivation and the TPM's own storage key algorithms ([KEYD.md](KEYD.md), K4a) |
+| Signed links, leases and run requests ([ONE_PRODUCT.md](ONE_PRODUCT.md), planned) | Planned with ML-DSA-87 per-device keys. The security-key touch only unlocks the device key: security keys can't make ML-DSA signatures |
 | Certified for US national security systems | No |
 
 ## Plan
