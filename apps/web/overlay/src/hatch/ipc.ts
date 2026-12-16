@@ -64,10 +64,7 @@ function rememberUi(s: Record<string, unknown>) {
 function lockedSettings(): Record<string, unknown> {
   let ui: Record<string, unknown> = {};
   try {
-    ui = JSON.parse(localStorage.getItem(UI_KEY) ?? "{}") as Record<
-      string,
-      unknown
-    >;
+    ui = JSON.parse(localStorage.getItem(UI_KEY) ?? "{}") as Record<string, unknown>;
   } catch {
     /* ignore */
   }
@@ -99,10 +96,7 @@ function vaultStatus() {
 
 /** Enrolled passkeys as `prfGet` wants them. */
 const passkeyEntries = () =>
-  (db.current()?.passkeys ?? []).map((p) => ({
-    credentialId: p.credentialId,
-    salt: p.salt,
-  }));
+  (db.current()?.passkeys ?? []).map((p) => ({ credentialId: p.credentialId, salt: p.salt }));
 
 /** The owner's proof for a change: the lock password while one is set, else a passkey touch. */
 async function proof(password: unknown): Promise<db.Proof> {
@@ -204,11 +198,7 @@ function takeWindowLink(): string[] {
   const m = /^#open=(.+)$/.exec(window.location.hash);
   if (!m?.[1]) return [];
   // `history` here is the backend module; the browser's is on `window`.
-  window.history.replaceState(
-    null,
-    "",
-    window.location.pathname + window.location.search,
-  );
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
   let link: string;
   try {
     link = decodeURIComponent(m[1]);
@@ -219,9 +209,7 @@ function takeWindowLink(): string[] {
 }
 
 const notInBrowser = (what: string) => () =>
-  fail("unsupported", "{what} is not available in the browser.", {
-    what: tr(what),
-  });
+  fail("unsupported", "{what} is not available in the browser.", { what: tr(what) });
 
 const commands: Record<string, Handler> = {
   // window and app
@@ -258,9 +246,7 @@ const commands: Record<string, Handler> = {
     return null;
   },
   vault_unlock_security_key: () => unlockPasskey(),
-  vault_unlock_hello: notInBrowser(
-    "Windows Hello (add it as a passkey instead)",
-  ),
+  vault_unlock_hello: notInBrowser("Windows Hello (add it as a passkey instead)"),
   unlock_hello_add: notInBrowser("Windows Hello (add it as a passkey instead)"),
   unlock_owner_confirm: async (a) => {
     st.s();
@@ -284,13 +270,7 @@ const commands: Record<string, Handler> = {
     const answer = await webauthn.prfCreate(name, salt, existing);
     const ok = await db.addPasskey(
       p,
-      {
-        id: crypto.randomUUID(),
-        name,
-        credentialId: answer.credentialId,
-        salt,
-        uv: answer.uv,
-      },
+      { id: crypto.randomUUID(), name, credentialId: answer.credentialId, salt, uv: answer.uv },
       answer.prf,
     );
     if (!ok) fail("wrong_password", "Wrong password");
@@ -314,9 +294,7 @@ const commands: Record<string, Handler> = {
     st.s();
     const next = String(a.password ?? "");
     if (next.length < MIN_PASSWORD)
-      fail("invalid", "Use at least {count} characters", {
-        count: MIN_PASSWORD,
-      });
+      fail("invalid", "Use at least {count} characters", { count: MIN_PASSWORD });
     if (!(await db.setPassword(await proof(a.current), next)))
       fail("wrong_password", "Wrong password");
     return vaultStatus();
@@ -330,11 +308,9 @@ const commands: Record<string, Handler> = {
   },
   master_key_migrate: () => "password",
   vaults_list: () => account.vaultsView(),
-  vault_default: () =>
-    account.vaultsView().find((v) => v.is_default) ?? account.vaultsView()[0],
+  vault_default: () => account.vaultsView().find((v) => v.is_default) ?? account.vaultsView()[0],
   vault_session_logging_set: () => null,
-  vault_style_set: (a) =>
-    account.setVaultStyle(a.vaultId, a.color ?? null, a.icon ?? null),
+  vault_style_set: (a) => account.setVaultStyle(a.vaultId, a.color ?? null, a.icon ?? null),
 
   // settings
   settings_get: () => (st.isUnlocked() ? st.s().settings : lockedSettings()),
@@ -346,8 +322,7 @@ const commands: Record<string, Handler> = {
     touch();
     return s.settings;
   },
-  workspaces_get: () =>
-    st.s().settings["hatch.workspaces"] ?? { templates: [], lastSession: null },
+  workspaces_get: () => st.s().settings["hatch.workspaces"] ?? { templates: [], lastSession: null },
   workspaces_set: (a) => {
     st.s().settings["hatch.workspaces"] = a.workspaces;
     st.changed();
@@ -358,11 +333,7 @@ const commands: Record<string, Handler> = {
   account_status: () => account.accountStatus(),
   account_server_info: (a) =>
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty form field means the default
-    call(
-      normalizeServer(String(a.serverUrl || config().labtermServer)),
-      "GET",
-      "server/info",
-    ),
+    call(normalizeServer(String(a.serverUrl || config().labtermServer)), "GET", "server/info"),
   account_login: (a) => account.login(a.form),
   account_mfa: (a) => account.mfa(a.credential),
   account_mfa_email_send: () => account.mfaEmailSend(),
@@ -377,27 +348,19 @@ const commands: Record<string, Handler> = {
     await account.refreshAndSync();
     return account.syncStatus();
   },
-  account_profile: async () =>
-    (await account.authed<{ user: unknown }>("GET", "account")).user,
+  account_profile: async () => (await account.authed<{ user: unknown }>("GET", "account")).user,
   // hide this account from teammates' presence views
   account_set_presence_hidden: (a) =>
     account.authed("PUT", "account/presence", { hidden: Boolean(a.hidden) }),
   account_devices: async () => {
-    const r = await account.authed<{ devices?: unknown[] } | unknown[]>(
-      "GET",
-      "account/devices",
-    );
+    const r = await account.authed<{ devices?: unknown[] } | unknown[]>("GET", "account/devices");
     return Array.isArray(r) ? r : (r.devices ?? []);
   },
   account_device_revoke: (a) => account.revokeDevice(a.id),
   // security keys for signing in to the account, as on the desktop; the browser asks for the PIN
   account_mfa_status: () => account.authed("GET", "account/mfa"),
   account_security_key_add: async (a) => {
-    const options = await account.authed(
-      "POST",
-      "account/mfa/webauthn/register/start",
-      {},
-    );
+    const options = await account.authed("POST", "account/mfa/webauthn/register/start", {});
     const credential = await webauthn.createForServer(options);
     return account.authed("POST", "account/mfa/webauthn/register/finish", {
       name: String(a.name ?? ""),
@@ -409,9 +372,7 @@ const commands: Record<string, Handler> = {
     return null;
   },
   account_set_security_keys_only: (a) =>
-    account.authed("PUT", "account/mfa/security-keys-only", {
-      enabled: Boolean(a.enabled),
-    }),
+    account.authed("PUT", "account/mfa/security-keys-only", { enabled: Boolean(a.enabled) }),
   account_cancel_recovery_wait: async () => {
     await account.authed("DELETE", "account/recovery-wait");
     return null;
@@ -424,8 +385,7 @@ const commands: Record<string, Handler> = {
   // step-up before sensitive account changes (SSH ID, devices), as on the desktop
   account_reauth_start: (a) => account.reauthStart(String(a.password ?? "")),
   account_reauth_mfa: (a) => account.reauthMfa(a.credential),
-  account_reauth_email_code: (a) =>
-    account.reauthEmailCode(String(a.code ?? "")),
+  account_reauth_email_code: (a) => account.reauthEmailCode(String(a.code ?? "")),
   account_reauth_mfa_email_send: () => account.reauthMfaEmailSend(),
   account_reauth_webauthn_challenge: () => account.reauthWebauthnChallenge(),
   account_reauth_cancel: () => account.reauthCancel(),
@@ -436,8 +396,7 @@ const commands: Record<string, Handler> = {
   sshid_publish: () => sshid.publishNow(),
   sshid_rotate: () => sshid.rotate(),
   sshid_add_fido2: (a) => sshid.addFido2(a.form),
-  sshid_add_public_key: (a) =>
-    sshid.addPublicKey(String(a.label ?? ""), String(a.publicKey ?? "")),
+  sshid_add_public_key: (a) => sshid.addPublicKey(String(a.label ?? ""), String(a.publicKey ?? "")),
   sshid_remove_key: (a) => sshid.removeKey(a.id),
   sshid_remove_device: (a) => sshid.removeDevice(a.deviceId),
   account_register: (a) => account.register(a.form),
@@ -478,12 +437,7 @@ const commands: Record<string, Handler> = {
   // access overview (policy viewer): worked out here, plus who is in a team vault
   vault_policy: (a) => policyview.vaultPolicy(a.vaultId),
   account_vault_members: async (a) =>
-    (
-      await account.authed<{ members: unknown[] }>(
-        "GET",
-        `vaults/${a.vaultId}/members`,
-      )
-    ).members,
+    (await account.authed<{ members: unknown[] }>("GET", `vaults/${a.vaultId}/members`)).members,
   user_avatar: () => null,
 
   // hosts, groups, tags
@@ -506,14 +460,12 @@ const commands: Record<string, Handler> = {
         hostIds: a.ids as string[],
         vaultId: a.vaultId as string,
         mode: a.moveHosts ? "move" : "copy",
-        withCredentials:
-          (a.withCredentials as boolean | null | undefined) ?? true,
+        withCredentials: (a.withCredentials as boolean | null | undefined) ?? true,
       })
       .hosts.map((p) => p.to),
   vault_transfer_plan: (a) => vaultmove.transferPlan(a.request),
   vault_transfer: (a) => vaultmove.transfer(a.request),
-  host_inherited: (a) =>
-    m.inherited(a.groupId ?? null, a.vaultId ?? null, a.tagIds ?? []),
+  host_inherited: (a) => m.inherited(a.groupId ?? null, a.vaultId ?? null, a.tagIds ?? []),
   groups_list: (a) => m.groupNodes(a.vaultId ?? null),
   group_save: (a) => m.groupSave(a as Parameters<typeof m.groupSave>[0]),
   group_form: (a) => {
@@ -529,9 +481,7 @@ const commands: Record<string, Handler> = {
   entity_save: (a) =>
     a.kind === "tag"
       ? m.tagCreate(a.vaultId, a.data ?? {})
-      : fail("unsupported", "{what} is not available in the browser.", {
-          what: String(a.kind),
-        }),
+      : fail("unsupported", "{what} is not available in the browser.", { what: String(a.kind) }),
   tags_merge: (a) => m.tagsMerge(a.sources ?? [], a.target),
   tag_form: (a) => m.tagForm(a.id),
   tag_save_form: (a) => m.tagSaveForm(a.form),
@@ -543,8 +493,7 @@ const commands: Record<string, Handler> = {
   // keychain
   identities_list: (a) => m.identityCards(a.vaultId ?? null),
   identity_save: (a) => m.identitySave(a.form),
-  identity_copy_to_vault: (a) =>
-    copy.identityCopyToVault(a.id, a.vaultId, !!a.moveIdentity),
+  identity_copy_to_vault: (a) => copy.identityCopyToVault(a.id, a.vaultId, !!a.moveIdentity),
   identity_delete: (a) => {
     const e = st.get(a.id, "identity");
     if (e) acl.checkItem(e.vaultId, a.id, "edit");
@@ -558,11 +507,9 @@ const commands: Record<string, Handler> = {
     return null;
   },
   overlays_list: () => overlays.overlayCards(),
-  overlay_for_target: (a) =>
-    overlays.overlayFor(a.targetVaultId, a.scope, a.targetId ?? null),
+  overlay_for_target: (a) => overlays.overlayFor(a.targetVaultId, a.scope, a.targetId ?? null),
   overlay_save: (a) => overlays.overlaySave(a.form),
-  overlay_unlinked_for_host: (a) =>
-    overlays.unlinkedForHost(a.hostId, a.admin === true),
+  overlay_unlinked_for_host: (a) => overlays.unlinkedForHost(a.hostId, a.admin === true),
   overlay_confirm: (a) => overlays.overlayConfirm(a.id),
   overlay_delete: (a) => overlays.overlayDelete(a.id),
   keys_list: (a) => m.keyCards(a.vaultId ?? null),
@@ -572,27 +519,21 @@ const commands: Record<string, Handler> = {
   key_import: (a) => m.keyImport(a.form),
   key_rename: (a) => m.keyRename(a.id, a.label),
   key_organize: (a) => keyorg.organize(a.id, a.form),
-  keychain_view: (a) =>
-    keyorg.view(a.vaultId ?? null, String(a.query ?? ""), a.groupBy ?? "use"),
+  keychain_view: (a) => keyorg.view(a.vaultId ?? null, String(a.query ?? ""), a.groupBy ?? "use"),
   key_delete: (a) => m.keyDelete(a.id),
   key_copy_to_vault: (a) => copy.keyCopyToVault(a.id, a.vaultId, !!a.moveKey),
   keychain_transfer: (a) => copy.keychainTransfer(a.request),
   key_public: (a) => m.keyPublic(a.id),
   key_certificate: (a) => m.keyCertificate(a.id),
   key_set_certificate: (a) => m.keySetCertificate(a.id, a.certificate ?? null),
-  key_remember_passphrase: (a) =>
-    m.keyRememberPassphrase(a.id, a.passphrase ?? null),
+  key_remember_passphrase: (a) => m.keyRememberPassphrase(a.id, a.passphrase ?? null),
   key_change_passphrase: (a) =>
-    keytools.keyChangePassphrase(
-      a as Parameters<typeof keytools.keyChangePassphrase>[0],
-    ),
-  key_export: (a) =>
-    keytools.keyExport(a as Parameters<typeof keytools.keyExport>[0]),
+    keytools.keyChangePassphrase(a as Parameters<typeof keytools.keyChangePassphrase>[0]),
+  key_export: (a) => keytools.keyExport(a as Parameters<typeof keytools.keyExport>[0]),
   key_export_to_host: (a) => keytools.keyExportToHost(a.id, a.hostId),
   // OpenID (opkssh) keys and their providers
   oidc_providers: (a) => opkssh.providers(a.vaultId ?? null),
-  oidc_provider_save: (a) =>
-    opkssh.saveProvider(a.vaultId, a.id ?? null, a.provider),
+  oidc_provider_save: (a) => opkssh.saveProvider(a.vaultId, a.id ?? null, a.provider),
   oidc_provider_delete: (a) => opkssh.deleteProvider(a.id),
   // VPN networks: edited here, joined only by the desktop and Android apps for now
   // web links: stored and listed here, opened from the desktop or phone app
@@ -640,13 +581,10 @@ const commands: Record<string, Handler> = {
   // security keys through the browser's WebAuthn (sk-ecdsa keys for this site)
   fido2_devices: () => webauthn.devices(),
   fido2_generate: (a) => webauthn.generate(a.form),
-  fido2_load_resident: notInBrowser(
-    "Loading resident keys from a security key",
-  ),
+  fido2_load_resident: notInBrowser("Loading resident keys from a security key"),
   key_inspect_file: notInBrowser("Reading key files from disk"),
   key_import_file: notInBrowser("Reading key files from disk"),
-  key_export_file: (a) =>
-    keytools.keyExportFile(a as Parameters<typeof keytools.keyExportFile>[0]),
+  key_export_file: (a) => keytools.keyExportFile(a as Parameters<typeof keytools.keyExportFile>[0]),
   agent_keys: () => [],
   agent_server_status: () => null,
 
@@ -660,8 +598,7 @@ const commands: Record<string, Handler> = {
     "Importing known_hosts (pin keys in the Labterm app or paste one on the host)",
   ),
   known_hosts_import_file: notInBrowser("Importing known_hosts"),
-  host_key_pins: (a) =>
-    m.hostKeyPins(String(a.host ?? ""), Number(a.port ?? 22)),
+  host_key_pins: (a) => m.hostKeyPins(String(a.host ?? ""), Number(a.port ?? 22)),
   host_key_pin: (a) => m.hostKeyPin(a as Parameters<typeof m.hostKeyPin>[0]),
   host_key_unpin: (a) => {
     st.remove(a.id);
@@ -676,11 +613,9 @@ const commands: Record<string, Handler> = {
       String(a.path),
       a.keepOpen === true,
     ),
-  backup_inspect: (a) =>
-    backup.inspect(String(a.path), String(a.password ?? "")),
+  backup_inspect: (a) => backup.inspect(String(a.path), String(a.password ?? "")),
   backup_discard: (a) => backup.discard(a.previewId),
-  backup_restore: (a) =>
-    backup.restore(a.previewId, Number(a.source), a.vaultId),
+  backup_restore: (a) => backup.restore(a.previewId, Number(a.source), a.vaultId),
 
   // terminal
   terminal_open: (a) => term.open(a as Parameters<typeof term.open>[0]),
@@ -695,16 +630,11 @@ const commands: Record<string, Handler> = {
   history_connections: (a) => history.connections(a.limit),
   history_connections_export: (a) => {
     const text = history.connectionsJsonl();
-    files.write(
-      String(a.path ?? ""),
-      new TextEncoder().encode(text),
-      "application/x-ndjson",
-    );
+    files.write(String(a.path ?? ""), new TextEncoder().encode(text), "application/x-ndjson");
     return text.split("\n").filter(Boolean).length;
   },
   history_commands: (a) => history.commands(a.limit),
-  history_record_command: (a) =>
-    history.recordCommand(a.hostId ?? null, String(a.command ?? "")),
+  history_record_command: (a) => history.recordCommand(a.hostId ?? null, String(a.command ?? "")),
   history_delete: (a) => history.remove(a.id),
   history_clear_commands: () => history.clearCommands(),
   history_clear_connections: () => history.clearConnections(),
@@ -714,11 +644,9 @@ const commands: Record<string, Handler> = {
   snippet_save: (a) => snippets.save(a.form),
   snippet_delete: (a) => snippets.remove(a.id),
   snippet_set_targets: (a) => snippets.setTargets(a.id, a.hostIds ?? []),
-  snippet_copy_to_vault: (a) =>
-    snippets.copyToVault(a.id, a.vaultId, !!a.moveSnippet),
+  snippet_copy_to_vault: (a) => snippets.copyToVault(a.id, a.vaultId, !!a.moveSnippet),
   snippet_run: (a) => snippets.run(a as Parameters<typeof snippets.run>[0]),
-  snippet_run_quiet: (a) =>
-    snippets.runQuiet(a as Parameters<typeof snippets.runQuiet>[0]),
+  snippet_run_quiet: (a) => snippets.runQuiet(a as Parameters<typeof snippets.runQuiet>[0]),
   snippet_packages: (a) => snippets.packages(a.vaultId ?? null),
   snippet_package_save: (a) =>
     snippets.savePackage(a as Parameters<typeof snippets.savePackage>[0]),
@@ -759,8 +687,7 @@ const commands: Record<string, Handler> = {
   cluster_save: (a) => clusters.save(a.form),
   cluster_delete: (a) => clusters.del(a.id),
   cluster_import_parse: (a) => clusters.importParse(a.text),
-  cluster_import: (a) =>
-    clusters.importPicked(a.vaultId ?? null, a.groupId ?? null, a.picked),
+  cluster_import: (a) => clusters.importPicked(a.vaultId ?? null, a.groupId ?? null, a.picked),
   cluster_read: (a) => clusters.read(a.paneId, a.clusterId),
   cluster_kinds: (a) => clusters.kinds(a.paneId, a.clusterId),
   cluster_list: (a) => clusters.listKind(a.paneId, a.clusterId, a.kind),
@@ -768,8 +695,7 @@ const commands: Record<string, Handler> = {
   cluster_tools: (a) => clusters.tools(a.paneId, a.clusterId),
   cluster_policies: (a) => clusters.policies(a.paneId, a.clusterId),
   cluster_policy_sources: (a) => clusters.policySources(a.paneId),
-  cluster_policy_reach: (a) =>
-    clusters.policyReach(a.paneId, a.source, a.direction),
+  cluster_policy_reach: (a) => clusters.policyReach(a.paneId, a.source, a.direction),
   cluster_alerts: (a) => clusters.alerts(a.paneId, a.clusterId, a.tool),
   cluster_logs: (a) => clusters.logs(a.paneId, a.clusterId, a.query),
   cluster_close: (a) => clusters.close(a.paneId),
@@ -830,10 +756,8 @@ mockIPC(
       }
       const t = performance.now();
       const out = await h(a);
-      if (!QUIET.test(cmd))
-        debuglog.log("DEBUG", "ipc", `${cmd} in ${ms(t)} ms`);
-      if (WRITE.test(cmd) && st.isUnlocked() && st.s().account)
-        account.schedulePush();
+      if (!QUIET.test(cmd)) debuglog.log("DEBUG", "ipc", `${cmd} in ${ms(t)} ms`);
+      if (WRITE.test(cmd) && st.isUnlocked() && st.s().account) account.schedulePush();
       return out;
     } catch (e) {
       // Only the command's name and the error: arguments can hold secrets.
@@ -851,9 +775,8 @@ mockIPC(
     args: unknown,
     options?: { headers?: Record<string, string> },
   ) => Promise<unknown>;
-  const internals = (
-    window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } }
-  ).__TAURI_INTERNALS__;
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } })
+    .__TAURI_INTERNALS__;
   const invoke = internals.invoke.bind(internals);
   const unb64 = (v: string) =>
     new TextDecoder().decode(Uint8Array.from(atob(v), (c) => c.charCodeAt(0)));
