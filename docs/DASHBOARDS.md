@@ -205,8 +205,8 @@ its own SSH connection per tab.
 
 ## Labdex (Lab view)
 
-The Hosts page's **Lab** view lists saved **Labdex sources** (vault kind
-`labdex`). Opening one shows a read-only tab with your whole lab from a
+The Items page's **Lab** chip lists saved **Labdex sources** (vault kind
+`labdex`; they show at the vault's top level, as they have no group yet). Opening one shows a read-only tab with your whole lab from a
 [Labdex](https://github.com/labdex-app/labdex) inventory: cards for hosts,
 hosts that are down, checks that drifted and checks that failed, then a hosts
 table (zone, site, status, up or down; filter by zone) and a drift table (each
@@ -232,9 +232,9 @@ through an SSH host, or a VPN network), like a cluster's API server.
 
 The tab reads every 30 seconds while visible. Labdex runs its drift checks on
 its own schedule; checks that only run by hand get a note that their result
-may be old. On Android the Hosts screen has a **Lab** tab with the same list
+may be old. On Android the Items screen has a **Lab** chip with the same list
 and screen, read every 30 seconds while it is in front. Labterm Web does not
-show the Lab view yet (Labdex's API sends no CORS headers); iOS follows later.
+show the Lab chip yet (Labdex's API sends no CORS headers); iOS follows later.
 
 ## Trust
 
@@ -313,7 +313,7 @@ tab or locking the vault closes the connection.
   `clusterToolSpec`, overlay `backend/clusters.ts`.
 - Android and iOS: `labterm-mobile` `clusters` (`ClusterView` keeps the SSH
   connection between reads; `kinds`, `list_objects`, `object_yaml` for the
-  resources browser; `policies`; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: Clusters tab on the
-  Hosts screen) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
+  resources browser; `policies`; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: clusters in the
+  Items list, next to hosts and web links) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
   vault's hosts page). "Read CA over SSH" is desktop only for now; paste the
   CA or import it with the kubeconfig.

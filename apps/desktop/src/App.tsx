@@ -8,6 +8,7 @@ import { ThemeModeSync } from "./app/ThemeModeSync";
 import { WindowFrame } from "./app/WindowFrame";
 import { ReauthDialog } from "./account/ReauthDialog";
 import { SelectionMenu } from "./app/SelectionMenu";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 export function App() {
   const queryClient = useMemo(
@@ -26,7 +27,9 @@ export function App() {
         <SnackbarProvider>
           <ThemeModeSync />
           <WindowFrame>
-            <AppShell />
+            <ErrorBoundary scope="app">
+              <AppShell />
+            </ErrorBoundary>
           </WindowFrame>
           <ReauthDialog />
           <SelectionMenu />

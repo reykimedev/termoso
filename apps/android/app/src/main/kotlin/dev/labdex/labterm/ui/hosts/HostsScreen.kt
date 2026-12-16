@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SortByAlpha
@@ -65,9 +67,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -80,6 +79,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +100,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import dev.labdex.labterm.R
+import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.data.VaultRepository
 import dev.labdex.labterm.ui.components.EmptyState
 import dev.labdex.labterm.ui.components.swipeTabs
@@ -173,7 +175,7 @@ fun HostsScreen(
     onEditWebItem: (id: String?, groupId: String?) -> Unit = { _, _ -> },
     onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
-    /** A Labdex source's Lab screen, from the Lab tab. */
+    /** A Labdex source's Lab screen, from the Lab chip. */
     onOpenLabdex: (String) -> Unit = {},
     /** Edit a Labdex source, or add one (null). */
     onEditLabdex: (String?) -> Unit = {},
@@ -204,8 +206,12 @@ fun HostsScreen(
     BackHandler(enabled = state.selecting) { vm.clearSelection() }
 
     var searching by remember { mutableStateOf(false) }
-    /** 0 hosts, 1 the Web links tab (this level's hosts' links, like bookmarks), 2 the vault's clusters. */
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    /** Which kinds the one Items list shows (an [ItemKind] ordinal). */
+    var kindIx by rememberSaveable { mutableIntStateOf(0) }
+    val kind = ItemKind.entries[kindIx]
+    val otherRows = rememberOtherItems(shell, groupId, tag)
+    var deletingOther by remember { mutableStateOf<OtherItem?>(null) }
+    val itemScope = rememberCoroutineScope()
     var clusterImport by remember { mutableStateOf(false) }
     var projectEditor by remember { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
@@ -317,7 +323,7 @@ fun HostsScreen(
                         )
                     }
                 }
-                if (!state.selecting) HostsTabSwitch(tab) { tab = it }
+                if (!state.selecting) ItemKindChips(kind) { kindIx = it.ordinal }
             }
         },
         floatingActionButton = {
@@ -327,65 +333,42 @@ fun HostsScreen(
                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add))
                     }
                     DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
-                        if (tab == 1) {
-                            // The Web links tab adds web links only.
-                            DropdownMenuItem(text = { Text(stringResource(R.string.web_item_new)) }, onClick = { fabMenu = false; onEditWebItem(null, groupId) })
-                        } else if (tab == 4) {
-                            // The Lab tab adds Labdex sources only.
-                            DropdownMenuItem(text = { Text(stringResource(R.string.labdex_new)) }, onClick = { fabMenu = false; onEditLabdex(null) })
-                        } else if (tab == 2) {
-                            // The Clusters tab adds clusters only.
-                            DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
-                        } else {
-                            if (tab == 3) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.project_new)) }, onClick = { fabMenu = false; projectEditor = true })
-                                HorizontalDivider()
-                            }
-                            // Create first, then "bring hosts in from somewhere".
-                            DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
+                        if (kind == ItemKind.PROJECTS) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.project_new)) }, onClick = { fabMenu = false; projectEditor = true })
                             HorizontalDivider()
-                            DropdownMenuItem(text = { Text(stringResource(R.string.import_hosts)) }, onClick = { fabMenu = false; dialog = HostsDialog.QuickImport })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.discover_on_local_network)) }, onClick = { fabMenu = false; dialog = HostsDialog.Discover })
                         }
+                        if (kind == ItemKind.LAB) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.labdex_new)) }, onClick = { fabMenu = false; onEditLabdex(null) })
+                            HorizontalDivider()
+                        }
+                        // Every kind is made here, into the open group; then "bring things in from somewhere".
+                        DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.web_item_new)) }, onClick = { fabMenu = false; onEditWebItem(null, groupId) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.cluster_new)) }, onClick = { fabMenu = false; onNewCluster() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.new_group)) }, onClick = { fabMenu = false; dialog = HostsDialog.NewGroup })
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text(stringResource(R.string.import_hosts)) }, onClick = { fabMenu = false; dialog = HostsDialog.QuickImport })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.cluster_import_kubeconfig)) }, onClick = { fabMenu = false; clusterImport = true })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.discover_on_local_network)) }, onClick = { fabMenu = false; dialog = HostsDialog.Discover })
                     }
                 }
             }
         },
     ) { padding ->
-        // Swipe sideways between Hosts and Web links, like tapping the switch.
+        // Swipe sideways between the kind chips, like tapping them.
         AnimatedContent(
-            targetState = tab,
+            targetState = kind,
             transitionSpec = { tabSlide() },
-            label = "hostsTab",
-            modifier = Modifier.fillMaxSize().swipeTabs(tab, 5, enabled = !state.selecting) { tab = it },
+            label = "itemKind",
+            modifier = Modifier.fillMaxSize().swipeTabs(kindIx, ItemKind.entries.size, enabled = !state.selecting) { kindIx = it },
         ) { shown ->
+            val shownHosts = if (shown == ItemKind.WEB || shown == ItemKind.CLUSTERS) emptyList() else state.visibleHosts
+            val shownOthers = otherRows.shown(shown, state.query)
             when {
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                shown == 1 -> dev.labdex.labterm.ui.web.WebLinksList(
-                    shell,
-                    groupId,
-                    tag,
-                    state.query,
-                    padding,
-                    onOpen = onOpenWebItem,
-                    onEdit = { onEditWebItem(it, groupId) },
-                )
-                shown == 2 -> dev.labdex.labterm.ui.clusters.ClustersList(
-                    shell = shell,
-                    query = state.query,
-                    padding = padding,
-                    importOpen = clusterImport,
-                    onImportClosed = { clusterImport = false },
-                    onOpen = onOpenCluster,
-                    onEdit = onEditCluster,
-                    onNew = onNewCluster,
-                    onImport = { clusterImport = true },
-                )
-                shown == 4 -> dev.labdex.labterm.ui.clusters.LabdexList(
+                shown == ItemKind.LAB -> dev.labdex.labterm.ui.clusters.LabdexList(
                     shell = shell,
                     query = state.query,
                     padding = padding,
@@ -393,7 +376,7 @@ fun HostsScreen(
                     onEdit = { onEditLabdex(it) },
                     onNew = { onEditLabdex(null) },
                 )
-                shown == 3 -> dev.labdex.labterm.ui.claude.ProjectsList(
+                shown == ItemKind.PROJECTS -> dev.labdex.labterm.ui.claude.ProjectsList(
                     shell = shell,
                     query = state.query,
                     padding = padding,
@@ -402,11 +385,22 @@ fun HostsScreen(
                     onOpen = onOpenProject,
                     onNew = { projectEditor = true },
                 )
-                state.visibleGroups.isEmpty() && state.visibleHosts.isEmpty() -> Box(
+                state.visibleGroups.isEmpty() && shownHosts.isEmpty() && shownOthers.isEmpty() -> Box(
                     Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (state.query.isBlank()) {
+                    if (state.query.isBlank() && (shown == ItemKind.WEB || shown == ItemKind.CLUSTERS)) {
+                        EmptyState(
+                            title = stringResource(if (shown == ItemKind.WEB) R.string.web_links_none else R.string.clusters_none),
+                            hint = stringResource(if (shown == ItemKind.WEB) R.string.web_items_none_hint else R.string.clusters_none_hint),
+                            icon = if (shown == ItemKind.WEB) Icons.Filled.Language else Icons.Filled.Hub,
+                            action = {
+                                Button(onClick = { if (shown == ItemKind.WEB) onEditWebItem(null, groupId) else onNewCluster() }) {
+                                    Text(stringResource(if (shown == ItemKind.WEB) R.string.web_item_new else R.string.cluster_new))
+                                }
+                            },
+                        )
+                    } else if (state.query.isBlank()) {
                         // Termius-style first host: type the address right here, the form opens prefilled.
                         var address by rememberSaveable { mutableStateOf("") }
                         val go = { if (address.isNotBlank()) onNewHostFrom(address.trim()) }
@@ -441,6 +435,21 @@ fun HostsScreen(
                 else -> HostList(
                     repo = shell.repo,
                     state = state,
+                    hosts = shownHosts,
+                    others = shownOthers,
+                    onOtherTap = { o ->
+                        when (o) {
+                            is OtherItem.Web -> onOpenWebItem(o.id)
+                            is OtherItem.Cluster -> onOpenCluster(o.id)
+                        }
+                    },
+                    onOtherEdit = { o ->
+                        when (o) {
+                            is OtherItem.Web -> onEditWebItem(o.id, groupId)
+                            is OtherItem.Cluster -> onEditCluster(o.id)
+                        }
+                    },
+                    onOtherDelete = { deletingOther = it },
                     openByHost = openByHost,
                     viewersByHost = viewersByHost,
                     online = online,
@@ -465,6 +474,47 @@ fun HostsScreen(
                 )
             }
         }
+    }
+
+    if (clusterImport) {
+        dev.labdex.labterm.ui.clusters.KubeconfigImportDialog(shell, selectedVaultId) { clusterImport = false }
+    }
+    deletingOther?.let { o ->
+        AlertDialog(
+            onDismissRequest = { deletingOther = null },
+            title = {
+                Text(
+                    when (o) {
+                        is OtherItem.Web -> stringResource(R.string.web_item_delete_title)
+                        is OtherItem.Cluster -> stringResource(R.string.cluster_delete_title, o.label)
+                    },
+                )
+            },
+            text = {
+                Text(
+                    when (o) {
+                        is OtherItem.Web -> stringResource(R.string.web_item_delete_body, o.label)
+                        is OtherItem.Cluster -> stringResource(R.string.cluster_delete_text)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingOther = null
+                    itemScope.launch {
+                        runCatching {
+                            shell.repo.write {
+                                when (o) {
+                                    is OtherItem.Web -> webItemDelete(o.id)
+                                    is OtherItem.Cluster -> clusterDelete(o.id)
+                                }
+                            }
+                        }.onFailure { shell.notify(it.userMessage()) }
+                    }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deletingOther = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 
     when (val d = dialog) {
@@ -673,6 +723,13 @@ private sealed interface HostsDialog {
 private fun HostList(
     repo: VaultRepository,
     state: HostsUiState,
+    /** The hosts the kind chips let through. */
+    hosts: List<HostItem>,
+    /** Web links and clusters, listed after the hosts. */
+    others: List<OtherItem>,
+    onOtherTap: (OtherItem) -> Unit,
+    onOtherEdit: (OtherItem) -> Unit,
+    onOtherDelete: (OtherItem) -> Unit,
     openByHost: Map<String, Int>,
     viewersByHost: Map<String, List<HostViewer>>,
     /** Teammates connected anywhere in the vault; empty outside team vaults. */
@@ -690,7 +747,6 @@ private fun HostList(
     banner: (@Composable () -> Unit)? = null,
 ) {
     val groups = state.visibleGroups
-    val hosts = state.visibleHosts
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
@@ -775,7 +831,65 @@ private fun HostList(
                 }
             }
         }
+        if (others.isNotEmpty()) {
+            item {
+                if (groups.isEmpty() && hosts.isEmpty()) {
+                    LabelWithOnline(stringResource(R.string.items), repo, online, onOnline)
+                } else if (hosts.isEmpty()) {
+                    SectionLabel(stringResource(R.string.items))
+                }
+            }
+            item {
+                SectionCard {
+                    others.forEachIndexed { i, o ->
+                        if (i > 0) RowDivider()
+                        OtherItemRow(o, onTap = { onOtherTap(o) }, onEdit = { onOtherEdit(o) }, onDelete = { onOtherDelete(o) })
+                    }
+                }
+            }
+        }
     }
+}
+
+/** A web link or cluster row: a tap opens it, the menu edits or deletes it. */
+@Composable
+private fun OtherItemRow(o: OtherItem, onTap: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember(o.id) { mutableStateOf(false) }
+    val then = stringResource(R.string.web_route_then)
+    ListRow(
+        title = o.label,
+        subtitle = when (o) {
+            is OtherItem.Web -> "${o.item.url} · ${o.item.routes.joinToString(then) { it.label }}"
+            is OtherItem.Cluster -> listOf(dev.labdex.labterm.ui.clusters.clusterWay(o.item), o.item.namespaces.joinToString(", "))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+        },
+        leading = {
+            Icon(
+                if (o is OtherItem.Web) Icons.Filled.Language else Icons.Filled.Hub,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        modifier = Modifier.clickable(onClick = onTap),
+        trailing = {
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.item_actions),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onDelete() },
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** Section label with the team’s online avatars on the right (team vaults only). */
@@ -1048,18 +1162,5 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
         titleColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
     ) {
         if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-    }
-}
-
-/** Hosts / Web links / Clusters / Projects / Lab switch under the top bar. */
-@Composable
-private fun HostsTabSwitch(tab: Int, onChange: (Int) -> Unit) {
-    val labels = listOf(R.string.hosts, R.string.web_links, R.string.clusters, R.string.projects, R.string.labdex_tab)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        labels.forEachIndexed { i, label ->
-            SegmentedButton(selected = tab == i, onClick = { onChange(i) }, shape = SegmentedButtonDefaults.itemShape(i, labels.size)) {
-                Text(stringResource(label))
-            }
-        }
     }
 }
