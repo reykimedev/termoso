@@ -761,6 +761,7 @@ pub fn apply(
             proxy_id,
             gateway_id: None,
             mac_address: None,
+            wol: None,
             telnet: telnet.then(|| TelnetForm {
                 port: h.port,
                 username: h.username.clone(),
@@ -1254,6 +1255,7 @@ fn build_chain(
                     proxy_id: None,
                     gateway_id: None,
                     mac_address: None,
+                    wol: None,
                     telnet: None,
                     webdav: None,
                     s3: None,

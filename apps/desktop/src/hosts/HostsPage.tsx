@@ -30,6 +30,7 @@ import {
   Typography,
 } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import PowerSettingsNewRoundedIcon from "@mui/icons-material/PowerSettingsNewRounded";
 import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import ViewInArRoundedIcon from "@mui/icons-material/ViewInArRounded";
 import DesktopWindowsRoundedIcon from "@mui/icons-material/DesktopWindowsRounded";
@@ -270,6 +271,14 @@ function SearchBox({
 
 export function HostsPage() {
   const snackbar = useSnackbar();
+  // Wake-on-LAN with the host's stored settings (from here, or through its "wake through" host).
+  const wakeHost = (id: string) => {
+    snackbar.notify(tr("Sending Wake-on-LAN…"));
+    ipc.hostWake(id).then(
+      (message) => snackbar.notify(message),
+      (e: unknown) => snackbar.error(errorMessage(e)),
+    );
+  };
   const terminalTabs = useTerminal((s) => s.tabs);
   const templates = useWorkspaces((s) => s.templates);
   const workspaces = useMemo(
@@ -766,6 +775,15 @@ export function HostsPage() {
               label: tr("New session"),
               icon: <AddBoxOutlinedIcon fontSize="small" />,
               onClick: () => connectHosts([h]),
+            },
+          ]
+        : []),
+      ...(!many && h.wake
+        ? [
+            {
+              label: tr("Wake"),
+              icon: <PowerSettingsNewRoundedIcon fontSize="small" />,
+              onClick: () => wakeHost(h.id),
             },
           ]
         : []),

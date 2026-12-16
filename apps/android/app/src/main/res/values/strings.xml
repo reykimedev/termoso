@@ -1896,6 +1896,15 @@
     <string name="mac_address">MAC address (Wake-on-LAN)</string>
     <string name="wake">Wake</string>
     <string name="magic_packet_sent">Magic packet sent on the local network</string>
+    <string name="wol_sent_through_host">Magic packet sent from the chosen host</string>
+    <string name="wake_failed">Sending the magic packet failed</string>
+    <string name="wol_broadcast">Broadcast address</string>
+    <string name="wol_port">Wake-on-LAN port</string>
+    <string name="wol_send_from">Send the packet from</string>
+    <string name="wol_from_this_device">This device</string>
+    <string name="wol_save_first">Save the host first to wake it through another host</string>
+    <string name="wake_before_connect">Wake before connecting</string>
+    <string name="wake_before_connect_hint">Sends the magic packet, then keeps trying for up to two minutes</string>
     <string name="backspace">Backspace</string>
     <string name="files_read_only_offline">Read-only while offline</string>
     <string name="files_offline_open_labterm">Host unreachable. Open Labterm to browse its local copies.</string>

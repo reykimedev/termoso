@@ -18,6 +18,7 @@ import { config } from "./backend/config";
 import * as db from "./backend/db";
 import * as debuglog from "./backend/debuglog";
 import * as files from "./backend/files";
+import * as wol from "./backend/wol";
 import * as history from "./backend/history";
 import * as keytools from "./backend/keytools";
 import * as keyorg from "./backend/keyorg";
@@ -710,6 +711,9 @@ const commands: Record<string, Handler> = {
   drop_mkdir: (a) => sftp.dropMkdir(a.dir, a.rel),
   drop_abort: (a) => sftp.dropAbort(a.dir),
   pf_start: notInBrowser("Port forwarding"),
+  // Wake-on-LAN: only through another host over SSH, since a browser can't send UDP.
+  host_wake: (a) => wol.wake(a.hostId),
+  wake_host: notInBrowser("Sending Wake-on-LAN packets from the browser"),
 };
 
 /** Writes the user made: queue them for the next push to the Labterm server. */

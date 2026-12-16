@@ -911,6 +911,7 @@ fn plan_host(v: &VaultState, external_id: &str, req: &HostRequest) -> Result<Pla
 
     let host = Host {
         mac_address: None,
+        wol: None,
         label,
         address: req.address.trim().to_string(),
         // The bridge API doesn't edit extra addresses yet; keep the host's.

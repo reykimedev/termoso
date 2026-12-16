@@ -28,6 +28,12 @@ export interface Host {
   /** Other addresses (IPv4, IPv6 or names, at most 8), raced with `address` on connect. */
   extra_addresses?: string[];
   mac_address?: string | null;
+  wol?: {
+    broadcast?: string;
+    port?: number;
+    via_host_id?: Uuid;
+    before_connect?: boolean;
+  } | null;
   startup_snippet_id?: Uuid | null;
   sort_order?: number;
   cloud_instance_type?: string | null;
@@ -486,6 +492,7 @@ export function hostCard(id: Uuid) {
     })(),
     docker: !!h.data.docker,
     rdpPort: h.data.rdp ? (h.data.rdp.port ?? 3389) : null,
+    wake: !!h.data.mac_address?.trim(),
     dirty: h.dirty,
   };
 }
@@ -581,6 +588,14 @@ export function hostForm(id: Uuid) {
     gatewayId: ssh?.gateway_id ?? null,
     transportId: ssh?.transport_id ?? null,
     macAddress: h.data.mac_address ?? null,
+    wol: h.data.wol
+      ? {
+          broadcast: h.data.wol.broadcast ?? null,
+          port: h.data.wol.port ?? null,
+          viaHostId: h.data.wol.via_host_id ?? null,
+          beforeConnect: !!h.data.wol.before_connect,
+        }
+      : null,
     telnet: null,
     webdav: null,
     s3: null,
@@ -836,6 +851,7 @@ export function hostSave(f: HostFormIn) {
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- forms from older UI code may omit it
     extra_addresses: cleanExtraAddresses(address, f.extraAddresses ?? []),
     mac_address: f.macAddress,
+    wol: wolData(f.wol, prev?.id ?? null),
     startup_snippet_id: f.startupSnippetId,
     shell_integration: f.shellIntegration,
     web: f.web ? { transport_id: f.web.transportId, via_host_id: f.web.viaHostId } : null,
@@ -847,6 +863,24 @@ export function hostSave(f: HostFormIn) {
   else delete data.no_sections;
   const h = put<Host>("host", f.vaultId, prev?.id ?? null, data);
   return hostCard(h.id);
+}
+
+/** The stored Wake-on-LAN settings, as the core's `clean_wol` keeps them. */
+function wolData(w: HostFormIn["wol"], hostId: Uuid | null): Host["wol"] {
+  if (!w) return null;
+  const broadcast = w.broadcast?.trim() ?? "";
+  if (broadcast && !/^[0-9a-f.:]+$/i.test(broadcast))
+    fail("invalid", "not an IP address: {address}", { address: broadcast });
+  if (w.port === 0) fail("invalid", "Wake-on-LAN port 0");
+  if (w.viaHostId && w.viaHostId === hostId)
+    fail("invalid", "a host can't wake itself: pick another host to send the packet from");
+  const out = {
+    ...(broadcast ? { broadcast } : {}),
+    ...(w.port ? { port: w.port } : {}),
+    ...(w.viaHostId ? { via_host_id: w.viaHostId } : {}),
+    ...(w.beforeConnect ? { before_connect: true } : {}),
+  };
+  return Object.keys(out).length ? out : null;
 }
 
 export function hostDelete(id: Uuid) {
