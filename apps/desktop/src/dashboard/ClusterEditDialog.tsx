@@ -33,14 +33,19 @@ const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
 
 export const clustersKey = ["clusters"] as const;
 
-/** Add or edit a cluster. `cluster = null` adds one. Mount it fresh for each edit. */
+/**
+ * Add or edit a cluster. `cluster = null` adds one, into `groupId` when given. Mount it fresh
+ * for each edit.
+ */
 export function ClusterEditDialog({
   open,
   cluster,
+  groupId: initialGroupId,
   onClose,
 }: {
   open: boolean;
   cluster: ClusterCard | null;
+  groupId?: Uuid | null;
   onClose: (saved?: ClusterCard) => void;
 }) {
   const qc = useQueryClient();
@@ -59,7 +64,7 @@ export function ClusterEditDialog({
   const [cert, setCert] = useState("");
   const [key, setKey] = useState("");
   const [transportId, setTransportId] = useState<Uuid>(cluster?.transport_id ?? "");
-  const [groupId, setGroupId] = useState<Uuid>(cluster?.group_id ?? "");
+  const [groupId, setGroupId] = useState<Uuid>(cluster?.group_id ?? initialGroupId ?? "");
   const [notes, setNotes] = useState(cluster?.notes ?? "");
   const [alertmanager, setAlertmanager] = useState(cluster?.alertmanager ?? "");
   const [victorialogs, setVictorialogs] = useState(cluster?.victorialogs ?? "");

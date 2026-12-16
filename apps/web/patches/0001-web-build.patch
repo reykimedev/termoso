@@ -142,7 +142,7 @@ index 4e63c49..a14318e 100644
      >
        {!full && !phone && (
 diff --git a/apps/desktop/src/hosts/HostsPage.tsx b/apps/desktop/src/hosts/HostsPage.tsx
-index 7c639d9..81e1424 100644
+index f32e02f..716a5c6 100644
 --- a/apps/desktop/src/hosts/HostsPage.tsx
 +++ b/apps/desktop/src/hosts/HostsPage.tsx
 @@ -147,7 +147,7 @@ import { TeamSteps } from "@/team/TeamSteps";
@@ -155,9 +155,9 @@ index 7c639d9..81e1424 100644
    hostLink,
    looksLikeTarget,
 @@ -1259,16 +1259,21 @@ export function HostsPage() {
-               ]}
-             />
-           )}
+               })),
+             ]}
+           />
 -          <Button
 -            variant="tonal"
 -            startIcon={<TerminalRoundedIcon />}
