@@ -6,6 +6,7 @@ import { VaultRail } from "./VaultRail";
 import { TopBar } from "./TopBar";
 import { HostsPage } from "@/hosts/HostsPage";
 import { SettingsView } from "@/settings/SettingsPage";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SftpPage } from "@/sftp/SftpPage";
 import { ForwardingPage } from "@/forwarding/ForwardingPage";
 import { SnippetsPage } from "@/snippets/SnippetsPage";
@@ -189,7 +190,8 @@ function UnlockedShell() {
       }}
     >
       <TopBar />
-      <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+      {/* Settings covers this whole row, vault rail and sidebar included (Mike, 2026-12-16). */}
+      <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
         <VaultRail />
         <Sidebar compact={!navExpanded} />
         <Box
@@ -217,7 +219,9 @@ function UnlockedShell() {
                 flexDirection: "column",
               }}
             >
-              <TerminalWorkspace tabId={t.id} />
+              <ErrorBoundary>
+                <TerminalWorkspace tabId={t.id} />
+              </ErrorBoundary>
             </Box>
           ))}
           {tabs.some((t) => t.id === activeTabId) && <CommandWindow />}
@@ -241,18 +245,20 @@ function UnlockedShell() {
               flexDirection: "column",
             }}
           >
-            {section === "hosts" && <HostsPage />}
-            {section === "sessions" && <SessionsPage />}
-            {section === "forwarding" && <ForwardingPage />}
-            {section === "snippets" && <SnippetsPage />}
-            {section === "keychain" && <KeychainPage />}
-            {section === "knownHosts" && <KnownHostsPage />}
-            {section === "oidcProviders" && <OidcProvidersPage />}
-            {section === "vpnNetworks" && <VpnNetworksPage />}
-            {section === "logs" && <LogsPage />}
+            <ErrorBoundary resetKey={section}>
+              {section === "hosts" && <HostsPage />}
+              {section === "sessions" && <SessionsPage />}
+              {section === "forwarding" && <ForwardingPage />}
+              {section === "snippets" && <SnippetsPage />}
+              {section === "keychain" && <KeychainPage />}
+              {section === "knownHosts" && <KnownHostsPage />}
+              {section === "oidcProviders" && <OidcProvidersPage />}
+              {section === "vpnNetworks" && <VpnNetworksPage />}
+              {section === "logs" && <LogsPage />}
+            </ErrorBoundary>
           </Box>
-          <SettingsView />
         </Box>
+        <SettingsView />
       </Box>
       <TerminalOverlays />
       <PaneLayer />
@@ -317,7 +323,9 @@ function TabWindowShell() {
               flexDirection: "column",
             }}
           >
-            <TerminalWorkspace tabId={t.id} />
+            <ErrorBoundary>
+              <TerminalWorkspace tabId={t.id} />
+            </ErrorBoundary>
           </Box>
         ))}
         {tabs.some((t) => t.id === activeTabId) && <CommandWindow />}

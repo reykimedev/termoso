@@ -126,11 +126,10 @@ import { isSshConfigFile } from "@/app/deepLinks";
 import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
-import { WebLinksList } from "./WebLinksList";
-import { ClustersList } from "@/dashboard/ClustersList";
-import { LabdexList } from "@/dashboard/LabdexList";
+import { KindChips, LAB_ITEMS, notHosts, useOtherItems, type ItemKind } from "./otherItems";
 import HubRoundedIcon from "@mui/icons-material/HubRounded";
 import InventoryRoundedIcon from "@mui/icons-material/InventoryRounded";
+import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -164,9 +163,6 @@ import { focusFirstHostItem } from "./keyboardNav";
 import { openHostAsAdmin, openRdp, openWebLink } from "./open";
 import { tr, trn, msg } from "@/i18n";
 import { rememberScroll, useScrollMemory } from "@/lib/scrollMemory";
-
-// Labterm Web can't read Labdex yet (no CORS on Labdex's API). Not `IS_WEB`: the web build patch imports that name here.
-const LAB_VIEW = import.meta.env.VITE_LABTERM_WEB !== "1";
 
 type Panel =
   | { mode: "closed" }
@@ -301,13 +297,11 @@ export function HostsPage() {
   const moveHosts = useMoveHosts();
 
   const [groupId, setGroupId] = useState<Uuid | null>(null);
-  /** Hosts, or their web links like bookmarks (same group, search and tags). */
-  const [show, setShow] = useState<"hosts" | "web" | "clusters" | "lab">("hosts");
-  // The Clusters and Lab views list their own items, with their own buttons.
-  const ownList = show === "clusters" || show === "lab";
+  /** The kinds the Items list shows; every kind lives in the same groups. */
+  const [kind, setKind] = useState<ItemKind>("all");
   // Each group is its own page: opening one starts at the top, going back up to the parent
   // (back, breadcrumbs) lands where the parent was.
-  const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${show}:${group ?? ""}`;
+  const scrollKey = (group: Uuid | null) => `hosts:${vaultId}:${kind}:${group ?? ""}`;
   const scrollRef = useScrollMemory(scrollKey(groupId));
   const openGroup = (id: Uuid) => {
     rememberScroll(scrollKey(id), 0);
@@ -416,6 +410,7 @@ export function HostsPage() {
     [groups.data, groupId, filtering],
   );
   const visibleHosts = useMemo(() => {
+    if (notHosts(kind)) return [];
     const all = hosts.data ?? [];
     let scoped = filtering
       ? scope
@@ -432,7 +427,18 @@ export function HostsPage() {
     }
     if (tagFilter.length) scoped = scoped.filter((h) => tagFilter.every((t) => h.tags.includes(t)));
     return [...scoped].sort(comparators[sort]);
-  }, [hosts.data, groupId, q, targetNeedle, tagFilter, filtering, sort, scope]);
+  }, [hosts.data, kind, groupId, q, targetNeedle, tagFilter, filtering, sort, scope]);
+  const others = useOtherItems({
+    vaultId,
+    kind,
+    groupId,
+    filtering,
+    scope,
+    tagIds: tagFilterIds,
+    query: q,
+    readOnly,
+    groups: groups.data,
+  });
 
   /* ------------------------------------------------------------ selection */
 
@@ -1063,6 +1069,8 @@ export function HostsPage() {
   const collection = {
     groups: childGroups,
     hosts: visibleHosts,
+    others: others.items,
+    otherCountIn: others.countIn,
     selectedId,
     checked: visibleChecked,
     showPath: filtering,
@@ -1106,24 +1114,17 @@ export function HostsPage() {
         <Stack direction="row" spacing={1} sx={{ px: 2, pt: 1.5, pb: 1, alignItems: "center" }}>
           <SearchBox
             placeholder={
-              show === "clusters"
-                ? tr("Search clusters")
-                : show === "lab"
-                  ? tr("Search Labdex sources")
-                  : groupId
-                    ? tr("Search this group, or type user@host:port and press Enter to connect")
-                    : tr(
-                        "Search hosts, or type user@host:port / ssh:// / telnet:// and press Enter to connect",
-                      )
+              groupId
+                ? tr("Search this group, or type user@host:port and press Enter to connect")
+                : tr(
+                    "Search items, or type user@host:port / ssh:// / telnet:// and press Enter to connect",
+                  )
             }
             value={search}
             onChange={updateSearch}
-            onEnter={() => {
-              // Enter connects to hosts; in the Clusters and Lab views it only searches.
-              if (!ownList) onSearchEnter();
-            }}
+            onEnter={onSearchEnter}
           />
-          {!ownList && (
+          {!notHosts(kind) && (
             <Tooltip
               title={
                 liveLink
@@ -1157,124 +1158,118 @@ export function HostsPage() {
             <>
               <ToggleButtonGroup
                 exclusive
-                value={show}
-                onChange={(_e, v: "hosts" | "web" | "clusters" | "lab" | null) => {
-                  if (v) setShow(v);
-                }}
+                value={view}
+                onChange={(_e, v: HostsView | null) => setView(v)}
               >
-                <ToggleButton value="hosts" sx={{ gap: 0.5, px: 1.25 }}>
-                  <DnsRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Hosts")}
+                <ToggleButton value="grid" aria-label={tr("Grid view")}>
+                  <GridViewRoundedIcon sx={{ fontSize: 18 }} />
                 </ToggleButton>
-                <ToggleButton value="web" sx={{ gap: 0.5, px: 1.25 }}>
-                  <LanguageRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Web links")}
+                <ToggleButton value="list" aria-label={tr("List view")}>
+                  <ViewListRoundedIcon sx={{ fontSize: 18 }} />
                 </ToggleButton>
-                <ToggleButton value="clusters" sx={{ gap: 0.5, px: 1.25 }}>
-                  <HubRoundedIcon sx={{ fontSize: 18 }} />
-                  {tr("Clusters")}
-                </ToggleButton>
-                {/* Labterm Web can't read Labdex yet (no CORS on Labdex's API). */}
-                {LAB_VIEW && (
-                  <ToggleButton value="lab" sx={{ gap: 0.5, px: 1.25 }}>
-                    <InventoryRoundedIcon sx={{ fontSize: 18 }} />
-                    {tr("Lab")}
-                  </ToggleButton>
-                )}
               </ToggleButtonGroup>
-              {show === "hosts" && (
-                <ToggleButtonGroup
-                  exclusive
-                  value={view}
-                  onChange={(_e, v: HostsView | null) => setView(v)}
-                >
-                  <ToggleButton value="grid" aria-label={tr("Grid view")}>
-                    <GridViewRoundedIcon sx={{ fontSize: 18 }} />
-                  </ToggleButton>
-                  <ToggleButton value="list" aria-label={tr("List view")}>
-                    <ViewListRoundedIcon sx={{ fontSize: 18 }} />
-                  </ToggleButton>
-                </ToggleButtonGroup>
-              )}
-              {!ownList && (
-                <ToolIconButton
-                  title={tr("Filter by tag")}
-                  active={tagFilter.length > 0}
-                  onClick={(e) => setTagAnchor(e.currentTarget)}
-                >
-                  <SellOutlinedIcon fontSize="small" />
-                </ToolIconButton>
-              )}
-              {!ownList && (
-                <Button
-                  variant="text"
-                  size="small"
-                  startIcon={<SwapVertRoundedIcon />}
-                  onClick={(e) => setSortAnchor(e.currentTarget)}
-                  sx={{ color: "text.secondary" }}
-                >
-                  {tr(sortLabel[sort])}
-                </Button>
-              )}
+              <ToolIconButton
+                title={tr("Filter by tag")}
+                active={tagFilter.length > 0}
+                onClick={(e) => setTagAnchor(e.currentTarget)}
+              >
+                <SellOutlinedIcon fontSize="small" />
+              </ToolIconButton>
+              <Button
+                variant="text"
+                size="small"
+                startIcon={<SwapVertRoundedIcon />}
+                onClick={(e) => setSortAnchor(e.currentTarget)}
+                sx={{ color: "text.secondary" }}
+              >
+                {tr(sortLabel[sort])}
+              </Button>
             </>
           }
         >
-          {/* The Clusters and Lab views have their own "New" buttons. */}
-          {!ownList && (
-            <SplitButton
-              label={tr("New host")}
-              icon={<AddRoundedIcon />}
-              disabled={!vaultId}
-              onClick={() => {
-                if (!readOnly) setPanel({ mode: "new", groupId });
-              }}
-              items={[
-                {
-                  label: tr("New host"),
-                  icon: <DnsRoundedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  onClick: () => setPanel({ mode: "new", groupId }),
-                },
-                {
-                  label: tr("New group"),
-                  icon: <CreateNewFolderRoundedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  onClick: () => setPanel({ mode: "group", id: null, parentId: groupId }),
-                },
-                {
-                  label: tr("Import…"),
-                  icon: <FileDownloadOutlinedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  onClick: () => setImportOpen(true),
-                },
-                {
-                  label: tr("Export CSV…"),
-                  icon: <FileUploadOutlinedIcon fontSize="small" />,
-                  onClick: () => setExportOpen(true),
-                },
-                {
-                  label: tr("Discover on local network…"),
-                  icon: <LanOutlinedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  divider: true,
-                  onClick: () => setLanOpen(true),
-                },
-                {
-                  label: tr("Import from Tailscale / NetBird…"),
-                  icon: <HubOutlinedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  onClick: () => setTailnetOpen(true),
-                },
-                ...CLOUD_PROVIDERS.map((p, i) => ({
-                  label: tr("{short} Integration", { short: p.short }),
-                  icon: <CloudOutlinedIcon fontSize="small" />,
-                  disabled: readOnly,
-                  divider: i === 0,
-                  onClick: () => setCloudProvider(p.id),
-                })),
-              ]}
-            />
-          )}
+          {/* Every kind is made here, into the open group. */}
+          <SplitButton
+            label={tr("New host")}
+            icon={<AddRoundedIcon />}
+            disabled={!vaultId}
+            onClick={() => {
+              if (!readOnly) setPanel({ mode: "new", groupId });
+            }}
+            items={[
+              {
+                label: tr("New host"),
+                icon: <DnsRoundedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: () => setPanel({ mode: "new", groupId }),
+              },
+              {
+                label: tr("New web link"),
+                icon: <LanguageRoundedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: others.newWebLink,
+              },
+              {
+                label: tr("New cluster"),
+                icon: <HubRoundedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: others.newCluster,
+              },
+              ...(LAB_ITEMS
+                ? [
+                    {
+                      label: tr("New Labdex source"),
+                      icon: <InventoryRoundedIcon fontSize="small" />,
+                      disabled: readOnly,
+                      onClick: others.newLabdex,
+                    },
+                  ]
+                : []),
+              {
+                label: tr("New group"),
+                icon: <CreateNewFolderRoundedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: () => setPanel({ mode: "group", id: null, parentId: groupId }),
+              },
+              {
+                label: tr("Import…"),
+                icon: <FileDownloadOutlinedIcon fontSize="small" />,
+                disabled: readOnly,
+                divider: true,
+                onClick: () => setImportOpen(true),
+              },
+              {
+                label: tr("Import kubeconfig…"),
+                icon: <UploadFileRoundedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: others.importKubeconfig,
+              },
+              {
+                label: tr("Export CSV…"),
+                icon: <FileUploadOutlinedIcon fontSize="small" />,
+                onClick: () => setExportOpen(true),
+              },
+              {
+                label: tr("Discover on local network…"),
+                icon: <LanOutlinedIcon fontSize="small" />,
+                disabled: readOnly,
+                divider: true,
+                onClick: () => setLanOpen(true),
+              },
+              {
+                label: tr("Import from Tailscale / NetBird…"),
+                icon: <HubOutlinedIcon fontSize="small" />,
+                disabled: readOnly,
+                onClick: () => setTailnetOpen(true),
+              },
+              ...CLOUD_PROVIDERS.map((p, i) => ({
+                label: tr("{short} Integration", { short: p.short }),
+                icon: <CloudOutlinedIcon fontSize="small" />,
+                disabled: readOnly,
+                divider: i === 0,
+                onClick: () => setCloudProvider(p.id),
+              })),
+            ]}
+          />
           <Button
             variant="tonal"
             startIcon={<TerminalRoundedIcon />}
@@ -1288,298 +1283,288 @@ export function HostsPage() {
           {readOnly && <ViewOnlyChip sx={{ ml: 1 }} />}
         </Toolbar>
 
-        {!ownList && (
-          <Box sx={{ px: 3, pt: 1.5, pb: 1 }}>
-            {knownSuggestions.length > 0 && (
-              <Box
-                sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1, flexWrap: "wrap" }}
-              >
-                <Typography variant="caption" color="text.secondary">
-                  {tr("Known hosts:")}
-                </Typography>
-                {knownSuggestions.map((s) => (
-                  <Chip
-                    key={`${s.address}:${s.port ?? ""}`}
-                    size="small"
-                    variant="outlined"
-                    icon={<DnsRoundedIcon />}
-                    label={
-                      quickTarget
-                        ? quickLabel({
-                            ...quickTarget,
-                            address: s.address,
-                            port: s.port ?? quickTarget.port,
-                          })
-                        : s.address
-                    }
-                    onClick={() => connectKnown(s)}
-                    sx={{ "& .MuiChip-icon": { fontSize: 14 } }}
-                  />
-                ))}
-              </Box>
-            )}
-            {selecting ? (
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  minHeight: 28,
-                  gap: 0.5,
-                  pl: 1,
-                  pr: 0.5,
-                  py: 0.25,
-                  borderRadius: 1.5,
-                  bgcolor: "surface.high",
-                }}
-              >
-                <Typography variant="body2" noWrap sx={{ fontWeight: 600, mr: 1 }}>
-                  {tr("{count} selected", { count: visibleChecked.size })}
-                </Typography>
-                {(
-                  [
-                    {
-                      label: tr("Connect"),
-                      icon: <PlayArrowRoundedIcon fontSize="small" />,
-                      onClick: () => connectHosts(selectedHosts),
-                    },
-                    {
-                      label: tr("Move to"),
-                      icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-                      disabled: readOnly,
-                      onClick: () => setMoveCopy({ kind: "group", hosts: selectedHosts }),
-                    },
-                    {
-                      label: tr("Move to vault…"),
-                      icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
-                      disabled: readOnly,
-                      onClick: () =>
-                        setTransfer({ hosts: selectedHosts, groups: [], mode: "move" }),
-                    },
-                    {
-                      label: tr("Copy to"),
-                      icon: <LibraryAddOutlinedIcon fontSize="small" />,
-                      onClick: (e: MouseEvent<HTMLElement>) => setCopyAnchor(e.currentTarget),
-                    },
-                    {
-                      label: tr("Duplicate"),
-                      icon: <ContentCopyRoundedIcon fontSize="small" />,
-                      disabled: readOnly,
-                      onClick: () => void duplicateHosts(selectedHosts),
-                    },
-                    {
-                      label: tr("Remove"),
-                      icon: <DeleteOutlineRoundedIcon fontSize="small" />,
-                      disabled: readOnly,
-                      color: "error" as const,
-                      onClick: () => setConfirmRemove(selectedHosts),
-                    },
-                  ] as {
-                    label: string;
-                    icon: ReactElement;
-                    disabled?: boolean;
-                    color?: "error";
-                    onClick: (e: MouseEvent<HTMLElement>) => void;
-                  }[]
-                ).map((a) =>
-                  narrow ? (
-                    <Tooltip key={a.label} title={a.label}>
-                      <span>
-                        <IconButton
-                          size="small"
-                          color={a.color}
-                          aria-label={a.label}
-                          disabled={a.disabled}
-                          onClick={a.onClick}
-                        >
-                          {a.icon}
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  ) : (
-                    <Button
-                      key={a.label}
-                      size="small"
-                      variant="text"
-                      color={a.color ?? "inherit"}
-                      startIcon={a.icon}
-                      disabled={a.disabled}
-                      onClick={a.onClick}
-                      sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                    >
-                      {a.label}
-                    </Button>
-                  ),
-                )}
-                <Box sx={{ flex: 1 }} />
-                <Tooltip title={`Select all (${IS_MAC ? "Cmd" : "Ctrl"}+A)`}>
-                  <IconButton
-                    size="small"
-                    aria-label={tr("Select all")}
-                    onClick={selectAll}
-                    disabled={visibleChecked.size === visibleHosts.length}
-                  >
-                    <SelectAllRoundedIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title={tr("Clear selection (Esc)")}>
-                  <IconButton
-                    size="small"
-                    aria-label={tr("Clear selection")}
-                    onClick={clearSelection}
-                  >
-                    <CloseRoundedIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            ) : (
-              <Box sx={{ display: "flex", alignItems: "center", minHeight: 28, gap: 1 }}>
-                {filtering ? (
-                  <>
-                    <Typography variant="body2" color="text.secondary">
-                      {trn(visibleHosts.length, "{count} result", "{count} results")}
-                    </Typography>
-                    {subtree !== null && (
-                      <Chip
+        <Box sx={{ px: 3, pt: 1.5, pb: 1 }}>
+          {knownSuggestions.length > 0 && (
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1, flexWrap: "wrap" }}>
+              <Typography variant="caption" color="text.secondary">
+                {tr("Known hosts:")}
+              </Typography>
+              {knownSuggestions.map((s) => (
+                <Chip
+                  key={`${s.address}:${s.port ?? ""}`}
+                  size="small"
+                  variant="outlined"
+                  icon={<DnsRoundedIcon />}
+                  label={
+                    quickTarget
+                      ? quickLabel({
+                          ...quickTarget,
+                          address: s.address,
+                          port: s.port ?? quickTarget.port,
+                        })
+                      : s.address
+                  }
+                  onClick={() => connectKnown(s)}
+                  sx={{ "& .MuiChip-icon": { fontSize: 14 } }}
+                />
+              ))}
+            </Box>
+          )}
+          {selecting ? (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                minHeight: 28,
+                gap: 0.5,
+                pl: 1,
+                pr: 0.5,
+                py: 0.25,
+                borderRadius: 1.5,
+                bgcolor: "surface.high",
+              }}
+            >
+              <Typography variant="body2" noWrap sx={{ fontWeight: 600, mr: 1 }}>
+                {tr("{count} selected", { count: visibleChecked.size })}
+              </Typography>
+              {(
+                [
+                  {
+                    label: tr("Connect"),
+                    icon: <PlayArrowRoundedIcon fontSize="small" />,
+                    onClick: () => connectHosts(selectedHosts),
+                  },
+                  {
+                    label: tr("Move to"),
+                    icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
+                    disabled: readOnly,
+                    onClick: () => setMoveCopy({ kind: "group", hosts: selectedHosts }),
+                  },
+                  {
+                    label: tr("Move to vault…"),
+                    icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
+                    disabled: readOnly,
+                    onClick: () => setTransfer({ hosts: selectedHosts, groups: [], mode: "move" }),
+                  },
+                  {
+                    label: tr("Copy to"),
+                    icon: <LibraryAddOutlinedIcon fontSize="small" />,
+                    onClick: (e: MouseEvent<HTMLElement>) => setCopyAnchor(e.currentTarget),
+                  },
+                  {
+                    label: tr("Duplicate"),
+                    icon: <ContentCopyRoundedIcon fontSize="small" />,
+                    disabled: readOnly,
+                    onClick: () => void duplicateHosts(selectedHosts),
+                  },
+                  {
+                    label: tr("Remove"),
+                    icon: <DeleteOutlineRoundedIcon fontSize="small" />,
+                    disabled: readOnly,
+                    color: "error" as const,
+                    onClick: () => setConfirmRemove(selectedHosts),
+                  },
+                ] as {
+                  label: string;
+                  icon: ReactElement;
+                  disabled?: boolean;
+                  color?: "error";
+                  onClick: (e: MouseEvent<HTMLElement>) => void;
+                }[]
+              ).map((a) =>
+                narrow ? (
+                  <Tooltip key={a.label} title={a.label}>
+                    <span>
+                      <IconButton
                         size="small"
-                        variant={searchEverywhere ? "outlined" : "filled"}
-                        icon={<FolderOpenRoundedIcon />}
-                        label={
-                          searchEverywhere
-                            ? tr("Everywhere")
-                            : tr("In {group}", {
-                                group: crumbs[crumbs.length - 1]?.label ?? tr("group"),
-                              })
-                        }
-                        onClick={() => setSearchEverywhere((v) => !v)}
-                        sx={{ "& .MuiChip-icon": { fontSize: 16 } }}
-                      />
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {groupId && (
-                      <Tooltip title={tr("Back (Backspace)")}>
-                        <IconButton
-                          size="small"
-                          aria-label={tr("Back")}
-                          onClick={goBack}
-                          sx={{ ml: -0.75 }}
-                        >
-                          <ArrowBackRoundedIcon sx={{ fontSize: 18 }} />
-                        </IconButton>
-                      </Tooltip>
-                    )}
-                    <Breadcrumbs>
-                      <Link
-                        component="button"
-                        underline={groupId ? "hover" : "none"}
-                        color={groupId ? "text.secondary" : "text.primary"}
-                        onClick={() => {
-                          clearSelection();
-                          setGroupId(null);
-                        }}
-                        sx={crumbSx(dnd.dropping === "root")}
-                        {...(groupId ? dnd.dropInto(null) : {})}
+                        color={a.color}
+                        aria-label={a.label}
+                        disabled={a.disabled}
+                        onClick={a.onClick}
                       >
-                        {tr("All hosts")}
-                      </Link>
-                      {crumbs.map((g, i) => {
-                        const last = i === crumbs.length - 1;
-                        return (
-                          <Link
-                            key={g.id}
-                            component="button"
-                            underline={last ? "none" : "hover"}
-                            color={last ? "text.primary" : "text.secondary"}
-                            onClick={() => {
-                              if (last) return openGroupPanel(g);
-                              clearSelection();
-                              setGroupId(g.id);
-                            }}
-                            onContextMenu={(e) => onGroupContext(g, e)}
-                            sx={crumbSx(dnd.dropping === g.id)}
-                            {...(last ? {} : dnd.dropInto(g.id))}
-                          >
-                            {g.label}
-                          </Link>
-                        );
-                      })}
-                    </Breadcrumbs>
-                  </>
-                )}
-                {!filtering && crumbs.length > 0 && (
-                  <Tooltip title={tr("Group details")}>
-                    <IconButton
-                      size="small"
-                      aria-label={tr("Group details")}
-                      onClick={() => {
-                        const g = crumbs[crumbs.length - 1];
-                        if (g) openGroupPanel(g);
-                      }}
-                      sx={{ ml: -0.5 }}
-                    >
-                      <EditOutlinedIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
+                        {a.icon}
+                      </IconButton>
+                    </span>
                   </Tooltip>
-                )}
-                {!filtering && crumbs.length > 0 && (
-                  <Tooltip title={tr("Connect all")}>
-                    <IconButton
-                      size="small"
-                      aria-label={tr("Connect all")}
-                      onClick={() => {
-                        const g = crumbs[crumbs.length - 1];
-                        if (g) connectGroup(g);
-                      }}
-                      sx={{ ml: -0.5 }}
-                    >
-                      <PlayArrowRoundedIcon sx={{ fontSize: 18 }} />
-                    </IconButton>
-                  </Tooltip>
-                )}
-                {tagFilter.map((t) => (
-                  <TagChip
-                    key={t}
-                    label={t}
-                    color={tagColors.get(t)}
-                    variant="filled"
-                    onDelete={() => updateTagFilter((f) => f.filter((x) => x !== t))}
-                  />
-                ))}
-                {tagFilter.length > 0 && (
-                  <Button size="small" variant="text" onClick={() => updateTagFilter(() => [])}>
-                    {tr("Clear")}
+                ) : (
+                  <Button
+                    key={a.label}
+                    size="small"
+                    variant="text"
+                    color={a.color ?? "inherit"}
+                    startIcon={a.icon}
+                    disabled={a.disabled}
+                    onClick={a.onClick}
+                    sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                  >
+                    {a.label}
                   </Button>
-                )}
-              </Box>
-            )}
-          </Box>
-        )}
+                ),
+              )}
+              <Box sx={{ flex: 1 }} />
+              <Tooltip title={`Select all (${IS_MAC ? "Cmd" : "Ctrl"}+A)`}>
+                <IconButton
+                  size="small"
+                  aria-label={tr("Select all")}
+                  onClick={selectAll}
+                  disabled={visibleChecked.size === visibleHosts.length}
+                >
+                  <SelectAllRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={tr("Clear selection (Esc)")}>
+                <IconButton
+                  size="small"
+                  aria-label={tr("Clear selection")}
+                  onClick={clearSelection}
+                >
+                  <CloseRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          ) : (
+            <Box sx={{ display: "flex", alignItems: "center", minHeight: 28, gap: 1 }}>
+              {filtering ? (
+                <>
+                  <Typography variant="body2" color="text.secondary">
+                    {trn(visibleHosts.length, "{count} result", "{count} results")}
+                  </Typography>
+                  {subtree !== null && (
+                    <Chip
+                      size="small"
+                      variant={searchEverywhere ? "outlined" : "filled"}
+                      icon={<FolderOpenRoundedIcon />}
+                      label={
+                        searchEverywhere
+                          ? tr("Everywhere")
+                          : tr("In {group}", {
+                              group: crumbs[crumbs.length - 1]?.label ?? tr("group"),
+                            })
+                      }
+                      onClick={() => setSearchEverywhere((v) => !v)}
+                      sx={{ "& .MuiChip-icon": { fontSize: 16 } }}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  {groupId && (
+                    <Tooltip title={tr("Back (Backspace)")}>
+                      <IconButton
+                        size="small"
+                        aria-label={tr("Back")}
+                        onClick={goBack}
+                        sx={{ ml: -0.75 }}
+                      >
+                        <ArrowBackRoundedIcon sx={{ fontSize: 18 }} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  <Breadcrumbs>
+                    <Link
+                      component="button"
+                      underline={groupId ? "hover" : "none"}
+                      color={groupId ? "text.secondary" : "text.primary"}
+                      onClick={() => {
+                        clearSelection();
+                        setGroupId(null);
+                      }}
+                      sx={crumbSx(dnd.dropping === "root")}
+                      {...(groupId ? dnd.dropInto(null) : {})}
+                    >
+                      {tr("All items")}
+                    </Link>
+                    {crumbs.map((g, i) => {
+                      const last = i === crumbs.length - 1;
+                      return (
+                        <Link
+                          key={g.id}
+                          component="button"
+                          underline={last ? "none" : "hover"}
+                          color={last ? "text.primary" : "text.secondary"}
+                          onClick={() => {
+                            if (last) return openGroupPanel(g);
+                            clearSelection();
+                            setGroupId(g.id);
+                          }}
+                          onContextMenu={(e) => onGroupContext(g, e)}
+                          sx={crumbSx(dnd.dropping === g.id)}
+                          {...(last ? {} : dnd.dropInto(g.id))}
+                        >
+                          {g.label}
+                        </Link>
+                      );
+                    })}
+                  </Breadcrumbs>
+                </>
+              )}
+              {!filtering && crumbs.length > 0 && (
+                <Tooltip title={tr("Group details")}>
+                  <IconButton
+                    size="small"
+                    aria-label={tr("Group details")}
+                    onClick={() => {
+                      const g = crumbs[crumbs.length - 1];
+                      if (g) openGroupPanel(g);
+                    }}
+                    sx={{ ml: -0.5 }}
+                  >
+                    <EditOutlinedIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {!filtering && crumbs.length > 0 && (
+                <Tooltip title={tr("Connect all")}>
+                  <IconButton
+                    size="small"
+                    aria-label={tr("Connect all")}
+                    onClick={() => {
+                      const g = crumbs[crumbs.length - 1];
+                      if (g) connectGroup(g);
+                    }}
+                    sx={{ ml: -0.5 }}
+                  >
+                    <PlayArrowRoundedIcon sx={{ fontSize: 18 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {tagFilter.map((t) => (
+                <TagChip
+                  key={t}
+                  label={t}
+                  color={tagColors.get(t)}
+                  variant="filled"
+                  onDelete={() => updateTagFilter((f) => f.filter((x) => x !== t))}
+                />
+              ))}
+              {tagFilter.length > 0 && (
+                <Button size="small" variant="text" onClick={() => updateTagFilter(() => [])}>
+                  {tr("Clear")}
+                </Button>
+              )}
+              <Box sx={{ flex: 1 }} />
+              <KindChips
+                kind={kind}
+                onChange={(k) => {
+                  clearSelection();
+                  setKind(k);
+                }}
+              />
+            </Box>
+          )}
+        </Box>
 
         <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
-          {show === "hosts" && !filtering && groupId === null && <TeamSteps />}
-          {loading ? (
+          {!notHosts(kind) && !filtering && groupId === null && <TeamSteps />}
+          {loading || others.loading ? (
             <Loading />
           ) : loadError ? (
             <EmptyState
               title={tr("Could not open the vault")}
               description={errorMessage(loadError)}
             />
-          ) : show === "web" ? (
-            <WebLinksList
-              vaultId={vaultId}
-              groups={filtering ? scope : subtree}
-              groupId={groupId}
-              tagIds={[...tagFilterIds]}
-              query={deferredSearch}
-              readOnly={readOnly}
-            />
-          ) : show === "clusters" ? (
-            <ClustersList query={deferredSearch} vaultId={vaultId} />
-          ) : show === "lab" ? (
-            <LabdexList query={deferredSearch} vaultId={vaultId} />
-          ) : childGroups.length === 0 && visibleHosts.length === 0 ? (
+          ) : childGroups.length === 0 && visibleHosts.length === 0 && others.items.length === 0 ? (
             <EmptyState
               icon={<DnsRoundedIcon />}
               title={
@@ -1587,7 +1572,13 @@ export function HostsPage() {
                   ? tr("Nothing matches")
                   : groupId
                     ? tr("This group is empty")
-                    : tr("No hosts yet")
+                    : kind === "web"
+                      ? tr("No web links yet")
+                      : kind === "clusters"
+                        ? tr("No clusters yet")
+                        : kind === "labdex"
+                          ? tr("No Labdex sources yet")
+                          : tr("No items yet")
               }
               description={
                 filtering
@@ -1602,10 +1593,53 @@ export function HostsPage() {
                             "Nothing in this group — switch to Everywhere to search the whole vault.",
                           )
                         : tr("Try a different label, address or tag.")
-                  : tr("Add your first server — everything is stored encrypted on this device.")
+                  : kind === "web"
+                    ? tr(
+                        "Add the web UIs you use: an address and how to reach it, directly, over a VPN network or through one of your SSH hosts.",
+                      )
+                    : kind === "clusters"
+                      ? tr(
+                          "Add a Kubernetes cluster to see its nodes, workloads, pods and warnings. Read it with kubectl on one of your SSH hosts, or from its API server.",
+                        )
+                      : kind === "labdex"
+                        ? tr(
+                            "Connect your Labdex inventory to see every host, whether it is up, and what has drifted, in one tab. Labterm only reads Labdex.",
+                          )
+                        : tr(
+                            "Add your first server — everything is stored encrypted on this device.",
+                          )
               }
               action={
-                filtering ? undefined : (
+                filtering || readOnly ? undefined : kind === "web" ? (
+                  <Button
+                    variant="contained"
+                    startIcon={<AddRoundedIcon />}
+                    onClick={others.newWebLink}
+                  >
+                    {tr("New web link")}
+                  </Button>
+                ) : kind === "labdex" ? (
+                  <Button
+                    variant="contained"
+                    startIcon={<AddRoundedIcon />}
+                    onClick={others.newLabdex}
+                  >
+                    {tr("New Labdex source")}
+                  </Button>
+                ) : kind === "clusters" ? (
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      variant="contained"
+                      startIcon={<AddRoundedIcon />}
+                      onClick={others.newCluster}
+                    >
+                      {tr("New cluster")}
+                    </Button>
+                    <Button startIcon={<UploadFileRoundedIcon />} onClick={others.importKubeconfig}>
+                      {tr("Import kubeconfig")}
+                    </Button>
+                  </Stack>
+                ) : (
                   <Button
                     variant="contained"
                     startIcon={<AddRoundedIcon />}
@@ -1623,6 +1657,8 @@ export function HostsPage() {
           )}
         </Box>
       </Box>
+
+      {others.dialogs}
 
       {(panel.mode === "new" || panel.mode === "edit") && vaultId && (
         <HostEditPanel

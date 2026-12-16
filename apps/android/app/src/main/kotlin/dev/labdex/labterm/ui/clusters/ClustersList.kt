@@ -6,31 +6,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,16 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.labdex.labterm.R
 import dev.labdex.labterm.core.ClusterItem
 import dev.labdex.labterm.core.KubeContextItem
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.str
-import dev.labdex.labterm.ui.components.EmptyState
-import dev.labdex.labterm.ui.components.ListRow
-import dev.labdex.labterm.ui.components.RowDivider
-import dev.labdex.labterm.ui.components.SectionCard
 import dev.labdex.labterm.ui.components.SectionLabel
 import dev.labdex.labterm.ui.keychain.KeyTextArea
 import dev.labdex.labterm.ui.keychain.readTextFile
@@ -66,121 +51,12 @@ internal fun clusterWay(c: ClusterItem): String = when {
 }
 
 /**
- * The Hosts screen's Clusters tab: the vault's Kubernetes clusters, filtered
- * by [query]. A tap opens the dashboard; the menu edits or deletes.
- * [importOpen] shows the kubeconfig import (from the add button).
- */
-@Composable
-fun ClustersList(
-    shell: ShellViewModel,
-    query: String,
-    padding: PaddingValues,
-    importOpen: Boolean,
-    onImportClosed: () -> Unit,
-    onOpen: (String) -> Unit,
-    onEdit: (String) -> Unit,
-    onNew: () -> Unit,
-    onImport: () -> Unit,
-) {
-    val revision by shell.repo.revision.collectAsStateWithLifecycle()
-    val vaultId by shell.selectedVaultId.collectAsStateWithLifecycle()
-    var clusters by remember { mutableStateOf<List<ClusterItem>>(emptyList()) }
-    var deleting by remember { mutableStateOf<ClusterItem?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(revision, vaultId) {
-        val v = vaultId ?: return@LaunchedEffect
-        runCatching { shell.repo.read { this.clusters(v) } }
-            .onSuccess { clusters = it }
-            .onFailure { shell.notify(it.userMessage()) }
-    }
-
-    if (importOpen) {
-        KubeconfigImportDialog(shell, vaultId, onClose = onImportClosed)
-    }
-    deleting?.let { c ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text(stringResource(R.string.cluster_delete_title, c.label)) },
-            text = { Text(stringResource(R.string.cluster_delete_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    scope.launch {
-                        runCatching { shell.repo.write { clusterDelete(c.id) } }
-                            .onFailure { shell.notify(it.userMessage()) }
-                    }
-                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
-
-    val q = query.trim().lowercase()
-    val shown = clusters.filter { c ->
-        q.isEmpty() || listOf(c.label, c.server, c.hostLabel ?: "", c.context ?: "")
-            .joinToString(" ").lowercase().contains(q)
-    }
-    if (shown.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            EmptyState(
-                title = stringResource(if (q.isEmpty()) R.string.clusters_none else R.string.clusters_no_match),
-                hint = if (q.isEmpty()) stringResource(R.string.clusters_none_hint) else "",
-                icon = Icons.Filled.Hub,
-                action = if (q.isEmpty()) {
-                    {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onNew) { Text(stringResource(R.string.cluster_new)) }
-                            TextButton(onClick = onImport) {
-                                Text(stringResource(R.string.cluster_import_kubeconfig))
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
-        item(key = "clusters") {
-            SectionCard {
-                shown.forEachIndexed { i, c ->
-                    if (i > 0) RowDivider()
-                    var menu by remember(c.id) { mutableStateOf(false) }
-                    ListRow(
-                        title = c.label,
-                        subtitle = listOf(clusterWay(c), c.namespaces.joinToString(", ")).filter { it.isNotBlank() }.joinToString(" · "),
-                        leading = { Icon(Icons.Filled.Hub, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                        modifier = Modifier.clickable { onOpen(c.id) },
-                        trailing = {
-                            Box {
-                                IconButton(onClick = { menu = true }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.edit))
-                                }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menu = false; onEdit(c.id) })
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menu = false; deleting = c },
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * Paste or open a kubeconfig, pick contexts, save them as clusters. The text
  * goes to Rust twice (list, then import), so its credentials never sit in a
  * Kotlin model.
  */
 @Composable
-private fun KubeconfigImportDialog(shell: ShellViewModel, vaultId: String?, onClose: () -> Unit) {
+internal fun KubeconfigImportDialog(shell: ShellViewModel, vaultId: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
