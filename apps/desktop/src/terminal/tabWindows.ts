@@ -113,7 +113,7 @@ function orphanTab(orphans: { id: string; pane: Pane }[]): TabHandoff | null {
 }
 
 async function takeMail() {
-  const mail = await invoke<Mail[]>("window_take").catch(() => [] as Mail[]);
+  const mail = (await invoke<Mail[] | null>("window_take").catch(() => null)) ?? [];
   for (const m of mail) {
     if ("tabs" in m) m.tabs.forEach((h) => adoptTab(h));
     else {

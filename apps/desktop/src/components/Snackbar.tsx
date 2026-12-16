@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Alert, Button, Snackbar, type AlertColor } from "@mui/material";
+import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import { tr } from "@/i18n";
 
 /** A button on the notice, e.g. "Save host"; clicking it dismisses the notice. */
@@ -67,8 +68,21 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
       {children}
       <Snackbar
         open={current !== null}
-        autoHideDuration={current?.action ? 9000 : current?.brief ? 2000 : 4500}
-        onClose={() => setCurrent(null)}
+        // Errors stay until closed, so there is time to read and copy them.
+        autoHideDuration={
+          current?.severity === "error"
+            ? null
+            : current?.action
+              ? 9000
+              : current?.brief
+                ? 2000
+                : 4500
+        }
+        onClose={(_, reason) => {
+          // A click elsewhere must not drop an error before it was read.
+          if (reason === "clickaway" && current?.severity === "error") return;
+          setCurrent(null);
+        }}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >
         <Alert
@@ -87,14 +101,33 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
               >
                 {current.action.label}
               </Button>
+            ) : current?.severity === "error" ? (
+              <CopyButton key={current.message} text={current.message} />
             ) : undefined
           }
-          sx={{ minWidth: 280 }}
+          sx={{ minWidth: 280, maxWidth: 720, userSelect: "text", whiteSpace: "pre-wrap" }}
         >
           {current?.message}
         </Alert>
       </Snackbar>
     </Ctx.Provider>
+  );
+}
+
+/** "Copy" on an error notice: the message goes to the clipboard for a bug report. */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      color="inherit"
+      size="small"
+      startIcon={<ContentCopyRoundedIcon fontSize="small" />}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => setCopied(true));
+      }}
+    >
+      {copied ? tr("Copied") : tr("Copy")}
+    </Button>
   );
 }
 
