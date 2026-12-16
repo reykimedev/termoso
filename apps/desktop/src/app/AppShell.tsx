@@ -190,7 +190,8 @@ function UnlockedShell() {
       }}
     >
       <TopBar />
-      <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+      {/* Settings covers this whole row, vault rail and sidebar included (Mike, 2026-12-16). */}
+      <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
         <VaultRail />
         <Sidebar compact={!navExpanded} />
         <Box
@@ -256,8 +257,8 @@ function UnlockedShell() {
               {section === "logs" && <LogsPage />}
             </ErrorBoundary>
           </Box>
-          <SettingsView />
         </Box>
+        <SettingsView />
       </Box>
       <TerminalOverlays />
       <PaneLayer />

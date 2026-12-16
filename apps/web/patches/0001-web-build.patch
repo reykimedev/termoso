@@ -11,10 +11,10 @@ index 2e98867..9c7c030 100644
    </body>
  </html>
 diff --git a/apps/desktop/src/app/AppShell.tsx b/apps/desktop/src/app/AppShell.tsx
-index 304aa7e..6eeb669 100644
+index a52cc73..d42784b 100644
 --- a/apps/desktop/src/app/AppShell.tsx
 +++ b/apps/desktop/src/app/AppShell.tsx
-@@ -60,6 +60,7 @@ import { applyShortcutOverrides } from "./shortcuts";
+@@ -61,6 +61,7 @@ import { applyShortcutOverrides } from "./shortcuts";
  import { CommandPalette } from "./CommandPalette";
  import { startDeepLinks } from "./deepLinks";
  import { startNotifications } from "./notifications";
@@ -22,7 +22,7 @@ index 304aa7e..6eeb669 100644
  import { startTray } from "./tray";
  import { tr } from "@/i18n";
  import { usePermsSync } from "@/team/perms";
-@@ -131,6 +132,7 @@ function UnlockedShell() {
+@@ -132,6 +133,7 @@ function UnlockedShell() {
    const serial = isSerialTab(activeTabId);
    const account = useAccount();
    const settings = useSettings();
@@ -30,10 +30,10 @@ index 304aa7e..6eeb669 100644
  
    useSyncNotices();
    useCloudSyncEvents();
-@@ -190,8 +192,8 @@ function UnlockedShell() {
-     >
+@@ -192,8 +194,8 @@ function UnlockedShell() {
        <TopBar />
-       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
+       {/* Settings covers this whole row, vault rail and sidebar included (Mike, 2026-12-16). */}
+       <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
 -        <VaultRail />
 -        <Sidebar compact={!navExpanded} />
 +        {!phone && <VaultRail />}
@@ -41,9 +41,9 @@ index 304aa7e..6eeb669 100644
          <Box
            sx={{
              flex: 1,
-@@ -254,6 +256,8 @@ function UnlockedShell() {
-           <SettingsView />
+@@ -260,6 +262,8 @@ function UnlockedShell() {
          </Box>
+         <SettingsView />
        </Box>
 +      {phone && (home || sftp) && <PhoneNav />}
 +      {phone && !home && !sftp && !newTab && !serial && <PhoneKeyBar />}
@@ -130,10 +130,10 @@ index c040919..ed6a8ad 100644
  
    useEffect(() => {
 diff --git a/apps/desktop/src/components/ui.tsx b/apps/desktop/src/components/ui.tsx
-index fa3bda2..d3a4a8a 100644
+index 4e63c49..a14318e 100644
 --- a/apps/desktop/src/components/ui.tsx
 +++ b/apps/desktop/src/components/ui.tsx
-@@ -964,6 +964,7 @@ export function SidePanel({
+@@ -996,6 +996,7 @@ export function SidePanel({
            boxShadow: 0,
          }),
          ...(dragging && { userSelect: "none" }),
