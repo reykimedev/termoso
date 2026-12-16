@@ -246,7 +246,7 @@ failed lint or test never builds or publishes anything:
 | `devel-desktop.yml` | Labterm Dev for Linux x86_64 (AppImage, deb) and Windows x86_64 (NSIS) (macOS is paused) as the prerelease **`devel-<build>-desktop`**, with `.sig` files and `latest.json` | `apps/desktop/`, the crates the app links |
 | `devel-web.yml` | the Labterm Web images (`web-images.yml`) | `apps/web/`, `apps/desktop/` (the frontend it reuses), `deploy/web/`, the wasm and relay crates |
 | `devel-server.yml` | the server images (`server-images.yml`) | `crates/`, `web/`, `deploy/Dockerfile*` |
-| `devel-keyd.yml` | the `labterm-keyd` .deb for amd64 and arm64 (`keyd-deb.yml`, built on Ubuntu 22.04 so it installs on Debian 12), version `X.Y.(Z+1)~dev.<build>`, as the prerelease **`devel-<build>-keyd`** | `crates/labterm-cli/` and the crates it links (`-core`, `-bridge`, `-client`, `-crypto`, `-proto`) |
+| `devel-keyd.yml` | the `labterm-keyd` .deb for amd64 and arm64 (`keyd-deb.yml`, built on Ubuntu 22.04 and test-installed on Debian 12; for Debian 12 and Ubuntu 24.04 or newer), version `X.Y.(Z+1)~dev.<build>`, as the prerelease **`devel-<build>-keyd`** | `crates/labterm-cli/` and the crates it links (`-core`, `-bridge`, `-client`, `-crypto`, `-proto`) |
 
 `Cargo.toml`, `Cargo.lock` and each workflow's own files count for every one
 of them. Each workflow compares against its last build (for Android and the

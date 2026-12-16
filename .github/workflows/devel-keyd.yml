@@ -111,7 +111,7 @@ jobs:
         run: |
           {
             echo "labterm-keyd $VERSION build $BUILD from commit \`$COMMIT\` on main, for Debian 12,"
-            echo "Ubuntu 22.04 and newer (amd64, arm64)."
+            echo "Ubuntu 24.04 and newer (amd64, arm64)."
             echo
             echo "For testing, not for production. Install with \`sudo apt install ./labterm-keyd_*.deb\`;"
             echo "setup is in docs/KEYD.md (\"Install\"). Verify a download with"
