@@ -176,7 +176,8 @@ export type LinkTarget =
   /**
    * `labterm://connect?host=…&user=…&port=…&protocol=ssh|telnet` — what the
    * command line (`labterm ssh deploy@edge`) asks for: a saved host by label or
-   * address if there is one, otherwise an ad hoc connection.
+   * address if there is one, otherwise an ad hoc connection. Labdex adds
+   * `address=…&from=labdex` (docs/LINKS.md).
    */
   | {
       kind: "connect";
@@ -184,6 +185,10 @@ export type LinkTarget =
       username: string | null;
       port: number | null;
       protocol: HostProtocol | null;
+      /** The host's address when `host` is its name (Labdex sends both). */
+      address?: string;
+      /** `labdex`: an unknown host opens a filled-in new host form instead of connecting. */
+      from?: "labdex";
     }
   | { kind: "quick"; target: QuickTarget }
   /** Multiplayer invitation (`https://<server>/join/<session>#<secret>` or `labterm://join/…`). */
@@ -224,12 +229,16 @@ export function parseLink(url: string): LinkTarget {
       return { kind: "unsupported", url: s };
     }
     const user = q.get("user")?.trim();
+    const address = q.get("address")?.trim();
+    const from = q.get("from")?.trim().toLowerCase();
     return {
       kind: "connect",
       host,
       username: user === undefined || user === "" ? null : user,
       port,
       protocol,
+      ...(address ? { address } : {}),
+      ...(from === "labdex" ? { from } : {}),
     };
   }
   const m = /^labterm:\/\/host\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(s);
@@ -263,7 +272,8 @@ export function matchConnectHost(
     (link.port === null || h.port === link.port);
   const byLabel = hosts.find((h) => h.label.trim().toLowerCase() === needle && fits(h));
   if (byLabel) return byLabel;
-  const address = quick?.address.toLowerCase() ?? needle;
+  const address =
+    (link.address ? link.address.toLowerCase() : null) ?? quick?.address.toLowerCase() ?? needle;
   return (
     hosts.find(
       (h) =>
