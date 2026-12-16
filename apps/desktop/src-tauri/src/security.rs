@@ -89,6 +89,7 @@ pub async fn lock<R: Runtime>(app: &AppHandle<R>) -> Result<VaultStatus> {
         return Err(DesktopError::invalid("the vault is already locking"));
     }
     shutdown(app).await;
+    state.lock.forget_owner_confirmed();
     state.close_store();
     state.lock.locking.store(false, Ordering::SeqCst);
     tracing::info!("vault locked");
@@ -306,6 +307,22 @@ pub async fn unlock_hello_add(
     Ok(status(&app.state::<AppState>()))
 }
 
+/// Confirm the owner (master password, Windows Hello or an enrolled key)
+/// before adding a security key, as a step of its own: the next
+/// `unlock_security_key_add` with `confirmed` within a few minutes uses it.
+#[tauri::command]
+pub async fn unlock_owner_confirm(app: AppHandle, password: Option<String>) -> Result<()> {
+    let password = password.map(Zeroizing::new);
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .state::<AppState>()
+            .confirm_owner(password.as_deref().map(String::as_str))
+    })
+    .await
+    .map_err(|e| DesktopError::invalid(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn vault_unlock_security_key(app: AppHandle) -> Result<VaultStatus> {
     unlock_security_key(&app).await
@@ -320,6 +337,7 @@ pub async fn unlock_security_key_add(
     password: Option<String>,
     name: String,
     pin: Option<String>,
+    confirmed: Option<bool>,
 ) -> Result<VaultStatus> {
     let password = password.map(Zeroizing::new);
     let pin = pin.map(Zeroizing::new);
@@ -329,6 +347,7 @@ pub async fn unlock_security_key_add(
             password.as_deref().map(String::as_str),
             &name,
             pin.as_deref().map(String::as_str),
+            confirmed.unwrap_or(false),
         )
     })
     .await
