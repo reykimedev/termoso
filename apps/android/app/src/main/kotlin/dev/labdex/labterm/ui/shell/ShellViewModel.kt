@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.labdex.labterm.R
 import dev.labdex.labterm.data.AiManager
 import dev.labdex.labterm.data.SessionManager
+import dev.labdex.labterm.data.LastSession
 import dev.labdex.labterm.data.Workspace
 import dev.labdex.labterm.data.WorkspaceTarget
 import dev.labdex.labterm.data.ForwardManager
@@ -189,7 +190,11 @@ class ShellViewModel(
 
     /** Reopen every tab of a saved workspace or the previous session; returns how many opened. */
     suspend fun openWorkspace(targets: List<WorkspaceTarget>): Int =
-        sessions.openWorkspace(targets) { notify(it.userMessage()) }
+        sessions.openWorkspace(targets, onError = { notify(it.userMessage()) })
+
+    /** Reopen the previous session's tabs in the tab groups they were in. */
+    suspend fun restorePrevious(previous: LastSession): Int =
+        sessions.restorePrevious(previous, onError = { notify(it.userMessage()) })
 
     /** Save the open tabs under [name]; null when nothing is worth saving. */
     fun saveWorkspace(name: String): Workspace? {

@@ -426,8 +426,23 @@ class SessionManager(
     private suspend fun restoreOnStart() {
         val previous = workspaces?.previous?.value ?: return
         if (!autoReconnectOn() || _sessions.value.isNotEmpty()) return
-        openWorkspace(previous.targets, onError = {}, unattended = true)
+        restorePrevious(previous, unattended = true, onError = {})
     }
+
+    /**
+     * Reopen the tabs of the previous session, each back in the tab groups it was in. A snapshot
+     * from before groups were kept puts host tabs into their host group and tag groups instead,
+     * like a connect from the host list.
+     */
+    suspend fun restorePrevious(previous: LastSession, unattended: Boolean = false, onError: (Throwable) -> Unit): Int =
+        openWorkspace(previous.targets, unattended, onError) { i, session ->
+            val saved = previous.groups?.getOrNull(i)
+            if (saved == null) {
+                joinHostTabGroups(session)
+            } else {
+                saved.forEach { setInTabGroup(session.id, ensureTabGroup(it.name, it.color), true) }
+            }
+        }
 
     /**
      * Auto-reconnect: when the device gets a (new) network, every remote session
@@ -799,7 +814,7 @@ class SessionManager(
         watchDrops(session)
         _sessions.update { it + session }
         _activeId.value = session.id
-        workspaces?.record(_sessions.value)
+        workspaces?.record(_sessions.value, _tabGroups.value)
         return session
     }
 
@@ -811,11 +826,11 @@ class SessionManager(
     suspend fun openWorkspace(
         targets: List<WorkspaceTarget>,
         unattended: Boolean = false,
-        // Last, so callers can pass it as a trailing lambda.
         onError: (Throwable) -> Unit,
+        opened: (index: Int, session: TerminalSession) -> Unit = { _, _ -> },
     ): Int {
-        var opened = 0
-        for (t in targets) {
+        var count = 0
+        for ((i, t) in targets.withIndex()) {
             runCatching {
                 when (t) {
                     is WorkspaceTarget.Host -> connectHost(t.hostId, t.vaultId, t.transport, unattended = unattended)
@@ -823,11 +838,12 @@ class SessionManager(
                     is WorkspaceTarget.Local -> connectLocal(t.shell, t.title)
                 }
             }.onSuccess {
-                opened++
+                count++
+                opened(i, it)
                 if (unattended && autoReconnects(it)) follow(it.id, 1)
             }.onFailure(onError)
         }
-        return opened
+        return count
     }
 
     /** Disconnect and drop the tab. */
@@ -838,7 +854,7 @@ class SessionManager(
         _sessions.update { list -> list.filterNot { it.id == id } }
         pruneTabGroups()
         if (_activeId.value == id) _activeId.value = _sessions.value.lastOrNull()?.id
-        workspaces?.record(_sessions.value)
+        workspaces?.record(_sessions.value, _tabGroups.value)
         withContext(Dispatchers.IO) { runCatching { session.rust.disconnect() } }
     }
 
@@ -854,16 +870,16 @@ class SessionManager(
         _sessions.update { list -> list.filterNot { it.id in wanted } }
         pruneTabGroups()
         if (_activeId.value in wanted) _activeId.value = _sessions.value.lastOrNull()?.id
-        workspaces?.record(_sessions.value)
+        workspaces?.record(_sessions.value, _tabGroups.value)
         withContext(Dispatchers.IO) { closing.forEach { runCatching { it.rust.disconnect() } } }
     }
 
     // ---- tab groups and the command window ----
 
     /** The tab group called [name], created with the next free colour when there is none. */
-    fun ensureTabGroup(name: String): String {
+    fun ensureTabGroup(name: String, color: Long? = null): String {
         _tabGroups.value.values.firstOrNull { it.name == name }?.let { return it.id }
-        val group = TabGroup(UUID.randomUUID().toString(), name, nextTabGroupColor(_tabGroups.value.values.map { it.color }))
+        val group = TabGroup(UUID.randomUUID().toString(), name, color ?: nextTabGroupColor(_tabGroups.value.values.map { it.color }))
         _tabGroups.update { it + (group.id to group) }
         return group.id
     }
@@ -874,6 +890,7 @@ class SessionManager(
         if (groupId !in _tabGroups.value) return
         session.tabGroupIds.update { if (member) it + groupId else it - groupId }
         pruneTabGroups()
+        workspaces?.record(_sessions.value, _tabGroups.value)
     }
 
     /** Groups left without a session go away. */
