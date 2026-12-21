@@ -266,6 +266,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LABTERM_OPKSSH_E2E: "1"
+      # Same as the test job, so the Rust cache key matches and this job reuses its cache.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test OpenID provider + OpenSSH host with opkssh
@@ -277,9 +279,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
+      # Restores the test job's cache (most of the same crates) and saves none of its own: the
+      # repository has 10 GB of Actions cache, and a separate ~870 MB entry here pushed other
+      # Rust caches out, so they started cold.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: test
+          save-if: false
       - run: cargo test --locked -p labterm-oidc-cert
       - run: cargo test --locked -p labterm-client --features oidc-cert --test opkssh_e2e
       # The crate also has to build for the browser (future web client).
@@ -687,11 +693,14 @@ jobs:
         working-directory: fuzz
       - run: cargo +${{ env.FUZZ_TOOLCHAIN }} run --example seed
         working-directory: fuzz
+      # The sanitizer build goes to its own target dir, outside fuzz/target, so the Rust cache does
+      # not save it: it made the fuzz cache 2.8 GB of the repository's 10 GB, and the build was
+      # redone on every run anyway (the workspace crates under it change with every commit).
       - name: smoke each target
         working-directory: fuzz
         run: |
           for t in $(cargo +${{ env.FUZZ_TOOLCHAIN }} fuzz list); do
-            cargo +${{ env.FUZZ_TOOLCHAIN }} fuzz run --target "$FUZZ_TARGET" "$t" -- -max_total_time=20 -max_len=16384 -timeout=10 -rss_limit_mb=2048
+            cargo +${{ env.FUZZ_TOOLCHAIN }} fuzz run --target-dir "$RUNNER_TEMP/fuzz-smoke" --target "$FUZZ_TARGET" "$t" -- -max_total_time=20 -max_len=16384 -timeout=10 -rss_limit_mb=2048
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
