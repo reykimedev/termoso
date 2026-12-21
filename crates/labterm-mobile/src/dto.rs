@@ -384,6 +384,14 @@ pub struct HostDraft {
     pub transport_id: Option<String>,
     /// MAC address for Wake-on-LAN, `aa:bb:cc:dd:ee:ff`.
     pub mac_address: Option<String>,
+    /// Wake-on-LAN broadcast address; `None` = 255.255.255.255.
+    pub wol_broadcast: Option<String>,
+    /// Wake-on-LAN UDP port; `None` = 9 and 7.
+    pub wol_port: Option<u16>,
+    /// Host to send the Wake-on-LAN packet from over SSH; `None` = this phone.
+    pub wol_via_host_id: Option<String>,
+    /// Wake before connecting, then retry until the host answers.
+    pub wake_before_connect: bool,
     /// Terminal colour scheme id; `None` follows the app setting.
     pub color_scheme: Option<String>,
     /// Terminal charset; `None` = UTF-8.
@@ -702,6 +710,10 @@ impl HostDraft {
             gateway_id: None,
             transport_id: None,
             mac_address: None,
+            wol_broadcast: None,
+            wol_port: None,
+            wol_via_host_id: None,
+            wake_before_connect: false,
             color_scheme: None,
             charset: None,
             backspace: None,
@@ -764,6 +776,14 @@ impl From<hosts::HostForm> for HostDraft {
             gateway_id: f.gateway_id.map(|i| i.to_string()),
             transport_id: f.transport_id.map(|i| i.to_string()),
             mac_address: f.mac_address,
+            wol_broadcast: f.wol.as_ref().and_then(|w| w.broadcast.clone()),
+            wol_port: f.wol.as_ref().and_then(|w| w.port),
+            wol_via_host_id: f
+                .wol
+                .as_ref()
+                .and_then(|w| w.via_host_id)
+                .map(|i| i.to_string()),
+            wake_before_connect: f.wol.as_ref().is_some_and(|w| w.before_connect),
             color_scheme: f.color_scheme,
             charset: f.charset,
             backspace: f.backspace,
@@ -836,6 +856,12 @@ impl HostDraft {
             .mac_address
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty());
+        base.wol = Some(hosts::WolForm {
+            broadcast: self.wol_broadcast.filter(|b| !b.trim().is_empty()),
+            port: self.wol_port,
+            via_host_id: parse_opt_id(&self.wol_via_host_id.filter(|v| !v.is_empty()))?,
+            before_connect: self.wake_before_connect,
+        });
         base.color_scheme = self.color_scheme;
         base.charset = self.charset;
         base.backspace = self.backspace;
@@ -987,6 +1013,7 @@ pub(crate) fn blank_form(vault_id: Uuid) -> hosts::HostForm {
         proxy_id: None,
         gateway_id: None,
         mac_address: None,
+        wol: None,
         telnet: None,
         webdav: None,
         s3: None,

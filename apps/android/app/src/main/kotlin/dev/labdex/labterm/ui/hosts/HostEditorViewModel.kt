@@ -27,6 +27,12 @@ import dev.labdex.labterm.core.TelnetDraft
 import dev.labdex.labterm.core.VaultInfo
 import dev.labdex.labterm.core.S3Draft
 import dev.labdex.labterm.core.WebDavDraft
+import dev.labdex.labterm.core.PromptAnswer
+import dev.labdex.labterm.core.PromptRequest
+import dev.labdex.labterm.core.QuietHostResult
+import dev.labdex.labterm.core.QuietRun
+import dev.labdex.labterm.core.QuietRunListener
+import dev.labdex.labterm.data.PendingPrompt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -122,6 +128,8 @@ data class HostEditorState(
     val gateways: List<GatewayCard> = emptyList(),
     /** One-line feedback under the connection block (Wake-on-LAN result). */
     val notice: String? = null,
+    /** Host-key or sign-in prompt of a Wake-on-LAN sent through another host. */
+    val wakePrompt: PendingPrompt? = null,
     /** Hosts of the draft's vault, candidates for a jump chain. */
     val hosts: List<HostItem> = emptyList(),
     val inherited: InheritedInfo? = null,
@@ -240,13 +248,57 @@ class HostEditorViewModel(
         }
     }
 
-    /** Wake-on-LAN: broadcast a magic packet for the draft's MAC on the local network. */
-    fun wake(mac: String, sent: String) {
+    private var wakeRun: QuietRun? = null
+
+    /**
+     * Wake-on-LAN for the draft. A saved host that sends its packet from
+     * another host runs the send command there over SSH (with its saved
+     * settings); everything else broadcasts from this phone.
+     */
+    fun wake(sent: String) {
+        val draft = _state.value.draft ?: return
+        val mac = draft.macAddress?.trim().orEmpty()
+        if (mac.isEmpty()) return
+        val id = draft.id
+        if (draft.wolViaHostId != null) {
+            if (id == null) _state.update { it.copy(notice = str(R.string.wol_save_first)) } else wakeThroughHost(id)
+            return
+        }
         viewModelScope.launch {
-            runCatching { repo.read { wakeHost(mac, null) } }
+            runCatching { repo.read { wakeHost(mac, draft.wolBroadcast?.trim()?.ifEmpty { null }) } }
                 .onSuccess { _state.update { it.copy(notice = sent) } }
                 .onFailure { e -> _state.update { it.copy(notice = e.userMessage()) } }
         }
+    }
+
+    private fun wakeThroughHost(hostId: String) {
+        wakeRun?.cancel()
+        val listener = object : QuietRunListener {
+            override fun onResult(result: QuietHostResult) {
+                val code = result.exitCode
+                val failed = result.error
+                    ?: if (code != null && code != 0u) result.stderr.trim().ifEmpty { str(R.string.wake_failed) } else null
+                _state.update { it.copy(notice = failed ?: str(R.string.wol_sent_through_host)) }
+            }
+
+            override fun onDone() {
+                _state.update { it.copy(wakePrompt = null) }
+            }
+
+            override fun onPrompt(promptId: ULong, request: PromptRequest) {
+                _state.update { it.copy(wakePrompt = PendingPrompt(promptId, request)) }
+            }
+        }
+        viewModelScope.launch {
+            runCatching { repo.read { startHostWake(hostId, listener) } }
+                .onSuccess { wakeRun = it }
+                .onFailure { e -> _state.update { it.copy(notice = e.userMessage()) } }
+        }
+    }
+
+    fun answerWake(prompt: PendingPrompt, answer: PromptAnswer) {
+        _state.update { it.copy(wakePrompt = null) }
+        wakeRun?.answer(prompt.id, answer)
     }
 
     /** Pick a CLI coding agent to start on connect: reuse or create its startup snippet. */

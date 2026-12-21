@@ -327,6 +327,7 @@ pub fn apply_scoped(
                     proxy_id: None,
                     gateway_id: None,
                     mac_address: None,
+                    wol: None,
                     telnet: None,
                     webdav: None,
                     s3: None,
