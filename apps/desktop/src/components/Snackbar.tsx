@@ -7,7 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Button, Snackbar, type AlertColor } from "@mui/material";
+import { Alert, Button, IconButton, Snackbar, type AlertColor } from "@mui/material";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import { tr } from "@/i18n";
 
@@ -88,22 +89,34 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
         <Alert
           variant="filled"
           severity={current?.severity ?? "info"}
-          onClose={() => setCurrent(null)}
+          // MUI drops its own close button once `action` is set, so the notice
+          // adds it next to Copy or the action button: every notice can be dismissed.
           action={
-            current?.action ? (
-              <Button
+            <>
+              {current?.action ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    current.action?.onClick();
+                    setCurrent(null);
+                  }}
+                >
+                  {current.action.label}
+                </Button>
+              ) : current?.severity === "error" ? (
+                <CopyButton key={current.message} text={current.message} />
+              ) : null}
+              <IconButton
                 color="inherit"
                 size="small"
-                onClick={() => {
-                  current.action?.onClick();
-                  setCurrent(null);
-                }}
+                aria-label={tr("Dismiss")}
+                title={tr("Dismiss")}
+                onClick={() => setCurrent(null)}
               >
-                {current.action.label}
-              </Button>
-            ) : current?.severity === "error" ? (
-              <CopyButton key={current.message} text={current.message} />
-            ) : undefined
+                <CloseRoundedIcon fontSize="small" />
+              </IconButton>
+            </>
           }
           sx={{ minWidth: 280, maxWidth: 720, userSelect: "text", whiteSpace: "pre-wrap" }}
         >
