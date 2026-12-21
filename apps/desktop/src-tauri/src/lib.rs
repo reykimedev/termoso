@@ -184,6 +184,7 @@ pub fn run() {
             security::vault_unlock_hello,
             security::unlock_hello_add,
             security::vault_unlock_security_key,
+            security::unlock_owner_confirm,
             security::unlock_security_key_add,
             security::unlock_factor_remove,
             security::unlock_factor_rename,
