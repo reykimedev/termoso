@@ -1,6 +1,6 @@
 name: Devel plan
 description: >-
-  For a Devel workflow started by a passing CI run on main: the commit to build, its build number
+  For a Devel workflow started by a CI run on main (see ci-gate): the commit to build, its build number
   and dev version, and whether this client's paths changed since its last build. Needs a checkout
   with full history (fetch-depth 0) and GH_TOKEN with actions read.
 inputs:
