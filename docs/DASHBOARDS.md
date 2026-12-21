@@ -275,7 +275,7 @@ tab or locking the vault closes the connection.
   `clusterToolSpec`, overlay `backend/clusters.ts`.
 - Android and iOS: `labterm-mobile` `clusters` (`ClusterView` keeps the SSH
   connection between reads; `kinds`, `list_objects`, `object_yaml` for the
-  resources browser; `policies`; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: Clusters tab on the
-  Hosts screen) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
+  resources browser; `policies`; `tools`, `alerts`, `logs` for monitoring), `ui/clusters/` (Android: clusters in the
+  Items list, next to hosts and web links) and `UI/Clusters/` (iOS: Clusters under Kubernetes on the
   vault's hosts page). "Read CA over SSH" is desktop only for now; paste the
   CA or import it with the kubeconfig.

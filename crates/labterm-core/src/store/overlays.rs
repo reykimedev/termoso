@@ -37,7 +37,7 @@ use super::{LocalVaultKind, Store};
 use crate::error::{CoreError, Result};
 use crate::model::{
     Entity, Group, Host, HostChain, HostOverlay, Identity, Proxy, ResolvedHost, SshCertificate,
-    SshKey, Tag, Transport,
+    SshConfig, SshKey, Tag, Transport,
 };
 
 /// Rank of an overlay for a host: lower wins. `cred` is the member
@@ -387,17 +387,77 @@ impl Store {
             .collect();
         candidates.sort_by_key(|(k, o)| (*k, o.id));
 
-        for (_, o) in candidates {
+        let login = self.team_login_name(&r.host, &groups, &tags)?;
+        for (k, o) in candidates {
             let host_scope = o.data.scope == OVERLAY_SCOPE_HOST;
             if host_scope && !self.host_overlay_matches(&o.data, r) {
                 r.paused_overlay_id.get_or_insert(o.id);
                 continue;
             }
-            if self.put_overlay(r, &o, host_scope)? {
+            // A login name the team typed on the host (or on a group or tag
+            // nearer than the overlay) is that host's account: it wins over
+            // the name saved with a broader personal credential.
+            let login = login.as_ref().filter(|(at, _)| *at < k).map(|(_, n)| n);
+            if self.put_overlay(r, &o, host_scope, login)? {
                 return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// The login name the nearest team layer sets on its own, with the
+    /// overlay rank of that layer: an identity with a username and nothing
+    /// else (no key, password, certificate, SSH ID), like the one the host
+    /// form saves for a bare "Username". `None` when the nearest layer with
+    /// a username names a full credential or a member credential: then an
+    /// overlay replaces the whole login, username included.
+    fn team_login_name(
+        &self,
+        host: &Entity<Host>,
+        groups: &[Uuid],
+        tags: &[Uuid],
+    ) -> Result<Option<(usize, String)>> {
+        let vault = host.vault_id;
+        let mut layers: Vec<(usize, Option<Uuid>)> = vec![(0, host.data.ssh_config_id)];
+        for (i, gid) in groups.iter().enumerate() {
+            let cfg = self
+                .get_in::<Group>(*gid, vault)?
+                .and_then(|g| g.data.ssh_config_id);
+            layers.push((2 + i, cfg));
+        }
+        for (i, tid) in tags.iter().enumerate() {
+            let cfg = self
+                .get_in::<Tag>(*tid, vault)?
+                .and_then(|t| t.data.ssh_config_id);
+            layers.push((2 + groups.len() + i, cfg));
+        }
+        for (rank, cfg) in layers {
+            let Some(cfg) = cfg else { continue };
+            let Some(c) = self.get_in::<SshConfig>(cfg, vault)? else {
+                continue;
+            };
+            let Some(iid) = c.data.identity_id.filter(|i| !i.is_nil()) else {
+                continue;
+            };
+            let Some(i) = self.get_in::<Identity>(iid, vault)? else {
+                continue;
+            };
+            let d = &i.data;
+            let name = d.username.trim();
+            if name.is_empty() && !d.ssh_id {
+                continue;
+            }
+            let name_only = !d.ssh_id
+                && !d.per_member
+                && d.ssh_key_id.is_none()
+                && d.ssh_certificate_id.is_none()
+                && d.password.is_none()
+                && d.totp_secret.is_none()
+                && d.bearer_token.is_none()
+                && d.client_certificate.is_none();
+            return Ok(name_only.then(|| (rank, name.to_owned())));
+        }
+        Ok(None)
     }
 
     fn host_overlay_matches(&self, o: &HostOverlay, r: &ResolvedHost) -> bool {
@@ -466,6 +526,7 @@ impl Store {
         r: &mut ResolvedHost,
         o: &Entity<HostOverlay>,
         host_scope: bool,
+        team_login: Option<&String>,
     ) -> Result<bool> {
         let own = o.vault_id;
         // Everything the overlay names must sit in the overlay's own vault.
@@ -493,7 +554,11 @@ impl Store {
                 i.data.bearer_token = None;
                 i.data.client_certificate = None;
             }
-            if i.data.username.is_empty()
+            if !i.data.ssh_id
+                && let Some(name) = team_login
+            {
+                i.data.username = name.clone();
+            } else if i.data.username.is_empty()
                 && !i.data.ssh_id
                 && let Some(t) = r.identity.as_ref()
             {
@@ -556,7 +621,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::model::{SshConfig, TagHost};
+    use crate::model::TagHost;
 
     struct Fx {
         s: Store,
@@ -733,6 +798,133 @@ mod tests {
             assert_eq!(r.key.unwrap().id, key);
             f.s.delete(o).unwrap();
         }
+    }
+
+    /// The host's team config holds only a login name (the host form's
+    /// "Username"); the team's key sits on the group.
+    fn name_only_host(f: &Fx, name: &str) {
+        let mut cfg = f.s.require::<SshConfig>(f.team_cfg).unwrap().data;
+        let group_cfg = f.s.insert(f.team, &cfg).unwrap();
+        let mut g = f.s.require::<Group>(f.group).unwrap().data;
+        g.ssh_config_id = Some(group_cfg);
+        f.s.update(f.group, &g).unwrap();
+        let login =
+            f.s.insert(
+                f.team,
+                &Identity {
+                    label: "db".into(),
+                    username: name.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        cfg.identity_id = Some(login);
+        f.s.update(f.team_cfg, &cfg).unwrap();
+    }
+
+    #[test]
+    fn login_name_on_the_host_wins_over_a_broad_overlay() {
+        let f = fx();
+        name_only_host(&f, "root");
+        let (me, key) = my_key_identity(&f, "mke-adm", None);
+        for (scope, target) in [
+            (OVERLAY_SCOPE_GROUP, Some(f.group)),
+            (OVERLAY_SCOPE_VAULT, None),
+        ] {
+            let o = overlay(&f, scope, target, me);
+            let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+            assert_eq!(r.identity.unwrap().data.username, "root", "{scope}");
+            // The key is still mine.
+            assert_eq!(r.key.unwrap().id, key, "{scope}");
+            f.s.delete(o).unwrap();
+        }
+        // A host overlay is as near as the host: its own name wins.
+        let o = overlay(&f, OVERLAY_SCOPE_HOST, Some(f.host), me);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().data.username, "mke-adm");
+        f.s.delete(o).unwrap();
+        // The admin login keeps its own name.
+        let admin =
+            f.s.insert(
+                f.personal,
+                &Identity {
+                    label: "adm".into(),
+                    username: "mke-adm".into(),
+                    is_admin: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        f.s.insert(
+            f.personal,
+            &HostOverlay {
+                target_vault_id: f.team,
+                scope: OVERLAY_SCOPE_VAULT.into(),
+                admin_identity_id: Some(admin),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r =
+            f.s.resolve_host_to_connect_as_admin(f.host, Some(f.team))
+                .unwrap();
+        assert_eq!(r.identity.unwrap().data.username, "mke-adm");
+    }
+
+    #[test]
+    fn login_name_on_a_group_wins_only_over_broader_overlays() {
+        let f = fx();
+        // No host config: the group names only a login.
+        let mut h = f.s.require::<Host>(f.host).unwrap().data;
+        h.ssh_config_id = None;
+        f.s.update(f.host, &h).unwrap();
+        let login =
+            f.s.insert(
+                f.team,
+                &Identity {
+                    label: "fw".into(),
+                    username: "root".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cfg =
+            f.s.insert(
+                f.team,
+                &SshConfig {
+                    identity_id: Some(login),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut g = f.s.require::<Group>(f.group).unwrap().data;
+        g.ssh_config_id = Some(cfg);
+        f.s.update(f.group, &g).unwrap();
+        let (me, _) = my_key_identity(&f, "mke-adm", None);
+        let user = |f: &Fx| {
+            f.s.resolve_host_to_connect(f.host, Some(f.team))
+                .unwrap()
+                .identity
+                .unwrap()
+                .data
+                .username
+        };
+        let o = overlay(&f, OVERLAY_SCOPE_VAULT, None, me);
+        assert_eq!(user(&f), "root");
+        f.s.delete(o).unwrap();
+        overlay(&f, OVERLAY_SCOPE_GROUP, Some(f.group), me);
+        assert_eq!(user(&f), "mke-adm");
+    }
+
+    #[test]
+    fn a_full_team_credential_on_the_host_is_replaced_whole() {
+        // The fixture's host credential has a password: a broad overlay
+        // brings its own name (see broad_overlays_carry_keys_only).
+        let f = fx();
+        let (me, _) = my_key_identity(&f, "mke-adm", None);
+        overlay(&f, OVERLAY_SCOPE_VAULT, None, me);
+        let r = f.s.resolve_host_to_connect(f.host, Some(f.team)).unwrap();
+        assert_eq!(r.identity.unwrap().data.username, "mke-adm");
     }
 
     #[test]
