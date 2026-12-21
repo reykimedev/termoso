@@ -77,9 +77,33 @@ pub struct LockRuntime {
     pub first_startup_done: AtomicBool,
     /// A lock is tearing the runtime down; unlock and further locks wait.
     pub locking: AtomicBool,
+    /// When the owner last confirmed with an existing unlock method for an
+    /// "add a security key" that follows. Kept apart from the enrolment so
+    /// the person can swap the old key for the new one in between.
+    owner_confirmed: std::sync::Mutex<Option<Instant>>,
 }
 
+/// How long a confirmation waits for the new key to be added.
+pub const OWNER_CONFIRM_TTL: Duration = Duration::from_secs(180);
+
 impl LockRuntime {
+    pub fn confirm_owner_at(&self, at: Instant) {
+        *self.owner_confirmed.lock().expect("owner confirm poisoned") = Some(at);
+    }
+
+    /// Whether a confirmation younger than [`OWNER_CONFIRM_TTL`] is waiting.
+    /// It stays until the key is added, so a PIN retry needs no new touch.
+    pub fn owner_confirmed_at(&self, now: Instant) -> bool {
+        self.owner_confirmed
+            .lock()
+            .expect("owner confirm poisoned")
+            .is_some_and(|at| now.saturating_duration_since(at) < OWNER_CONFIRM_TTL)
+    }
+
+    pub fn forget_owner_confirmed(&self) {
+        *self.owner_confirmed.lock().expect("owner confirm poisoned") = None;
+    }
+
     pub fn touch(&self) {
         self.touch_at(Instant::now());
     }
@@ -271,6 +295,15 @@ impl AppState {
         Ok(())
     }
 
+    /// Step one of adding a security key: confirm the owner now, so the key
+    /// used for that can be unplugged before the new one is touched.
+    pub fn confirm_owner(&self, password: Option<&str>) -> Result<()> {
+        self.lock.forget_owner_confirmed();
+        self.verify_owner(password)?;
+        self.lock.confirm_owner_at(Instant::now());
+        Ok(())
+    }
+
     /// The id and secret of one enrolled factor the owner just confirmed.
     fn confirm_with_factor(&self) -> Result<(String, Zeroizing<Vec<u8>>)> {
         if crate::hello::available()
@@ -302,9 +335,22 @@ impl AppState {
         password: Option<&str>,
         name: &str,
         pin: Option<&str>,
+        confirmed: bool,
     ) -> Result<factors::FactorInfo> {
         let store = self.store()?;
-        self.verify_owner(password)?;
+        // Confirmed in its own step (`confirm_owner`), or here in one go.
+        // A caller that ran that step never falls back to asking a key here:
+        // the person has the new key in hand by now.
+        if confirmed {
+            if !self.lock.owner_confirmed_at(Instant::now()) {
+                return Err(DesktopError::new(
+                    "confirm_expired",
+                    "confirm it's you again before adding the key",
+                ));
+            }
+        } else {
+            self.verify_owner(password)?;
+        }
         let enrolled = crate::security_key::enroll(pin, factors::new_salt())?;
         let info = factors::add(
             &self.profile_dir,
@@ -317,6 +363,7 @@ impl AppState {
             Some(crate::security_key::RP_ID),
             &enrolled.secret,
         )?;
+        self.lock.forget_owner_confirmed();
         if !self.password_protected() {
             *self.master_source.lock().expect("master source poisoned") = MasterKeySource::Factor;
         }
@@ -1089,6 +1136,36 @@ mod tests {
             "activity resets"
         );
         assert!(lock.idle_expired(5, t0 + Duration::from_secs(590)));
+    }
+
+    #[test]
+    fn owner_confirmation_waits_then_expires() {
+        let lock = LockRuntime::default();
+        let t0 = Instant::now();
+        assert!(!lock.owner_confirmed_at(t0), "nothing confirmed yet");
+        lock.confirm_owner_at(t0);
+        assert!(lock.owner_confirmed_at(t0 + Duration::from_secs(60)));
+        assert!(
+            lock.owner_confirmed_at(t0 + Duration::from_secs(61)),
+            "kept for a PIN retry"
+        );
+        assert!(!lock.owner_confirmed_at(t0 + OWNER_CONFIRM_TTL), "expired");
+        lock.forget_owner_confirmed();
+        assert!(!lock.owner_confirmed_at(t0), "adding or locking forgets it");
+    }
+
+    #[test]
+    fn add_after_confirm_needs_a_fresh_confirmation() {
+        let (_dir, state) = state();
+        state.set_master_password(None, "correct horse").unwrap();
+        assert!(state.confirm_owner(Some("wrong")).is_err());
+        assert!(!state.lock.owner_confirmed_at(Instant::now()));
+        let err = state
+            .add_security_key_factor(None, "New key", None, true)
+            .unwrap_err();
+        assert_eq!(err.kind, "confirm_expired", "no fallback to a key touch");
+        state.confirm_owner(Some("correct horse")).unwrap();
+        assert!(state.lock.owner_confirmed_at(Instant::now()));
     }
 
     #[test]

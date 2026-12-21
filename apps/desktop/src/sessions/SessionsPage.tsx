@@ -101,9 +101,11 @@ export function SessionsPage() {
         }
       >
         <Typography variant="body1" sx={{ fontWeight: 600 }}>
-          {list.length === 1
-            ? tr("1 open session")
-            : tr("{count} open sessions", { count: list.length })}
+          {list.length === 0
+            ? tr("Sessions")
+            : list.length === 1
+              ? tr("1 open session")
+              : tr("{count} open sessions", { count: list.length })}
         </Typography>
       </Toolbar>
       <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, py: 2 }}>
@@ -111,10 +113,12 @@ export function SessionsPage() {
           <EmptyState
             icon={<TerminalRoundedIcon />}
             title={tr("No open sessions")}
-            description={tr("Sessions you open from your hosts show up here.")}
+            description={tr(
+              "Connect to a host and its session shows up here, ready to jump to or close.",
+            )}
             action={
-              <Button variant="contained" onClick={() => goToSection("hosts")}>
-                {tr("Go to Hosts")}
+              <Button variant="outlined" onClick={() => goToSection("hosts")}>
+                {tr("Pick a host to connect")}
               </Button>
             }
           />

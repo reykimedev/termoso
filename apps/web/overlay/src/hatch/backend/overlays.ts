@@ -13,6 +13,7 @@ import {
   type Identity,
   type Resolved,
   type SshCertificate,
+  type SshConfig,
   type SshKey,
   type Tag,
   resolve,
@@ -158,6 +159,41 @@ export function memberUsername(rule: string): string {
 const teamUsername = (t: Ent<Identity>) =>
   t.data.per_member ? memberUsername(t.data.username) : t.data.username;
 
+/**
+ * The login name the nearest team layer sets on its own (labterm-core `team_login_name`):
+ * an identity with a username and nothing else, as the host form saves a bare "Username",
+ * with that layer's overlay rank. Null when the nearest layer with a username names a full
+ * or member credential: then an overlay replaces the whole login, username included.
+ */
+function teamLoginName(host: Ent<Host>, groups: Uuid[], tags: Uuid[]): [number, string] | null {
+  const vaultId = host.vaultId;
+  const cfgOf = (kind: string, id: Uuid) =>
+    own<{ ssh_config_id?: Uuid | null }>(id, kind, vaultId)?.data.ssh_config_id ?? null;
+  const layers: [number, Uuid | null][] = [
+    [0, host.data.ssh_config_id ?? null],
+    ...groups.map((g, i): [number, Uuid | null] => [2 + i, cfgOf("group", g)]),
+    ...tags.map((t, i): [number, Uuid | null] => [2 + groups.length + i, cfgOf("tag", t)]),
+  ];
+  for (const [k, cfg] of layers) {
+    const iid = own<SshConfig>(cfg, "ssh_config", vaultId)?.data.identity_id;
+    const i = own<Identity>(iid, "identity", vaultId)?.data;
+    if (!i) continue;
+    const name = i.username.trim();
+    if (!name && !i.ssh_id) continue;
+    const nameOnly =
+      !i.ssh_id &&
+      !i.per_member &&
+      !i.ssh_key_id &&
+      !i.ssh_certificate_id &&
+      !i.password &&
+      !i.totp_secret &&
+      !i.bearer_token &&
+      !i.client_certificate;
+    return nameOnly ? [k, name] : null;
+  }
+  return null;
+}
+
 /** Refuse to connect with a member credential nothing filled in. */
 function requireLinked(i: Ent<Identity> | null, hostVault: Uuid) {
   if (i?.vaultId === hostVault && memberCredential(i.id, hostVault))
@@ -297,8 +333,12 @@ export function applyOverlays(hostId: Uuid): ResolvedForConnect {
     .map((o) => ({ o, k: rank(o.data, r.host.id, groups, tags, cred) }))
     .filter((c): c is { o: Ent<HostOverlay>; k: number } => c.k !== null)
     .sort((a, b) => a.k - b.k || cmp(a.o.id, b.o.id));
-  for (const { o } of candidates) {
+  const login = teamLoginName(r.host, groups, tags);
+  for (const { o, k } of candidates) {
     const hostScope = o.data.scope === "host";
+    // A login name the team typed on the host (or a nearer group or tag) wins over the
+    // name saved with a broader personal credential.
+    const teamLogin = login && login[0] < k ? login[1] : null;
     if (hostScope && !hostMatches(o.data, r)) {
       r.pausedOverlayId ??= o.id;
       continue;
@@ -314,7 +354,9 @@ export function applyOverlays(hostId: Uuid): ResolvedForConnect {
         data.password = null;
         data.totp_secret = null;
       }
-      if (!data.username && !data.ssh_id && r.identity) data.username = teamUsername(r.identity);
+      if (!data.ssh_id && teamLogin) data.username = teamLogin;
+      else if (!data.username && !data.ssh_id && r.identity)
+        data.username = teamUsername(r.identity);
       identity = { ...identity, data };
     } else if (r.identity) {
       // The team's username survives an overlay that only brings an OpenID key; its secrets don't.
