@@ -51,8 +51,10 @@ import {
   isNewTab,
   isSerialTab,
   isSftpTab,
+  syncSessionsFullWidthSetting,
   useNav,
   useNavExpanded,
+  useSessionsFullWidth,
 } from "./navigation";
 import { NewTabPage } from "./NewTabPage";
 import { SerialPage } from "@/hosts/SerialPage";
@@ -139,6 +141,13 @@ function UnlockedShell() {
   // Vault rail + sections on every tab. Collapsed (Ctrl+Shift+B) they shrink to icons,
   // on pages and next to terminals alike, so the choice holds when switching tabs.
   const navExpanded = useNavExpanded();
+  // Full width (Ctrl+Alt+F or the tab bar button): a terminal tab gets the whole window.
+  const fullWidth = useSessionsFullWidth();
+  const onSession = tabs.some((t) => t.id === activeTabId);
+  const hideNav = fullWidth && onSession;
+  useEffect(() => {
+    if (settings.data) syncSessionsFullWidthSetting(settings.data.sessionsFullWidth);
+  }, [settings.data]);
   useEffect(() => {
     startTerminalEvents(queryClient);
     startMultiplayerEvents();
@@ -192,8 +201,8 @@ function UnlockedShell() {
       <TopBar />
       {/* Settings covers this whole row, vault rail and sidebar included (Mike, 2026-12-16). */}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
-        <VaultRail />
-        <Sidebar compact={!navExpanded} />
+        {!hideNav && <VaultRail />}
+        {!hideNav && <Sidebar compact={!navExpanded} />}
         <Box
           sx={{
             flex: 1,
@@ -224,7 +233,7 @@ function UnlockedShell() {
               </ErrorBoundary>
             </Box>
           ))}
-          {tabs.some((t) => t.id === activeTabId) && <CommandWindow />}
+          {onSession && <CommandWindow />}
           <Box
             sx={{
               flex: 1,

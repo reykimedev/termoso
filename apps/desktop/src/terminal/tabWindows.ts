@@ -10,9 +10,11 @@ import { toast } from "@/components/Snackbar";
 import { errorMessage } from "@/ipc/types";
 import { tr } from "@/i18n";
 import { gridLayout } from "./layout";
+import { dragStore, type SessionDrag } from "./dragState";
 import {
   adoptTab,
   exportTab,
+  movePaneToNewTab,
   releaseTab,
   terminalStore,
   type Pane,
@@ -45,8 +47,8 @@ export function canMoveTab(tab: TerminalTab): boolean {
 
 const paneIds = (h: TabHandoff) => h.panes.map((p) => p.pane.id);
 
-/** Move a tab into a new window of its own. */
-export async function openTabInNewWindow(tabId: string) {
+/** Move a tab into a new window of its own (under the mouse when it was dragged out). */
+export async function openTabInNewWindow(tabId: string, opts: { atCursor?: boolean } = {}) {
   const tab = terminalStore.get().tabs.find((t) => t.id === tabId);
   if (!tab) return;
   if (IS_WEB) {
@@ -60,7 +62,11 @@ export async function openTabInNewWindow(tabId: string) {
   const h = exportTab(tabId);
   if (!h) return;
   try {
-    await invoke<string>("window_open", { panes: paneIds(h), handoff: { tabs: [h] } });
+    await invoke<string>("window_open", {
+      panes: paneIds(h),
+      handoff: { tabs: [h] },
+      atCursor: opts.atCursor ?? false,
+    });
     releaseTab(tabId);
   } catch (e) {
     toast(errorMessage(e), "error");
@@ -75,7 +81,10 @@ export async function sendTabsToWindow(tabIds: string[], to = MAIN_WINDOW) {
     const h = exportTab(t.id);
     return h ? [h] : [];
   });
-  if (handoffs.length === 0) return false;
+  if (handoffs.length === 0) {
+    if (tabs.length > 0) toast(tr("Wait until the session has connected, then move it"), "info");
+    return false;
+  }
   try {
     await invoke("window_send", {
       to,
@@ -88,6 +97,54 @@ export async function sendTabsToWindow(tabIds: string[], to = MAIN_WINDOW) {
     toast(errorMessage(e), "error");
     return false;
   }
+}
+
+type DropSpot =
+  | { kind: "inside" }
+  | { kind: "window"; label: string }
+  | { kind: "outside" }
+  | { kind: "unknown" };
+
+/**
+ * A tab or tile was dragged and let go where this window took no drop. Over
+ * another Labterm window it moves there; past every window it opens in a new
+ * window under the mouse, like a browser tab torn off. `client` is where the
+ * drag ended, for when the cursor position is unknown (some Wayland sessions).
+ */
+export async function dropSessionOutside(drag: SessionDrag, client: { x: number; y: number }) {
+  if (IS_WEB) return;
+  const spot = await invoke<DropSpot>("window_drop_spot").catch((): DropSpot => ({
+    kind: "unknown",
+  }));
+  let where: DropSpot = spot;
+  if (spot.kind === "unknown") {
+    const inside =
+      client.x >= 0 &&
+      client.y >= 0 &&
+      client.x < window.innerWidth &&
+      client.y < window.innerHeight;
+    where = inside ? { kind: "inside" } : { kind: "outside" };
+  }
+  if (where.kind === "inside") return;
+  const s = terminalStore.get();
+  const tab =
+    drag.kind === "tab"
+      ? s.tabs.find((t) => t.id === drag.id)
+      : s.tabs.find((t) => t.paneIds.includes(drag.id));
+  if (!tab) return;
+  // The only tab of a tab window torn off into another new window: that's just moving the window.
+  if (where.kind === "outside" && IS_TAB_WINDOW && s.tabs.length < 2 && tab.paneIds.length < 2) {
+    return;
+  }
+  if (!canMoveTab(tab)) {
+    toast(tr("Wait until the session has connected, then move it"), "info");
+    return;
+  }
+  // A tile leaves its tab first: windows hold whole tabs.
+  const tabId = drag.kind === "pane" && tab.paneIds.length > 1 ? movePaneToNewTab(drag.id) : tab.id;
+  if (!tabId) return;
+  if (where.kind === "window") await sendTabsToWindow([tabId], where.label);
+  else await openTabInNewWindow(tabId, { atCursor: true });
 }
 
 /** Panes of a window that went away without handing them back: one tab of tiles. */
@@ -149,6 +206,15 @@ export function startTabWindows(): () => void {
     .then(keep)
     .catch(() => undefined);
   void takeMail();
+  // Capture phase: runs before dragState clears the drag. A drop taken in this window
+  // already cleared it, so what is left here was let go somewhere else.
+  const onDragEnd = (e: DragEvent) => {
+    const drag = dragStore.get().drag;
+    if (!drag || e.dataTransfer?.dropEffect !== "none") return;
+    void dropSessionOutside(drag, { x: e.clientX, y: e.clientY });
+  };
+  window.addEventListener("dragend", onDragEnd, true);
+  keep(() => window.removeEventListener("dragend", onDragEnd, true));
   if (!IS_TAB_WINDOW) return stop;
 
   let hadTabs = terminalStore.get().tabs.length > 0;

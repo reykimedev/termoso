@@ -3,7 +3,7 @@ import { Box } from "@mui/material";
 import { IS_MAC, MAC_TRAFFIC_LIGHTS_WIDTH } from "@/lib/platform";
 import { sizes } from "@/theme/theme";
 import { useTerminal } from "@/terminal/store";
-import { PaneTools, TerminalTopTab } from "./TopBar";
+import { PaneTools, TerminalTopTab, WindowGrip } from "./TopBar";
 import { WindowControls } from "./WindowControls";
 
 /**
@@ -53,6 +53,7 @@ export function TabWindowBar() {
           />
         ))}
       </Box>
+      <WindowGrip />
       {active && <PaneTools tab={active} />}
       {!IS_MAC && <WindowControls />}
     </Box>

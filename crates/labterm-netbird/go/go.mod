@@ -3,7 +3,7 @@ module github.com/termoso/termoso/crates/labterm-netbird/go
 go 1.27.4
 
 require (
-	github.com/miekg/dns v1.1.73
+	github.com/miekg/dns v1.1.74
 	github.com/netbirdio/netbird v0.85.0
 	github.com/sirupsen/logrus v1.10.2
 	golang.org/x/net v0.63.0
