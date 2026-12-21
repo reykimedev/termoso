@@ -11,18 +11,22 @@ name: Devel (Labterm Web)
 run-name: Labterm Web devel build for ${{ github.event.workflow_run.head_sha }}
 
 on:
-  # `requested`, not `completed`: the build starts while CI runs (Mike, 2026-12-21), and the
-  # CI gate (.github/actions/ci-gate) holds it until lint passed and the publish until CI passed.
+  # `requested`: the build starts while CI runs (Mike, 2026-12-21), and the CI gate
+  # (.github/actions/ci-gate) holds it until lint passed and the publish until CI passed.
+  # `completed` only matters for a re-run of CI (attempt 2 and later), which sends no
+  # `requested`: then the build starts once the re-run passed. The plan job skips the rest.
   workflow_run:
     workflows: [CI]
-    types: [requested]
+    types: [requested, completed]
     branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: devel-web
+  # A `completed` event of a first CI attempt builds nothing; it gets a group of its own, so it
+  # never replaces a waiting build.
+  group: devel-web${{ github.event.action == 'completed' && github.event.workflow_run.run_attempt == 1 && format('-skip-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -31,6 +35,8 @@ jobs:
     # Only a CI run of a push to main (or a manual CI run on main) in this repository.
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.action == 'requested'
+        || (github.event.workflow_run.run_attempt > 1 && github.event.workflow_run.conclusion == 'success'))
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
