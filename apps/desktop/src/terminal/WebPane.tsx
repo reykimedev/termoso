@@ -13,6 +13,7 @@ import { CertDialog } from "@/hosts/CertDialog";
 import { tr } from "@/i18n";
 import { useSnackbar } from "@/components/Snackbar";
 import { closePane, patchWebPane, setActivePane, useTerminal } from "./store";
+import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 // The page itself is a native web view laid over this pane (see
 // src-tauri/src/web.rs). It can't be part of the DOM, so this component keeps
@@ -308,13 +309,18 @@ export function WebPane({ paneId }: { paneId: Uuid }) {
 
             sx={{ alignItems: "center", justifyContent: "center", height: "100%", p: 3 }}
           >
-            <Typography variant="body2" color="error" sx={{ textAlign: "center", maxWidth: 520 }}>
+            <Typography
+              variant="body2"
+              color="error"
+              sx={{ textAlign: "center", maxWidth: 520, userSelect: "text" }}
+            >
               {error}
             </Typography>
             <Stack direction="row" spacing={1}>
               <Button size="small" variant="contained" onClick={() => setAttempt((n) => n + 1)}>
                 {tr("Try again")}
               </Button>
+              <CopyErrorButton text={error} />
               <Button size="small" onClick={() => void closePane(paneId)}>
                 {tr("Close")}
               </Button>

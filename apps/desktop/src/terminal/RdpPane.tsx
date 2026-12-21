@@ -10,6 +10,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { tr } from "@/i18n";
 import { closePane, patchRdpPane, setActivePane, useTerminal } from "./store";
 import { CTRL_ALT_DEL, isRdpButton, scancode, toDesktop, wheelUnits } from "./rdpKeys";
+import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 // A host's remote desktop. The session runs in the app (src-tauri/src/rdp.rs);
 // this pane draws the screen updates it sends on a canvas and sends keys,
@@ -416,7 +417,7 @@ export function RdpPane({ paneId }: { paneId: Uuid }) {
                 <Typography
                   variant="body2"
                   color={phase.error ? "error" : "text.secondary"}
-                  sx={{ textAlign: "center", maxWidth: 520 }}
+                  sx={{ textAlign: "center", maxWidth: 520, userSelect: "text" }}
                 >
                   {phase.error ?? tr("The remote desktop was closed.")}
                 </Typography>
@@ -431,6 +432,7 @@ export function RdpPane({ paneId }: { paneId: Uuid }) {
                   >
                     {tr("Try again")}
                   </Button>
+                  {phase.error && <CopyErrorButton text={phase.error} />}
                   <Button size="small" onClick={() => void closePane(paneId)}>
                     {tr("Close")}
                   </Button>
