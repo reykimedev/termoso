@@ -13,6 +13,7 @@ import {
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import { monoFontFamily, sizes } from "@/theme/theme";
+import { IconTile } from "@/components/ui";
 import { hasWebDav, hostProtocols } from "@/ipc/types";
 import { PROTOCOL_NAME } from "./ConnectSplit";
 import { HostAvatar } from "./HostAvatar";
@@ -20,6 +21,7 @@ import {
   ConnectHostButton,
   GroupTile,
   groupSubtitle,
+  OtherItemActions,
   SelectableTile,
   type HostCollectionProps,
 } from "./HostGrid";
@@ -94,7 +96,7 @@ export function HostList(p: HostCollectionProps) {
             </TableCell>
             <TableCell colSpan={6}>
               <Typography variant="body2" color="text.secondary">
-                {groupSubtitle(g)}
+                {groupSubtitle(g, p.otherCountIn?.(g.id))}
               </Typography>
             </TableCell>
             <TableCell align="right">
@@ -241,6 +243,42 @@ export function HostList(p: HostCollectionProps) {
             </TableRow>
           );
         })}
+        {p.others?.map((o) => (
+          <TableRow
+            key={o.id}
+            hover
+            tabIndex={0}
+            {...{ [HOST_ITEM_ATTR]: "" }}
+            onKeyDown={(e) => hostItemKeyDown(e, o.onOpen)}
+            sx={[rowSx, hostItemFocusSx]}
+            onClick={() => o.onOpen()}
+          >
+            <TableCell>
+              <IconTile tone="info" size={sizes.tileSmall}>
+                {o.icon}
+              </IconTile>
+            </TableCell>
+            <TableCell>
+              <Typography variant="body1" sx={{ fontWeight: 500 }} noWrap>
+                {o.label}
+              </Typography>
+            </TableCell>
+            <TableCell colSpan={6}>
+              <Typography variant="body2" color="text.secondary" noWrap>
+                {o.subtitle}
+              </Typography>
+            </TableCell>
+            <TableCell align="right">
+              <Stack
+                className="row-actions"
+                direction="row"
+                sx={{ justifyContent: "flex-end", alignItems: "center" }}
+              >
+                <OtherItemActions item={o} />
+              </Stack>
+            </TableCell>
+          </TableRow>
+        ))}
       </TableBody>
     </Table>
   );

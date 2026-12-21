@@ -482,15 +482,19 @@ impl SshClient {
                     .map(|s| proxy::ProxyStream::Ws(Box::new(s)));
             }
             if let Some(t) = &opts.transport {
+                // Says why the network is used, so "it went over the VPN"
+                // can be told apart from "it never tried the LAN".
+                let mut via = t.label();
                 if t.direct_first() {
                     opts.report(ConnectPhase::Connecting {
                         via: "LAN".to_string(),
                     });
-                    if let Some(s) = direct::try_lan(&opts).await {
-                        return Ok(proxy::ProxyStream::Tcp(s));
+                    match direct::try_lan(&opts).await {
+                        Ok(s) => return Ok(proxy::ProxyStream::Tcp(s)),
+                        Err(why) => via = format!("{via} ({why})"),
                     }
                 }
-                opts.report(ConnectPhase::Connecting { via: t.label() });
+                opts.report(ConnectPhase::Connecting { via });
                 let hosts = crate::transport::host_list(&opts.target.host, &opts.extra_addresses);
                 return t
                     .dial_addresses(&hosts, opts.target.port, opts.ip_version)

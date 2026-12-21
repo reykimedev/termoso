@@ -316,6 +316,8 @@ export function SecurityPage({
         open={keyDialog}
         needsPassword={protectedBy}
         confirmFirst={!protectedBy && (v?.factors.length ?? 0) > 0}
+        confirmWithHello={hello !== undefined && v?.helloAvailable === true}
+        enrolledKeys={securityKeys.map((k) => k.name)}
         defaultName={
           securityKeys.length === 0
             ? tr("Security key")
@@ -435,14 +437,20 @@ function SecurityKeysCard({
 }
 
 /**
- * Name the key, confirm the owner (master password, or an enrolled unlock
- * method), then touch the new key twice. A PIN is asked only when the key
- * has one and refuses without it.
+ * Adding a key with no master password set takes two steps, each with its own
+ * touch: first confirm it's you with an unlock method already set up (usually
+ * an enrolled key), then unplug that key and touch the new one twice. Doing
+ * both in one go left people touching the new key for the confirmation,
+ * which Windows answers with "this security key doesn't look familiar".
+ * With a master password the password is the confirmation. A PIN is asked
+ * only when the new key has one and refuses without it.
  */
 function SecurityKeyDialog({
   open,
   needsPassword,
   confirmFirst,
+  confirmWithHello,
+  enrolledKeys,
   defaultName,
   onDone,
   onClose,
@@ -451,23 +459,48 @@ function SecurityKeyDialog({
   needsPassword: boolean;
   /** No password, but an unlock method exists: it is asked first. */
   confirmFirst: boolean;
+  /** The confirmation goes through Windows Hello rather than a key. */
+  confirmWithHello: boolean;
+  /** Names of the keys already set up, to say which one confirms. */
+  enrolledKeys: string[];
   defaultName: string;
   onDone: (status: VaultStatus) => void;
   onClose: () => void;
 }) {
   const snackbar = useSnackbar();
+  const [confirmed, setConfirmed] = useState(!confirmFirst);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [name, setName] = useState(defaultName);
   const [password, setPassword] = useState("");
   const [wrong, setWrong] = useState(false);
   const [pinNeeded, setPinNeeded] = useState(false);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
+  const confirm = useMutation({
+    mutationFn: () => ipc.unlockOwnerConfirm(null),
+    onSuccess: () => {
+      setConfirmError(null);
+      setConfirmed(true);
+    },
+    onError: (e) => {
+      if (isDesktopError(e) && e.kind === "fido2_wrong_device") {
+        setConfirmError(
+          tr(
+            "This key is not one of your unlock keys yet. Touch a key you already added; the new key comes in the next step.",
+          ),
+        );
+      } else {
+        setConfirmError(securityKeyError(e));
+      }
+    },
+  });
   const run = useMutation({
     mutationFn: () =>
       ipc.unlockSecurityKeyAdd(
         needsPassword ? password : null,
         name.trim(),
         pinNeeded ? pin : null,
+        confirmFirst,
       ),
     onSuccess: (st) => {
       snackbar.notify(tr("Security key added"));
@@ -481,91 +514,135 @@ function SecurityKeyDialog({
       } else if (isDesktopError(e) && e.kind === "fido2_pin_invalid") {
         setPin("");
         setPinError(securityKeyError(e));
+      } else if (isDesktopError(e) && e.kind === "confirm_expired") {
+        setConfirmed(false);
+        setConfirmError(tr("That took a while. Confirm it's you again."));
       } else {
         const text = securityKeyError(e);
         if (text) snackbar.error(text);
       }
     },
   });
+  const busy = confirm.isPending || run.isPending;
   const ready =
     name.trim().length > 0 &&
     (!needsPassword || password.length > 0) &&
     (!pinNeeded || pin.length >= 4);
   const submit = (e: SyntheticEvent) => {
     e.preventDefault();
-    if (!ready || run.isPending) return;
+    if (busy) return;
+    if (!confirmed) {
+      setConfirmError(null);
+      confirm.mutate();
+      return;
+    }
+    if (!ready) return;
     setWrong(false);
     run.mutate();
   };
+  const keyList = enrolledKeys.join(", ");
+  const stepOne = confirmWithHello
+    ? tr("Step 1 of 2: confirm it's you with Windows Hello.")
+    : enrolledKeys.length > 0
+      ? tr(
+          "Step 1 of 2: confirm it's you. Plug in a key that already opens Labterm ({keys}) and touch it. Not the new key yet.",
+          { keys: keyList },
+        )
+      : tr("Step 1 of 2: confirm it's you with an unlock method you already set up.");
   return (
-    <Dialog open={open} onClose={run.isPending ? undefined : onClose} maxWidth="xs" fullWidth>
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth>
       <form onSubmit={submit}>
         <DialogTitle>{tr("Add a security key")}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 0.5 }}>
-            <Typography variant="body2" color="text.secondary">
-              {needsPassword
-                ? tr(
-                    "Confirm with your master password, plug in the new key and touch it twice when it blinks. The master password keeps working; you can turn it off afterwards.",
-                  )
-                : confirmFirst
-                  ? tr(
-                      "First confirm with an unlock method you already set up. Then plug in the new key and touch it twice when it blinks.",
-                    )
-                  : tr(
-                      "Plug in the key and touch it twice when it blinks. From then on Labterm starts locked and opens with a touch of the key.",
-                    )}
-            </Typography>
-            <TextField
-              autoFocus={!needsPassword}
-              label={tr("Name")}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={run.isPending}
-              slotProps={{ htmlInput: { maxLength: 64 } }}
-            />
-            {needsPassword && (
-              <TextField
-                autoFocus
-                type="password"
-                label={tr("Current password")}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setWrong(false);
-                }}
-                error={wrong}
-                helperText={wrong ? tr("Wrong password") : " "}
-                disabled={run.isPending}
-                slotProps={{ htmlInput: { autoComplete: "current-password" } }}
-              />
-            )}
-            {pinNeeded && (
-              <TextField
-                autoFocus
-                type="password"
-                label={tr("PIN")}
-                value={pin}
-                onChange={(e) => {
-                  setPin(e.target.value);
-                  setPinError(null);
-                }}
-                error={pinError !== null}
-                helperText={
-                  pinError ?? tr("This key has a PIN. It is needed only now, never to unlock.")
-                }
-                disabled={run.isPending}
-                slotProps={{ htmlInput: { autoComplete: "off", inputMode: "numeric" } }}
-              />
+            {!confirmed ? (
+              <>
+                <Typography variant="body2" color="text.secondary">
+                  {stepOne}
+                </Typography>
+                {confirmError && (
+                  <Typography variant="body2" color="error">
+                    {confirmError}
+                  </Typography>
+                )}
+              </>
+            ) : (
+              <>
+                <Typography variant="body2" color="text.secondary">
+                  {needsPassword
+                    ? tr(
+                        "Confirm with your master password, plug in the new key and touch it twice when it blinks. The master password keeps working; you can turn it off afterwards.",
+                      )
+                    : confirmFirst
+                      ? confirmWithHello
+                        ? tr("Step 2 of 2: plug in the new key and touch it twice when it blinks.")
+                        : tr(
+                            "Step 2 of 2: unplug the key you just touched, plug in the new key and touch it twice when it blinks.",
+                          )
+                      : tr(
+                          "Plug in the key and touch it twice when it blinks. From then on Labterm starts locked and opens with a touch of the key.",
+                        )}
+                </Typography>
+                <TextField
+                  autoFocus={!needsPassword}
+                  label={tr("Name")}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={busy}
+                  slotProps={{ htmlInput: { maxLength: 64 } }}
+                />
+                {needsPassword && (
+                  <TextField
+                    autoFocus
+                    type="password"
+                    label={tr("Current password")}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setWrong(false);
+                    }}
+                    error={wrong}
+                    helperText={wrong ? tr("Wrong password") : " "}
+                    disabled={busy}
+                    slotProps={{ htmlInput: { autoComplete: "current-password" } }}
+                  />
+                )}
+                {pinNeeded && (
+                  <TextField
+                    autoFocus
+                    type="password"
+                    label={tr("PIN")}
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      setPinError(null);
+                    }}
+                    error={pinError !== null}
+                    helperText={
+                      pinError ?? tr("This key has a PIN. It is needed only now, never to unlock.")
+                    }
+                    disabled={busy}
+                    slotProps={{ htmlInput: { autoComplete: "off", inputMode: "numeric" } }}
+                  />
+                )}
+              </>
             )}
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={onClose} disabled={run.isPending} color="inherit">
+          <Button onClick={onClose} disabled={busy} color="inherit">
             {tr("Cancel")}
           </Button>
-          <Button type="submit" variant="contained" disabled={!ready || run.isPending}>
-            {run.isPending ? tr("Touch your security key…") : tr("Continue")}
+          <Button type="submit" variant="contained" disabled={busy || (confirmed && !ready)}>
+            {confirm.isPending
+              ? confirmWithHello
+                ? tr("Waiting for Windows Hello…")
+                : tr("Touch your current key…")
+              : run.isPending
+                ? tr("Touch the new key…")
+                : confirmed
+                  ? tr("Add key")
+                  : tr("Confirm")}
           </Button>
         </DialogActions>
       </form>

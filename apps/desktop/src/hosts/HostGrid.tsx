@@ -2,6 +2,7 @@ import { Box, IconButton, Tooltip } from "@mui/material";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import FolderCopyRoundedIcon from "@mui/icons-material/FolderCopyRounded";
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
@@ -25,6 +26,7 @@ import { HOST_ITEM_ATTR, hostItemKeyDown } from "./keyboardNav";
 import { PresenceStack } from "./PresenceViews";
 import { HostBadges, hostFacts } from "./HostBadges";
 import { tr, trn } from "@/i18n";
+import type { OtherItem } from "./otherItems";
 
 export interface HostCollectionProps {
   groups: GroupNode[];
@@ -55,6 +57,10 @@ export interface HostCollectionProps {
   reach?: Readonly<Record<string, HostReach>>;
   /** Open terminal sessions by host id, for the "Active" badge. */
   openPanes?: ReadonlyMap<string, string[]>;
+  /** Web links and clusters, listed with the hosts. */
+  others?: OtherItem[];
+  /** Web links and clusters in a group and its subgroups, for the group's line. */
+  otherCountIn?: (groupId: string) => number;
 }
 
 const CLOUD_SHORT: Record<string, string> = {
@@ -86,10 +92,12 @@ export function hostTarget(h: HostCard, protocol: string = h.protocol) {
   return `${h.username ? `${h.username}@` : ""}${h.address}:${h.port}`;
 }
 
-export function groupSubtitle(g: GroupNode) {
+export function groupSubtitle(g: GroupNode, others = 0) {
   const parts = [];
   if (g.groupCount > 0) parts.push(trn(g.groupCount, "{count} group", "{count} groups"));
-  parts.push(trn(g.hostCount, "{count} host", "{count} hosts"));
+  if (g.hostCount > 0 || others === 0)
+    parts.push(trn(g.hostCount, "{count} host", "{count} hosts"));
+  if (others > 0) parts.push(trn(others, "{count} other item", "{count} other items"));
   return parts.join(", ");
 }
 
@@ -185,7 +193,7 @@ export function HostGrid(p: HostCollectionProps) {
                 dense
                 tile={<GroupTile g={g} cloud={p.cloudSynced?.has(g.id)} />}
                 title={g.label}
-                subtitle={groupSubtitle(g)}
+                subtitle={groupSubtitle(g, p.otherCountIn?.(g.id))}
                 onClick={() => p.onOpenGroup(g.id)}
                 onContextMenu={(e) => p.onGroupContext(g, e)}
                 extra={{
@@ -210,9 +218,9 @@ export function HostGrid(p: HostCollectionProps) {
           </CardGrid>
         </Box>
       )}
-      {p.hosts.length > 0 && (
+      {p.hosts.length + (p.others?.length ?? 0) > 0 && (
         <Box>
-          {p.groups.length > 0 && <SectionTitle>{tr("Hosts")}</SectionTitle>}
+          {p.groups.length > 0 && <SectionTitle>{tr("Items")}</SectionTitle>}
           <CardGrid min={360}>
             {p.hosts.map((h) => {
               const isChecked = p.checked.has(h.id);
@@ -288,10 +296,63 @@ export function HostGrid(p: HostCollectionProps) {
                 />
               );
             })}
+            {p.others?.map((o) => (
+              <OtherItemCard key={o.id} item={o} />
+            ))}
           </CardGrid>
         </Box>
       )}
     </Box>
+  );
+}
+
+/** A web link or cluster card: a click opens it, the buttons edit or delete it. */
+function OtherItemCard({ item: o }: { item: OtherItem }) {
+  return (
+    <EntityCard
+      tile={<IconTile tone="info">{o.icon}</IconTile>}
+      title={o.label}
+      subtitle={o.subtitle}
+      onClick={() => o.onOpen()}
+      extra={{
+        [HOST_ITEM_ATTR]: "",
+        onKeyDown: (e) => hostItemKeyDown(e, o.onOpen),
+      }}
+      actions={<OtherItemActions item={o} />}
+    />
+  );
+}
+
+export function OtherItemActions({ item: o }: { item: OtherItem }) {
+  return (
+    <>
+      {o.onEdit && (
+        <Tooltip title={tr("Edit")}>
+          <IconButton
+            aria-label={tr("Edit {label}", { label: o.label })}
+            onClick={(e) => {
+              e.stopPropagation();
+              o.onEdit?.();
+            }}
+          >
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
+      {o.onDelete && (
+        <Tooltip title={tr("Delete")}>
+          <IconButton
+            aria-label={tr("Delete {label}", { label: o.label })}
+            onClick={(e) => {
+              e.stopPropagation();
+              o.onDelete?.();
+            }}
+          >
+            <DeleteOutlineRoundedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
+    </>
   );
 }
 

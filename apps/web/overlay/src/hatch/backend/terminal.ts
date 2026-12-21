@@ -138,6 +138,8 @@ interface Plan {
   password?: string;
   /** Jump hosts, first hop first; each signs in with its own credentials and pins. */
   hops?: Plan[];
+  /** The VPN network this leg would use on the desktop; the relay dials it directly instead. */
+  directVpn?: string | null;
   /** Name of the key or identity it signs in with, for the connection log. */
   identity?: string | null;
 }
@@ -238,10 +240,14 @@ function planFor(target: Target): Plan {
       "unsupported",
       "This host connects through a proxy, which the web app does not support yet.",
     );
-  for (const leg of [...chain, r]) vpn.refuseIfVpn(leg.ssh.transport_id);
+  const direct = [...chain, r].map((leg) => vpn.directOrRefuse(leg.ssh.transport_id));
   if (!chain.length && policy.jumpHostRequired(r.host.vaultId))
     fail("forbidden", "team policy requires a jump host for this host; add one to its chain");
-  return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
+  return {
+    ...legPlan(r, keepAlive),
+    directVpn: direct[chain.length],
+    hops: chain.map((h, i) => ({ ...legPlan(h, keepAlive), directVpn: direct[i] })),
+  };
 }
 
 async function ticket(id: Uuid, leg: Plan): Promise<string> {
@@ -276,11 +282,17 @@ async function ticket(id: Uuid, leg: Plan): Promise<string> {
     error?: string;
     message?: string;
   };
-  if (!res.ok || !body.ticket)
-    fail(
-      body.error === "not_allowed" ? "forbidden" : "relay",
-      body.message ?? tr("The relay refused (HTTP {status})", { status: res.status }),
-    );
+  if (!res.ok || !body.ticket) {
+    const kind = body.error === "not_allowed" ? "forbidden" : "relay";
+    const why = body.message ?? tr("The relay refused (HTTP {status})", { status: res.status });
+    if (leg.directVpn)
+      fail(
+        kind,
+        "{why}. This host's VPN network {name} can't be joined from the browser, so the relay dials the host directly; the relay's allowlist must cover it.",
+        { why: why.replace(/\.$/, ""), name: leg.directVpn },
+      );
+    fail(kind, why);
+  }
   return `${c.relayUrl.replace(/^http/, "ws")}/v1/connect?ticket=${encodeURIComponent(body.ticket)}`;
 }
 
