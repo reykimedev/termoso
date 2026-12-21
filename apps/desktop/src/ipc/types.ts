@@ -134,6 +134,8 @@ export interface Settings {
   copyOnSelect: boolean;
   pasteOnRightClick: boolean;
   confirmCloseTab: boolean;
+  /** Terminal tabs start without the vault rail and sidebar. */
+  sessionsFullWidth: boolean;
   confirmPasteMultiline: boolean;
   autocomplete: boolean;
   suggestStyle: SuggestStyle;

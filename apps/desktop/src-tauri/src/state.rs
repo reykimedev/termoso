@@ -592,6 +592,9 @@ pub struct Settings {
     pub copy_on_select: bool,
     pub paste_on_right_click: bool,
     pub confirm_close_tab: bool,
+    /// Terminal tabs start without the vault rail and sidebar (full width);
+    /// the Full width button switches it back for the running app.
+    pub sessions_full_width: bool,
     pub confirm_paste_multiline: bool,
     pub autocomplete: bool,
     /// Where suggestions show: `bar` under the terminal, `tab` (popup that
@@ -732,6 +735,7 @@ impl Default for Settings {
             copy_on_select: true,
             paste_on_right_click: false,
             confirm_close_tab: true,
+            sessions_full_width: false,
             confirm_paste_multiline: true,
             autocomplete: true,
             suggest_style: "bar".into(),

@@ -17,6 +17,7 @@ export function defaultSettings(): Record<string, unknown> {
     copyOnSelect: true,
     pasteOnRightClick: false,
     confirmCloseTab: true,
+    sessionsFullWidth: false,
     confirmPasteMultiline: true,
     autocomplete: true,
     suggestStyle: "bar",

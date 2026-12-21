@@ -65,6 +65,7 @@ import { TriggersCard } from "./TriggersCard";
 import { TeamPage } from "@/team/TeamPage";
 import { VaultsPage } from "@/team/VaultsPage";
 import { IS_MAC } from "@/lib/platform";
+import { withHint } from "@/app/shortcuts";
 import { SshIdPage } from "@/sshid/SshIdPage";
 import { ThemeGallery } from "./ThemeGallery";
 import { SETTINGS_MAX_WIDTH } from "./layout";
@@ -903,6 +904,21 @@ function Terminal({ s, update }: SectionProps) {
 
       <TriggersCard s={s} update={update} />
       <SectionCard title={tr("Behaviour")}>
+        <SettingRow
+          label={tr("Sessions full width")}
+          hint={withHint(
+            tr(
+              "Terminal tabs show without the sidebar. The Full width button in the tab bar switches it until restart",
+            ),
+            "nav.sessionsFullWidth",
+          )}
+          control={
+            <Toggle
+              checked={s.sessionsFullWidth}
+              onChange={(v) => update({ sessionsFullWidth: v })}
+            />
+          }
+        />
         <SettingRow
           label={tr("Audible bell")}
           control={

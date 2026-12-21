@@ -11,10 +11,10 @@ index 2e98867..9c7c030 100644
    </body>
  </html>
 diff --git a/apps/desktop/src/app/AppShell.tsx b/apps/desktop/src/app/AppShell.tsx
-index a52cc73..d42784b 100644
+index b70abc9..4468a96 100644
 --- a/apps/desktop/src/app/AppShell.tsx
 +++ b/apps/desktop/src/app/AppShell.tsx
-@@ -61,6 +61,7 @@ import { applyShortcutOverrides } from "./shortcuts";
+@@ -63,6 +63,7 @@ import { applyShortcutOverrides } from "./shortcuts";
  import { CommandPalette } from "./CommandPalette";
  import { startDeepLinks } from "./deepLinks";
  import { startNotifications } from "./notifications";
@@ -22,7 +22,7 @@ index a52cc73..d42784b 100644
  import { startTray } from "./tray";
  import { tr } from "@/i18n";
  import { usePermsSync } from "@/team/perms";
-@@ -132,6 +133,7 @@ function UnlockedShell() {
+@@ -134,6 +135,7 @@ function UnlockedShell() {
    const serial = isSerialTab(activeTabId);
    const account = useAccount();
    const settings = useSettings();
@@ -30,18 +30,18 @@ index a52cc73..d42784b 100644
  
    useSyncNotices();
    useCloudSyncEvents();
-@@ -192,8 +194,8 @@ function UnlockedShell() {
+@@ -201,8 +203,8 @@ function UnlockedShell() {
        <TopBar />
        {/* Settings covers this whole row, vault rail and sidebar included (Mike, 2026-12-16). */}
        <Box sx={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
--        <VaultRail />
--        <Sidebar compact={!navExpanded} />
-+        {!phone && <VaultRail />}
-+        {!phone && <Sidebar compact={!navExpanded} />}
+-        {!hideNav && <VaultRail />}
+-        {!hideNav && <Sidebar compact={!navExpanded} />}
++        {!phone && !hideNav && <VaultRail />}
++        {!phone && !hideNav && <Sidebar compact={!navExpanded} />}
          <Box
            sx={{
              flex: 1,
-@@ -260,6 +262,8 @@ function UnlockedShell() {
+@@ -269,6 +271,8 @@ function UnlockedShell() {
          </Box>
          <SettingsView />
        </Box>
@@ -51,16 +51,18 @@ index a52cc73..d42784b 100644
        <PaneLayer />
        <DockPreviewLayer />
 diff --git a/apps/desktop/src/app/TopBar.tsx b/apps/desktop/src/app/TopBar.tsx
-index 75551c4..bd8bf9e 100644
+index 11f2ad8..244d380 100644
 --- a/apps/desktop/src/app/TopBar.tsx
 +++ b/apps/desktop/src/app/TopBar.tsx
-@@ -1,4 +1,5 @@
- import { Box, Divider, IconButton, Tooltip, Typography, alpha, keyframes } from "@mui/material";
+@@ -8,6 +8,7 @@ import {
+   keyframes,
+   useMediaQuery,
+ } from "@mui/material";
 +import { usePhone } from "@/hatch/phone";
+ import OpenInFullRoundedIcon from "@mui/icons-material/OpenInFullRounded";
+ import CloseFullscreenRoundedIcon from "@mui/icons-material/CloseFullscreenRounded";
  import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
- import AddRoundedIcon from "@mui/icons-material/AddRounded";
- import AddBoxRoundedIcon from "@mui/icons-material/AddBoxRounded";
-@@ -92,7 +93,7 @@ import { TeamBlock } from "./TeamBlock";
+@@ -112,7 +113,7 @@ import { TeamBlock } from "./TeamBlock";
  import { WindowControls } from "./WindowControls";
  import { useActiveVault, vaultName } from "./vault";
  import { RailTile } from "./VaultRail";
@@ -69,7 +71,7 @@ index 75551c4..bd8bf9e 100644
  import { withHint } from "./shortcuts";
  import { useEffect, useState } from "react";
  import { tr, trn } from "@/i18n";
-@@ -153,6 +154,7 @@ export function TopBar() {
+@@ -173,6 +174,7 @@ export function TopBar() {
    );
    const [newWorkspaceOver, mountNewWorkspaceDrop] = useHostDropNewWorkspace();
    const vault = useActiveVault();
@@ -77,7 +79,7 @@ index 75551c4..bd8bf9e 100644
  
    return (
      <Box
-@@ -165,7 +167,7 @@ export function TopBar() {
+@@ -185,7 +187,7 @@ export function TopBar() {
          bgcolor: "surface.lowest",
          borderBottom: 1,
          borderColor: "border.light",
@@ -86,16 +88,18 @@ index 75551c4..bd8bf9e 100644
          userSelect: "none",
        }}
      >
-@@ -271,12 +273,14 @@ export function TopBar() {
+@@ -291,13 +293,15 @@ export function TopBar() {
            </Tooltip>
          </Box>
        </Box>
+-      <WindowGrip />
 -      {active && <PaneTools tab={active} />}
 -      <Box sx={{ display: "flex", alignItems: "center", pl: 0.5, pr: 1 }}>
 -        {active && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mr: 1 }} />}
 -        <TeamBlock />
 -      </Box>
 -      {!IS_MAC && <WindowControls />}
++      {!phone && <WindowGrip />}
 +      {active && !phone && <PaneTools tab={active} />}
 +      {!phone && (
 +        <Box sx={{ display: "flex", alignItems: "center", pl: 0.5, pr: 1 }}>
@@ -142,7 +146,7 @@ index 4e63c49..a14318e 100644
      >
        {!full && !phone && (
 diff --git a/apps/desktop/src/hosts/HostsPage.tsx b/apps/desktop/src/hosts/HostsPage.tsx
-index f32e02f..716a5c6 100644
+index d969805..c749630 100644
 --- a/apps/desktop/src/hosts/HostsPage.tsx
 +++ b/apps/desktop/src/hosts/HostsPage.tsx
 @@ -147,7 +147,7 @@ import { TeamSteps } from "@/team/TeamSteps";

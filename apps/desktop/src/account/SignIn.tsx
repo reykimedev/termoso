@@ -141,7 +141,7 @@ export function SignInForm({
   // The server may demand a Turnstile token (bots, repeated failures): the
   // widget is then shown in a frame from the server and the attempt repeats.
   const [captchaFor, setCaptchaFor] = useState<{ mode: Mode; url: string | null } | null>(null);
-  const captcha = captchaFor !== null && captchaFor.mode === mode && captchaFor.url === url;
+  const captcha = captchaFor?.mode === mode && captchaFor.url === url;
   const setCaptcha = (on: boolean) => setCaptchaFor(on ? { mode, url } : null);
   const [updateRequired, setUpdateRequired] = useState<string | null>(null);
   const onAuthError = (e: unknown) => {

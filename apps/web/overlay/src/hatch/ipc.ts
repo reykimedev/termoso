@@ -218,6 +218,10 @@ const commands: Record<string, Handler> = {
   // file dialogs: the browser's file picker, and downloads (backend/files.ts)
   "plugin:dialog|open": (a) => files.open(a.options),
   "plugin:dialog|save": (a) => files.save(a.options),
+  // The browser's clipboard. Without these the unknown-command fallback answered null, so every
+  // copy (copy on select, Ctrl+C, the Copy menus) "worked" without writing anything.
+  "plugin:clipboard-manager|write_text": (a) => navigator.clipboard.writeText(String(a.text ?? "")),
+  "plugin:clipboard-manager|read_text": () => navigator.clipboard.readText(),
   app_info: () => ({
     version: LABTERM_VERSION,
     profileDir: "",
