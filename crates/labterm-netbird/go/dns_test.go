@@ -35,22 +35,22 @@ func TestPickServers(t *testing.T) {
 		{"nas", nil},
 	}
 	for _, c := range cases {
-		got, _ := pickServers(c.name, "netbird.example", groups, tunnel)
+		got, _ := pickServers(c.name, "netbird.example", nil, groups, tunnel)
 		if len(got) != len(c.want) || (len(got) > 0 && got[0] != c.want[0]) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
 	// A primary group inside the tunnel answers everything else.
 	primary := append([]nsGroup{{Servers: []netip.AddrPort{lan}}}, groups[1:]...)
-	if got, matched := pickServers("www.example.org", "netbird.example", primary, tunnel); len(got) != 1 || got[0] != lan || !matched {
+	if got, matched := pickServers("www.example.org", "netbird.example", nil, primary, tunnel); len(got) != 1 || got[0] != lan || !matched {
 		t.Errorf("primary: got %v", got)
 	}
 	// Covered by a group whose server isn't reachable (yet): matched, so a
 	// fresh client waits for the route.
-	if got, matched := pickServers("www.public.example.com", "netbird.example", groups, tunnel); got != nil || !matched {
+	if got, matched := pickServers("www.public.example.com", "netbird.example", nil, groups, tunnel); got != nil || !matched {
 		t.Errorf("unreachable group: got %v %v", got, matched)
 	}
-	if _, matched := pickServers("peer.netbird.example", "netbird.example", groups, tunnel); matched {
+	if _, matched := pickServers("peer.netbird.example", "netbird.example", nil, groups, tunnel); matched {
 		t.Error("peer names must not match")
 	}
 }
@@ -61,26 +61,26 @@ func TestPickForPendingPeer(t *testing.T) {
 	router := []string{"100.64.0.7", "192.0.2.0/24"}
 	// The routing peer is still connecting (or idle): the server is
 	// pending, and the lookup keeps waiting for it.
-	p := pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, nil, [][]string{router})
+	p := pickFor("nas.home.example.com", "netbird.example", nil, "100.64.3.4/16", groups, nil, [][]string{router})
 	if len(p.servers) != 0 || len(p.pending) != 1 || p.pending[0] != ns || !p.waiting() {
 		t.Errorf("connecting: %+v", p)
 	}
-	p = pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, [][]string{router}, [][]string{router})
+	p = pickFor("nas.home.example.com", "netbird.example", nil, "100.64.3.4/16", groups, [][]string{router}, [][]string{router})
 	if len(p.servers) != 1 || len(p.pending) != 0 || p.waiting() {
 		t.Errorf("connected: %+v", p)
 	}
 	// No route to the server at all: nothing pending, nothing to wait for
 	// once the first sync is in.
-	p = pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", groups, nil, [][]string{{"100.64.0.7"}})
+	p = pickFor("nas.home.example.com", "netbird.example", nil, "100.64.3.4/16", groups, nil, [][]string{{"100.64.0.7"}})
 	if len(p.pending) != 0 || !p.matched {
 		t.Errorf("no route: %+v", p)
 	}
 	// Before the first sync there are no groups: wait.
-	if p := pickFor("nas.home.example.com", "netbird.example", "100.64.3.4/16", nil, nil, nil); !p.waiting() {
+	if p := pickFor("nas.home.example.com", "netbird.example", nil, "100.64.3.4/16", nil, nil, nil); !p.waiting() {
 		t.Error("no groups yet should wait")
 	}
 	// A name no group covers doesn't wait.
-	if p := pickFor("www.example.org", "netbird.example", "100.64.3.4/16", groups, nil, nil); p.waiting() {
+	if p := pickFor("www.example.org", "netbird.example", nil, "100.64.3.4/16", groups, nil, nil); p.waiting() {
 		t.Error("uncovered name should not wait")
 	}
 }
@@ -139,6 +139,40 @@ func TestNetbirdDNSIP(t *testing.T) {
 		got, ok := netbirdDNSIP(in)
 		if !ok || got.String() != want {
 			t.Errorf("%s: got %v, want %s", in, got, want)
+		}
+	}
+}
+
+// The account's peer domain is a parent of the home DNS's domain: names
+// under the home domain go to the home DNS through the tunnel, as NetBird's
+// own client does, and only real peer names stay with NetBird.
+func TestPickServersPeerDomainParent(t *testing.T) {
+	home := netip.MustParseAddrPort("192.0.2.53:53")
+	outside := netip.MustParseAddrPort("198.51.100.53:53")
+	tunnel := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
+	groups := []nsGroup{
+		{Servers: []netip.AddrPort{home}},
+		{Servers: []netip.AddrPort{home}, Domains: []string{"local.example.com"}},
+		{Servers: []netip.AddrPort{outside}, Domains: []string{"example.org"}},
+	}
+	peers := map[string]bool{"laptop.example.com": true, "router.local.example.com": true}
+	cases := []struct {
+		name    string
+		want    []netip.AddrPort
+		matched bool
+	}{
+		{"nas.local.example.com", []netip.AddrPort{home}, true},
+		{"primary.docker.local.example.com.", []netip.AddrPort{home}, true},
+		{"laptop.example.com", nil, false},       // a peer
+		{"router.local.example.com", nil, false}, // a peer, even under the home domain
+		{"example.com", nil, false},              // the peer zone itself
+		{"other.example.com", nil, false},        // peer zone, no group names it: NetBird
+		{"www.example.net", []netip.AddrPort{home}, true},
+	}
+	for _, c := range cases {
+		got, matched := pickServers(c.name, "example.com", peers, groups, tunnel)
+		if matched != c.matched || len(got) != len(c.want) || (len(got) > 0 && got[0] != c.want[0]) {
+			t.Errorf("%s: got %v %v, want %v %v", c.name, got, matched, c.want, c.matched)
 		}
 	}
 }
