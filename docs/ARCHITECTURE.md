@@ -122,7 +122,11 @@ The team still controls where a host points, so overlays limit what a changed
 host can get:
 
 - The credential block (identity, key, certificate, OpenID key) is replaced as
-  one unit. Only an empty username falls through to the team's.
+  one unit. Only an empty username falls through to the team's, with one
+  exception: a bare login name the team set on the host, or on a group or tag
+  nearer than the overlay (an identity with a username and no secret, as the
+  host form's "Username" saves it), wins over the name of a group, tag or
+  whole-vault overlay. The key still comes from the overlay.
 - Group, tag and whole-vault overlays carry keys only; passwords, TOTP
   secrets and tokens need a host overlay.
 - A host overlay records the address and port it was made for and pauses when
