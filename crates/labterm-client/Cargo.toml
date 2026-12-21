@@ -39,7 +39,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 ironrdp-cliprdr = { version = "0.9", optional = true }
 ironrdp-connector = { version = "0.12", optional = true }
 ironrdp-core = { version = "0.3", optional = true }
-ironrdp-displaycontrol = { version = "0.10", optional = true }
+ironrdp-displaycontrol = { version = "0.11", optional = true }
 ironrdp-dvc = { version = "0.10", optional = true }
 ironrdp-graphics = { version = "0.11", optional = true }
 ironrdp-input = { version = "0.9", optional = true }
