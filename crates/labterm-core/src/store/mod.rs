@@ -41,7 +41,10 @@ pub use entities::EntityFilter;
 pub use entities::EntityRow;
 pub use entities::{DefaultsLayers, LayerSource, ResolvedDefaults};
 pub use file_cache::{CacheKind, CachedEntry, FileCacheConfig, FileCacheUsage, SafOfflineMode};
-pub use history::{CommandHistory, ConnectionHistory, HistoryItem, VaultConnection};
+pub use history::{
+    CONNECTION_LOG_DAYS, CONNECTION_LOG_MAX, CommandHistory, ConnectionHistory, FAILURE_REASONS,
+    HistoryItem, VaultConnection, failure_reason,
+};
 pub use logs::{LogItem, LogMeta, LogRow, MAX_CAPTURE_BYTES, Recorder};
 
 const SCHEMA: &str = include_str!("schema.sql");

@@ -1,7 +1,7 @@
 // VPN networks (vault `transport` entities) in the browser: listed and edited like on the desktop
 // (labterm-client `transports`), but not joined. The browser has no NetBird client yet, so hosts
-// set to use a network refuse to connect rather than dial their address directly. NetBird and
-// Tailscale networks alike.
+// set to use a network refuse to connect rather than dial their address directly, unless the
+// network says to connect directly on the host's LAN. NetBird and Tailscale networks alike.
 import { fail } from "./errors";
 import { get, list, put, remove, require, vault, type Ent, type Uuid } from "./state";
 import { resolve, type Host, type SshConfig } from "./model";
@@ -116,16 +116,23 @@ export function del(id: Uuid) {
   return null;
 }
 
-/** Refuse a connection through a network: the browser cannot join one yet. */
-export function refuseIfVpn(transportId: Uuid | null | undefined) {
-  if (!transportId) return;
+/**
+ * Check a leg set to use a network: the browser cannot join one yet. A network with "Connect
+ * directly on the host's LAN" (`direct_first`) is dialled straight through the relay instead, as
+ * the desktop does at home; the relay's allowlist decides whether it may, and the host key must
+ * still match the vault's known hosts before any credential is sent. Returns that network's name,
+ * or null for a host without a network; refuses any other network.
+ */
+export function directOrRefuse(transportId: Uuid | null | undefined): string | null {
+  if (!transportId) return null;
   const t = get<Transport>(transportId, "transport");
-  if (t)
-    fail(
-      "unsupported",
-      "This host connects through the VPN network {name}, which the browser cannot join yet. Use the desktop or Android app.",
-      { name: t.data.label },
-    );
+  if (!t) return null;
+  if (t.data.direct_first) return t.data.label;
+  fail(
+    "unsupported",
+    'This host connects through the VPN network {name}, which the browser cannot join yet. Turn on "Connect directly on the host\'s LAN" for the network if the relay can reach the host, or use the desktop or Android app.',
+    { name: t.data.label },
+  );
 }
 
 /** Every network is "unavailable" here: the browser cannot join one yet. */

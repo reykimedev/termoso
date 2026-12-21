@@ -138,6 +138,10 @@ interface Plan {
   password?: string;
   /** Jump hosts, first hop first; each signs in with its own credentials and pins. */
   hops?: Plan[];
+  /** The VPN network this leg would use on the desktop; the relay dials it directly instead. */
+  directVpn?: string | null;
+  /** Name of the key or identity it signs in with, for the connection log. */
+  identity?: string | null;
 }
 
 const display = (p: Plan) => `${p.username}@${p.address}${p.port === 22 ? "" : `:${p.port}`}`;
@@ -178,6 +182,7 @@ function legPlan(r: Resolved, keepAlive: number): Plan {
     colorScheme: r.ssh.color_scheme ?? null,
     keepAlive: r.ssh.keep_alive_interval ?? keepAlive,
     keysOnly,
+    identity: r.key?.data.label ?? r.identity?.data.label ?? null,
     ...(r.identity?.data.password && !keysOnly ? { password: r.identity.data.password } : {}),
   };
 }
@@ -235,10 +240,14 @@ function planFor(target: Target): Plan {
       "unsupported",
       "This host connects through a proxy, which the web app does not support yet.",
     );
-  for (const leg of [...chain, r]) vpn.refuseIfVpn(leg.ssh.transport_id);
+  const direct = [...chain, r].map((leg) => vpn.directOrRefuse(leg.ssh.transport_id));
   if (!chain.length && policy.jumpHostRequired(r.host.vaultId))
     fail("forbidden", "team policy requires a jump host for this host; add one to its chain");
-  return { ...legPlan(r, keepAlive), hops: chain.map((h) => legPlan(h, keepAlive)) };
+  return {
+    ...legPlan(r, keepAlive),
+    directVpn: direct[chain.length],
+    hops: chain.map((h, i) => ({ ...legPlan(h, keepAlive), directVpn: direct[i] })),
+  };
 }
 
 async function ticket(id: Uuid, leg: Plan): Promise<string> {
@@ -273,11 +282,17 @@ async function ticket(id: Uuid, leg: Plan): Promise<string> {
     error?: string;
     message?: string;
   };
-  if (!res.ok || !body.ticket)
-    fail(
-      body.error === "not_allowed" ? "forbidden" : "relay",
-      body.message ?? tr("The relay refused (HTTP {status})", { status: res.status }),
-    );
+  if (!res.ok || !body.ticket) {
+    const kind = body.error === "not_allowed" ? "forbidden" : "relay";
+    const why = body.message ?? tr("The relay refused (HTTP {status})", { status: res.status });
+    if (leg.directVpn)
+      fail(
+        kind,
+        "{why}. This host's VPN network {name} can't be joined from the browser, so the relay dials the host directly; the relay's allowlist must cover it.",
+        { why: why.replace(/\.$/, ""), name: leg.directVpn },
+      );
+    fail(kind, why);
+  }
   return `${c.relayUrl.replace(/^http/, "ws")}/v1/connect?ticket=${encodeURIComponent(body.ticket)}`;
 }
 
@@ -501,11 +516,12 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     );
   } catch (e) {
     debuglog.warn("ssh", `${targetStr()}: failed after ${since()} ms: ${debuglog.errorText(e)}`);
-    const entry = { host_id: plan.hostId, label: plan.label, target: targetStr(), protocol: "ssh" };
+    const entry = { ...logEntry(plan, targetStr(), relayHost), connect_ms: since() };
     try {
       return await connectFailed(id, targetStr(), e);
     } catch (err) {
-      history.connected(entry, asDesktopError(err).message);
+      const d = asDesktopError(err);
+      history.connected(entry, { kind: d.kind, message: d.message });
       throw err;
     }
   }
@@ -515,10 +531,8 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     return;
   }
   sess.historyId = history.connected({
-    host_id: plan.hostId,
-    label: plan.label,
-    target: targetStr(),
-    protocol: "ssh",
+    ...logEntry(plan, targetStr(), relayHost),
+    connect_ms: since(),
   });
   sess.info = { ...sess.info, state: "connected" };
   sessionEvent({ type: "connected", id, info: sess.info });
@@ -528,6 +542,20 @@ async function run(id: Uuid, sess: Sess, target: Target, cols: number, rows: num
     s().settings["hatch.lastConnected"] = { ...map, [plan.hostId]: new Date().toISOString() };
     changed();
   }
+}
+
+/** What the connection log keeps about an attempt: target, path and login, no secrets. */
+function logEntry(plan: Plan, target: string, relayHost: string) {
+  const hops = plan.hops ?? [];
+  return {
+    host_id: plan.hostId,
+    label: plan.label,
+    target,
+    protocol: "ssh",
+    path: hops.length ? "jump" : "relay",
+    via: hops.length ? hops.map((h) => h.label) : [relayHost],
+    identity: plan.identity ?? null,
+  };
 }
 
 function finish(id: Uuid) {

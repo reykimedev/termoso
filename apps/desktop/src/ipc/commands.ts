@@ -263,9 +263,23 @@ export const vaultLock = () => invoke<VaultStatus>("vault_lock");
 export const unlockHelloAdd = (password: string | null, name: string) =>
   invoke<VaultStatus>("unlock_hello_add", { password, name });
 export const vaultUnlockSecurityKey = () => invoke<VaultStatus>("vault_unlock_security_key");
-/** `pin` only after the key answered `fido2_pin_required`. */
-export const unlockSecurityKeyAdd = (password: string | null, name: string, pin: string | null) =>
-  invoke<VaultStatus>("unlock_security_key_add", { password, name, pin });
+/**
+ * Step one of adding a security key: confirm with the master password or an
+ * unlock method already set up, so the old key can be unplugged before
+ * `unlockSecurityKeyAdd(…, confirmed = true)` within a few minutes.
+ */
+export const unlockOwnerConfirm = (password: string | null) =>
+  invoke<null>("unlock_owner_confirm", { password });
+/**
+ * `pin` only after the key answered `fido2_pin_required`. `confirmed` after
+ * `unlockOwnerConfirm`; fails with `confirm_expired` when that is too old.
+ */
+export const unlockSecurityKeyAdd = (
+  password: string | null,
+  name: string,
+  pin: string | null,
+  confirmed = false,
+) => invoke<VaultStatus>("unlock_security_key_add", { password, name, pin, confirmed });
 export const unlockFactorRemove = (id: string) =>
   invoke<VaultStatus>("unlock_factor_remove", { id });
 export const unlockFactorRename = (id: string, name: string) =>
@@ -364,6 +378,9 @@ export const historyRecordCommand = (hostId: Uuid | null, command: string) =>
 export const historyDelete = (id: Uuid) => invoke<null>("history_delete", { id });
 export const historyClearCommands = () => invoke<null>("history_clear_commands");
 export const historyClearConnections = () => invoke<null>("history_clear_connections");
+/** Write the connection log as JSON lines to `path` (a download on the web); returns the count. */
+export const historyConnectionsExport = (path: string) =>
+  invoke<number>("history_connections_export", { path });
 
 /** Directory listing as the session sees it (path completion). */
 export const terminalListDir = (id: Uuid, cwd: string | null, path: string) =>

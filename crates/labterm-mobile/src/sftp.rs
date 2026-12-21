@@ -1643,6 +1643,7 @@ async fn run(inner: Arc<Inner>, backend: Backend, settings: MobileSettings) {
         protocol: protocol.as_str().into(),
         duration_secs: duration,
         error,
+        ..Default::default()
     };
     let history_id = inner.store.record_connection(&history(None, None)).ok();
     let finish = |error: Option<String>| {

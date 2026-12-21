@@ -1578,8 +1578,19 @@ impl LabtermApp {
                 started_at: millis(h.created_at),
                 duration_secs: h.data.duration_secs,
                 error: h.data.error,
+                connect_ms: h.data.connect_ms,
+                path: h.data.path,
+                via: h.data.via,
+                failure: h.data.failure,
+                identity: h.data.identity,
             })
             .collect())
+    }
+
+    /// The connection log as JSON lines (oldest first, metadata only), for
+    /// "Export connection log".
+    pub fn connection_log_jsonl(&self) -> Result<String> {
+        Ok(self.store.connections_jsonl()?)
     }
 
     pub fn clear_history(&self) -> Result<()> {

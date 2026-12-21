@@ -266,7 +266,7 @@ private class Tab(
 )
 
 private val tabs = listOf(
-    Tab(Routes.HOSTS, R.string.hosts, Icons.Outlined.Dns, Icons.Filled.Dns, target = Routes.hosts(null)),
+    Tab(Routes.HOSTS, R.string.items, Icons.Outlined.Dns, Icons.Filled.Dns, target = Routes.hosts(null)),
     Tab(Routes.CONNECTIONS, R.string.connections, Icons.Outlined.Cable, Icons.Filled.Cable),
     Tab(Routes.VAULT, R.string.tools, Icons.Outlined.Handyman, Icons.Filled.Handyman),
     Tab(Routes.SETTINGS, R.string.settings, Icons.Outlined.Settings, Icons.Filled.Settings),

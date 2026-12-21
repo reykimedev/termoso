@@ -4,6 +4,7 @@ Labterm Web's own changes. It started as Hatch (bitsandbricks-ch/hatch).
 
 ## Unreleased
 
+- Hosts on a VPN network with "Connect directly on the host's LAN" turned on now connect in the browser: the relay dials their address directly, as the desktop does at home, instead of refusing because the browser cannot join the network. The relay's allowlist must cover the host, and the host key must still match your known hosts. Hosts on a network without that setting still refuse, and the message now says how to change it.
 - Reconnect automatically is now on by default, also for existing browsers (switched on once; turning it off afterwards sticks). A dropped session tries again after 2, 5, 15 and 30 s, then every minute until the host is back, and the tabs that were open when the page closed reopen when you unlock. Automatic attempts never open a sign-in pop-up or ask for a password: when one is needed the tab waits for your Reconnect. A host tap on a session that waits for its reconnect goes to that tab and tries right away.
 - Hosts can have other addresses besides the main one (IPv4, IPv6 or names, up to 8), under Address in the host editor. Connecting tries them all with the same IPv6/IPv4 fallback, through the relay as well (it needs a relay with `extraHosts` support). The host key is always checked against the main address's known hosts.
 - Host editor: "IP version" offers Auto (IPv6 first, IPv4 fallback), Prefer IPv4, Prefer IPv6, IPv4 only and IPv6 only, the same on every client.

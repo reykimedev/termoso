@@ -1271,10 +1271,14 @@ pub struct TagInfo {
     pub priority: i32,
 }
 
-/// Newest connection per saved host.
+/// Newest connection per saved host. Attempts that failed before the
+/// session opened don't count as connected.
 fn last_connections(store: &Store) -> Result<HashMap<Uuid, OffsetDateTime>> {
     let mut out = HashMap::new();
     for item in store.connections(2000)? {
+        if item.data.failure.is_some() {
+            continue;
+        }
         if let Some(hid) = item.data.host_id {
             let e = out.entry(hid).or_insert(item.created_at);
             if item.created_at > *e {
@@ -5456,6 +5460,7 @@ mod tests {
             protocol: "ssh".into(),
             duration_secs: None,
             error: None,
+            ..Default::default()
         })
         .unwrap();
         let card = &cards(&s, Some(vault)).unwrap()[0];

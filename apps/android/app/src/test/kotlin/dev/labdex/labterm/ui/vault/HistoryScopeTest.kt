@@ -24,6 +24,11 @@ class HistoryScopeTest {
             startedAt = 0,
             durationSecs = null,
             error = null,
+            connectMs = null,
+            path = null,
+            via = emptyList(),
+            failure = null,
+            identity = null,
         )
 
     @Test

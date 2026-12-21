@@ -537,13 +537,16 @@ pub(crate) struct Launch {
     pub account: Option<Arc<crate::account::AccountRuntime>>,
 }
 
-/// The `history` row of one connection: opened when the attempt starts,
-/// completed with the duration and outcome when it ends.
+/// The `history` row of one connection: written when the attempt starts,
+/// marked opened (time to connect, path) once the session is up, and
+/// completed with the duration and outcome when it ends. An attempt that
+/// ends before it opened is logged as failed, with a reason.
 struct HistoryEntry {
     store: Arc<Store>,
     id: Option<Uuid>,
-    row: ConnectionHistory,
+    row: Mutex<ConnectionHistory>,
     started: Instant,
+    opened_at: Mutex<Option<Instant>>,
 }
 
 impl HistoryEntry {
@@ -552,21 +555,61 @@ impl HistoryEntry {
         Self {
             store,
             id,
-            row,
+            row: Mutex::new(row),
             started: Instant::now(),
+            opened_at: Mutex::new(None),
         }
+    }
+
+    /// The session is up: keep the time to connect, and let `route` add the
+    /// path and login used.
+    fn opened(&self, route: impl FnOnce(ConnectionHistory) -> ConnectionHistory) {
+        *self.opened_at.lock().expect("history poisoned") = Some(Instant::now());
+        let mut row = self.row.lock().expect("history poisoned");
+        let mut next = route(row.clone());
+        next.connect_ms = Some(self.started.elapsed().as_millis() as u64);
+        *row = next;
+        if let Some(id) = self.id {
+            let _ = self.store.update_connection(id, &row);
+        }
+    }
+
+    /// The attempt failed before the session opened: `kind` is the error's
+    /// kind (`MobileError::kind`), used with its text for the reason.
+    fn failed(&self, kind: &str, message: String) {
+        let Some(id) = self.id else {
+            return;
+        };
+        let mut row = self.row.lock().expect("history poisoned");
+        row.connect_ms = Some(self.started.elapsed().as_millis() as u64);
+        row.duration_secs = Some(0);
+        row.failure = Some(labterm_core::store::failure_reason(kind, &message).to_owned());
+        row.error = Some(message);
+        let _ = self.store.update_connection(id, &row);
     }
 
     fn finish(&self, error: Option<String>) {
         let Some(id) = self.id else {
             return;
         };
+        let opened = *self.opened_at.lock().expect("history poisoned");
+        let Some(opened) = opened else {
+            // Never opened: a failed attempt (or one cancelled while connecting).
+            let message = error.unwrap_or_else(|| "cancelled".into());
+            let kind = if message == "cancelled" {
+                "cancelled"
+            } else {
+                ""
+            };
+            return self.failed(kind, message);
+        };
+        let row = self.row.lock().expect("history poisoned");
         let _ = self.store.update_connection(
             id,
             &ConnectionHistory {
-                duration_secs: Some(self.started.elapsed().as_secs()),
+                duration_secs: Some(opened.elapsed().as_secs()),
                 error,
-                ..self.row.clone()
+                ..row.clone()
             },
         );
     }
@@ -1485,12 +1528,13 @@ async fn run(
         protocol: protocol.into(),
         duration_secs: None,
         error: None,
+        ..Default::default()
     };
     let vault_id = resolved.as_ref().map(|r| r.host.vault_id);
     let history = HistoryEntry::start(inner.store.clone(), row.clone());
     let finish = |error: Option<String>| history.finish(error);
     let fail = |inner: &Inner, e: MobileError| {
-        finish(Some(e.to_string()));
+        history.failed(&e.kind(), e.to_string());
         set_state(
             inner,
             SessionState::Failed {
@@ -1526,7 +1570,7 @@ async fn run(
             Ok(c) => c,
             Err(e) => {
                 let e = inner.conn.map_error(e);
-                finish(Some(e.to_string()));
+                history.failed(&e.kind(), e.to_string());
                 set_state(&inner, SessionState::Failed { kind: e.kind(), message: e.to_string() });
                 return;
             }
@@ -1588,6 +1632,18 @@ async fn run(
             }
         }
     };
+    history.opened(|row| match resolved.as_ref() {
+        Some(r) => {
+            // A plain TCP peer on a VPN host means its LAN address answered.
+            let on_lan =
+                r.transport.is_some() && ssh.as_ref().is_some_and(|c| c.peer_addr().is_some());
+            row.with_route(r, on_lan)
+        }
+        None => ConnectionHistory {
+            path: Some("direct".into()),
+            ..row
+        },
+    });
     *inner.terminal.lock().expect("terminal poisoned") = Some(terminal.clone());
     *inner.ssh.lock().expect("ssh poisoned") = ssh.clone();
     inner.start_writer(&tokio::runtime::Handle::current(), terminal.clone());
@@ -1666,7 +1722,7 @@ async fn run_direct<F, Fut>(
             return;
         }
         Err(e) => {
-            history.finish(Some(e.to_string()));
+            history.failed(&e.kind(), e.to_string());
             set_state(
                 &inner,
                 SessionState::Failed {
@@ -1677,6 +1733,10 @@ async fn run_direct<F, Fut>(
             return;
         }
     };
+    history.opened(|row| ConnectionHistory {
+        path: Some("direct".into()),
+        ..row
+    });
     *inner.terminal.lock().expect("terminal poisoned") = Some(terminal.clone());
     inner.start_writer(&tokio::runtime::Handle::current(), terminal.clone());
     if let Some((settings, vault_id)) = &recording {
@@ -1733,6 +1793,7 @@ async fn run_telnet(
         protocol: "telnet".into(),
         duration_secs: None,
         error: None,
+        ..Default::default()
     };
     let stage = ConnectStage::ConnectingTo {
         target: format!("{host}:{port}"),
@@ -1783,6 +1844,7 @@ async fn run_serial(
         protocol: "serial".into(),
         duration_secs: None,
         error: None,
+        ..Default::default()
     };
     let stage = ConnectStage::ConnectingTo { target: device };
     run_direct(
@@ -1815,6 +1877,7 @@ async fn run_local(
         protocol: "local".into(),
         duration_secs: None,
         error: None,
+        ..Default::default()
     };
     env.push(("TERM".into(), term_type));
     // A local shell is recorded only on the user's own say-so.

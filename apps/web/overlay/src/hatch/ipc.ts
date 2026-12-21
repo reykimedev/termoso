@@ -110,6 +110,13 @@ async function proof(password: unknown): Promise<db.Proof> {
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 
+/**
+ * The owner's proof from step one of adding a key (`unlock_owner_confirm`), kept briefly so the
+ * key used for it can be unplugged before the new one is touched, as on the desktop.
+ */
+const CONFIRM_TTL_MS = 180_000;
+let confirmedProof: { proof: db.Proof; at: number } | null = null;
+
 // ── idle lock (Settings → Security → lock after) ────────────────────────
 let idle: ReturnType<typeof setTimeout> | null = null;
 function touch() {
@@ -122,6 +129,7 @@ function touch() {
 
 async function lockNow() {
   if (!st.isUnlocked()) return;
+  confirmedProof = null;
   if (idle) clearTimeout(idle);
   idle = null;
   agent.closeAll();
@@ -210,6 +218,10 @@ const commands: Record<string, Handler> = {
   // file dialogs: the browser's file picker, and downloads (backend/files.ts)
   "plugin:dialog|open": (a) => files.open(a.options),
   "plugin:dialog|save": (a) => files.save(a.options),
+  // The browser's clipboard. Without these the unknown-command fallback answered null, so every
+  // copy (copy on select, Ctrl+C, the Copy menus) "worked" without writing anything.
+  "plugin:clipboard-manager|write_text": (a) => navigator.clipboard.writeText(String(a.text ?? "")),
+  "plugin:clipboard-manager|read_text": () => navigator.clipboard.readText(),
   app_info: () => ({
     version: LABTERM_VERSION,
     profileDir: "",
@@ -240,10 +252,23 @@ const commands: Record<string, Handler> = {
   vault_unlock_security_key: () => unlockPasskey(),
   vault_unlock_hello: notInBrowser("Windows Hello (add it as a passkey instead)"),
   unlock_hello_add: notInBrowser("Windows Hello (add it as a passkey instead)"),
+  unlock_owner_confirm: async (a) => {
+    st.s();
+    confirmedProof = null;
+    confirmedProof = { proof: await proof(a.password), at: Date.now() };
+    return null;
+  },
   unlock_security_key_add: async (a) => {
     st.s();
     const name = String(a.name ?? "").trim() || tr("Passkey");
-    const p = await proof(a.password);
+    let p: db.Proof;
+    if (a.confirmed === true) {
+      if (!confirmedProof || Date.now() - confirmedProof.at >= CONFIRM_TTL_MS)
+        fail("confirm_expired", "Confirm it's you again before adding the key");
+      p = confirmedProof.proof;
+    } else {
+      p = await proof(a.password);
+    }
     const salt = b64(crypto.getRandomValues(new Uint8Array(32)));
     const existing = (db.current()?.passkeys ?? []).map((k) => k.credentialId);
     const answer = await webauthn.prfCreate(name, salt, existing);
@@ -253,6 +278,7 @@ const commands: Record<string, Handler> = {
       answer.prf,
     );
     if (!ok) fail("wrong_password", "Wrong password");
+    confirmedProof = null;
     return vaultStatus();
   },
   unlock_factor_remove: async (a) => {
@@ -606,6 +632,11 @@ const commands: Record<string, Handler> = {
   prompt_answer: (a) => term.promptAnswer(a.id, a.answer),
   sessions_list: () => term.list(),
   history_connections: (a) => history.connections(a.limit),
+  history_connections_export: (a) => {
+    const text = history.connectionsJsonl();
+    files.write(String(a.path ?? ""), new TextEncoder().encode(text), "application/x-ndjson");
+    return text.split("\n").filter(Boolean).length;
+  },
   history_commands: (a) => history.commands(a.limit),
   history_record_command: (a) => history.recordCommand(a.hostId ?? null, String(a.command ?? "")),
   history_delete: (a) => history.remove(a.id),

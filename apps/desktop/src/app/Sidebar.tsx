@@ -58,7 +58,7 @@ interface Item {
 }
 
 const items: Item[] = [
-  { id: "hosts", label: msg("Hosts"), icon: <DnsRoundedIcon fontSize="small" /> },
+  { id: "hosts", label: msg("Items"), icon: <DnsRoundedIcon fontSize="small" /> },
   {
     id: "sessions",
     label: msg("Sessions"),

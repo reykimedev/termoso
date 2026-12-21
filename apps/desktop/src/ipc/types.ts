@@ -2518,6 +2518,16 @@ export interface ConnectionHistory {
   protocol: string;
   duration_secs: number | null;
   error: string | null;
+  /** Milliseconds until the session opened or the attempt failed (newer records only). */
+  connect_ms?: number | null;
+  /** `direct`, `lan`, `vpn`, `jump`, `gateway`, `proxy` or (web) `relay`. */
+  path?: string | null;
+  /** The VPN network, the jump hosts in order, or the relay, for `path`. */
+  via?: string[];
+  /** Why an attempt failed before the session opened (`dns`, `timeout`, `auth`, …). */
+  failure?: string | null;
+  /** Name of the key or identity used; never key material. */
+  identity?: string | null;
 }
 
 /**

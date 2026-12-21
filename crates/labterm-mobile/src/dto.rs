@@ -1749,6 +1749,16 @@ pub struct HistoryItem {
     pub started_at: i64,
     pub duration_secs: Option<u64>,
     pub error: Option<String>,
+    /// Milliseconds until the session opened or the attempt failed.
+    pub connect_ms: Option<u64>,
+    /// `direct`, `lan`, `vpn`, `jump`, `gateway` or `proxy`.
+    pub path: Option<String>,
+    /// VPN network name or jump hosts, for `path`.
+    pub via: Vec<String>,
+    /// Why the attempt failed (`dns`, `timeout`, `auth`, ...); `None` when it opened.
+    pub failure: Option<String>,
+    /// Name of the key or identity used.
+    pub identity: Option<String>,
 }
 
 // ───────────────────────────── proxies & jump chains ─────────────────────────────
