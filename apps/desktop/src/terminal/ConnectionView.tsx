@@ -101,6 +101,7 @@ function paneProtocol(pane: Pane, host: HostCard | undefined): SessionInfo["prot
     case "rdp":
     case "cluster":
     case "docker":
+    case "labdex":
       // Not reached: web and dashboard panes have their own views.
       return "ssh";
   }

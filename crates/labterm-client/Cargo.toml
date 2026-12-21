@@ -35,6 +35,9 @@ tokio = { workspace = true, optional = true }
 x509-parser = "0.18"
 sha2 = { workspace = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+# The Lab panel (labdex.rs) trusts the public CAs for a Labdex with a public certificate,
+# unless a CA is pinned. Already in the tree through tokio-tungstenite.
+webpki-roots = { version = "1", optional = true }
 # Remote desktop tabs (rdp.rs): IronRDP's protocol crates, no native backends.
 ironrdp-cliprdr = { version = "0.9", optional = true }
 ironrdp-connector = { version = "0.12", optional = true }
@@ -79,7 +82,7 @@ rdp = [
     "dep:ironrdp-tokio",
 ]
 # Reading cluster dashboards (kubectl over SSH, the API server over TLS).
-dashboards = ["dep:tokio", "dep:tokio-rustls"]
+dashboards = ["dep:tokio", "dep:tokio-rustls", "dep:webpki-roots"]
 
 
 [dev-dependencies]

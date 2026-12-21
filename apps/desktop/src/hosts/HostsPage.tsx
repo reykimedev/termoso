@@ -126,8 +126,9 @@ import { isSshConfigFile } from "@/app/deepLinks";
 import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { useVaultPresence } from "./PresenceViews";
-import { KindChips, useOtherItems, type ItemKind } from "./otherItems";
+import { KindChips, LAB_ITEMS, notHosts, useOtherItems, type ItemKind } from "./otherItems";
 import HubRoundedIcon from "@mui/icons-material/HubRounded";
+import InventoryRoundedIcon from "@mui/icons-material/InventoryRounded";
 import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
@@ -409,7 +410,7 @@ export function HostsPage() {
     [groups.data, groupId, filtering],
   );
   const visibleHosts = useMemo(() => {
-    if (kind === "web" || kind === "clusters") return [];
+    if (notHosts(kind)) return [];
     const all = hosts.data ?? [];
     let scoped = filtering
       ? scope
@@ -1123,7 +1124,7 @@ export function HostsPage() {
             onChange={updateSearch}
             onEnter={onSearchEnter}
           />
-          {kind !== "web" && kind !== "clusters" && (
+          {!notHosts(kind) && (
             <Tooltip
               title={
                 liveLink
@@ -1213,6 +1214,16 @@ export function HostsPage() {
                 disabled: readOnly,
                 onClick: others.newCluster,
               },
+              ...(LAB_ITEMS
+                ? [
+                    {
+                      label: tr("New Labdex source"),
+                      icon: <InventoryRoundedIcon fontSize="small" />,
+                      disabled: readOnly,
+                      onClick: others.newLabdex,
+                    },
+                  ]
+                : []),
               {
                 label: tr("New group"),
                 icon: <CreateNewFolderRoundedIcon fontSize="small" />,
@@ -1545,7 +1556,7 @@ export function HostsPage() {
         </Box>
 
         <Box ref={scrollRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
-          {kind !== "web" && kind !== "clusters" && !filtering && groupId === null && <TeamSteps />}
+          {!notHosts(kind) && !filtering && groupId === null && <TeamSteps />}
           {loading || others.loading ? (
             <Loading />
           ) : loadError ? (
@@ -1565,7 +1576,9 @@ export function HostsPage() {
                       ? tr("No web links yet")
                       : kind === "clusters"
                         ? tr("No clusters yet")
-                        : tr("No items yet")
+                        : kind === "labdex"
+                          ? tr("No Labdex sources yet")
+                          : tr("No items yet")
               }
               description={
                 filtering
@@ -1588,7 +1601,13 @@ export function HostsPage() {
                       ? tr(
                           "Add a Kubernetes cluster to see its nodes, workloads, pods and warnings. Read it with kubectl on one of your SSH hosts, or from its API server.",
                         )
-                      : tr("Add your first server — everything is stored encrypted on this device.")
+                      : kind === "labdex"
+                        ? tr(
+                            "Connect your Labdex inventory to see every host, whether it is up, and what has drifted, in one tab. Labterm only reads Labdex.",
+                          )
+                        : tr(
+                            "Add your first server — everything is stored encrypted on this device.",
+                          )
               }
               action={
                 filtering || readOnly ? undefined : kind === "web" ? (
@@ -1598,6 +1617,14 @@ export function HostsPage() {
                     onClick={others.newWebLink}
                   >
                     {tr("New web link")}
+                  </Button>
+                ) : kind === "labdex" ? (
+                  <Button
+                    variant="contained"
+                    startIcon={<AddRoundedIcon />}
+                    onClick={others.newLabdex}
+                  >
+                    {tr("New Labdex source")}
                   </Button>
                 ) : kind === "clusters" ? (
                   <Stack direction="row" spacing={1}>

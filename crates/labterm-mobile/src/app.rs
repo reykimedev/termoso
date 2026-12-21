@@ -3229,6 +3229,48 @@ impl LabtermApp {
         ))
     }
 
+    // ── Labdex sources (the Lab screen) ──
+
+    /// Labdex sources of one vault (all when `None`). Never the token.
+    pub fn labdex_sources(
+        &self,
+        vault_id: Option<String>,
+    ) -> Result<Vec<crate::labdex::LabdexItem>> {
+        crate::labdex::list(&self.store, &vault_id)
+    }
+
+    /// Create (`draft.id == None`) or update a Labdex source.
+    pub fn labdex_save(
+        &self,
+        draft: crate::labdex::LabdexDraft,
+    ) -> Result<crate::labdex::LabdexItem> {
+        crate::labdex::save(&self.store, draft)
+    }
+
+    pub fn labdex_delete(&self, id: String) -> Result<()> {
+        crate::labdex::delete(&self.store, parse_id(&id)?)
+    }
+
+    /// Open a Labdex source's Lab screen; read it with [`crate::labdex::LabdexView::read`]
+    /// while it is on screen, and `stop()` it when it leaves.
+    pub fn labdex_open(
+        &self,
+        id: String,
+        listener: Arc<dyn ClusterViewListener>,
+    ) -> Result<Arc<crate::labdex::LabdexView>> {
+        Ok(crate::labdex::LabdexView::launch(
+            RUNTIME.handle().clone(),
+            crate::labdex::LabdexLaunch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+                settings: MobileSettings::load(&self.store)?,
+                source_id: parse_id(&id)?,
+                listener,
+                account: Some(self.account.clone()),
+            },
+        ))
+    }
+
     /// Open a host's Docker dashboard; [`crate::docker::DockerView::read`] reads it.
     pub fn docker_open(
         &self,
