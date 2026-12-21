@@ -16,6 +16,7 @@ pub mod http;
 pub mod kube;
 pub mod kubeconfig;
 pub mod kubectl;
+pub mod labdex;
 pub mod model;
 pub mod policies;
 pub mod quantity;

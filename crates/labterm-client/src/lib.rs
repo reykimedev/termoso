@@ -20,6 +20,7 @@ pub mod hosts;
 pub mod items;
 pub mod keychain;
 pub mod keyorg;
+pub mod labdex;
 #[cfg(feature = "oidc-cert")]
 pub mod oidc;
 pub mod overlays;
