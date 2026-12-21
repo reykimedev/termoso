@@ -250,6 +250,8 @@ export interface TerminalTab {
   themeOverride: string | null;
   /** Tab groups (`TerminalState.tabGroups`) this tab belongs to. */
   groupIds: string[];
+  /** Opened as a group's view (Sessions page, Groups button): its name leads the tab title. */
+  groupLabel?: string | null;
 }
 
 export const isWorkspaceTab = (tab: TerminalTab) => tab.name !== null;
@@ -259,7 +261,8 @@ export function tabTitle(tab: TerminalTab, s: TerminalState = terminalStore.get(
   if (tab.name !== null) return tab.name;
   const pane = s.panes[tab.activePaneId];
   const title = pane?.title ?? tr("Terminal");
-  return tab.paneIds.length > 1 ? `${title} (+${tab.paneIds.length - 1})` : title;
+  const full = tab.paneIds.length > 1 ? `${title} (+${tab.paneIds.length - 1})` : title;
+  return tab.groupLabel && tab.paneIds.length > 1 ? `${tab.groupLabel} · ${full}` : full;
 }
 
 export type SidePanelTab =
@@ -2413,10 +2416,21 @@ export function tilePanes(paneIds: readonly Uuid[]): string | null {
  * Gather every session of a group (tab group, host group or tag) into one tab,
  * either as a list with a sidebar of its sessions or as tiles. Returns the tab.
  */
-export function openGroupView(target: CommandTarget, viewMode: TabViewMode): string | null {
+export function openGroupView(
+  target: CommandTarget,
+  viewMode: TabViewMode,
+  label?: string,
+): string | null {
   const tabId = tileTarget(target);
-  if (tabId) setTabViewMode(tabId, viewMode);
+  if (!tabId) return null;
+  if (label) patchTab(tabId, { groupLabel: label });
+  setTabViewMode(tabId, viewMode);
   return tabId;
+}
+
+/** How a session group is named in menus and tab titles (`#tag` for tags). */
+export function sessionGroupLabel(kind: "group" | "hostGroup" | "tag", label: string): string {
+  return kind === "tag" ? `#${label}` : label;
 }
 
 /** Re-arrange the panes of one tab as an even grid. */

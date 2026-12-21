@@ -244,6 +244,7 @@ pub fn run() {
             tab_windows::window_take,
             tab_windows::window_track,
             tab_windows::window_list,
+            tab_windows::window_drop_spot,
             commands::terminal_write,
             commands::terminal_resize,
             commands::terminal_send_break,

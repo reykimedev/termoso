@@ -13,6 +13,7 @@ import { MAX_PANES } from "./layout";
 import { useSessionGroups } from "./useSessionGroups";
 import {
   openGroupView,
+  sessionGroupLabel,
   paneHostInfo,
   splitIntoGrid,
   tileTab,
@@ -165,12 +166,12 @@ export function GroupsButton() {
           {
             label: tr("Show as list"),
             icon: <ViewListRoundedIcon fontSize="small" />,
-            onClick: () => openGroupView(g.target, "list"),
+            onClick: () => openGroupView(g.target, "list", sessionGroupLabel(kind, g.label)),
           },
           {
             label: tr("Show as tiles"),
             icon: <GridViewRoundedIcon fontSize="small" />,
-            onClick: () => openGroupView(g.target, "split"),
+            onClick: () => openGroupView(g.target, "split", sessionGroupLabel(kind, g.label)),
           },
         ],
       });

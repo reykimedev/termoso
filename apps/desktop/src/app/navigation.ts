@@ -122,6 +122,25 @@ export function toggleNavExpanded() {
   }
 }
 
+// Full width: terminal tabs without the vault rail and sidebar. Settings holds the
+// default; the button and shortcut flip it until the app restarts or the default changes.
+const fullWidthStore = createStore<{ setting: boolean; override: boolean | null }>({
+  setting: false,
+  override: null,
+});
+
+/** Terminal tabs hide the vault rail and sidebar. */
+export const useSessionsFullWidth = () => useStore(fullWidthStore, (s) => s.override ?? s.setting);
+
+/** Called with the saved default; a changed default drops the running toggle. */
+export function syncSessionsFullWidthSetting(setting: boolean) {
+  fullWidthStore.set((s) => (s.setting === setting ? s : { setting, override: null }));
+}
+
+export function toggleSessionsFullWidth() {
+  fullWidthStore.set((s) => ({ ...s, override: !(s.override ?? s.setting) }));
+}
+
 export function goToSection(section: Section) {
   // Settings covers the page: picking a section in the sidebar leaves it.
   navStore.set((s) =>
