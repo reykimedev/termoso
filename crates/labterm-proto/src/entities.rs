@@ -48,6 +48,7 @@ pub const KINDS: &[&str] = &[
     "project",
     "web_link",
     "secret",
+    "labdex",
 ];
 
 /// Kinds that may only live in a personal (or the device-local) vault: a
@@ -1018,6 +1019,43 @@ pub mod payload {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub group_id: Option<Uuid>,
             /// Free-form notes (where it comes from, how to rotate it).
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            pub notes: String,
+            /// Sort order.
+            #[serde(default)]
+            pub sort_order: i32,
+        }
+    }
+
+    schema! {
+        /// A Labdex inventory read as a dashboard (the Lab panel, docs/DASHBOARDS.md): its
+        /// hosts, whether they are up, and drift. Read-only: the app refuses a token that may
+        /// change Labdex. The token lives in the entity, so it is end-to-end encrypted with
+        /// the vault like a cluster's.
+        #[derive(Default, PartialEq, Eq)]
+        pub struct LabdexSource {
+            /// Label.
+            pub label: String,
+            /// Labdex's address (`https://labdex.example.com`, or with a path prefix behind a
+            /// proxy). https only.
+            pub url: String,
+            /// A read-only Labdex API token (`ldx_…`).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub token: Option<String>,
+            /// Pinned CA bundle (PEM) Labdex's certificate must chain to; `None` = the public
+            /// CAs the app ships with.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub ca_pem: Option<String>,
+            /// Name the certificate must carry when it differs from the URL's host.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub tls_server_name: Option<String>,
+            /// An SSH host to tunnel through (`None` = straight from this device).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub host_id: Option<Uuid>,
+            /// The VPN network that reaches Labdex.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub transport_id: Option<Uuid>,
+            /// Free-form notes.
             #[serde(default, skip_serializing_if = "String::is_empty")]
             pub notes: String,
             /// Sort order.
