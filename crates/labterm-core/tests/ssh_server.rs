@@ -1249,6 +1249,18 @@ async fn lan_check_reports_what_direct_at_home_would_do() {
         .port();
     assert_eq!(lan_check(&t("127.0.0.1", free)).await, LanCheck::NoAnswer);
     assert_eq!(lan_check(&t("192.0.2.10", 22)).await, LanCheck::NotLan);
+    // Accepts but never sends a banner (an sshd stuck in a reverse lookup):
+    // no key was shown, so it is no answer, not another machine's key, and
+    // connecting gives it a second, longer try.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let _hold = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = silent.accept().await {
+            held.push(s);
+        }
+    });
+    assert_eq!(lan_check(&t("127.0.0.1", port)).await, LanCheck::NoAnswer);
 }
 
 /// Prompt standing in for the UI's changed-key dialog: records what it was

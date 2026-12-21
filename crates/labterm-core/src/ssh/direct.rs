@@ -25,12 +25,18 @@ use crate::hostkey::{HostKeyVerdict, KnownHosts};
 /// TCP connect on the LAN: a host at home answers well within this, and
 /// away from home the attempt must not hold up the network.
 const LAN_TIMEOUT: Duration = Duration::from_millis(800);
+/// The second, last try before going through the network. A cold ARP or
+/// DNS cache, or an sshd that looks the client up in DNS before its banner
+/// (`UseDNS`), can miss the first try on a host that is right there.
+const LAN_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
 /// Name lookup, asked fresh on every check (split DNS answers differently
 /// per network segment). Longer than the connect: the system resolver may
 /// try each search suffix, and Windows also asks LLMNR before giving up.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(1500);
 /// The probe handshake.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// The probe handshake on the second try.
+const PROBE_RETRY_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Private, unique-local, link-local and loopback addresses: the ones a
 /// home LAN uses and the internet doesn't route. Not the 100.64.0.0/10
@@ -56,7 +62,8 @@ pub(crate) fn is_lan(ip: IpAddr) -> bool {
 pub enum LanCheck {
     /// The name doesn't resolve to any LAN address here (or not at all).
     NotLan,
-    /// LAN addresses, but none answered in time.
+    /// LAN addresses, but none answered in time (TCP, or the probe
+    /// handshake that would show the host key).
     NoAnswer,
     /// A LAN address answered, but not with the host key Labterm trusts
     /// for this host (another network's machine on the same range).
@@ -103,6 +110,11 @@ pub async fn lan_check(t: &LanTarget) -> LanCheck {
 
 /// [`lan_check`], with what the name resolved to.
 pub async fn lan_report(t: &LanTarget) -> LanReport {
+    lan_report_within(t, LAN_TIMEOUT, PROBE_TIMEOUT).await
+}
+
+/// How long one try waits for TCP and for the probe handshake.
+async fn lan_report_within(t: &LanTarget, tcp: Duration, handshake: Duration) -> LanReport {
     let resolved = resolve(&t.host, &t.extra_addresses, t.port, t.ip_version).await;
     let report = |check| LanReport {
         check,
@@ -112,22 +124,29 @@ pub async fn lan_report(t: &LanTarget) -> LanReport {
     if addrs.is_empty() {
         return report(LanCheck::NotLan);
     }
-    report(probe_addrs(addrs, t).await)
+    report(probe_addrs(addrs, t, tcp, handshake).await)
 }
 
-async fn probe_addrs(addrs: Vec<SocketAddr>, t: &LanTarget) -> LanCheck {
+async fn probe_addrs(
+    addrs: Vec<SocketAddr>,
+    t: &LanTarget,
+    tcp: Duration,
+    handshake: Duration,
+) -> LanCheck {
     // The addresses race with the usual stagger; the last one started still
     // gets the full LAN timeout.
     let stagger = crate::net::ATTEMPT_DELAY * u32::try_from(addrs.len() - 1).unwrap_or(u32::MAX);
     let Ok(Ok(probe)) =
-        tokio::time::timeout(LAN_TIMEOUT + stagger, crate::net::dial_any(&addrs, |_| {})).await
+        tokio::time::timeout(tcp + stagger, crate::net::dial_any(&addrs, |_| {})).await
     else {
         return LanCheck::NoAnswer;
     };
-    if !trusted_key_at(probe.stream, t).await {
-        return LanCheck::Untrusted;
+    match trusted_key_at(probe.stream, t, handshake).await {
+        Some(true) => LanCheck::Trusted(probe.addr),
+        Some(false) => LanCheck::Untrusted,
+        // No key shown in time: a slow banner, not proof of another machine.
+        None => LanCheck::NoAnswer,
     }
-    LanCheck::Trusted(probe.addr)
 }
 
 /// What `host` resolves to right now (after the IP version filter), and
@@ -173,8 +192,13 @@ fn lan_only(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
 }
 
 /// A direct TCP stream to the host when it is on this LAN and presents the
-/// trusted host key; `None` sends the connection through the network.
-pub(crate) async fn try_lan(opts: &ConnectOptions) -> Option<TcpStream> {
+/// trusted host key; otherwise why the connection goes through the network.
+///
+/// A LAN address that doesn't answer, or doesn't show its key in time, gets
+/// a second, longer try: going through the network instead is slower and
+/// depends on the VPN, so one slow first answer must not decide it. A key
+/// that answers but isn't the trusted one is final.
+pub(crate) async fn try_lan(opts: &ConnectOptions) -> Result<TcpStream, &'static str> {
     let t = LanTarget {
         host: opts.target.host.clone(),
         port: opts.target.port,
@@ -184,26 +208,46 @@ pub(crate) async fn try_lan(opts: &ConnectOptions) -> Option<TcpStream> {
         post_quantum_kex: opts.post_quantum_kex,
     };
     let host = t.host.as_str();
-    match lan_check(&t).await {
+    let mut check = lan_check(&t).await;
+    if check == LanCheck::NoAnswer {
+        tracing::info!(%host, "ssh: no answer on the host's LAN yet, trying once more");
+        check = lan_report_within(&t, LAN_RETRY_TIMEOUT, PROBE_RETRY_TIMEOUT)
+            .await
+            .check;
+    }
+    match check {
         LanCheck::Trusted(addr) => {
-            if let Ok(Ok(s)) = tokio::time::timeout(LAN_TIMEOUT, TcpStream::connect(addr)).await {
-                tracing::info!(%host, %addr, "ssh: on the host's LAN, connecting directly");
-                return Some(s);
+            // It answered a moment ago; the same address gets the longer wait.
+            match tokio::time::timeout(LAN_RETRY_TIMEOUT, TcpStream::connect(addr)).await {
+                Ok(Ok(s)) => {
+                    tracing::info!(%host, %addr, "ssh: on the host's LAN, connecting directly");
+                    Ok(s)
+                }
+                _ => {
+                    tracing::info!(%host, %addr, "ssh: LAN address stopped answering");
+                    Err("LAN address stopped answering")
+                }
             }
-            None
         }
         LanCheck::Untrusted => {
             tracing::info!(%host, "ssh: LAN address answers, but not with the trusted host key");
-            None
+            Err("host key on the LAN is not the trusted one")
         }
-        LanCheck::NotLan | LanCheck::NoAnswer => None,
+        LanCheck::NoAnswer => {
+            tracing::info!(%host, "ssh: no answer on the host's LAN");
+            Err("no answer on the LAN")
+        }
+        LanCheck::NotLan => {
+            tracing::info!(%host, "ssh: not a LAN address here");
+            Err("not on this LAN")
+        }
     }
 }
 
 /// Run a key exchange on `stream` and report whether the server's key is
-/// the one known hosts trusts for the target. Nothing is authenticated and
-/// nobody is asked.
-async fn trusted_key_at(stream: TcpStream, t: &LanTarget) -> bool {
+/// the one known hosts trusts for the target; `None` when it showed no key
+/// within `wait`. Nothing is authenticated and nobody is asked.
+async fn trusted_key_at(stream: TcpStream, t: &LanTarget, wait: Duration) -> Option<bool> {
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     let probe = Probe {
         known_hosts: t.known_hosts.clone(),
@@ -213,15 +257,12 @@ async fn trusted_key_at(stream: TcpStream, t: &LanTarget) -> bool {
     };
     let pinned = t.known_hosts.pinned_types(&t.host, t.port);
     let config = super::probe_config(t.post_quantum_kex, &pinned);
-    let handshake = tokio::time::timeout(
-        PROBE_TIMEOUT,
-        russh::client::connect_stream(config, stream, probe),
-    )
-    .await;
+    let handshake =
+        tokio::time::timeout(wait, russh::client::connect_stream(config, stream, probe)).await;
     if let Ok(Ok(h)) = handshake {
         let _ = h.disconnect(russh::Disconnect::ByApplication, "", "").await;
     }
-    matches!(rx.try_recv(), Ok(true))
+    rx.try_recv().ok()
 }
 
 struct Probe {
