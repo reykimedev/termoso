@@ -14,6 +14,8 @@ use crate::state::AppState;
 const META_KEY: &str = "desktop.workspaces";
 const MAX_TEMPLATES: usize = 200;
 const MAX_NAME: usize = 120;
+const MAX_TAB_GROUPS: usize = 64;
+const MAX_COLOR: usize = 32;
 const MAX_SHELL_STATE: usize = 4096;
 
 /// Split tree of a saved tab; leaves are connection targets.
@@ -101,6 +103,17 @@ pub struct SnapshotTab {
     pub view_mode: String,
     pub template_id: Option<Uuid>,
     pub layout: LayoutTemplate,
+    /// Tab groups the tab was in. `None` in snapshots written before groups were
+    /// kept; the frontend then puts the tab into its hosts' group and tag groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<SnapshotGroup>>,
+}
+
+/// A tab group by name and colour: ids are new on every start, names match up again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotGroup {
+    pub name: String,
+    pub color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,6 +150,18 @@ impl WorkspacesState {
                 t.layout.validate()?;
                 if t.layout.leaves() > 16 {
                     return Err(DesktopError::invalid("too many panes in a saved tab"));
+                }
+                let groups = t.groups.as_deref().unwrap_or_default();
+                if groups.len() > MAX_TAB_GROUPS {
+                    return Err(DesktopError::invalid("too many tab groups on a saved tab"));
+                }
+                for g in groups {
+                    if g.name.trim().is_empty()
+                        || g.name.chars().count() > MAX_NAME
+                        || g.color.len() > MAX_COLOR
+                    {
+                        return Err(DesktopError::invalid("bad tab group on a saved tab"));
+                    }
                 }
             }
         }
@@ -221,6 +246,10 @@ mod tests {
                         protocol: None,
                         admin: false,
                     }),
+                    groups: Some(vec![SnapshotGroup {
+                        name: "web".into(),
+                        color: "#4caf50".into(),
+                    }]),
                 }],
             }),
         };
@@ -262,10 +291,41 @@ mod tests {
                         first: Box::new(leaf(OpenTarget::Local)),
                         second: Box::new(leaf(OpenTarget::Local)),
                     },
+                    groups: None,
                 }],
             }),
         };
         assert!(bad_split.validate().is_err());
+    }
+
+    #[test]
+    fn snapshot_groups_are_optional_and_bounded() {
+        // Snapshots from before groups were kept have no `groups` key.
+        let old: SnapshotTab = serde_json::from_str(
+            r#"{"name":null,"viewMode":"split","templateId":null,"layout":{"kind":"leaf","target":{"kind":"local"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.groups, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("groups"));
+
+        let with = |groups: Vec<SnapshotGroup>| WorkspacesState {
+            templates: vec![],
+            last_session: Some(SessionSnapshot {
+                saved_at: String::new(),
+                tabs: vec![SnapshotTab {
+                    groups: Some(groups),
+                    ..old.clone()
+                }],
+            }),
+        };
+        let g = |name: &str| SnapshotGroup {
+            name: name.into(),
+            color: "#2196f3".into(),
+        };
+        with(vec![g("prod"), g("kube.oak")]).validate().unwrap();
+        assert!(with(vec![g("  ")]).validate().is_err());
+        assert!(with(vec![g(&"x".repeat(MAX_NAME + 1))]).validate().is_err());
+        assert!(with(vec![g("a"); MAX_TAB_GROUPS + 1]).validate().is_err());
     }
 
     #[test]

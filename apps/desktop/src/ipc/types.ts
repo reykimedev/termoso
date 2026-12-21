@@ -2763,6 +2763,16 @@ export interface SnapshotTab {
   viewMode: TabViewMode;
   templateId: Uuid | null;
   layout: LayoutTemplate;
+  /**
+   * Tab groups the tab was in, by name. Missing in snapshots from before they
+   * were kept: the tab then joins its hosts' group and tag groups.
+   */
+  groups?: SnapshotGroup[];
+}
+
+export interface SnapshotGroup {
+  name: string;
+  color: string;
 }
 
 export interface SessionSnapshot {
