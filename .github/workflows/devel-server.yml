@@ -1,4 +1,4 @@
-# Devel for the sync server: after CI passed on a push to main (lint, then tests), builds and
+# Devel for the sync server: on a push to main, once CI's lint passed (alongside its tests), builds and
 # publishes the labterm-server, -bridge and -backup images (server-images.yml: tags main and
 # latest), when the commit or any commit since this workflow's last successful run changed their
 # inputs; see `paths` below. The other clients have Devel workflows of their own.
@@ -11,9 +11,11 @@ name: Devel (server)
 run-name: Server devel build for ${{ github.event.workflow_run.head_sha }}
 
 on:
+  # `requested`, not `completed`: the build starts while CI runs (Mike, 2026-12-21), and the
+  # CI gate (.github/actions/ci-gate) holds it until lint passed and the publish until CI passed.
   workflow_run:
     workflows: [CI]
-    types: [completed]
+    types: [requested]
     branches: [main]
 
 permissions:
@@ -26,15 +28,14 @@ concurrency:
 jobs:
   plan:
     name: changes
-    # Only a passing CI run of a push to main (or of a manual CI run on main) in this repository.
+    # Only a CI run of a push to main (or a manual CI run on main) in this repository.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
+      actions: write # the CI gate cancels this run when CI did not pass
     outputs:
       build: ${{ steps.plan.outputs.build }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -51,6 +52,15 @@ jobs:
         with:
           # What the Dockerfiles copy, plus the build.
           paths: '^(crates/|Cargo\.(toml|lock)$|rust-toolchain|apps/desktop/src-tauri/|web/|deploy/Dockerfile|\.dockerignore$|\.github/workflows/(devel-server|server-images)\.yml$|\.github/actions/(devel-plan|server-prebuilt)/)'
+      # Builds start once CI's lint passed and overlap its tests; publishing waits for the whole
+      # CI run (the `ci` job).
+      - if: steps.plan.outputs.build == 'true'
+        uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          wait-for: lint
 
   images:
     name: server images
@@ -59,7 +69,9 @@ jobs:
     uses: ./.github/workflows/server-images.yml
     with:
       ref: ${{ needs.plan.outputs.sha }}
+      ci-run-id: ${{ github.event.workflow_run.id }}
     permissions:
       contents: read
+      actions: write # the CI gate cancels this run when CI did not pass
       packages: write
       id-token: write # cosign keyless signing

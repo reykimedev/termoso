@@ -1,4 +1,4 @@
-# Devel for Android: after CI passed on a push to main (lint, then tests), builds Labterm Debug
+# Devel for Android: on a push to main, once CI's lint passed (alongside its tests), builds Labterm Debug
 # (arm64 APK) and, when PLAY_TRACK is set, the Labterm AAB for Google Play's testing track, then
 # publishes the prerelease `devel-<build>-android` and moves the Labterm Debug feed to it.
 #
@@ -23,9 +23,11 @@ name: Devel (Android)
 run-name: Android devel build for ${{ github.event.workflow_run.head_sha }}
 
 on:
+  # `requested`, not `completed`: the build starts while CI runs (Mike, 2026-12-21), and the
+  # CI gate (.github/actions/ci-gate) holds it until lint passed and the publish until CI passed.
   workflow_run:
     workflows: [CI]
-    types: [completed]
+    types: [requested]
     branches: [main]
 
 permissions:
@@ -44,15 +46,14 @@ env:
 jobs:
   plan:
     name: build number + changes
-    # Only a passing CI run of a push to main (or of a manual CI run on main) in this repository.
+    # Only a CI run of a push to main (or a manual CI run on main) in this repository.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
+      actions: write # the CI gate cancels this run when CI did not pass
     outputs:
       build: ${{ steps.plan.outputs.build }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -72,6 +73,15 @@ jobs:
           feed: android-debug-main
           # The app, the crates it links (labterm-mobile and what it depends on) and the build.
           paths: '^(apps/android/|crates/labterm-(mobile|client|core|crypto|proto|netbird|oidc-cert|ping|winhello|plugins)/|crates/sshplug-|plugins/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-android\.yml$|\.github/actions/devel-plan/|scripts/play-upload\.py$)'
+      # Builds start once CI's lint passed and overlap its tests; publishing waits for the whole
+      # CI run (the `ci` job).
+      - if: steps.plan.outputs.build == 'true'
+        uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          wait-for: lint
 
   android:
     name: android (Labterm Debug APK)
@@ -191,12 +201,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Publishing waits here for the whole CI run (tests included) to pass; the builds ran alongside
+  # it. A failed or superseded CI run cancels this workflow run, so nothing is published.
+  ci:
+    name: CI passed
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write # cancels this run when CI did not pass
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          wait-for: ci
+
   # Signs the bundle with the Play upload key and puts it on the PLAY_TRACK testing track. Only this
   # job holds the Play credentials, and it runs no third-party code. Without them it leaves a
   # notice and passes.
   play:
     name: google play (Labterm testing track)
-    needs: [plan, play-bundle]
+    needs: [plan, play-bundle, ci]
     runs-on: ubuntu-24.04
     environment: google-play
     steps:
@@ -234,7 +266,7 @@ jobs:
   # with the debug key in the build job, so this job holds no key.
   publish:
     name: publish devel release (Android)
-    needs: [plan, android]
+    needs: [plan, android, ci]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -237,8 +237,11 @@ installed) cross-builds the Intel one on an Apple Silicon machine.
 ## Devel releases (every commit on main)
 
 Every push to `main` runs CI (`.github/workflows/ci.yml`: fmt + clippy first,
-then the tests). When it passes, it starts one Devel workflow per client, so a
-failed lint or test never builds or publishes anything:
+then the tests) and starts one Devel workflow per client alongside it. A Devel
+workflow starts building once CI's fmt + clippy passed, while the tests still
+run, and publishes only after the whole CI run passed
+(`.github/actions/ci-gate`). When CI fails or a newer push supersedes it, the
+Devel run cancels itself, so a failed lint or test never publishes anything:
 
 | Workflow | Builds and publishes | When these changed |
 | --- | --- | --- |

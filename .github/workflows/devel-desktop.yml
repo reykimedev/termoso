@@ -1,4 +1,4 @@
-# Devel for the desktop: after CI passed on a push to main (lint, then tests), builds Labterm Dev
+# Devel for the desktop: on a push to main, once CI's lint passed (alongside its tests), builds Labterm Dev
 # for Linux x86_64 (AppImage, deb) and Windows x86_64 (NSIS), signs the updater artifacts and
 # publishes the prerelease `devel-<build>-desktop`, then moves the Labterm Dev feed to it.
 # macOS is off for now (Mike, 2026-11-26): `desktop-macos` and `publish-macos` are `if: false`.
@@ -21,9 +21,11 @@ name: Devel (desktop)
 run-name: Desktop devel build for ${{ github.event.workflow_run.head_sha }}
 
 on:
+  # `requested`, not `completed`: the build starts while CI runs (Mike, 2026-12-21), and the
+  # CI gate (.github/actions/ci-gate) holds it until lint passed and the publish until CI passed.
   workflow_run:
     workflows: [CI]
-    types: [completed]
+    types: [requested]
     branches: [main]
 
 permissions:
@@ -41,15 +43,14 @@ env:
 jobs:
   plan:
     name: build number + changes
-    # Only a passing CI run of a push to main (or of a manual CI run on main) in this repository.
+    # Only a CI run of a push to main (or a manual CI run on main) in this repository.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
+      actions: write # the CI gate cancels this run when CI did not pass
     outputs:
       build: ${{ steps.plan.outputs.build }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -70,6 +71,15 @@ jobs:
           feed-file: build.json
           # The app (Tauri shell and webview), the crates it links and the build.
           paths: '^(apps/desktop/|crates/labterm-(client|core|crypto|proto|netbird|oidc-cert|ping|winhello|plugins)/|crates/sshplug-|plugins/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/devel-desktop\.yml$|\.github/actions/(devel-plan|desktop-dev-build)/)'
+      # Builds start once CI's lint passed and overlap its tests; publishing waits for the whole
+      # CI run (the `ci` job).
+      - if: steps.plan.outputs.build == 'true'
+        uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          wait-for: lint
       - name: Dev updater key configured
         if: steps.plan.outputs.build == 'true'
         run: |
@@ -123,12 +133,34 @@ jobs:
           artifact: macos-aarch64
           version: ${{ needs.plan.outputs.version }}
 
+  # Publishing waits here for the whole CI run (tests included) to pass; the builds ran alongside
+  # it. A failed or superseded CI run cancels this workflow run, so nothing is published.
+  ci:
+    name: CI passed
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write # cancels this run when CI did not pass
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          wait-for: ci
+
   # Signs the desktop updater artifacts (the only job holding the dev updater key), creates the
   # desktop devel release and moves the feed to it. A failed leg publishes nothing; the feed stays
   # put and the next build covers this commit.
   publish:
     name: sign + publish devel release (desktop)
-    needs: [plan, desktop]
+    needs: [plan, desktop, ci]
     runs-on: ubuntu-24.04
     environment: desktop-dev
     permissions:

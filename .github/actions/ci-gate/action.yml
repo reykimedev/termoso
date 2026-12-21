@@ -1,0 +1,57 @@
+name: CI gate
+description: >-
+  For a Devel workflow started when a CI run on main was requested: waits until that run's lint job
+  (`wait-for: lint`) or the whole run (`wait-for: ci`) has passed, so builds overlap the tests while
+  nothing is published before CI is green. When CI failed or was cancelled (a newer push superseded
+  it), it cancels this workflow run: the run then does not count as a successful build
+  (devel-plan), and CI's own red X is the only one, as when Devel only started after a passing CI.
+  Needs GH_TOKEN with actions write (for the cancel).
+inputs:
+  run-id:
+    description: The CI run (github.event.workflow_run.id)
+    required: true
+  wait-for:
+    description: "`lint` (the fmt + clippy job) or `ci` (the whole run)"
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RUN: ${{ inputs.run-id }}
+        WAIT_FOR: ${{ inputs.wait-for }}
+        REPO: ${{ github.repository }}
+        SELF: ${{ github.run_id }}
+      run: |
+        # Job name in ci.yml; renaming that job means changing it here too.
+        lint_job='fmt + clippy'
+        stop() {
+          echo "::notice::CI run $RUN: $1; cancelling this run, nothing is published"
+          gh api -X POST "repos/$REPO/actions/runs/$SELF/cancel" > /dev/null
+          # The cancel takes a moment; never fall through to the next step.
+          sleep 300; exit 1
+        }
+        while :; do
+          run=$(gh api "repos/$REPO/actions/runs/$RUN" --jq '[.status, (.conclusion // "")] | join(" ")') || { sleep 30; continue; }
+          read -r status conclusion <<< "$run"
+          if [ "$WAIT_FOR" = lint ]; then
+            job=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+              --jq ".jobs[] | select(.name == \"$lint_job\") | [.status, (.conclusion // \"\")] | join(\" \")" | head -n1) || { sleep 30; continue; }
+            read -r jstatus jconclusion <<< "$job"
+            if [ "$jstatus" = completed ]; then
+              case "$jconclusion" in
+                success|skipped) echo "CI lint passed"; exit 0 ;;
+                *) stop "$lint_job $jconclusion" ;;
+              esac
+            fi
+          fi
+          if [ "$status" = completed ]; then
+            case "$conclusion" in
+              success) echo "CI passed"; exit 0 ;;
+              *) stop "concluded $conclusion" ;;
+            esac
+          fi
+          # 30 s: the workflow token may make 1,000 API calls an hour, shared by every Devel run.
+          echo "CI run $RUN: $status, waiting"
+          sleep 30
+        done
