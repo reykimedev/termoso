@@ -14,6 +14,7 @@ import { errorMessage, type Dashboard, type ToolRef, type Uuid } from "@/ipc/typ
 import { tr } from "@/i18n";
 import { DashboardView } from "./DashboardView";
 import { PolicyExplorer } from "./PolicyExplorer";
+import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 /**
  * Network policies (what each pod may reach and be reached from) and Kyverno policies and
@@ -61,9 +62,12 @@ export function PoliciesView({
         <Alert
           severity="error"
           action={
-            <Button color="inherit" size="small" onClick={() => setTries((t) => t + 1)}>
-              {tr("Try again")}
-            </Button>
+            <>
+              <CopyErrorButton color="inherit" text={error} />
+              <Button color="inherit" size="small" onClick={() => setTries((t) => t + 1)}>
+                {tr("Try again")}
+              </Button>
+            </>
           }
         >
           {error}
@@ -150,9 +154,12 @@ export function AlertsView({
         <Alert
           severity="error"
           action={
-            <Button color="inherit" size="small" onClick={() => void read()}>
-              {tr("Try again")}
-            </Button>
+            <>
+              <CopyErrorButton color="inherit" text={error} />
+              <Button color="inherit" size="small" onClick={() => void read()}>
+                {tr("Try again")}
+              </Button>
+            </>
           }
         >
           {error}
