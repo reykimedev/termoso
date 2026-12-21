@@ -68,7 +68,8 @@ audit line for every use. The private keys never leave keyd. Example config: \
 /usr/share/labterm-keyd/keyd.toml.example."""
 section = "admin"
 priority = "optional"
-depends = "$auto, systemd (>= 252)"
+# systemd-creds and LoadCredentialEncrypted= came in systemd 250 (Ubuntu 22.04 has 249).
+depends = "$auto, systemd (>= 250)"
 recommends = "tpm2-tools"
 suggests = "age, sops"
 maintainer-scripts = "dist/"
