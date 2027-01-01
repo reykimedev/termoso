@@ -4155,6 +4155,8 @@ export interface DashCard {
   value: string;
   detail?: string;
   state: DashState;
+  /** Table the card counts; a click opens it. */
+  table?: string;
 }
 
 export interface DashColumn {
@@ -4174,6 +4176,13 @@ export interface DashRow {
   state: DashState;
   cells: DashCell[];
   details?: { label: string; value: string }[];
+  /**
+   * Object this row leads to (`Pod/app/web-1`). When `related` names it too, the row is only
+   * about it (a problem, an event).
+   */
+  object?: string;
+  /** Objects this row belongs to. */
+  related?: string[];
 }
 
 export interface DashTable {
@@ -4182,6 +4191,8 @@ export interface DashTable {
   columns: DashColumn[];
   rows: DashRow[];
   filter?: string;
+  /** Columns worth grouping by; none = only `filter`. */
+  groups?: string[];
 }
 
 /** Where the network policy explorer starts (labterm_dash::reach::Source). */
@@ -4205,6 +4216,8 @@ export interface Dashboard {
   state: DashState;
   cards: DashCard[];
   tables: DashTable[];
+  /** Parts that could not be read and why: what is shown is incomplete. */
+  warnings?: string[];
   notes: string[];
 }
 

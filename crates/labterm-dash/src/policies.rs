@@ -822,6 +822,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
                 rules_cell(&pol.egress),
             ],
             details,
+            ..Default::default()
         });
     }
 
@@ -905,6 +906,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
                 Cell::num(mine.len().to_string(), mine.len() as f64),
             ],
             details,
+            ..Default::default()
         });
     }
     if pods.len() > MAX_ROWS {
@@ -960,6 +962,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
                 .iter()
                 .map(|n| Detail::new("Reachable from", n.clone()))
                 .collect(),
+            ..Default::default()
         });
     }
 
@@ -973,6 +976,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
                 if deny_namespaces == 1 { "" } else { "s" }
             )),
             state: State::Ok,
+            ..Default::default()
         },
         Card {
             id: "pods-isolated".into(),
@@ -980,6 +984,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
             value: format!("{isolated_in}/{}", pods.len()),
             detail: None,
             state: State::Ok,
+            ..Default::default()
         },
     ];
     let tables = vec![
@@ -997,6 +1002,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
             ],
             rows: ns_rows,
             filter: None,
+            ..Default::default()
         },
         Table {
             id: "networkpolicies".into(),
@@ -1011,6 +1017,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
             ],
             rows: pol_rows,
             filter: Some("namespace".into()),
+            ..Default::default()
         },
         Table {
             id: "pod-reach".into(),
@@ -1024,6 +1031,7 @@ fn network(inputs: &Inputs, notes: &mut Vec<String>) -> (Vec<Card>, Vec<Table>) 
             ],
             rows: pod_rows,
             filter: Some("namespace".into()),
+            ..Default::default()
         },
     ];
     (cards, tables)
@@ -1158,6 +1166,7 @@ fn kyverno(inputs: &Inputs, notes: &mut Vec<String>) -> Option<(Card, Vec<Table>
                     Cell::text(s("message")),
                 ],
                 details,
+                ..Default::default()
             });
         }
     }
@@ -1262,6 +1271,7 @@ fn kyverno(inputs: &Inputs, notes: &mut Vec<String>) -> Option<(Card, Vec<Table>
                 n(c.error),
             ],
             details,
+            ..Default::default()
         });
     }
     pol_rows.sort_by(|a, b| b.state.cmp(&a.state).then_with(|| a.id.cmp(&b.id)));
@@ -1277,6 +1287,7 @@ fn kyverno(inputs: &Inputs, notes: &mut Vec<String>) -> Option<(Card, Vec<Table>
             total.pass
         )),
         state: total.state(),
+        ..Default::default()
     };
     let tables = vec![
         Table {
@@ -1296,6 +1307,7 @@ fn kyverno(inputs: &Inputs, notes: &mut Vec<String>) -> Option<(Card, Vec<Table>
             ],
             rows: pol_rows,
             filter: None,
+            ..Default::default()
         },
         Table {
             id: "kyverno-results".into(),
@@ -1310,6 +1322,7 @@ fn kyverno(inputs: &Inputs, notes: &mut Vec<String>) -> Option<(Card, Vec<Table>
             ],
             rows: result_rows,
             filter: Some("namespace".into()),
+            ..Default::default()
         },
     ];
     Some((card, tables))
@@ -1371,6 +1384,7 @@ pub fn render(inputs: &Inputs, source: &str) -> Dashboard {
         cards,
         tables,
         notes,
+        ..Default::default()
     }
 }
 

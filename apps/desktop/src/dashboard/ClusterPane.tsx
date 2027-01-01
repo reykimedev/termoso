@@ -20,8 +20,9 @@ import { errorMessage, type Dashboard, type ToolRef, type Uuid } from "@/ipc/typ
 import { SearchField } from "@/components/ui";
 import { tr } from "@/i18n";
 import { openTerminal, patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
-import { DashboardView, stateColor, stateLabel } from "./DashboardView";
-import { ResourcesView } from "./ResourcesView";
+import { DashboardView } from "./DashboardView";
+import { stateColor, stateLabel } from "./TableView";
+import { ObjectDrawer, openOf, ResourcesView, type Open } from "./ResourcesView";
 import { AlertsView, LogsView, PoliciesView } from "./ToolViews";
 
 type Mode = "overview" | "resources" | "policies" | "alerts" | "logs";
@@ -55,6 +56,7 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
     port: number;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [yaml, setYaml] = useState<Open | null>(null);
   const busy = useRef(false);
 
   const read = useCallback(async () => {
@@ -204,7 +206,8 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
         <SearchField
           value={query}
           onChange={setQuery}
-          placeholder={tr("Filter rows: web, ns:default, -completed")}
+          width={300}
+          placeholder={tr("Filter: web, ns:default, restarts:>5")}
         />
         {(mode === "overview" || mode === "alerts") && (
           <Tooltip title={paused ? tr("Resume live updates") : tr("Pause live updates")}>
@@ -269,13 +272,33 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
               }
             >
               {error}
+              {dash && updated && (
+                <Typography variant="body2">
+                  {tr("Below is what was read at {time}.", {
+                    time: updated.toLocaleTimeString(),
+                  })}
+                </Typography>
+              )}
             </Alert>
           )}
           {dash ? (
-            <DashboardView dash={dash} query={query} />
+            <DashboardView
+              dash={dash}
+              query={query}
+              yamlOf={(o) => {
+                const open = openOf(o);
+                return open && (() => setYaml(open));
+              }}
+            />
           ) : (
             !error && <Typography color="text.secondary">{tr("Loading the cluster…")}</Typography>
           )}
+          <ObjectDrawer
+            paneId={paneId}
+            clusterId={target.cluster_id}
+            open={yaml}
+            onClose={() => setYaml(null)}
+          />
         </>
       )}
     </Box>
