@@ -60,6 +60,7 @@ import {
   useGroups,
   useHostChains,
   useHostForm,
+  useHosts,
   useInherited,
   useProxies,
   useSaveHost,
@@ -75,6 +76,8 @@ import {
   emptyS3Form,
   emptyWebDavForm,
   errorMessage,
+  hasSsh,
+  type HostCard,
   type HostForm,
   type HostProtocol,
   type IpVersion,
@@ -82,6 +85,7 @@ import {
   type Uuid,
   type S3Form,
   type WebDavForm,
+  type WolForm,
 } from "@/ipc/types";
 import * as ipc from "@/ipc/commands";
 import { useQueryClient } from "@tanstack/react-query";
@@ -314,11 +318,17 @@ function HostEditor({
   // The saved host's reachability; hosts without a network that connects
   // directly on the LAN get none.
   const hostReach = useHostReach(hostId ? [hostId] : []).data?.[hostId ?? ""];
+  const vaultHosts = useHosts(vaultId);
   const wake = async () => {
     const mac = (form.macAddress ?? "").trim();
     if (!mac) return;
     try {
-      const n = await ipc.wakeHost(mac, null);
+      // A saved host wakes with its stored settings (maybe through another host).
+      if (hostId) {
+        snackbar.notify(await ipc.hostWake(hostId));
+        return;
+      }
+      const n = await ipc.wakeHost(mac, form.wol?.broadcast ?? null);
       snackbar.notify(
         trn(n, "Sent {count} Wake-on-LAN packet", "Sent {count} Wake-on-LAN packets"),
       );
@@ -727,6 +737,13 @@ function HostEditor({
                 {tr("Wake")}
               </Button>
             </Box>
+            {(form.macAddress ?? "").trim() && (
+              <WolFields
+                value={form.wol ?? null}
+                onChange={(v) => set("wol", v)}
+                hosts={(vaultHosts.data ?? []).filter((h) => h.id !== hostId && hasSsh(h))}
+              />
+            )}
           </SectionCard>
 
           <SectionCard title={tr("General")}>
@@ -1821,5 +1838,77 @@ function ThemeSwatch({ background, ansi }: { background: string; ansi: readonly 
         <Box key={i} sx={{ width: 6, height: 10, borderRadius: "1px", bgcolor: ansi[i] }} />
       ))}
     </Box>
+  );
+}
+
+const NO_WOL: WolForm = { broadcast: null, port: null, viaHostId: null, beforeConnect: false };
+
+/** Wake-on-LAN details under the MAC address: where the packet goes, from where, and when. */
+function WolFields({
+  value,
+  onChange,
+  hosts,
+}: {
+  value: WolForm | null;
+  onChange: (v: WolForm) => void;
+  hosts: HostCard[];
+}) {
+  const w = value ?? NO_WOL;
+  const patch = (p: Partial<WolForm>) => onChange({ ...w, ...p });
+  return (
+    <Stack sx={{ gap: 1.5 }}>
+      <Box sx={{ display: "flex", gap: 1.5 }}>
+        <TextField
+          size="small"
+          label={tr("Broadcast address")}
+          value={w.broadcast ?? ""}
+          onChange={(e) => patch({ broadcast: e.target.value.trim() || null })}
+          placeholder="255.255.255.255"
+          slotProps={{ input: { sx: { fontFamily: monoFontFamily } } }}
+          sx={{ flex: 1 }}
+        />
+        <TextField
+          size="small"
+          label={tr("Port")}
+          value={w.port ?? ""}
+          onChange={(e) => {
+            const n = Number(e.target.value.replace(/\D/g, "").slice(0, 5));
+            patch({ port: n > 0 && n <= 65535 ? n : null });
+          }}
+          placeholder="9"
+          sx={{ width: 110 }}
+        />
+      </Box>
+      <TextField
+        select
+        size="small"
+        label={tr("Send the packet from")}
+        value={w.viaHostId ?? ""}
+        onChange={(e) => patch({ viaHostId: e.target.value || null })}
+        helperText={
+          IS_WEB
+            ? tr("A browser can't send Wake-on-LAN packets: pick a host on the same network.")
+            : tr("Another host sends it over SSH when this one is on a different network.")
+        }
+      >
+        <MenuItem value="">
+          {IS_WEB ? tr("Nothing (can't wake from the browser)") : tr("This device")}
+        </MenuItem>
+        {hosts.map((h) => (
+          <MenuItem key={h.id} value={h.id}>
+            {h.label}
+          </MenuItem>
+        ))}
+      </TextField>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={w.beforeConnect}
+            onChange={(e) => patch({ beforeConnect: e.target.checked })}
+          />
+        }
+        label={tr("Wake before connecting, then wait up to 2 minutes for the host")}
+      />
+    </Stack>
   );
 }
