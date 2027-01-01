@@ -36,9 +36,9 @@ use crate::routes::vaults::{self, Access};
 use crate::state::AppState;
 
 /// Most bytes of one suite 1 key envelope (base64).
-const MAX_ENVELOPE_BYTES: usize = 1024;
+pub(crate) const MAX_ENVELOPE_BYTES: usize = 1024;
 /// Bytes of one suite 2 key envelope (base64 of [`ENVELOPE_V2_LEN`]).
-const ENVELOPE_V2_B64_LEN: usize = ENVELOPE_V2_LEN.div_ceil(3) * 4;
+pub(crate) const ENVELOPE_V2_B64_LEN: usize = ENVELOPE_V2_LEN.div_ceil(3) * 4;
 
 struct Collection {
     id: Uuid,
@@ -112,7 +112,7 @@ fn scope(c: &Collection) -> KeyScope {
     KeyScope::collection(c.vault_id.to_string(), c.id.to_string())
 }
 
-fn parse_entries(values: &[serde_json::Value]) -> ApiResult<Vec<LogEntry>> {
+pub(crate) fn parse_entries(values: &[serde_json::Value]) -> ApiResult<Vec<LogEntry>> {
     values
         .iter()
         .map(|v| {
@@ -125,7 +125,7 @@ fn parse_entries(values: &[serde_json::Value]) -> ApiResult<Vec<LogEntry>> {
         .collect()
 }
 
-fn user_uuid(s: &str) -> ApiResult<Uuid> {
+pub(crate) fn user_uuid(s: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(s).map_err(|_| Error::bad_request("Log names an unknown account"))
 }
 
@@ -383,7 +383,7 @@ fn check_name(name: &str) -> ApiResult<()> {
     Ok(())
 }
 
-fn log_kinds(entries: &[LogEntry]) -> Vec<&'static str> {
+pub(crate) fn log_kinds(entries: &[LogEntry]) -> Vec<&'static str> {
     entries
         .iter()
         .map(|e| match e.body {
