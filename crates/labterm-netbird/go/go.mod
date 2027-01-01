@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/miekg/dns v1.1.74
-	github.com/netbirdio/netbird v0.85.0
+	github.com/netbirdio/netbird v0.86.1
 	github.com/sirupsen/logrus v1.10.2
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
