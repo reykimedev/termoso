@@ -7,6 +7,7 @@ Update a section when that part gains a new way in.
 | --- | --- |
 | Labterm Web | [web/threat-model.md](web/threat-model.md) |
 | `labterm keyd` (automation hosts) | [below](#labterm-keyd) |
+| Planner and vault zone, links and signed runs (planned) | [ONE_PRODUCT.md, Failures and attacks](ONE_PRODUCT.md#12-failures-and-attacks) |
 
 The apps, the sync server and the relay don't have a page here yet. Their design notes are in
 [ARCHITECTURE.md](ARCHITECTURE.md), [CNSA2.md](CNSA2.md) and [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
