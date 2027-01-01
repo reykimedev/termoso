@@ -15,10 +15,13 @@ import type {
   WorkspaceTemplate,
 } from "@/ipc/types";
 import { createStore, useStore } from "@/lib/store";
+import { layoutHostGroupNames } from "./restoreGroups";
 import {
+  ensureTabGroup,
   openLayout,
   openTerminal,
   renameTab,
+  setTabInGroup,
   setTabTemplate,
   tabLayoutTemplate,
   terminalStore,
@@ -100,7 +103,17 @@ export function snapshotTabs(s: TerminalState): SnapshotTab[] {
   for (const tab of s.tabs) {
     const layout = tabLayoutTemplate(tab, s);
     if (layout) {
-      out.push({ name: tab.name, viewMode: tab.viewMode, templateId: tab.templateId, layout });
+      const groups = tab.groupIds.flatMap((id) => {
+        const g = s.tabGroups[id];
+        return g ? [{ name: g.name, color: g.color }] : [];
+      });
+      out.push({
+        name: tab.name,
+        viewMode: tab.viewMode,
+        templateId: tab.templateId,
+        layout,
+        groups,
+      });
     }
   }
   return out;
@@ -176,7 +189,8 @@ export function startWorkspaces() {
   let seen = terminalStore.get();
   terminalStore.subscribe(() => {
     const s = terminalStore.get();
-    if (s.tabs === seen.tabs && s.panes === seen.panes) return;
+    // Tab groups too: a renamed or recoloured group is saved by name and colour.
+    if (s.tabs === seen.tabs && s.panes === seen.panes && s.tabGroups === seen.tabGroups) return;
     seen = s;
     persist();
   });
@@ -357,6 +371,7 @@ export function restorePrevious(unattended = false): number {
   if (!snap) return 0;
   update((s) => ({ ...s, previous: null }));
   let first: string | null = null;
+  const withoutGroups: { tabId: string; layout: LayoutTemplate }[] = [];
   for (const tab of snap.tabs) {
     const id = openLayout(tab.layout, {
       name: tab.name,
@@ -366,8 +381,30 @@ export function restorePrevious(unattended = false): number {
       unattended,
     });
     first ??= id;
+    // Group ids are new on every start; the names (and colours) bring them back.
+    if (tab.groups) {
+      for (const g of tab.groups) setTabInGroup(id, ensureTabGroup(g.name, g.color), true);
+    } else {
+      withoutGroups.push({ tabId: id, layout: tab.layout });
+    }
   }
+  if (withoutGroups.length > 0) void joinHostGroups(withoutGroups);
   return snapshotConnections(snap);
+}
+
+/**
+ * Tabs saved before their groups were kept join their hosts' group and tag
+ * groups, as a connect from the Hosts page would have put them.
+ */
+async function joinHostGroups(tabs: { tabId: string; layout: LayoutTemplate }[]) {
+  const hosts = await ipc.hostsList(null).catch(() => []);
+  const info = new Map(hosts.map((h) => [h.id, h]));
+  for (const { tabId, layout } of tabs) {
+    for (const name of layoutHostGroupNames(layout, info)) {
+      if (!terminalStore.get().tabs.some((t) => t.id === tabId)) break;
+      setTabInGroup(tabId, ensureTabGroup(name), true);
+    }
+  }
 }
 
 export function dismissPrevious() {

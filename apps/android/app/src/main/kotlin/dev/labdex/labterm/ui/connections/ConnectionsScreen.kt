@@ -296,9 +296,9 @@ fun ConnectionsScreen(
                         subtitle = stringResource(R.string.previous_session_subtitle),
                         leading = { IconTile(Icons.Filled.History) },
                         modifier = Modifier.clickable {
-                            val targets = previous!!.targets
+                            val snapshot = previous!!
                             workspaces?.dismissPrevious()
-                            scope.launch { if (shell.openWorkspace(targets) > 0) onOpenTerminal() }
+                            scope.launch { if (shell.restorePrevious(snapshot) > 0) onOpenTerminal() }
                         },
                     )
                     RowDivider()

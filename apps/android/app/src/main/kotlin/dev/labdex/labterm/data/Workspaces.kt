@@ -25,8 +25,15 @@ sealed interface WorkspaceTarget {
 /** A named set of tabs the user saved to reopen together. */
 data class Workspace(val id: String, val name: String, val targets: List<WorkspaceTarget>, val createdAt: Long)
 
-/** The tabs open when the app last ran, offered for restore on the next start. */
-data class LastSession(val savedAt: Long, val targets: List<WorkspaceTarget>)
+/** A tab group by name and colour; ids are new on every start, names match up again. */
+data class SavedTabGroup(val name: String, val color: Long)
+
+/**
+ * The tabs open when the app last ran, offered for restore on the next start. [groups] holds
+ * each target's tab groups, in the same order; null in snapshots from before groups were kept,
+ * whose tabs then join their hosts' group and tag groups.
+ */
+data class LastSession(val savedAt: Long, val targets: List<WorkspaceTarget>, val groups: List<List<SavedTabGroup>>? = null)
 
 /**
  * Named workspaces and the previous-session snapshot, in app-private
@@ -69,14 +76,21 @@ class Workspaces(context: Context) {
      * drops the restore offer (the user is working); an empty list is only
      * written once tabs were open, so a fresh start never wipes the snapshot.
      */
-    fun record(sessions: List<TerminalSession>) {
-        val targets = sessions.filterNot { it.isView }.mapNotNull(::targetOf)
-        if (targets.isNotEmpty()) {
+    fun record(sessions: List<TerminalSession>, tabGroups: Map<String, TabGroup> = emptyMap()) {
+        val kept = sessions.filterNot { it.isView }.mapNotNull { s -> targetOf(s)?.let { s to it } }
+        if (kept.isNotEmpty()) {
             seenOpen = true
             _previous.value = null
         }
         if (!seenOpen) return
-        prefs.edit().putString(PREVIOUS, JSONObject().put("saved_at", System.currentTimeMillis()).put("targets", encodeAll(targets)).toString()).apply()
+        val groups = JSONArray()
+        for ((s, _) in kept) {
+            val arr = JSONArray()
+            s.tabGroupIds.value.mapNotNull { tabGroups[it] }.forEach { arr.put(JSONObject().put("name", it.name).put("color", it.color)) }
+            groups.put(arr)
+        }
+        val o = JSONObject().put("saved_at", System.currentTimeMillis()).put("targets", encodeAll(kept.map { it.second })).put("groups", groups)
+        prefs.edit().putString(PREVIOUS, o.toString()).apply()
     }
 
     fun dismissPrevious() {
@@ -102,9 +116,7 @@ class Workspaces(context: Context) {
     }.getOrDefault(emptyList())
 
     private fun loadPrevious(): LastSession? = runCatching {
-        val o = JSONObject(prefs.getString(PREVIOUS, null) ?: return null)
-        val targets = decodeAll(o.getJSONArray("targets"))
-        if (targets.isEmpty()) null else LastSession(o.optLong("saved_at"), targets)
+        decodePrevious(JSONObject(prefs.getString(PREVIOUS, null) ?: return null))
     }.getOrNull()
 
     private fun encodeAll(targets: List<WorkspaceTarget>): JSONArray {
@@ -119,6 +131,24 @@ class Workspaces(context: Context) {
             .put("username", t.target.username).put("protocol", t.target.protocol)
         is WorkspaceTarget.Local -> JSONObject().put("kind", "local").put("argv", JSONArray(t.shell.argv)).put("home", t.shell.home)
             .put("env", JSONArray(t.shell.env)).put("title", t.title)
+    }
+
+    /** Targets that no longer decode are dropped together with their groups. */
+    private fun decodePrevious(o: JSONObject): LastSession? {
+        val arr = o.getJSONArray("targets")
+        val groupsArr = o.optJSONArray("groups")?.takeIf { it.length() == arr.length() }
+        val targets = ArrayList<WorkspaceTarget>()
+        val groups = ArrayList<List<SavedTabGroup>>()
+        for (i in 0 until arr.length()) {
+            val t = runCatching { decode(arr.getJSONObject(i)) }.getOrNull() ?: continue
+            targets += t
+            groups += groupsArr?.optJSONArray(i)?.let { g ->
+                (0 until g.length()).mapNotNull { j ->
+                    g.optJSONObject(j)?.let { SavedTabGroup(it.optString("name"), it.optLong("color")) }?.takeIf { it.name.isNotBlank() }
+                }
+            }.orEmpty()
+        }
+        return if (targets.isEmpty()) null else LastSession(o.optLong("saved_at"), targets, groups.takeIf { groupsArr != null })
     }
 
     private fun decodeAll(arr: JSONArray): List<WorkspaceTarget> =
