@@ -20,7 +20,8 @@
 //! format change, and pass what they read through [`PasswordKdfParams::check`].
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use sha2::Sha512;
+// pbkdf2 0.13 needs sha2 0.11 (digest 0.11); the rest of the crate is still on 0.10.
+use pbkdf2::sha2::Sha512;
 use zeroize::Zeroizing;
 
 use crate::CryptoError;
