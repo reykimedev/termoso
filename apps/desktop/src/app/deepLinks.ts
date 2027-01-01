@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { bringToFront } from "@/app/tray";
 import { toast } from "@/components/Snackbar";
-import { hostsList, launchFiles, launchLinks } from "@/ipc/commands";
+import { hostsList, launchFiles, launchLinks, vaultDefault } from "@/ipc/commands";
 import { errorMessage } from "@/ipc/types";
 import { connectQuickTarget, matchConnectHost, parseLink, quickLabel } from "@/hosts/links";
 import { openSftpForHost } from "@/sftp/store";
@@ -14,6 +14,7 @@ import {
   goToSettings,
   goToSftp,
   requestCreate,
+  requestNewHost,
   requestOpenFile,
 } from "@/app/navigation";
 import { tr } from "@/i18n";
@@ -107,6 +108,23 @@ async function openConnect(link: Extract<ReturnType<typeof parseLink>, { kind: "
   const host = matchConnectHost(link, hosts);
   if (host) {
     openTerminal({ kind: "host", host_id: host.id, vault_id: host.vaultId });
+    return;
+  }
+  if (link.from === "labdex") {
+    // A link from a web page never connects to a host Labterm doesn't know: the person checks
+    // and saves it first, and the first connection still asks about its host key.
+    const vault = await vaultDefault().catch(() => null);
+    if (!vault) {
+      toast(tr("Unlock a vault to save {name}", { name: link.host }), "warning");
+      return;
+    }
+    requestNewHost({
+      vaultId: vault.id,
+      label: link.host,
+      address: link.address ?? link.host,
+      transportId: null,
+    });
+    toast(tr("{name} isn't saved in Labterm yet. Check it and save.", { name: link.host }), "info");
     return;
   }
   const target = connectQuickTarget(link);

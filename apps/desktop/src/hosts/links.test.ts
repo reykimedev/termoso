@@ -264,6 +264,34 @@ describe("connect and sftp links (command line)", () => {
     expect(parseLink("labterm://connect").kind).toBe("unsupported");
   });
 
+  it("parses Labdex's address and from on labterm://connect", () => {
+    expect(
+      parseLink("labterm://connect?host=srv-web-01&address=192.0.2.10&port=22&from=labdex"),
+    ).toEqual({
+      kind: "connect",
+      host: "srv-web-01",
+      username: null,
+      port: 22,
+      protocol: null,
+      address: "192.0.2.10",
+      from: "labdex",
+    });
+    const other = parseLink("labterm://connect?host=x&from=elsewhere");
+    expect(other.kind === "connect" && other.from).toBe(undefined);
+  });
+
+  it("matches a Labdex link by name, then by its address", () => {
+    const byName = parseLink("labterm://connect?host=prod%20web&address=192.0.2.99&from=labdex");
+    if (byName.kind !== "connect") throw new Error("connect");
+    expect(matchConnectHost(byName, [prod])).toBe(prod);
+    const byAddress = parseLink("labterm://connect?host=srv-web-01&address=10.0.1.12&from=labdex");
+    if (byAddress.kind !== "connect") throw new Error("connect");
+    expect(matchConnectHost(byAddress, [prod])).toBe(prod);
+    const none = parseLink("labterm://connect?host=srv-web-02&address=192.0.2.20&from=labdex");
+    if (none.kind !== "connect") throw new Error("connect");
+    expect(matchConnectHost(none, [prod])).toBeNull();
+  });
+
   it("parses labterm://sftp with and without a host", () => {
     expect(parseLink("labterm://sftp?host=prod-web")).toEqual({
       kind: "action",
