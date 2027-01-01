@@ -26,7 +26,8 @@ import {
 } from "@/ipc/types";
 import { tr } from "@/i18n";
 import { copyText } from "@/terminal/store";
-import { TableView } from "./DashboardView";
+import { TableView } from "./TableView";
+import { parseObject } from "./tableFilter";
 
 const kindKey = (k: KubeKind) => `${k.name}.${k.group}/${k.version}`;
 const groupLabel = (g: string) => g || tr("Core");
@@ -50,9 +51,40 @@ const COMMON = [
   "resourcequotas",
   "limitranges",
 ];
+const builtin = (kind: string, name: string, group = "", namespaced = true): KubeKind => ({
+  group,
+  version: "v1",
+  kind,
+  name,
+  namespaced,
+  short_names: [],
+});
+
+/** Kinds the overview links to, as in labterm_dash::resources::builtin_kind. */
+const BUILTIN = [
+  builtin("Pod", "pods"),
+  builtin("Node", "nodes", "", false),
+  builtin("Namespace", "namespaces", "", false),
+  builtin("Service", "services"),
+  builtin("PersistentVolumeClaim", "persistentvolumeclaims"),
+  builtin("Deployment", "deployments", "apps"),
+  builtin("StatefulSet", "statefulsets", "apps"),
+  builtin("DaemonSet", "daemonsets", "apps"),
+  builtin("ReplicaSet", "replicasets", "apps"),
+  builtin("Job", "jobs", "batch"),
+  builtin("CronJob", "cronjobs", "batch"),
+];
+
+/** What the YAML drawer needs for an overview object (`Pod/app/web-1`), if its kind is known. */
+export function openOf(object: string): Open | null {
+  const { kind, namespace, name } = parseObject(object);
+  const k = BUILTIN.find((b) => b.kind === kind);
+  return k ? { kind: k, namespace, name } : null;
+}
+
 const commonId = (k: KubeKind) => (k.group ? `${k.name}.${k.group}` : k.name);
 
-interface Open {
+export interface Open {
   kind: KubeKind;
   namespace: string | null;
   name: string;
@@ -260,7 +292,7 @@ export function ResourcesView({
 }
 
 /** YAML of one object. Secret values stay hidden until "Show values". */
-function ObjectDrawer({
+export function ObjectDrawer({
   paneId,
   clusterId,
   open,
