@@ -247,6 +247,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             value: active.len().to_string(),
             detail: Some(format!("{} in the inventory", hosts.len())),
             state: State::Ok,
+            ..Default::default()
         });
         cards.push(Card {
             id: "down".into(),
@@ -254,6 +255,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             value: down.to_string(),
             detail: Some(format!("{up} up, {} unknown", active.len() - up - down)),
             state: if down > 0 { State::Failing } else { State::Ok },
+            ..Default::default()
         });
 
         let mut rows: Vec<Row> = hosts
@@ -280,6 +282,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
                         Cell::text(h.function.as_deref().unwrap_or("")),
                     ],
                     details,
+                    ..Default::default()
                 }
             })
             .collect();
@@ -298,6 +301,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             ],
             rows,
             filter: Some("zone".into()),
+            ..Default::default()
         });
     }
 
@@ -310,6 +314,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             value: drift.to_string(),
             detail: Some(format!("{} checks", items.len())),
             state: if drift > 0 { State::Warning } else { State::Ok },
+            ..Default::default()
         });
         cards.push(Card {
             id: "failed".into(),
@@ -323,6 +328,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             } else {
                 State::Ok
             },
+            ..Default::default()
         });
         let unscheduled = items.iter().filter(|i| i.schedule_minutes == 0).count();
         if unscheduled > 0 {
@@ -365,6 +371,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
                         age_cell(i.checked_at.as_deref(), now),
                     ],
                     details,
+                    ..Default::default()
                 }
             })
             .collect();
@@ -383,6 +390,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             ],
             rows,
             filter: Some("site".into()),
+            ..Default::default()
         });
     }
 
@@ -397,6 +405,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
         cards,
         tables,
         notes,
+        ..Default::default()
     }
 }
 
