@@ -62,6 +62,7 @@ fn kind_label(kind: &str) -> &str {
         "project" => "projects",
         "web_link" => "web links",
         "secret" => "secrets",
+        "labdex" => "Labdex sources",
         other => other,
     }
 }
