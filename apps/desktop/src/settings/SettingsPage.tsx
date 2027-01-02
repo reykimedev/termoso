@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   Box,
   Button,
@@ -62,6 +62,7 @@ import { KeyboardPage } from "./KeyboardPage";
 import { SecurityPage } from "./SecurityPage";
 import { SftpPage } from "./SftpPage";
 import { TriggersCard } from "./TriggersCard";
+import { LocalProfilesCard } from "./LocalProfilesCard";
 import { TeamPage } from "@/team/TeamPage";
 import { VaultsPage } from "@/team/VaultsPage";
 import { IS_MAC } from "@/lib/platform";
@@ -880,6 +881,7 @@ function Terminal({ s, update }: SectionProps) {
           }
         />
         <SettingRow
+          last
           label={tr("Terminal type")}
           hint={tr(
             "Sent as TERM to the remote side and to the local shell. Takes effect for new sessions.",
@@ -899,8 +901,9 @@ function Terminal({ s, update }: SectionProps) {
             </TextField>
           }
         />
-        <LocalShellRow value={s.localShell} onChange={(v) => update({ localShell: v })} />
       </SectionCard>
+
+      <LocalProfilesCard update={update} />
 
       <TriggersCard s={s} update={update} />
       <SectionCard title={tr("Behaviour")}>
@@ -1029,77 +1032,6 @@ function Terminal({ s, update }: SectionProps) {
         />
       </SectionCard>
     </>
-  );
-}
-
-const CUSTOM_SHELL = "\u0000custom";
-
-/** Shells found on this machine plus a free-form path with arguments. */
-function LocalShellRow({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const shells = useQuery({
-    queryKey: ["localShells"],
-    queryFn: ipc.localShells,
-    staleTime: 60_000,
-  });
-  const found = shells.data ?? [];
-  const listed = value === "" || found.includes(value);
-  const [custom, setCustom] = useState(!listed);
-  const [draft, setDraft] = useState(listed ? "" : value);
-  const selectValue = custom || !listed ? CUSTOM_SHELL : value;
-  const commit = () => {
-    const next = draft.trim();
-    if (next !== value) onChange(next);
-  };
-  return (
-    <SettingRow
-      label={tr("Local terminal shell")}
-      hint={tr(
-        'Program started by Local Terminal, optionally with arguments. Default is your login shell (or PowerShell on Windows). Quote a path that contains spaces: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo.',
-      )}
-      last
-      control={
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-end" }}>
-          <TextField
-            select
-            value={selectValue}
-            onChange={(e) => {
-              if (e.target.value === CUSTOM_SHELL) {
-                setCustom(true);
-                setDraft(listed ? "" : value);
-                return;
-              }
-              setCustom(false);
-              onChange(e.target.value);
-            }}
-            sx={{ width: 280 }}
-          >
-            <MenuItem value="">{tr("Default shell")}</MenuItem>
-            {found.map((sh) => (
-              <MenuItem key={sh} value={sh} sx={{ fontFamily: "monospace", fontSize: 13 }}>
-                {sh}
-              </MenuItem>
-            ))}
-            <MenuItem value={CUSTOM_SHELL}>{tr("Custom command…")}</MenuItem>
-          </TextField>
-          {(custom || !listed) && (
-            <TextField
-              value={draft}
-              placeholder="/usr/bin/fish --login"
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={commit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  commit();
-                }
-              }}
-              sx={{ width: 280 }}
-              slotProps={{ htmlInput: { spellCheck: false } }}
-            />
-          )}
-        </Box>
-      }
-    />
   );
 }
 

@@ -9,6 +9,7 @@ import { openSftpForHost } from "@/sftp/store";
 import { handleSsoLink } from "@/account/sso";
 import { isSsoLink, parseSsoLink } from "@/account/ssoLink";
 import { openTerminal } from "@/terminal/store";
+import { findLocalProfile, loadLocalProfiles, openLocalProfile } from "@/terminal/localProfiles";
 import {
   goToSection,
   goToSettings,
@@ -17,6 +18,22 @@ import {
   requestOpenFile,
 } from "@/app/navigation";
 import { tr } from "@/i18n";
+
+/** `labterm local --profile <name>`: that profile, else the default one with a notice. */
+async function openLocalByName(name: string | null) {
+  if (!name) {
+    openLocalProfile(null);
+    return;
+  }
+  try {
+    const found = findLocalProfile(await loadLocalProfiles(), name);
+    if (!found)
+      toast(tr("No shell profile named “{name}”, opened the default", { name }), "warning");
+    openLocalProfile(found?.id ?? null);
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  }
+}
 
 /** URLs already handled — the launch batch can be reported twice on some platforms. */
 const seen = new Set<string>();
@@ -47,7 +64,7 @@ async function openLink(url: string) {
   void bringToFront();
   if (link.kind === "action") {
     if (link.action === "new") requestCreate("host");
-    else if (link.action === "local") openTerminal({ kind: "local" });
+    else if (link.action === "local") await openLocalByName(link.profile ?? null);
     else if (link.host) await openSftpByName(link.host);
     else goToSftp();
     return;

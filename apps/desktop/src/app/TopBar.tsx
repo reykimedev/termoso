@@ -19,7 +19,6 @@ import HorizontalSplitRoundedIcon from "@mui/icons-material/HorizontalSplitRound
 import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import FolderCopyRoundedIcon from "@mui/icons-material/FolderCopyRounded";
-import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
 import ViewSidebarRoundedIcon from "@mui/icons-material/ViewSidebarRounded";
@@ -117,6 +116,8 @@ import { withHint } from "./shortcuts";
 import { useEffect, useState } from "react";
 import { tr, trn } from "@/i18n";
 import { AdminChip, isAdminTarget } from "@/components/AdminChip";
+import { LocalTabIcon, useProfileOf } from "@/terminal/localProfiles";
+import { LocalProfileMenuButton } from "@/terminal/LocalProfileMenu";
 
 /**
  * Persistent top strip, doubling as the window title bar (the native frame is
@@ -268,6 +269,10 @@ export function TopBar() {
             label={tr("Serial")}
           />
         )}
+        {/* Shell profile menu (▾); `order` draws it after the + button that follows. */}
+        <Box sx={{ alignSelf: "center", mr: 0.5, order: 1 }}>
+          <LocalProfileMenuButton />
+        </Box>
         <Box
           ref={mountNewWorkspaceDrop}
           sx={{
@@ -448,6 +453,7 @@ export function TerminalTopTab({
   const title = useTerminal((s) => tabTitle(tab, s));
   const tabs = useTerminal((s) => s.tabs);
   const hosts = useHosts(null);
+  const profile = useProfileOf(pane?.target);
   const snackbar = useSnackbar();
   const templateName = useWorkspaces(
     (s) => s.templates.find((t) => t.id === tab.templateId)?.name ?? null,
@@ -740,7 +746,7 @@ export function TerminalTopTab({
           workspace ? (
             <GridViewRoundedIcon sx={{ fontSize: 16 }} />
           ) : pane.protocol === "local" ? (
-            <TerminalRoundedIcon sx={{ fontSize: 16 }} />
+            <LocalTabIcon profile={profile} />
           ) : hostTile ? (
             <HostAvatar host={hostTile} size={18} sx={{ borderRadius: "5px" }} />
           ) : (

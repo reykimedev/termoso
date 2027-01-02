@@ -3,6 +3,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  LocalProfiles,
   ClaudeSession,
   ProjectCard,
   ProjectForm,
@@ -358,7 +359,9 @@ export const tagsMerge = (sources: Uuid[], target: Uuid) =>
   invoke<TagInfo>("tags_merge", { sources, target });
 
 export const serialPorts = () => invoke<SerialPortInfo[]>("serial_ports");
-export const localShells = () => invoke<string[]>("local_shells");
+/** Local shell profiles; `refresh` scans this machine again (new WSL distros). */
+export const localProfiles = (refresh = false) =>
+  invoke<LocalProfiles>("local_profiles", { refresh });
 
 /** Register `labterm://` / `ssh://` / `telnet://` handlers for this user; returns the schemes now registered. */
 export const deepLinksRegister = () => invoke<string[]>("deep_links_register");

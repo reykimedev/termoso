@@ -18,7 +18,7 @@ pub fn help() -> String {
     let mut s = String::new();
     let _ = writeln!(s, "Labterm {}", env!("CARGO_PKG_VERSION"));
     s.push_str(
-        "\nUsage:\n  labterm                          open the app\n  labterm ssh [user@]host[:port]   connect over SSH (saved host by label, or ad hoc)\n  labterm ssh -l user -p port host same, OpenSSH-style flags\n  labterm telnet host[:port]       connect over Telnet\n  labterm sftp <host>              open the SFTP browser on a saved host\n  labterm open <host>              open a saved host (label, address or labterm://host/<id>)\n  labterm local                    open a local terminal\n  labterm new                      new host dialog\n  labterm <file>…                  import a key / theme / ssh_config\n  labterm <ssh:// | telnet:// | labterm:// link>\n\nOptions:\n  -h, --help       show this help\n  -V, --version    print the version\n\nIf Labterm is already running, the command is handed to that window.\n",
+        "\nUsage:\n  labterm                          open the app\n  labterm ssh [user@]host[:port]   connect over SSH (saved host by label, or ad hoc)\n  labterm ssh -l user -p port host same, OpenSSH-style flags\n  labterm telnet host[:port]       connect over Telnet\n  labterm sftp <host>              open the SFTP browser on a saved host\n  labterm open <host>              open a saved host (label, address or labterm://host/<id>)\n  labterm local [--profile NAME]   open a local terminal (default or named shell profile)\n  labterm new                      new host dialog\n  labterm <file>…                  import a key / theme / ssh_config\n  labterm <ssh:// | telnet:// | labterm:// link>\n\nOptions:\n  -h, --help       show this help\n  -V, --version    print the version\n\nIf Labterm is already running, the command is handed to that window.\n",
     );
     s
 }
@@ -53,7 +53,7 @@ fn parse(args: &[String]) -> Option<String> {
     let (cmd, rest) = args.split_first()?;
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     match cmd.as_str() {
-        "local" => Some("labterm://local".into()),
+        "local" => local_link(&rest),
         "new" => Some("labterm://new".into()),
         "ssh" | "telnet" | "open" => connect_link(cmd, &rest),
         "sftp" => {
@@ -65,6 +65,25 @@ fn parse(args: &[String]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// `local`, `local --profile NAME` or `local NAME`: a local terminal with that
+/// shell profile (matched by name or id in the app).
+fn local_link(rest: &[&str]) -> Option<String> {
+    let profile = match rest {
+        [] => return Some("labterm://local".into()),
+        ["--profile", name] => *name,
+        [name] if !name.starts_with('-') => *name,
+        [flag] if flag.starts_with("--profile=") => &flag["--profile=".len()..],
+        _ => return None,
+    };
+    if profile.trim().is_empty() {
+        return None;
+    }
+    Some(format!(
+        "labterm://local?{}",
+        query(&[("profile", profile)])
+    ))
 }
 
 /// `ssh [-p PORT] [-l USER] TARGET`, `telnet TARGET`, `open TARGET`. A full
@@ -188,6 +207,17 @@ mod tests {
         );
         assert_eq!(links(&["sftp"]), ["labterm://sftp"]);
         assert_eq!(links(&["local"]), ["labterm://local"]);
+        assert_eq!(
+            links(&["local", "--profile", "Ubuntu 24.04"]),
+            ["labterm://local?profile=Ubuntu+24.04"]
+        );
+        assert_eq!(
+            links(&["local", "--profile=PowerShell"]),
+            ["labterm://local?profile=PowerShell"]
+        );
+        assert_eq!(links(&["local", "cmd"]), ["labterm://local?profile=cmd"]);
+        assert!(links(&["local", "--profile"]).is_empty());
+        assert!(links(&["local", "--nope"]).is_empty());
         assert_eq!(links(&["new"]), ["labterm://new"]);
     }
 

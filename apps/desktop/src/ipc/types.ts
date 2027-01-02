@@ -152,8 +152,15 @@ export interface Settings {
   termType: TermType;
   autoReconnect: boolean;
   keywordHighlight: boolean;
-  /** Program (+ args) for local terminals; empty = login shell. */
+  /**
+   * Before shell profiles: one program (+ args) for every local terminal. When
+   * set it shows up as a custom profile; saving the profiles clears it.
+   */
   localShell: string;
+  /** Local shell profiles in menu order, per device (see `LocalProfile`). */
+  localProfiles: LocalProfile[];
+  /** Profile Ctrl+L / "New local terminal" opens; empty = the first visible one. */
+  defaultLocalProfile: string;
   keepAliveSeconds: number;
   /** Probe the OS after the first successful connection to pick the host icon. */
   detectOs: boolean;
@@ -2661,7 +2668,8 @@ export type OpenTarget =
       /** `ssh` (default) or `telnet`. */
       protocol?: "ssh" | "telnet" | null;
     }
-  | { kind: "local" }
+  /** A shell on this machine from a local shell profile; none = the default profile. */
+  | { kind: "local"; profile?: string | null }
   /** Someone else's terminal, from a `labterm://join/…` multiplayer link. */
   | { kind: "live"; link: string }
   /** A web link item (`item_id`), or a host's own link, in a browser tab. */
@@ -4352,4 +4360,33 @@ export interface ProjectSessions {
   /** `null` = Claude Code is not installed on the host. */
   claude: string | null;
   sessions: ClaudeSession[];
+}
+
+/**
+ * A way to start a local shell (Command Prompt, PowerShell, a WSL distro, …).
+ * Detected profiles are found on this machine; their command is fixed and they
+ * can be hidden but not deleted. Custom profiles are the user's own.
+ */
+export interface LocalProfile {
+  /** `detected:<what>` or a UUID. */
+  id: string;
+  name: string;
+  /** Program and arguments; quote a path with spaces. */
+  command: string;
+  /** Starting directory (`~`, `%USERPROFILE%` and `$HOME` work); empty = home. */
+  cwd: string;
+  /** `KEY=value` lines added to the environment. */
+  env: string[];
+  icon: string | null;
+  color: string | null;
+  hidden: boolean;
+  detected: boolean;
+  /** What the automatic icon is picked from (`windows`, `ubuntu`, …). */
+  osHint: string | null;
+}
+
+/** Every local shell profile in menu order, and the default one's id. */
+export interface LocalProfiles {
+  profiles: LocalProfile[];
+  defaultId: string;
 }

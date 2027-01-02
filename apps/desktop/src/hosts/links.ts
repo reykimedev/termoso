@@ -171,8 +171,11 @@ export type QuickAction = "new" | "local" | "sftp";
 
 export type LinkTarget =
   | { kind: "host"; hostId: Uuid }
-  /** `labterm://sftp?host=<label or address>` opens the SFTP browser on that saved host. */
-  | { kind: "action"; action: QuickAction; host?: string }
+  /**
+   * `labterm://sftp?host=<label or address>` opens the SFTP browser on that saved host;
+   * `labterm://local?profile=<name or id>` a local terminal with that shell profile.
+   */
+  | { kind: "action"; action: QuickAction; host?: string; profile?: string }
   /**
    * `labterm://connect?host=…&user=…&port=…&protocol=ssh|telnet` — what the
    * command line (`labterm ssh deploy@edge`) asks for: a saved host by label or
@@ -205,10 +208,12 @@ export function parseLink(url: string): LinkTarget {
   const a = /^labterm:\/\/(new|local|sftp)\/?(?:\?([^#]*))?(?:#.*)?$/i.exec(s);
   if (a?.[1]) {
     const action = a[1].toLowerCase() as QuickAction;
-    const host = new URLSearchParams(a[2] ?? "").get("host")?.trim();
-    return action === "sftp" && host
-      ? { kind: "action", action, host }
-      : { kind: "action", action };
+    const query = new URLSearchParams(a[2] ?? "");
+    const host = query.get("host")?.trim();
+    const profile = query.get("profile")?.trim();
+    if (action === "sftp" && host) return { kind: "action", action, host };
+    if (action === "local" && profile) return { kind: "action", action, profile };
+    return { kind: "action", action };
   }
   const c = /^labterm:\/\/connect\/?(?:\?([^#]*))?(?:#.*)?$/i.exec(s);
   if (c) {

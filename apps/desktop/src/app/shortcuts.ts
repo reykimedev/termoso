@@ -101,6 +101,17 @@ export function vaultDigit(ev: KeyboardEvent): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/**
+ * Ctrl+Shift+1 … 9 (⌘⇧ on macOS) open local shell profile 1 … 9 in menu order,
+ * like Windows Terminal; not rebindable.
+ */
+export function profileDigit(ev: KeyboardEvent): number | null {
+  if (shortcutsStore.get().recording) return null;
+  if (!primaryKey(ev) || secondaryKey(ev) || !ev.shiftKey || ev.altKey) return null;
+  const m = /^Digit([1-9])$/.exec(ev.code);
+  return m ? Number(m[1]) : null;
+}
+
 /** Other commands (any state) already using `chord`, excluding `exceptId`. */
 export function conflictsFor(
   chord: string,

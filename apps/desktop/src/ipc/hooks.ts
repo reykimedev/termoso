@@ -113,7 +113,11 @@ export function useSaveSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (s: Settings) => ipc.settingsSet(s),
-    onSuccess: (s) => qc.setQueryData(keys.settings, s),
+    onSuccess: (s) => {
+      qc.setQueryData(keys.settings, s);
+      // Local shell profiles are kept in the settings; menus reload them.
+      void qc.invalidateQueries({ queryKey: ["localProfiles"] });
+    },
   });
 }
 

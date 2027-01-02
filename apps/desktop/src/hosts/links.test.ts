@@ -273,6 +273,17 @@ describe("connect and sftp links (command line)", () => {
     expect(parseLink("labterm://sftp")).toEqual({ kind: "action", action: "sftp" });
   });
 
+  it("parses labterm://local with and without a shell profile", () => {
+    expect(parseLink("labterm://local")).toEqual({ kind: "action", action: "local" });
+    expect(parseLink("labterm://local?profile=Ubuntu%2024.04")).toEqual({
+      kind: "action",
+      action: "local",
+      profile: "Ubuntu 24.04",
+    });
+    // A profile means nothing to the other actions.
+    expect(parseLink("labterm://new?profile=x")).toEqual({ kind: "action", action: "new" });
+  });
+
   it("matches saved hosts by label, then address", () => {
     const link = parseLink("labterm://connect?host=prod%20web");
     expect(link.kind).toBe("connect");
