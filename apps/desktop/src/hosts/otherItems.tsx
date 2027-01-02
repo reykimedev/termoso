@@ -4,25 +4,34 @@ import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
 import HubRoundedIcon from "@mui/icons-material/HubRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import AppsRoundedIcon from "@mui/icons-material/AppsRounded";
+import InventoryRoundedIcon from "@mui/icons-material/InventoryRounded";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as ipc from "@/ipc/commands";
-import type { ClusterCard, GroupNode, Uuid, WebItemCard } from "@/ipc/types";
+import type { ClusterCard, GroupNode, LabdexCard, Uuid, WebItemCard } from "@/ipc/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { toast } from "@/components/Snackbar";
 import { tr } from "@/i18n";
 import { ClusterEditDialog, clustersKey } from "@/dashboard/ClusterEditDialog";
 import { KubeconfigImportDialog } from "@/dashboard/KubeconfigImportDialog";
 import { openCluster } from "@/dashboard/ClustersList";
+import { LabdexEditDialog, labdexKey } from "@/dashboard/LabdexEditDialog";
+import { labdexWay, openLabdex } from "@/dashboard/LabdexList";
 import { openWebItem } from "./open";
 import { WebItemEditDialog, webItemsKey } from "./WebItemEditDialog";
 
 /** Which kinds the Items list shows. */
-export type ItemKind = "all" | "hosts" | "web" | "clusters";
+export type ItemKind = "all" | "hosts" | "web" | "clusters" | "labdex";
+
+/** Kinds whose view hides the hosts-only controls (connect, Team steps). */
+export const notHosts = (k: ItemKind) => k === "web" || k === "clusters" || k === "labdex";
+
+// Labterm Web can't read Labdex yet (no CORS on Labdex's API).
+export const LAB_ITEMS = import.meta.env.VITE_LABTERM_WEB !== "1";
 
 /** A web link or cluster in the Items list, next to the groups and hosts. */
 export interface OtherItem {
   id: Uuid;
-  kind: "web" | "cluster";
+  kind: "web" | "cluster" | "labdex";
   label: string;
   subtitle: string;
   icon: ReactElement;
@@ -51,6 +60,9 @@ export function KindChips({ kind, onChange }: { kind: ItemKind; onChange: (k: It
     { k: "hosts", label: tr("Hosts"), icon: <DnsRoundedIcon /> },
     { k: "web", label: tr("Web links"), icon: <LanguageRoundedIcon /> },
     { k: "clusters", label: tr("Clusters"), icon: <HubRoundedIcon /> },
+    ...(LAB_ITEMS
+      ? [{ k: "labdex" as ItemKind, label: tr("Lab"), icon: <InventoryRoundedIcon /> }]
+      : []),
   ];
   return (
     <Stack direction="row" spacing={0.75} role="radiogroup" aria-label={tr("Show")}>
@@ -104,6 +116,7 @@ export function useOtherItems({
   loading: boolean;
   newWebLink: () => void;
   newCluster: () => void;
+  newLabdex: () => void;
   importKubeconfig: () => void;
   dialogs: ReactNode;
 } {
@@ -116,11 +129,20 @@ export function useOtherItems({
     queryKey: [...clustersKey, vaultId],
     queryFn: () => ipc.clustersList(vaultId),
   });
+  const labdex = useQuery({
+    queryKey: [...labdexKey, vaultId],
+    queryFn: () => ipc.labdexList(vaultId),
+    enabled: LAB_ITEMS,
+  });
+  const [editLabdex, setEditLabdex] = useState<LabdexCard | null | undefined>(undefined);
   const [editLink, setEditLink] = useState<WebItemCard | null | undefined>(undefined);
   const [editCluster, setEditCluster] = useState<ClusterCard | null | undefined>(undefined);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<
-    { kind: "web"; item: WebItemCard } | { kind: "cluster"; item: ClusterCard } | null
+    | { kind: "web"; item: WebItemCard }
+    | { kind: "cluster"; item: ClusterCard }
+    | { kind: "labdex"; item: LabdexCard }
+    | null
   >(null);
 
   const q = query.trim().toLowerCase();
@@ -164,9 +186,38 @@ export function useOtherItems({
         });
       }
     }
+    if (LAB_ITEMS && (kind === "all" || kind === "labdex")) {
+      // Labdex sources have no group or tags yet: they sit at the vault's top level.
+      for (const l of labdex.data ?? []) {
+        if (filtering ? !!scope || tagIds.size > 0 : groupId !== null) continue;
+        if (!matches(q, [l.label, l.url, l.host_label, l.notes])) continue;
+        out.push({
+          id: l.id,
+          kind: "labdex",
+          label: l.label,
+          subtitle: labdexWay(l),
+          icon: <InventoryRoundedIcon />,
+          sortOrder: 0,
+          onOpen: () => openLabdex(l),
+          onEdit: readOnly ? undefined : () => setEditLabdex(l),
+          onDelete: readOnly ? undefined : () => setDeleting({ kind: "labdex", item: l }),
+        });
+      }
+    }
     // Kinds mix: manual order, then name (one shared order with hosts comes in step 3).
     return out.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label));
-  }, [webItems.data, clusters.data, kind, filtering, scope, groupId, tagIds, q, readOnly]);
+  }, [
+    webItems.data,
+    clusters.data,
+    labdex.data,
+    kind,
+    filtering,
+    scope,
+    groupId,
+    tagIds,
+    q,
+    readOnly,
+  ]);
 
   const countIn = useMemo(() => {
     const parent = new Map((groups ?? []).map((g) => [g.id, g.parentId]));
@@ -188,7 +239,10 @@ export function useOtherItems({
   const remove = async () => {
     if (!deleting) return;
     try {
-      if (deleting.kind === "web") {
+      if (deleting.kind === "labdex") {
+        await ipc.labdexDelete(deleting.item.id);
+        await qc.invalidateQueries({ queryKey: labdexKey });
+      } else if (deleting.kind === "web") {
         await ipc.webItemDelete(deleting.item.id);
         await qc.invalidateQueries({ queryKey: webItemsKey });
       } else {
@@ -221,10 +275,26 @@ export function useOtherItems({
           }}
         />
       )}
+      {editLabdex !== undefined && (
+        <LabdexEditDialog
+          open
+          source={editLabdex}
+          onClose={(saved) => {
+            setEditLabdex(undefined);
+            if (saved && !editLabdex) openLabdex(saved);
+          }}
+        />
+      )}
       {importing && <KubeconfigImportDialog open onClose={() => setImporting(false)} />}
       <ConfirmDialog
         open={!!deleting}
-        title={deleting?.kind === "cluster" ? tr("Delete cluster?") : tr("Delete web link?")}
+        title={
+          deleting?.kind === "cluster"
+            ? tr("Delete cluster?")
+            : deleting?.kind === "labdex"
+              ? tr("Delete Labdex source?")
+              : tr("Delete web link?")
+        }
         danger
         confirmLabel={tr("Delete")}
         onCancel={() => setDeleting(null)}
@@ -234,7 +304,11 @@ export function useOtherItems({
           ? tr("{name} is removed from the vault. Nothing changes in the cluster.", {
               name: deleting.item.label,
             })
-          : tr("{name} is removed from the vault.", { name: deleting?.item.label ?? "" })}
+          : deleting?.kind === "labdex"
+            ? tr("{name} is removed from the vault. Nothing changes in Labdex.", {
+                name: deleting.item.label,
+              })
+            : tr("{name} is removed from the vault.", { name: deleting?.item.label ?? "" })}
       </ConfirmDialog>
     </>
   );
@@ -242,9 +316,10 @@ export function useOtherItems({
   return {
     items,
     countIn,
-    loading: webItems.isLoading || clusters.isLoading,
+    loading: webItems.isLoading || clusters.isLoading || (LAB_ITEMS && labdex.isLoading),
     newWebLink: () => setEditLink(null),
     newCluster: () => setEditCluster(null),
+    newLabdex: () => setEditLabdex(null),
     importKubeconfig: () => setImporting(true),
     dialogs,
   };
