@@ -24,6 +24,7 @@ import { DashboardView } from "./DashboardView";
 import { stateColor, stateLabel } from "./TableView";
 import { ObjectDrawer, openOf, ResourcesView, type Open } from "./ResourcesView";
 import { AlertsView, LogsView, PoliciesView } from "./ToolViews";
+import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 type Mode = "overview" | "resources" | "policies" | "alerts" | "logs";
 const IS_WEB = import.meta.env.VITE_LABTERM_WEB === "1";
@@ -266,9 +267,12 @@ export function ClusterPane({ paneId }: { paneId: Uuid }) {
               severity="error"
               sx={{ mb: 2 }}
               action={
-                <Button color="inherit" size="small" onClick={() => void read()}>
-                  {tr("Try again")}
-                </Button>
+                <>
+                  <CopyErrorButton color="inherit" text={error} />
+                  <Button color="inherit" size="small" onClick={() => void read()}>
+                    {tr("Try again")}
+                  </Button>
+                </>
               }
             >
               {error}

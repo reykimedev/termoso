@@ -238,11 +238,22 @@ pub async fn web_open(
         .on_document_title_changed(move |_, title| {
             let _ = title_app.emit(WEB_EVENT, WebEvent::Title { pane_id, title });
         });
+    // WebView2 starts one browser per data folder, with one set of browser
+    // arguments. The tab's proxy is such an argument, so sharing the app's
+    // folder fails with 0x8007139F ("not in the correct state").
+    #[cfg(windows)]
+    let builder = builder.data_directory(win::tab_data_dir(&app, &tabs, pane_id)?);
 
     let r = rect(bounds);
+    #[cfg(windows)]
+    let before = win::containers(&window);
     let webview = match window.add_child(builder, r.position, r.size) {
         Ok(w) => w,
         Err(e) => {
+            // wry leaves the empty window it made for the web view on top
+            // of the pane when WebView2 fails, and it swallows every click.
+            #[cfg(windows)]
+            win::drop_orphans(&window, &before);
             if let Some(c) = conn {
                 c.close().await;
             }
@@ -428,7 +439,13 @@ async fn prepare_host(
 }
 
 async fn close_tab(tab: WebTab) {
+    #[cfg(windows)]
+    let pane = tab.webview.label().strip_prefix("web-").map(str::to_owned);
     let _ = tab.webview.close();
+    #[cfg(windows)]
+    if let Some(pane) = pane {
+        win::remove_tab_data_later(tab.webview.app_handle(), pane);
+    }
     if let Some(c) = tab.conn {
         c.close().await;
     }
@@ -985,4 +1002,128 @@ pub async fn web_find(state: State<'_, AppState>, host_id: Uuid) -> Result<Vec<w
     let address = store.resolve_host(host_id)?.host.data.address;
     let dial = webproxy::host_dialer(&store, host_id).await?;
     Ok(webproxy::find(dial, &address, weblinks::COMMON_PORTS).await)
+}
+
+/// Windows: a WebView2 data folder per tab, and cleaning up after a web
+/// view WebView2 refused.
+#[cfg(windows)]
+mod win {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use tauri::{AppHandle, Manager, Runtime, Window};
+    use uuid::Uuid;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, FindWindowExW, GW_CHILD, GetWindow,
+    };
+    use windows::core::{PCWSTR, w};
+
+    use super::WebTabs;
+    use crate::error::{DesktopError, Result};
+
+    /// Whether this run already cleared the folders earlier runs left.
+    static SWEPT: Mutex<bool> = Mutex::new(false);
+
+    fn base<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+        app.path()
+            .app_local_data_dir()
+            .map(|d| d.join("web-tabs"))
+            .map_err(|e| DesktopError::new("web", e.to_string()))
+    }
+
+    /// The tab's own WebView2 data folder. Pages run in private mode, so it
+    /// only holds the browser's own files; folders of closed tabs that
+    /// couldn't be removed then (the browser still had them open) go on the
+    /// first tab of the next run.
+    pub fn tab_data_dir<R: Runtime>(
+        app: &AppHandle<R>,
+        tabs: &WebTabs,
+        pane_id: Uuid,
+    ) -> Result<PathBuf> {
+        let base = base(app)?;
+        let mut swept = SWEPT.lock().expect("web data sweep poisoned");
+        if !*swept {
+            *swept = true;
+            let open: HashSet<String> = tabs
+                .tabs
+                .lock()
+                .expect("web tabs poisoned")
+                .keys()
+                .map(|id| id.simple().to_string())
+                .collect();
+            if let Ok(dirs) = std::fs::read_dir(&base) {
+                for d in dirs.flatten() {
+                    if !open.contains(&*d.file_name().to_string_lossy()) {
+                        let _ = std::fs::remove_dir_all(d.path());
+                    }
+                }
+            }
+        }
+        Ok(base.join(pane_id.simple().to_string()))
+    }
+
+    /// Remove a closed tab's folder once its browser lets go of it.
+    pub fn remove_tab_data_later<R: Runtime>(app: &AppHandle<R>, pane: String) {
+        let Ok(dir) = base(app).map(|b| b.join(pane)) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_secs(1));
+                if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The web view windows wry made in `window`, as raw handles.
+    pub fn containers<R: Runtime>(window: &Window<R>) -> Vec<isize> {
+        let Ok(parent) = window.hwnd() else {
+            return Vec::new();
+        };
+        let parent = HWND(parent.0 as _);
+        let mut found = Vec::new();
+        let mut after: Option<HWND> = None;
+        // SAFETY: plain window lookups; a handle that went away just ends
+        // the walk.
+        while let Ok(h) =
+            unsafe { FindWindowExW(Some(parent), after, w!("WRY_WEBVIEW"), PCWSTR::null()) }
+        {
+            if h.is_invalid() {
+                break;
+            }
+            found.push(h.0 as isize);
+            after = Some(h);
+        }
+        found
+    }
+
+    /// Destroy the web view windows that appeared since `before` and hold
+    /// no web view: what a failed `add_child` leaves on top of the pane.
+    pub fn drop_orphans<R: Runtime>(window: &Window<R>, before: &[isize]) {
+        let orphans: Vec<isize> = containers(window)
+            .into_iter()
+            .filter(|h| !before.contains(h))
+            // SAFETY: lookup of a window this thread just listed.
+            .filter(|&h| unsafe { GetWindow(HWND(h as _), GW_CHILD) }.is_err())
+            .collect();
+        if orphans.is_empty() {
+            return;
+        }
+        tracing::warn!(
+            count = orphans.len(),
+            "web tab: removing the failed web view's window"
+        );
+        let _ = window.run_on_main_thread(move || {
+            for h in orphans {
+                // SAFETY: the window belongs to this (the UI) thread, which
+                // made it; nothing else holds it.
+                let _ = unsafe { DestroyWindow(HWND(h as _)) };
+            }
+        });
+    }
 }

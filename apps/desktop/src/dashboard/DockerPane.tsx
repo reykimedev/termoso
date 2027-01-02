@@ -10,6 +10,7 @@ import { tr } from "@/i18n";
 import { patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
 import { DashboardView } from "./DashboardView";
 import { stateColor, stateLabel } from "./TableView";
+import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 /** Seconds between reads while the tab is on screen (container stats take a moment). */
 const REFRESH_SECONDS = 15;
@@ -131,9 +132,12 @@ export function DockerPane({ paneId }: { paneId: Uuid }) {
           severity="error"
           sx={{ mb: 2 }}
           action={
-            <Button color="inherit" size="small" onClick={() => void read()}>
-              {tr("Try again")}
-            </Button>
+            <>
+              <CopyErrorButton color="inherit" text={error} />
+              <Button color="inherit" size="small" onClick={() => void read()}>
+                {tr("Try again")}
+              </Button>
+            </>
           }
         >
           {error}
