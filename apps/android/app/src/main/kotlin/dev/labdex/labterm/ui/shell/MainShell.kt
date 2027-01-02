@@ -202,6 +202,9 @@ object Routes {
     const val CLUSTER_NEW = "clusterNew"
     const val WEB_ITEM_EDIT = "webItemEdit?id={id}&group={group}"
     const val CLUSTER_EDIT = "clusterEdit/{id}"
+    const val LABDEX = "labdex/{id}"
+    const val LABDEX_NEW = "labdexNew"
+    const val LABDEX_EDIT = "labdexEdit/{id}"
     const val SFTP_PICK = "sftpPick"
     const val FORWARDING = "forwarding"
     const val PF_WIZARD = "pfWizard"
@@ -247,6 +250,8 @@ object Routes {
     fun project(id: String) = "project/$id"
     fun docker(id: String) = "docker/$id"
     fun clusterEdit(id: String) = "clusterEdit/$id"
+    fun labdex(id: String) = "labdex/$id"
+    fun labdexEdit(id: String) = "labdexEdit/$id"
     fun webItemEdit(id: String?, group: String?) = "webItemEdit?id=${id ?: ""}&group=${group ?: ""}"
     fun pfNew(kind: PfKind, vault: String?, host: String?) =
         "pfNew?kind=${kind.name}" + (vault?.let { "&vault=$it" } ?: "") + (host?.let { "&host=$it" } ?: "")
@@ -1038,6 +1043,8 @@ fun MainShell(
                         onOpenWebItem = ::openWebItem,
                         onEditWebItem = { id, g -> nav.navigate(Routes.webItemEdit(id, g)) },
                         onEditCluster = { nav.navigate(Routes.clusterEdit(it)) },
+                        onOpenLabdex = { nav.navigate(Routes.labdex(it)) { launchSingleTop = true } },
+                        onEditLabdex = { nav.navigate(if (it == null) Routes.LABDEX_NEW else Routes.labdexEdit(it)) },
                         onOpenProject = { nav.navigate(Routes.project(it)) { launchSingleTop = true } },
                     )
                 }
@@ -1048,6 +1055,30 @@ fun MainShell(
                     hostId = entry.arguments?.getString("id") ?: "",
                     onBack = { nav.popBackStack() },
                     onEdit = { nav.navigate(Routes.hostEdit(it)) },
+                )
+            }
+            composable(Routes.LABDEX, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.clusters.LabdexScreen(
+                    shell = shell,
+                    sourceId = entry.arguments?.getString("id") ?: "",
+                    onBack = { nav.popBackStack() },
+                    onEdit = { nav.navigate(Routes.labdexEdit(it)) },
+                )
+            }
+            composable(Routes.LABDEX_NEW) {
+                dev.labdex.labterm.ui.clusters.LabdexEditScreen(
+                    shell = shell,
+                    sourceId = null,
+                    onClose = { nav.popBackStack() },
+                    onSaved = { id -> nav.popBackStack(); nav.navigate(Routes.labdex(id)) },
+                )
+            }
+            composable(Routes.LABDEX_EDIT, arguments = listOf(idArg)) { entry ->
+                dev.labdex.labterm.ui.clusters.LabdexEditScreen(
+                    shell = shell,
+                    sourceId = entry.arguments?.getString("id"),
+                    onClose = { nav.popBackStack() },
+                    onSaved = { nav.popBackStack() },
                 )
             }
             composable(Routes.CLUSTER, arguments = listOf(idArg)) { entry ->

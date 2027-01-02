@@ -175,6 +175,10 @@ fun HostsScreen(
     onEditWebItem: (id: String?, groupId: String?) -> Unit = { _, _ -> },
     onOpenProject: (String) -> Unit = {},
     onEditCluster: (String) -> Unit = {},
+    /** A Labdex source's Lab screen, from the Lab chip. */
+    onOpenLabdex: (String) -> Unit = {},
+    /** Edit a Labdex source, or add one (null). */
+    onEditLabdex: (String?) -> Unit = {},
 ) {
     val vm: HostsViewModel = viewModel(key = "hosts/${groupId ?: "root"}/${tag ?: ""}") {
         HostsViewModel(shell.repo, shell.selectedVaultId, groupId, tag)
@@ -333,6 +337,10 @@ fun HostsScreen(
                             DropdownMenuItem(text = { Text(stringResource(R.string.project_new)) }, onClick = { fabMenu = false; projectEditor = true })
                             HorizontalDivider()
                         }
+                        if (kind == ItemKind.LAB) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.labdex_new)) }, onClick = { fabMenu = false; onEditLabdex(null) })
+                            HorizontalDivider()
+                        }
                         // Every kind is made here, into the open group; then "bring things in from somewhere".
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_host)) }, onClick = { fabMenu = false; onNewHost() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.web_item_new)) }, onClick = { fabMenu = false; onEditWebItem(null, groupId) })
@@ -360,6 +368,14 @@ fun HostsScreen(
                 state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
+                shown == ItemKind.LAB -> dev.labdex.labterm.ui.clusters.LabdexList(
+                    shell = shell,
+                    query = state.query,
+                    padding = padding,
+                    onOpen = onOpenLabdex,
+                    onEdit = { onEditLabdex(it) },
+                    onNew = { onEditLabdex(null) },
+                )
                 shown == ItemKind.PROJECTS -> dev.labdex.labterm.ui.claude.ProjectsList(
                     shell = shell,
                     query = state.query,

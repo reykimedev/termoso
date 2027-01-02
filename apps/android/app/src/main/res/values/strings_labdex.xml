@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Labdex sources and the Lab screen (ui/clusters/Labdex*.kt, docs/DASHBOARDS.md). Own file to keep strings.xml merges quiet. -->
+<resources>
+    <string name="labdex_tab">Lab</string>
+    <string name="labdex_none">No Labdex sources yet</string>
+    <string name="labdex_no_match">No Labdex sources match</string>
+    <string name="labdex_none_hint">Connect your Labdex inventory to see every host, whether it is up, and what has drifted, on one screen. Labterm only reads Labdex.</string>
+    <string name="labdex_new">New Labdex source</string>
+    <string name="labdex_edit">Edit Labdex source</string>
+    <string name="labdex_through">through %1$s</string>
+    <string name="labdex_no_token">No token yet</string>
+    <string name="labdex_delete_title">Delete %1$s?</string>
+    <string name="labdex_delete_text">It is removed from the vault. Nothing changes in Labdex.</string>
+    <string name="labdex_explain">Labterm reads your Labdex inventory read-only: hosts, whether they are up, and drift. Create a read-only API token in Labdex; a token that can change Labdex is refused.</string>
+    <string name="labdex_url">Labdex address</string>
+    <string name="labdex_token">Read-only API token</string>
+    <string name="labdex_reach">Reach it</string>
+    <string name="labdex_direct">Directly from this device</string>
+    <string name="labdex_ca">Pinned CA</string>
+    <string name="labdex_ca_hint">Leave empty when Labdex has a public certificate. For a private CA, paste it here.</string>
+    <string name="labdex_ca_set">A CA is pinned. Paste a new one to replace it.</string>
+    <string name="labdex_ca_removed">The pinned CA will be removed when you save; public CAs are used.</string>
+    <string name="labdex_ca_remove">Remove pinned CA</string>
+    <string name="labdex_reading">Reading Labdex…</string>
+</resources>
