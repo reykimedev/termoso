@@ -193,6 +193,8 @@ pub struct DashCardItem {
     pub value: String,
     pub detail: Option<String>,
     pub state: DashState,
+    /// Table this card counts; a tap opens it.
+    pub table: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -226,6 +228,11 @@ pub struct DashRowItem {
     pub cells: Vec<DashCellItem>,
     /// Shown when the row is opened.
     pub details: Vec<DashDetailItem>,
+    /// Object this row leads to (`Pod/app/web-1`). When `related` names it too, the row is only
+    /// about it (a problem, an event).
+    pub object: Option<String>,
+    /// Objects this row belongs to.
+    pub related: Vec<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -236,6 +243,8 @@ pub struct DashTableItem {
     pub rows: Vec<DashRowItem>,
     /// Column id a picker filters on (`namespace`).
     pub filter: Option<String>,
+    /// Columns worth grouping by; empty = only `filter`.
+    pub groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -245,7 +254,9 @@ pub struct DashboardItem {
     pub state: DashState,
     pub cards: Vec<DashCardItem>,
     pub tables: Vec<DashTableItem>,
-    /// Things that could not be read (no metrics-server, forbidden lists).
+    /// Parts that could not be read and why: what is shown is incomplete.
+    pub warnings: Vec<String>,
+    /// Hints that need no action (no metrics-server).
     pub notes: Vec<String>,
     /// Unix milliseconds of this read.
     pub read_at: i64,
@@ -288,9 +299,12 @@ impl From<Table> for DashTableItem {
                             value: d.value,
                         })
                         .collect(),
+                    object: r.object,
+                    related: r.related,
                 })
                 .collect(),
             filter: t.filter,
+            groups: t.groups,
         }
     }
 }
@@ -333,6 +347,13 @@ impl From<KubeKindItem> for Kind {
             short_names: k.short_names,
         }
     }
+}
+
+/// The kind of an object the overview links to (`Pod`, `Deployment`), for
+/// [`ClusterView::object_yaml`]. `None` for kinds only the resources browser knows.
+#[uniffi::export]
+pub fn kube_builtin_kind(kind: String) -> Option<KubeKindItem> {
+    labterm_dash::resources::builtin_kind(&kind).map(Into::into)
 }
 
 /// A Service that serves Alertmanager or VictoriaLogs.
@@ -403,9 +424,11 @@ impl From<Dashboard> for DashboardItem {
                     value: c.value,
                     detail: c.detail,
                     state: c.state.into(),
+                    table: c.table,
                 })
                 .collect(),
             tables: d.tables.into_iter().map(Into::into).collect(),
+            warnings: d.warnings,
             notes: d.notes,
             read_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1049,6 +1072,7 @@ users:
                 value: "1/2".into(),
                 detail: None,
                 state: State::Warning,
+                table: Some("pods".into()),
             }],
             tables: vec![Table {
                 id: "pods".into(),
@@ -1063,9 +1087,13 @@ users:
                     state: State::Failing,
                     cells: vec![Cell::state("web", State::Failing)],
                     details: vec![Detail::new("IP", "10.42.0.1")],
+                    object: Some("Pod/app/web".into()),
+                    related: vec!["Namespace/app".into()],
                 }],
                 filter: Some("namespace".into()),
+                groups: vec!["name".into()],
             }],
+            warnings: vec!["Could not read events".into()],
             notes: vec![],
         };
         let item = DashboardItem::from(d);
@@ -1075,6 +1103,8 @@ users:
             Some(DashState::Failing)
         );
         assert_eq!(item.tables[0].rows[0].details[0].value, "10.42.0.1");
+        assert_eq!(item.tables[0].rows[0].related, ["Namespace/app"]);
+        assert_eq!(item.warnings.len(), 1);
         assert!(item.read_at > 0);
     }
 }

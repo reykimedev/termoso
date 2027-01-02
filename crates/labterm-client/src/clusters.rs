@@ -789,6 +789,7 @@ mod read {
             let resp = a.get(&r.path, "application/json").await?;
             api::add(&mut snap, r.section, resp.status, &resp.body).map_err(dash)?;
         }
+        snap.check().map_err(dash)?;
         Ok(render(&snap, source, now()))
     }
 

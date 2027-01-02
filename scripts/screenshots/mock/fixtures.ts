@@ -26,6 +26,7 @@ export const settings = {
   copyOnSelect: true,
   pasteOnRightClick: false,
   confirmCloseTab: true,
+  sessionsFullWidth: false,
   confirmPasteMultiline: true,
   autocomplete: true,
   shellIntegration: true,

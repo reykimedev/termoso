@@ -2,6 +2,7 @@
 //! sends them over a TLS connection whose certificate matched the cluster's pinned CA, then hands
 //! each answer to [`add`].
 
+use crate::explain;
 use crate::kube::{Section, Snapshot};
 use crate::kubectl::valid_namespace;
 use crate::{Error, Result};
@@ -94,6 +95,9 @@ pub fn requests(prefix: &str, namespaces: &[String]) -> Result<Vec<Request>> {
         ("/apis/apps/v1", "deployments"),
         ("/apis/apps/v1", "statefulsets"),
         ("/apis/apps/v1", "daemonsets"),
+        ("/apis/batch/v1", "jobs"),
+        ("/apis/batch/v1", "cronjobs"),
+        ("/api/v1", "persistentvolumeclaims"),
     ] {
         for path in scoped(group, resource, "") {
             out.push(Request {
@@ -122,12 +126,12 @@ pub fn requests(prefix: &str, namespaces: &[String]) -> Result<Vec<Request>> {
 }
 
 /// Take one answer. 401 stops the refresh (the credential is wrong); everything else that is
-/// not 200 becomes a note.
+/// not 200 is remembered as a failure of that section.
 pub fn add(snap: &mut Snapshot, section: Section, status: u16, body: &[u8]) -> Result<()> {
     if status == 401 {
-        return Err(Error::Invalid(
-            "the cluster refused the credential (401 Unauthorized)".into(),
-        ));
+        return Err(Error::Invalid(explain::with_hint(
+            "the cluster refused the credential (401 Unauthorized)",
+        )));
     }
     if status == 200 {
         let v: serde_json::Value = serde_json::from_slice(body)
@@ -202,8 +206,8 @@ mod tests {
         assert_eq!(snap.nodes.len(), 1);
         assert!(snap.node_metrics.is_none());
         assert_eq!(
-            snap.notes,
-            vec!["Could not read events: 403 events is forbidden".to_owned()]
+            snap.failures,
+            vec![(Section::Events, "403 events is forbidden".to_owned())]
         );
     }
 }

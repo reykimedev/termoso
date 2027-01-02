@@ -229,6 +229,36 @@ impl Sftp {
         })
     }
 
+    /// Wake-on-LAN through this connection's host: sends the magic packet for `mac` from there
+    /// (`wakeonlan`, else Python), since a browser can't send UDP. The values are checked and the
+    /// command built here, as on the desktop (`labterm_core::wol::remote_command`).
+    #[wasm_bindgen(js_name = wakeOnLan)]
+    pub fn wake_on_lan(
+        &self,
+        mac: String,
+        broadcast: Option<String>,
+        port: Option<u16>,
+    ) -> Promise {
+        run(&self.inner, |i| async move {
+            let broadcast =
+                crate::wol_command::parse_broadcast(broadcast.as_deref()).map_err(err)?;
+            let command = crate::wol_command::remote_command(&mac, broadcast, port).map_err(err)?;
+            let out = crate::agent::exec(&i.handle, &command, 4096, 30)
+                .await
+                .map_err(err)?;
+            if out.timed_out {
+                return Err(err("Sending the Wake-on-LAN packet timed out."));
+            }
+            if out.exit_code.is_some_and(|c| c != 0) {
+                return Err(err(format!(
+                    "Sending the Wake-on-LAN packet failed: {}",
+                    out.stderr.trim()
+                )));
+            }
+            Ok(true)
+        })
+    }
+
     /// Carry out one Agent tool plan (`labterm_agent::Plan` as JSON) on this connection.
     /// Resolves with `{ content, is_error }` for the model; failures are results, not rejections.
     #[wasm_bindgen(js_name = agentRun)]

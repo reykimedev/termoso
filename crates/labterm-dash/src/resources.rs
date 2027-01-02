@@ -35,6 +35,33 @@ pub struct Kind {
     pub short_names: Vec<String>,
 }
 
+/// The API kind of an object the overview links to (`Deployment/app/web`), so a client can show
+/// its YAML without reading every kind first.
+pub fn builtin_kind(kind: &str) -> Option<Kind> {
+    let (group, name, namespaced) = match kind {
+        "Pod" => ("", "pods", true),
+        "Node" => ("", "nodes", false),
+        "Namespace" => ("", "namespaces", false),
+        "Service" => ("", "services", true),
+        "PersistentVolumeClaim" => ("", "persistentvolumeclaims", true),
+        "Deployment" => ("apps", "deployments", true),
+        "StatefulSet" => ("apps", "statefulsets", true),
+        "DaemonSet" => ("apps", "daemonsets", true),
+        "ReplicaSet" => ("apps", "replicasets", true),
+        "Job" => ("batch", "jobs", true),
+        "CronJob" => ("batch", "cronjobs", true),
+        _ => return None,
+    };
+    Some(Kind {
+        group: group.into(),
+        version: "v1".into(),
+        kind: kind.into(),
+        name: name.into(),
+        namespaced,
+        short_names: Vec::new(),
+    })
+}
+
 impl Kind {
     /// `pods`, `certificates.cert-manager.io`: what `kubectl get` takes, and the id clients pass.
     pub fn id(&self) -> String {
@@ -357,6 +384,7 @@ pub fn api_table(
                 state,
                 cells,
                 details: Vec::new(),
+                ..Default::default()
             });
         }
     }
@@ -367,6 +395,7 @@ pub fn api_table(
             columns,
             rows,
             filter: (with_namespace && kind.namespaced).then(|| "namespace".into()),
+            ..Default::default()
         },
         notes,
     ))
@@ -654,6 +683,7 @@ pub fn kubectl_table(kind: &Kind, out: &str) -> Result<Table> {
                 state: row_state(&columns, &cells),
                 cells,
                 details: Vec::new(),
+                ..Default::default()
             });
         }
     }
@@ -668,6 +698,7 @@ pub fn kubectl_table(kind: &Kind, out: &str) -> Result<Table> {
         columns,
         rows,
         filter: kind.namespaced.then(|| "namespace".into()),
+        ..Default::default()
     })
 }
 

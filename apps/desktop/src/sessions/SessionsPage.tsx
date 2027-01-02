@@ -34,7 +34,13 @@ import { keys } from "@/ipc/hooks";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { HostAvatar } from "@/hosts/HostAvatar";
 import { relativeTime } from "@/hosts/HostList";
-import { openGroupView, requestClosePanes, useTerminal, type PaneStatus } from "@/terminal/store";
+import {
+  openGroupView,
+  requestClosePanes,
+  sessionGroupLabel,
+  useTerminal,
+  type PaneStatus,
+} from "@/terminal/store";
 import type { SessionGroup } from "@/terminal/sessionGroups";
 import { useSessionGroups } from "@/terminal/useSessionGroups";
 import { goToPane, openSessions } from "@/terminal/openSessions";
@@ -245,7 +251,8 @@ const GROUP_KIND = {
 function GroupCard({ group }: { group: SessionGroup }) {
   const kind = GROUP_KIND[group.kind];
   const count = group.paneIds.length;
-  const asList = () => openGroupView(group.target, "list");
+  const asList = () =>
+    openGroupView(group.target, "list", sessionGroupLabel(group.kind, group.label));
   return (
     <EntityCard
       dense
@@ -280,7 +287,7 @@ function GroupCard({ group }: { group: SessionGroup }) {
               startIcon={<GridViewRoundedIcon />}
               onClick={(e) => {
                 e.stopPropagation();
-                openGroupView(group.target, "split");
+                openGroupView(group.target, "split", sessionGroupLabel(group.kind, group.label));
               }}
             >
               {tr("Tiles")}
