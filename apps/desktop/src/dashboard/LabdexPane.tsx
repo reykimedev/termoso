@@ -8,7 +8,8 @@ import { errorMessage, type Dashboard, type Uuid } from "@/ipc/types";
 import { SearchField } from "@/components/ui";
 import { tr } from "@/i18n";
 import { patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
-import { DashboardView, stateColor, stateLabel } from "./DashboardView";
+import { DashboardView } from "./DashboardView";
+import { stateColor, stateLabel } from "./TableView";
 
 /** Seconds between reads while the tab is on screen. Labdex itself checks drift on its own schedule. */
 const REFRESH_SECONDS = 30;
