@@ -623,9 +623,16 @@ pub struct Settings {
     /// Colour error / warning / ok / info / debug words and IP / MAC addresses
     /// in terminal output (client-side, foreground only).
     pub keyword_highlight: bool,
-    /// Program for local terminals (`/bin/zsh`, `pwsh.exe`, `wsl.exe -d Ubuntu`);
-    /// empty = the user's login shell.
+    /// Before shell profiles: one program for every local terminal
+    /// (`/bin/zsh`, `wsl.exe -d Ubuntu`). When set, it shows up as a custom
+    /// profile; the UI clears it once the profiles are saved.
     pub local_shell: String,
+    /// Local shell profiles in menu order, detected and custom ones (see
+    /// `labterm_core::local_profiles`). Per device, never synced.
+    pub local_profiles: Vec<labterm_core::local_profiles::LocalProfile>,
+    /// Profile that Ctrl+L and "New local terminal" open; empty or gone =
+    /// the first visible profile.
+    pub default_local_profile: String,
     pub keep_alive_seconds: u32,
     /// Probe a host's OS after the first successful connection to pick its icon.
     pub detect_os: bool,
@@ -749,6 +756,8 @@ impl Default for Settings {
             auto_reconnect: true,
             keyword_highlight: true,
             local_shell: String::new(),
+            local_profiles: Vec::new(),
+            default_local_profile: String::new(),
             keep_alive_seconds: 30,
             detect_os: true,
             post_quantum_kex: true,
@@ -828,6 +837,11 @@ impl Settings {
         }
         if self.local_shell.len() > 512 || self.local_shell.contains(['\0', '\n']) {
             return Err(DesktopError::invalid("localShell is invalid"));
+        }
+        labterm_core::local_profiles::validate(&self.local_profiles)
+            .map_err(DesktopError::invalid)?;
+        if self.default_local_profile.len() > 256 || self.default_local_profile.contains('\0') {
+            return Err(DesktopError::invalid("defaultLocalProfile is invalid"));
         }
         if self.keep_alive_seconds > 3600 {
             return Err(DesktopError::invalid("keepAliveSeconds too large"));

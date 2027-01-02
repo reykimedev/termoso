@@ -69,6 +69,12 @@ import { relativeTime } from "@/hosts/HostList";
 import { sizes } from "@/theme/theme";
 import { goHome, requestCreate } from "./navigation";
 import { tr, trn } from "@/i18n";
+import {
+  LocalProfileGlyph,
+  openLocalProfile,
+  useLocalProfiles,
+  visibleProfiles,
+} from "@/terminal/localProfiles";
 
 const RECENT_MAX = 8;
 
@@ -237,14 +243,8 @@ export function NewTabPage() {
           )}
         </Box>
 
-        <Stack direction="row" spacing={1}>
-          <Button
-            variant="tonal"
-            startIcon={<TerminalRoundedIcon />}
-            onClick={() => openTerminal({ kind: "local" })}
-          >
-            {tr("Local terminal")}
-          </Button>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          <LocalProfileButtons />
           <Button
             variant="text"
             color="inherit"
@@ -260,6 +260,47 @@ export function NewTabPage() {
         <RecentConnections recent={recent} hosts={hosts.data ?? []} pending={history.isPending} />
       </Stack>
     </Box>
+  );
+}
+
+/**
+ * One button per local shell profile (PowerShell, Ubuntu, …), the default
+ * first. Labterm Web has no profiles, so nothing shows there; if the list
+ * fails to load, a plain "Local terminal" opens the default shell.
+ */
+function LocalProfileButtons() {
+  const profiles = useLocalProfiles();
+  if (profiles.error)
+    return (
+      <Button
+        variant="tonal"
+        startIcon={<TerminalRoundedIcon />}
+        onClick={() => openTerminal({ kind: "local" })}
+      >
+        {tr("Local terminal")}
+      </Button>
+    );
+  const visible = visibleProfiles(profiles.data);
+  const defaultId = profiles.data?.defaultId;
+  const ordered = [
+    ...visible.filter((p) => p.id === defaultId),
+    ...visible.filter((p) => p.id !== defaultId),
+  ];
+  return (
+    <>
+      {ordered.map((p, i) => (
+        <Button
+          key={p.id}
+          variant={i === 0 ? "tonal" : "text"}
+          color={i === 0 ? "primary" : "inherit"}
+          startIcon={<LocalProfileGlyph profile={p} />}
+          onClick={() => openLocalProfile(p.id)}
+          title={i === 0 ? tr("Default local shell") : undefined}
+        >
+          {p.name}
+        </Button>
+      ))}
+    </>
   );
 }
 
@@ -492,7 +533,7 @@ function RecentConnections({
         const target: OpenTarget | null = host
           ? { kind: "host", host_id: host.id, vault_id: host.vaultId }
           : it.data.protocol === "local"
-            ? { kind: "local" }
+            ? { kind: "local", profile: null }
             : quickFromHistory(it.data.target, it.data.protocol);
         return { it, host, target };
       }),

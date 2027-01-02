@@ -664,7 +664,8 @@ const commands: Record<string, Handler> = {
   local_list: () => ({ path: "/Downloads", parent: null, entries: [] }),
   local_home: () => "/Downloads",
   local_drives: () => [],
-  local_shells: () => [],
+  // No local shells in a browser: an empty list hides every shell profile menu.
+  local_profiles: () => ({ profiles: [], defaultId: "" }),
   edits_list: () => [],
   serial_ports: () => [],
   file_cache_settings: () => ({ enabled: false, maxMb: 0 }),

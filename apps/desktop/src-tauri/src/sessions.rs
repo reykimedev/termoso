@@ -41,152 +41,13 @@ use labterm_core::ssh::totp::TotpResponder;
 pub const SESSION_EVENT: &str = "session";
 const MAX_PASSWORD_ATTEMPTS: usize = 3;
 
-/// Split the `localShell` setting into argv: a program path plus optional
-/// arguments (`wsl.exe -d Ubuntu`); empty = platform default. A bare path
-/// that exists on disk is taken whole, so `C:\Program Files\...\pwsh.exe`
-/// picked from the list works without quoting; otherwise double quotes group
-/// words and `\"` escapes a quote.
-pub fn local_shell_argv(setting: &str) -> Vec<String> {
-    let setting = setting.trim();
-    if setting.is_empty() {
-        return Vec::new();
-    }
-    if std::path::Path::new(setting).is_file() {
-        return vec![setting.to_string()];
-    }
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quoted = false;
-    let mut has_token = false;
-    let mut chars = setting.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                has_token = true;
-            }
-            '\\' if quoted && chars.peek() == Some(&'"') => {
-                cur.push('"');
-                chars.next();
-            }
-            c if c.is_whitespace() && !quoted => {
-                if has_token {
-                    out.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            c => {
-                cur.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        out.push(cur);
-    }
-    out
-}
-
-/// Shells available for local terminals, login shell first.
-pub fn local_shells() -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |s: String| {
-        if !s.is_empty() && !out.contains(&s) {
-            out.push(s);
-        }
-    };
-    if cfg!(windows) {
-        for name in ["pwsh.exe", "powershell.exe", "cmd.exe"] {
-            if which(name) {
-                push(name.to_string());
-            }
-        }
-        if let Ok(comspec) = std::env::var("COMSPEC") {
-            push(comspec);
-        }
-        for distro in wsl_distros() {
-            push(format!("wsl.exe -d {distro}"));
-        }
-    } else {
-        if let Ok(shell) = std::env::var("SHELL") {
-            push(shell);
-        }
-        if let Ok(list) = std::fs::read_to_string("/etc/shells") {
-            for line in list.lines() {
-                let path = line.trim();
-                if !path.is_empty()
-                    && !path.starts_with('#')
-                    && std::path::Path::new(path).is_file()
-                {
-                    push(path.to_string());
-                }
-            }
-        }
-    }
-    out
-}
-
-fn which(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
-        .unwrap_or(false)
-}
-
-/// Installed WSL distributions (`wsl.exe -l -q`, UTF-16LE output); empty when
-/// WSL is absent.
-fn wsl_distros() -> Vec<String> {
-    if !cfg!(windows) {
-        return Vec::new();
-    }
-    let mut cmd = std::process::Command::new("wsl.exe");
-    cmd.args(["-l", "-q"]);
-    hide_console_window(&mut cmd);
-    let Ok(output) = cmd.output() else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let units: Vec<u16> = output
-        .stdout
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|c| u16::from_le_bytes(*c))
-        .collect();
-    String::from_utf16_lossy(&units)
-        .lines()
-        .map(|l| l.trim_matches(['\r', '\0', ' ']).to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
-}
-
 /// Child processes of a GUI app get their own console on Windows unless
 /// told otherwise, which shows up as a `cmd` window blinking for a frame.
+#[cfg(windows)]
 pub(crate) fn hide_console_window(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
-}
-
-/// Display name of the shell a local terminal runs.
-fn local_shell_name(argv: &[String]) -> Option<String> {
-    match argv.first() {
-        None => labterm_core::pty::default_shell_name(),
-        Some(program) => program
-            .rsplit(['/', '\\'])
-            .next()
-            .map(|n| n.trim_end_matches(".exe"))
-            .filter(|n| !n.is_empty())
-            .map(str::to_string),
-    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 /// What the UI asked to open.
@@ -227,8 +88,12 @@ pub enum OpenTarget {
         #[serde(default)]
         protocol: Option<String>,
     },
-    /// Shell on this machine.
-    Local,
+    /// Shell on this machine, started from a local shell profile (`None` =
+    /// the default profile; a profile that is gone falls back to it too).
+    Local {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
     /// Someone else's terminal, via a multiplayer link.
     Live { link: String },
 }
@@ -990,7 +855,7 @@ fn record_failed_attempt(
         OpenTarget::Serial { path, host_id, .. } => {
             (*host_id, path.clone(), path.clone(), "serial".into())
         }
-        OpenTarget::Local | OpenTarget::Live { .. } => return,
+        OpenTarget::Local { .. } | OpenTarget::Live { .. } => return,
     };
     let row = ConnectionHistory {
         host_id,
@@ -1124,18 +989,31 @@ async fn connect<R: Runtime>(
     let term_type = settings.term_type.as_str();
     match target {
         OpenTarget::Live { link } => crate::multiplayer::join(app, id, link).await,
-        OpenTarget::Local => {
-            let argv = local_shell_argv(&settings.local_shell);
-            let shell = local_shell_name(&argv);
+        OpenTarget::Local { profile } => {
+            let profiles = crate::local_profiles::list(&settings, false);
+            let chosen = labterm_core::local_profiles::resolve(
+                &profiles.profiles,
+                profile.as_deref(),
+                &settings.default_local_profile,
+            );
+            let argv = chosen.map(|p| p.argv()).unwrap_or_default();
+            let shell = labterm_core::local_profiles::shell_name(&argv);
+            let cwd = chosen
+                .map(|p| p.cwd.trim())
+                .filter(|c| !c.is_empty())
+                .map(crate::local_profiles::expand_cwd)
+                .or_else(dirs_home);
+            let mut env = vec![("TERM".to_string(), term_type.to_string())];
+            env.extend(chosen.map(|p| p.env_pairs()).unwrap_or_default());
             let (term, events) = LocalTerminal::spawn(LocalShellOptions {
                 argv,
-                cwd: dirs_home(),
-                env: vec![("TERM".into(), term_type.into())],
+                cwd,
+                env,
                 size,
             })?;
             Ok(Opened {
                 protocol: "local",
-                title: "Local".into(),
+                title: chosen.map_or_else(|| "Local".into(), |p| p.name.clone()),
                 target: "local shell".into(),
                 host_id: None,
                 vault_id: None,
@@ -2535,62 +2413,5 @@ mod tests {
         hold_bytes(&mut buf, b"z");
         assert_eq!(buf.len(), HELD_MAX);
         assert_eq!(buf.last(), Some(&b'z'));
-    }
-
-    #[test]
-    fn local_shell_setting_splits_into_argv_and_names_the_shell() {
-        assert!(local_shell_argv("").is_empty());
-        assert_eq!(local_shell_argv("  /bin/zsh "), ["/bin/zsh"]);
-        assert_eq!(
-            local_shell_argv("wsl.exe -d Ubuntu"),
-            ["wsl.exe", "-d", "Ubuntu"]
-        );
-        assert_eq!(
-            local_shell_name(&local_shell_argv("/usr/bin/fish")).as_deref(),
-            Some("fish")
-        );
-        assert_eq!(
-            local_shell_argv(r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo"#),
-            [r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoLogo"]
-        );
-        assert_eq!(
-            local_shell_name(&local_shell_argv(
-                r#""C:\Program Files\PowerShell\7\pwsh.exe""#
-            ))
-            .as_deref(),
-            Some("pwsh")
-        );
-        assert_eq!(
-            local_shell_argv(r#"sh -c "echo \"hi\"""#),
-            ["sh", "-c", r#"echo "hi""#]
-        );
-    }
-
-    #[test]
-    fn local_shell_existing_path_with_spaces_is_one_program() {
-        let dir = std::env::temp_dir().join(format!("labterm shell {}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("my shell");
-        std::fs::write(&exe, b"").unwrap();
-        let setting = exe.to_string_lossy().into_owned();
-        assert_eq!(local_shell_argv(&setting), std::slice::from_ref(&setting));
-        assert_eq!(
-            local_shell_name(&local_shell_argv(&setting)).as_deref(),
-            Some("my shell")
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn local_shells_lists_the_login_shell_first_without_duplicates() {
-        let shells = local_shells();
-        if let Ok(login) = std::env::var("SHELL")
-            && !cfg!(windows)
-        {
-            assert_eq!(shells.first(), Some(&login));
-        }
-        let mut dedup = shells.clone();
-        dedup.dedup();
-        assert_eq!(dedup, shells);
     }
 }

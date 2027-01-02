@@ -198,7 +198,7 @@ mod tests {
                 layout: LayoutTemplate::Split {
                     direction: "row".into(),
                     ratio: 0.5,
-                    first: Box::new(leaf(OpenTarget::Local)),
+                    first: Box::new(leaf(OpenTarget::Local { profile: None })),
                     second: Box::new(leaf(OpenTarget::Quick {
                         address: "example.org".into(),
                         username: Some("root".into()),
@@ -240,7 +240,7 @@ mod tests {
                 id: Uuid::nil(),
                 name: "   ".into(),
                 view_mode: "split".into(),
-                layout: leaf(OpenTarget::Local),
+                layout: leaf(OpenTarget::Local { profile: None }),
                 created_at: String::new(),
                 updated_at: String::new(),
             }],
@@ -259,8 +259,8 @@ mod tests {
                     layout: LayoutTemplate::Split {
                         direction: "diagonal".into(),
                         ratio: 0.5,
-                        first: Box::new(leaf(OpenTarget::Local)),
-                        second: Box::new(leaf(OpenTarget::Local)),
+                        first: Box::new(leaf(OpenTarget::Local { profile: None })),
+                        second: Box::new(leaf(OpenTarget::Local { profile: None })),
                     },
                 }],
             }),
@@ -273,13 +273,23 @@ mod tests {
         // v1 leaves carry only the target.
         let v1: LayoutTemplate =
             serde_json::from_str(r#"{"kind":"leaf","target":{"kind":"local"}}"#).unwrap();
-        assert_eq!(v1, leaf(OpenTarget::Local));
+        assert_eq!(v1, leaf(OpenTarget::Local { profile: None }));
         // Empty state serializes back to the v1 shape.
         let json = serde_json::to_string(&v1).unwrap();
         assert!(!json.contains("cwd") && !json.contains("command"));
+        assert!(!json.contains("profile"));
+        // A leaf opened from a shell profile keeps it.
+        let ubuntu = leaf(OpenTarget::Local {
+            profile: Some("detected:wsl:Ubuntu".into()),
+        });
+        let json = serde_json::to_string(&ubuntu).unwrap();
+        assert_eq!(
+            serde_json::from_str::<LayoutTemplate>(&json).unwrap(),
+            ubuntu
+        );
 
         let full = LayoutTemplate::Leaf {
-            target: OpenTarget::Local,
+            target: OpenTarget::Local { profile: None },
             cwd: Some("/srv/app".into()),
             command: Some("tail -f log".into()),
         };
@@ -290,13 +300,13 @@ mod tests {
         assert_eq!(back, full);
 
         let too_long = LayoutTemplate::Leaf {
-            target: OpenTarget::Local,
+            target: OpenTarget::Local { profile: None },
             cwd: Some("x".repeat(MAX_SHELL_STATE + 1)),
             command: None,
         };
         assert!(too_long.validate().is_err());
         let nul = LayoutTemplate::Leaf {
-            target: OpenTarget::Local,
+            target: OpenTarget::Local { profile: None },
             cwd: None,
             command: Some("ls\0rm".into()),
         };

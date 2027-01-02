@@ -9,6 +9,7 @@ import { PaneSlot } from "./PaneHost";
 import { TerminalSidePanel } from "./TerminalSidePanel";
 import { closePane, focusPane, setActivePane, useTerminal } from "./store";
 import { HostAvatar } from "@/hosts/HostAvatar";
+import { LocalProfileAvatar, useProfileOf } from "./localProfiles";
 import { ActionMenu, IconTile } from "@/components/ui";
 import { usePaneMoveActions } from "./paneMoveMenu";
 import { useHosts } from "@/ipc/hooks";
@@ -90,6 +91,7 @@ function SessionList({ paneIds, activePaneId }: { paneIds: Uuid[]; activePaneId:
 function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
   const pane = useTerminal((s) => s.panes[paneId]);
   const hosts = useHosts(null);
+  const profile = useProfileOf(pane?.target);
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
   const move = usePaneMoveActions(paneId);
   if (!pane) return null;
@@ -128,6 +130,8 @@ function SessionRow({ paneId, active }: { paneId: Uuid; active: boolean }) {
     >
       {host ? (
         <HostAvatar host={host} size={28} />
+      ) : pane.protocol === "local" && profile ? (
+        <LocalProfileAvatar profile={profile} size={28} />
       ) : (
         <IconTile size={28}>
           {pane.protocol === "local" ? (

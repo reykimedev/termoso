@@ -392,16 +392,6 @@ pub async fn serial_ports() -> Result<Vec<labterm_core::serial::PortInfo>> {
         .map_err(|e| DesktopError::new("internal", e.to_string()))
 }
 
-/// Shells installed on this machine for the "Local terminal" setting: the
-/// login shell first, then `/etc/shells` (Unix) or PowerShell / cmd / WSL
-/// distributions (Windows). Enumeration is local only.
-#[tauri::command]
-pub async fn local_shells() -> Result<Vec<String>> {
-    tokio::task::spawn_blocking(sessions::local_shells)
-        .await
-        .map_err(|e| DesktopError::new("internal", e.to_string()))
-}
-
 #[tauri::command]
 pub async fn host_inherited(
     state: State<'_, AppState>,

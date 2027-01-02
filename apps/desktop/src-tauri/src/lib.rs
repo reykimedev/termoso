@@ -24,6 +24,7 @@ mod host_keys;
 mod import;
 #[cfg(target_os = "linux")]
 mod linux_graphics;
+mod local_profiles;
 mod logs;
 mod mosh;
 mod multiplayer;
@@ -207,7 +208,7 @@ pub fn run() {
             commands::host_duplicate,
             commands::hosts_move,
             commands::serial_ports,
-            commands::local_shells,
+            local_profiles::local_profiles,
             commands::hosts_copy_to_vault,
             commands::vault_transfer,
             commands::vault_transfer_plan,

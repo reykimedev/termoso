@@ -24,6 +24,12 @@ import { Keys } from "./Keys";
 import { bindingsOf, useShortcuts } from "./shortcuts";
 import { closePalette, usePalette, type PaletteMode } from "./commands";
 import { tr, msg } from "@/i18n";
+import {
+  LocalProfileGlyph,
+  openLocalProfile,
+  useLocalProfiles,
+  visibleProfiles,
+} from "@/terminal/localProfiles";
 
 interface Item {
   key: string;
@@ -325,6 +331,7 @@ function useJumpItems(q: string): Item[] {
   const vaultHosts = useHosts(vault.data?.id ?? null);
   const templates = useWorkspaces((s) => s.templates);
   const history = useHistory();
+  const profiles = useLocalProfiles();
 
   return useMemo(() => {
     const hostById = new Map((hosts.data ?? []).map((h) => [h.id, h]));
@@ -390,16 +397,19 @@ function useJumpItems(q: string): Item[] {
         run: () => openTerminal(quick),
       });
     }
-    out.push({
-      key: "local",
-      group: "Local",
-      title: tr("Local terminal"),
-      subtitle: tr("New shell on this machine"),
-      icon: <TerminalRoundedIcon sx={{ fontSize: 18 }} />,
-      run: () => openTerminal({ kind: "local" }),
-    });
+    // One entry per local shell profile ("Ubuntu", "PowerShell"); none on Labterm Web.
+    for (const p of visibleProfiles(profiles.data)) {
+      out.push({
+        key: `local:${p.id}`,
+        group: "Local",
+        title: p.name,
+        subtitle: tr("New local terminal"),
+        icon: <LocalProfileGlyph profile={p} sx={{ fontSize: 18 }} />,
+        run: () => openLocalProfile(p.id),
+      });
+    }
     return out;
-  }, [tabs, panes, hosts.data, vaultHosts.data, templates, history.data, q]);
+  }, [tabs, panes, hosts.data, vaultHosts.data, templates, history.data, profiles.data, q]);
 }
 
 /** A host's web links, so "pve web" finds the Proxmox UI. */

@@ -105,7 +105,16 @@ A dropped SSH session shows **Reconnect** in the terminal; the scrollback stays,
 
 ## Local terminal
 
-**New local terminal** (<kbd>Ctrl</kbd>+<kbd>L</kbd>) opens a shell on this machine — your login shell on Linux and macOS, PowerShell or cmd on Windows. On Android the local terminal runs the [Linux environment](/docs/terminal/linux-on-android) once it is installed, or the Android shell.
+**New local terminal** (<kbd>Ctrl</kbd>+<kbd>L</kbd>) opens a shell on this machine with your default **shell profile**. The **▾** next to **+** in the tab bar lists every profile, and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>9</kbd> open profile 1 to 9 in that order. The New tab page and the command palette list them too.
+
+Profiles are found on this computer by themselves:
+
+- **Windows:** Windows PowerShell, PowerShell 7 (when installed), Command Prompt, one profile per WSL distro (it opens in the Linux home folder), and Git Bash (when installed).
+- **Linux and macOS:** your login shell and every shell in `/etc/shells`.
+
+**Settings → Terminal → Local shell profiles** sets the default (star), the order, hides the ones you don't use and adds your own, with a name, icon and colour, a command such as `wsl.exe -d Ubuntu --cd ~`, a starting directory and extra environment variables. A found profile can be renamed, restyled or hidden, but not deleted; copy it to change its command. Profiles stay on this device and are not synced. From a shell: `labterm local --profile Ubuntu`.
+
+On Android the local terminal runs the [Linux environment](/docs/terminal/linux-on-android) once it is installed, or the Android shell. Labterm Web and iOS have no local terminal: a browser and an iPhone app cannot start programs.
 
 ## Android
 

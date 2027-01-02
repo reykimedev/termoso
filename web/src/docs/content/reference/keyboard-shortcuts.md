@@ -30,15 +30,16 @@ Open **Settings → Keyboard** (or run **Keyboard shortcuts** from the palette).
 
 ## Tabs
 
-| Action                | Default                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------- |
-| New tab               | <kbd>Ctrl</kbd>+<kbd>T</kbd>                                                                                  |
-| New local terminal    | <kbd>Ctrl</kbd>+<kbd>L</kbd>                                                                                  |
-| New serial connection | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>                                                                   |
-| Close tab             | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>                                                                 |
-| Next tab              | <kbd>Alt</kbd>+<kbd>→</kbd>, <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>PgDn</kbd>                  |
-| Previous tab          | <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>PgUp</kbd> |
-| Duplicate session     | palette / tab menu                                                                                            |
+| Action                       | Default                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| New tab                      | <kbd>Ctrl</kbd>+<kbd>T</kbd>                                                                                  |
+| New local terminal           | <kbd>Ctrl</kbd>+<kbd>L</kbd>                                                                                  |
+| New tab with a shell profile | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>9</kbd> (profile menu order)                             |
+| New serial connection        | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>                                                                   |
+| Close tab                    | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>                                                                 |
+| Next tab                     | <kbd>Alt</kbd>+<kbd>→</kbd>, <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>PgDn</kbd>                  |
+| Previous tab                 | <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>PgUp</kbd> |
+| Duplicate session            | palette / tab menu                                                                                            |
 
 The middle mouse button closes a tab; dragging reorders them.
 

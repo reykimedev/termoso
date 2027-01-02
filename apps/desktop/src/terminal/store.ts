@@ -100,6 +100,7 @@ import {
 import { tr, trn } from "@/i18n";
 import { toast } from "@/components/Snackbar";
 import { requireAnywhere, requirePerm } from "@/team/perms";
+import { cachedLocalProfiles } from "./localProfileCache";
 
 export type { SplitDirection, SplitNode } from "./layout";
 
@@ -1793,8 +1794,13 @@ async function sendInput(paneId: Uuid, data: string) {
 
 function describe(target: OpenTarget): { title: string; subtitle: string } {
   switch (target.kind) {
-    case "local":
-      return { title: tr("Local"), subtitle: tr("local shell") };
+    case "local": {
+      // The profile's name right away; the backend sends the same once the shell runs.
+      const list = cachedLocalProfiles();
+      const id = target.profile ?? list?.defaultId;
+      const name = list?.profiles.find((p) => p.id === id)?.name;
+      return { title: name ?? tr("Local"), subtitle: tr("local shell") };
+    }
     case "quick":
       return { title: target.address, subtitle: target.address };
     case "serial":

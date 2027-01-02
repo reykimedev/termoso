@@ -32,6 +32,8 @@ export function defaultSettings(): Record<string, unknown> {
     "hatch.autoReconnectDefaultOn": true,
     keywordHighlight: true,
     localShell: "",
+    localProfiles: [],
+    defaultLocalProfile: "",
     keepAliveSeconds: 30,
     detectOs: false,
     postQuantumKex: true,

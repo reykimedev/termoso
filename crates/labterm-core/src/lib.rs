@@ -75,6 +75,8 @@ pub mod wol;
 
 pub mod charset;
 #[cfg(feature = "local-pty")]
+pub mod local_profiles;
+#[cfg(feature = "local-pty")]
 pub mod pty;
 #[cfg(feature = "serial")]
 pub mod serial;

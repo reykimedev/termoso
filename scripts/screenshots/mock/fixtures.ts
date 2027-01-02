@@ -39,6 +39,8 @@ export const settings = {
   autoReconnect: true,
   keywordHighlight: true,
   localShell: "",
+  localProfiles: [],
+  defaultLocalProfile: "",
   keepAliveSeconds: 30,
   detectOs: true,
   postQuantumKex: true,
@@ -198,7 +200,14 @@ Object.assign(fixtures, {
     { path: "/dev/ttyUSB0", kind: "usb", manufacturer: "FTDI", product: "FT232R USB UART", serialNumber: "A10K0000" },
     { path: "/dev/ttyS0", kind: "pci", manufacturer: null, product: null, serialNumber: null },
   ],
-  local_shells: ["/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"],
+  local_profiles: {
+    profiles: [
+      { id: "detected:shell:/bin/bash", name: "bash", command: "/bin/bash", cwd: "", env: [], icon: null, color: null, hidden: false, detected: true, osHint: null },
+      { id: "detected:shell:/usr/bin/zsh", name: "zsh", command: "/usr/bin/zsh", cwd: "", env: [], icon: null, color: null, hidden: false, detected: true, osHint: null },
+      { id: "detected:shell:/usr/bin/fish", name: "fish", command: "/usr/bin/fish", cwd: "", env: [], icon: null, color: null, hidden: false, detected: true, osHint: null },
+    ],
+    defaultId: "detected:shell:/bin/bash",
+  },
 });
 
 // ───────────── keychain ─────────────

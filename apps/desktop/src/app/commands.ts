@@ -53,7 +53,15 @@ import {
   toggleNavExpanded,
   toggleSessionsFullWidth,
 } from "./navigation";
-import { commandForEvent, registerCommands, tabDigit, vaultDigit, type Command } from "./shortcuts";
+import {
+  commandForEvent,
+  profileDigit,
+  registerCommands,
+  tabDigit,
+  vaultDigit,
+  type Command,
+} from "./shortcuts";
+import { openLocalProfileAt } from "@/terminal/localProfiles";
 import { selectPinnedVault } from "./vault";
 import { IS_MAC } from "@/lib/platform";
 import * as ipc from "@/ipc/commands";
@@ -692,6 +700,12 @@ function onKeyDown(ev: KeyboardEvent) {
       ev.preventDefault();
       setActiveTab(HOME_TAB);
     }
+    return;
+  }
+  const p = profileDigit(ev);
+  if (p !== null) {
+    ev.preventDefault();
+    void openLocalProfileAt(p);
     return;
   }
   const cmd = commandForEvent(ev);
