@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 
+use crate::explain;
 use crate::kube::{Section, Snapshot};
 use crate::{Error, Result};
 
@@ -80,7 +81,7 @@ pub fn script(context: Option<&str>, namespaces: &[String]) -> Result<String> {
         format!("echo '{MARK}nodes@@'"),
         "k get nodes -o json 2>&1".into(),
         format!("echo '{MARK}workloads@@'"),
-        scoped("pods,deployments,statefulsets,daemonsets"),
+        scoped("pods,deployments,statefulsets,daemonsets,jobs,cronjobs,persistentvolumeclaims"),
         format!("echo '{MARK}events@@'"),
         scoped("events --field-selector type=Warning"),
         format!("echo '{MARK}node-metrics@@'"),
@@ -102,7 +103,7 @@ pub fn parse(out: &str) -> Result<Snapshot> {
         return Err(Error::Invalid(if msg.is_empty() {
             "kubectl printed nothing".into()
         } else {
-            msg.lines().take(3).collect::<Vec<_>>().join(" ")
+            explain::with_hint(&msg.lines().take(3).collect::<Vec<_>>().join(" "))
         }));
     };
     for part in out[first..].split(MARK).filter(|p| !p.is_empty()) {
@@ -114,6 +115,7 @@ pub fn parse(out: &str) -> Result<Snapshot> {
         };
         add_section(&mut snap, section, body);
     }
+    snap.check()?;
     Ok(snap)
 }
 
@@ -177,15 +179,34 @@ mod tests {
         assert_eq!(snap.nodes.len(), 1);
         assert_eq!(snap.pods.len(), 2);
         assert!(snap.node_metrics.is_none());
-        assert_eq!(snap.notes.len(), 1);
-        assert!(snap.notes[0].contains("Forbidden"));
+        assert_eq!(snap.failures.len(), 1);
+        assert!(snap.failures[0].1.contains("Forbidden"));
+    }
+
+    #[test]
+    fn nothing_readable_is_one_error() {
+        let line = "error: You must be logged in to the server (Unauthorized)\n";
+        let out: String = [
+            "nodes",
+            "workloads",
+            "events",
+            "node-metrics",
+            "pod-metrics",
+        ]
+        .iter()
+        .map(|s| format!("@@labterm-kube:{s}@@\n{line}"))
+        .collect();
+        let e = parse(&out).unwrap_err().to_string();
+        assert!(e.starts_with("You must be logged in"), "{e}");
+        assert!(e.contains("Renew the kubeconfig"), "{e}");
     }
 
     #[test]
     fn missing_kubectl_is_an_error() {
-        assert_eq!(
-            parse("kubectl was not found on this host\n"),
-            Err(Error::Invalid("kubectl was not found on this host".into()))
+        let e = parse("kubectl was not found on this host\n").unwrap_err();
+        assert!(
+            e.to_string()
+                .starts_with("kubectl was not found on this host. Install")
         );
     }
 }

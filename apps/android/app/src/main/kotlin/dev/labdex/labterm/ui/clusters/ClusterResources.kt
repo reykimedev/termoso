@@ -62,7 +62,7 @@ private fun ordered(kinds: List<KubeKindItem>): List<KubeKindItem> {
     return common + rest
 }
 
-private data class OpenObject(val kind: KubeKindItem, val namespace: String?, val name: String)
+internal data class OpenObject(val kind: KubeKindItem, val namespace: String?, val name: String)
 
 /**
  * The resources browser: pick any kind the cluster lists (CRDs included),
@@ -132,7 +132,7 @@ internal fun ResourcesBody(view: ClusterView?, refresh: Int, onReading: (Boolean
             }
         }
         if (table != null && kind != null) {
-            dashTable(table, tableState, open = emptySet(), onToggle = {}, onClick = { r ->
+            dashTable(table, tableState, onClick = { r ->
                 val slash = r.id.indexOf('/')
                 openObject = if (slash < 0) {
                     OpenObject(kind, null, r.id)
@@ -194,7 +194,7 @@ private fun KindPicker(kinds: List<KubeKindItem>, onPick: (KubeKindItem) -> Unit
 
 /** YAML of one object. A Secret's values stay "(hidden)" until "Show values". */
 @Composable
-private fun ObjectDialog(view: ClusterView?, o: OpenObject, onDismiss: () -> Unit) {
+internal fun ObjectDialog(view: ClusterView?, o: OpenObject, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var reveal by remember(o) { mutableStateOf(false) }
     var yaml by remember(o) { mutableStateOf<String?>(null) }

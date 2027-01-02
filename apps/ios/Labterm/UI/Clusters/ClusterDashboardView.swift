@@ -54,6 +54,7 @@ struct ClusterDashboardView: View {
     @State private var refresh = 0
     @State private var bridge: ClusterBridge?
     @State private var editing = false
+    @State private var yaml: OpenObject?
     /// overview, resources, alerts or logs
     @State private var mode = "overview"
     @State private var tools: [ClusterToolItem] = []
@@ -85,8 +86,11 @@ struct ClusterDashboardView: View {
                 } else if let d = dash.dash {
                     if let e = dash.error {
                         Text(e).font(.footnote).foregroundStyle(.red)
+                        Text("Below is the last successful read.").font(.footnote).foregroundStyle(.secondary)
                     }
-                    DashboardContent(dash: d)
+                    DashboardContent(dash: d) { o in
+                        if let k = kubeBuiltinKind(kind: o.kind) { yaml = OpenObject(kind: k, namespace: o.namespace, name: o.name) }
+                    }
                 } else if let e = dash.error {
                     VStack(spacing: 12) {
                         Text(e).foregroundStyle(.red)
@@ -123,6 +127,9 @@ struct ClusterDashboardView: View {
                     .disabled(dash.reading)
                 Button("Edit", systemImage: "pencil") { editing = true }
             }
+        }
+        .sheet(item: $yaml) { o in
+            if let v = dash.view { ObjectYamlSheet(view: v, object: o) }
         }
         .sheet(isPresented: $editing, onDismiss: loadCluster) {
             ClusterEditorView(model: model, target: .edit(clusterId))
@@ -215,72 +222,6 @@ struct ClusterDashboardView: View {
     }
 }
 
-/// A dashboard's cards, notes and tables (one at a time, filtered and paged
-/// by `DashTableSection`); rows with details open on tap.
-struct DashboardContent: View {
-    let dash: DashboardItem
-    @State private var table = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if !dash.cards.isEmpty { cards(dash) }
-            ForEach(dash.notes, id: \.self) { n in
-                Text(n).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            tables(dash)
-        }
-    }
-
-    @ViewBuilder
-    private func cards(_ d: DashboardItem) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            ForEach(d.cards, id: \.id) { c in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Circle().fill(dashColor(c.state)).frame(width: 8, height: 8)
-                        Text(c.label).font(.caption).lineLimit(1)
-                    }
-                    Text(c.value).font(.title2.weight(.semibold))
-                    if let detail = c.detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .card()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func tables(_ d: DashboardItem) -> some View {
-        if !d.tables.isEmpty {
-            let index = min(table, d.tables.count - 1)
-            let t = d.tables[index]
-            if d.tables.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(d.tables.enumerated()), id: \.element.id) { i, tab in
-                            let bad = tab.id == "events" ? 0 : tab.rows.filter(\.isProblem).count
-                            Button {
-                                table = i
-                            } label: {
-                                Text("\(tab.title) \(tab.rows.count)" + (bad > 0 ? " · \(bad) problems" : ""))
-                                    .font(.subheadline.weight(i == index ? .semibold : .regular))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(i == index ? Color.accentColor.opacity(0.18) : Color.clear, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            DashTableSection(table: t).id(t.id)
-        }
-    }
-}
-
 /// One row: the name, the first state cell as a chip, the other cells as
 /// "Label value", and the details when expanded.
 struct DashRowView: View {
@@ -292,7 +233,8 @@ struct DashRowView: View {
     var body: some View {
         let t = table
         let r = row
-        let nameCol = t.columns.firstIndex { $0.id == "name" || $0.id == "object" } ?? 0
+        let nameCol = t.columns.firstIndex { $0.id == "problem" || $0.id == "name" }
+            ?? t.columns.firstIndex { $0.id == "object" } ?? 0
         let stateCol = r.cells.firstIndex { $0.state != nil }.flatMap { $0 == nameCol ? nil : $0 }
         let rest = r.cells.enumerated()
             .filter { i, c in i != nameCol && i != stateCol && i != hideCol && !c.text.isEmpty }

@@ -1,5 +1,5 @@
 # Builds and pushes Labterm Web's labterm-web and labterm-relay images for every push to main that
-# changes their inputs, called by devel-web.yml after CI passed (or by hand): tags dev
+# changes their inputs, called by devel-web.yml while CI runs and published once it passed (or by hand): tags dev
 # and sha-<7>, amd64 for now, signed keyless with cosign, with SBOM and provenance. Release tags
 # can later promote these digests without rebuilding. Pull requests only build them, in ci.yml.
 name: Labterm Web images
@@ -11,6 +11,13 @@ on:
         description: Commit to build (devel-web.yml passes the one CI tested)
         type: string
         required: true
+      ci-run-id:
+        description: >-
+          The CI run of that commit, still running when devel-web.yml calls this: the images build
+          alongside it and are published only once it passed. Empty: publish after the build.
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -66,9 +73,31 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Publishing waits here for the caller's CI run to pass (see the ci-run-id input).
+  ci:
+    name: CI passed
+    if: inputs.ci-run-id != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write # cancels the caller's run when CI did not pass
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ inputs.ci-run-id }}
+          wait-for: ci
+
   # One job tags and signs both images.
   publish:
-    needs: build
+    needs: [build, ci]
+    # ci is skipped for tags and manual runs.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

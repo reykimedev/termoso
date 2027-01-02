@@ -51,6 +51,7 @@ import {
   goToSftp,
   requestCreate,
   toggleNavExpanded,
+  toggleSessionsFullWidth,
 } from "./navigation";
 import { commandForEvent, registerCommands, tabDigit, vaultDigit, type Command } from "./shortcuts";
 import { selectPinnedVault } from "./vault";
@@ -110,6 +111,14 @@ export const COMMANDS: Command[] = [
     keywords: "sidebar navigation strip icons",
     keys: ["ctrl+shift+b"],
     run: () => toggleNavExpanded(),
+  },
+  {
+    id: "nav.sessionsFullWidth",
+    title: msg("Sessions full width (hide the sidebar)"),
+    group: "Navigation",
+    keywords: "sidebar hide full width focus zen distraction",
+    keys: ["ctrl+alt+f"],
+    run: () => toggleSessionsFullWidth(),
   },
   {
     id: "palette.commands",

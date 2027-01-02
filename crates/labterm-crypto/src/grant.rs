@@ -94,6 +94,15 @@ pub fn seal_scoped_key(
     Ok(b64(&out))
 }
 
+/// Whether `envelope` has the shape of a [`seal_scoped_key`] envelope for
+/// `scope` and `version`: the tag and the exact length. Lets the server turn
+/// away anonymous sealed boxes without being able to open anything.
+pub fn is_scoped_key_v1(envelope: &str, scope: &KeyScope, version: u64) -> bool {
+    // crypto_box adds a 16-byte tag.
+    let len = 1 + NONCE_LEN + 16 + header(scope, version).len() + KEY_LEN;
+    unb64(envelope).is_ok_and(|b| b.len() == len && b[0] == ENVELOPE_TAG)
+}
+
 /// Open an envelope made by [`seal_scoped_key`]. `sender` must be the key of a
 /// manager the caller accepts; `scope` and `version` are what the caller asked
 /// for. Fails with [`CryptoError::Decrypt`] if `sender` didn't make it for us,
@@ -224,6 +233,24 @@ mod tests {
 
     fn pk(k: &KeyPair) -> PublicKey {
         PublicKey::from(k.public_bytes())
+    }
+
+    #[test]
+    fn v1_shape_check_tells_scoped_envelopes_from_sealed_boxes() {
+        let manager = KeyPair::generate();
+        let member = KeyPair::generate();
+        let key = SymmetricKey::generate();
+        let scope = KeyScope::vault("6f1c1e9a-1111-4222-8333-944455556666");
+        let env = seal_scoped_key(&manager, &pk(&member), &scope, 2, &key).unwrap();
+        assert!(is_scoped_key_v1(&env, &scope, 2));
+        assert!(!is_scoped_key_v1(
+            &env,
+            &KeyScope::collection("v1", "c1"),
+            2
+        ));
+        let anon = crate::sealed::seal_vault_key(&pk(&member), &key).unwrap();
+        assert!(!is_scoped_key_v1(&anon, &scope, 2));
+        assert!(!is_scoped_key_v1("not base64!", &scope, 2));
     }
 
     #[test]

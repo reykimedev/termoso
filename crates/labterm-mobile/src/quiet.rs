@@ -68,11 +68,22 @@ impl ConnectUi for QuietUi {
 pub(crate) struct QuietLaunch {
     pub store: Arc<Store>,
     pub secrets: Arc<SecretCache>,
-    pub snippet_id: Uuid,
+    pub job: QuietJob,
     pub host_ids: Vec<Uuid>,
-    pub vars: HashMap<String, String>,
     pub settings: MobileSettings,
     pub listener: Arc<dyn QuietRunListener>,
+}
+
+/// What a quiet run executes.
+pub(crate) enum QuietJob {
+    /// A snippet with its variables, on hosts of the snippet's vault.
+    Snippet {
+        id: Uuid,
+        vars: HashMap<String, String>,
+    },
+    /// A command Labterm built itself (Wake-on-LAN through a host), on
+    /// hosts of `vault_id`.
+    Command { command: String, vault_id: Uuid },
 }
 
 /// A quiet run in flight. Results stream through the listener and stay
@@ -105,18 +116,24 @@ impl QuietRun {
         let QuietLaunch {
             store,
             secrets,
-            snippet_id,
+            job,
             host_ids,
-            vars,
             settings,
             listener,
         } = launch;
         if host_ids.is_empty() {
             return Err(MobileError::invalid("pick at least one host"));
         }
-        let snippet = store.require::<labterm_core::model::Snippet>(snippet_id)?;
-        let (command, _) = snippets::prepare(&store, snippet_id, &vars, false)?;
-        let vault_id = snippet.vault_id;
+        let (command, vault_id) = match job {
+            QuietJob::Snippet { id, vars } => {
+                let snippet = store.require::<labterm_core::model::Snippet>(id)?;
+                (
+                    snippets::prepare(&store, id, &vars, false)?.0,
+                    snippet.vault_id,
+                )
+            }
+            QuietJob::Command { command, vault_id } => (command, vault_id),
+        };
         let conn = Arc::new(Connector::new(
             store.clone(),
             secrets,

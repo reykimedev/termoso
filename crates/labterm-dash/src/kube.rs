@@ -1,16 +1,24 @@
 //! Kubernetes objects to a [`Dashboard`].
 //!
 //! The readers ([`crate::kubectl`], [`crate::api`]) collect lists into a [`Snapshot`]; [`render`]
-//! turns it into cards and tables. Only fields that `kubectl get` shows are read; Secrets and
-//! ConfigMaps are never asked for, and container env values are never shown.
+//! turns it into cards and tables. Only fields that `kubectl get` and `kubectl describe` show are
+//! used; Secrets and ConfigMaps are never asked for, and container env values are never shown.
+//!
+//! What is wrong is worked out in [`crate::problems`], what belongs to what in
+//! [`crate::relations`], and the tables beyond nodes, workloads, pods and events in
+//! [`crate::views`].
 
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
+use crate::explain;
 use crate::model::{Card, Cell, Dashboard, Detail, Row, State, Table, col, num_col};
+use crate::problems;
 use crate::quantity::{bytes, cpu, fmt_bytes, fmt_cpu, fmt_percent};
+use crate::relations::{Relations, object_ref};
 use crate::time::{fmt_age, parse_rfc3339};
+use crate::views;
 
 /// What is read, in the order the readers ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,6 +52,16 @@ impl Section {
         })
     }
 
+    fn what(self) -> &'static str {
+        match self {
+            Section::Nodes => "nodes",
+            Section::Workloads => "pods and workloads",
+            Section::Events => "events",
+            Section::NodeMetrics => "node metrics",
+            Section::PodMetrics => "pod metrics",
+        }
+    }
+
     pub const ALL: [Section; 5] = [
         Section::Nodes,
         Section::Workloads,
@@ -66,10 +84,16 @@ pub struct Snapshot {
     pub deployments: Vec<Value>,
     pub statefulsets: Vec<Value>,
     pub daemonsets: Vec<Value>,
+    pub jobs: Vec<Value>,
+    pub cronjobs: Vec<Value>,
+    pub volume_claims: Vec<Value>,
     pub events: Vec<Value>,
     pub node_metrics: Option<Vec<Value>>,
     pub pod_metrics: Option<Vec<Value>>,
-    pub notes: Vec<String>,
+    /// Sections that could not be read (all of it, or some namespaces), with the reason.
+    pub failures: Vec<(Section, String)>,
+    /// Some nodes, workloads or events list was read, even an empty one.
+    any_read: bool,
 }
 
 impl Snapshot {
@@ -87,6 +111,7 @@ impl Snapshot {
             None if list.get("metadata").is_some() => vec![list],
             None => Vec::new(),
         };
+        self.any_read |= !section.optional();
         if section == Section::NodeMetrics {
             self.node_metrics.get_or_insert_with(Vec::new);
         }
@@ -120,6 +145,9 @@ impl Snapshot {
                 (_, "Deployment") => self.deployments.push(item),
                 (_, "StatefulSet") => self.statefulsets.push(item),
                 (_, "DaemonSet") => self.daemonsets.push(item),
+                (_, "Job") => self.jobs.push(item),
+                (_, "CronJob") => self.cronjobs.push(item),
+                (_, "PersistentVolumeClaim") => self.volume_claims.push(item),
                 (_, "Event") => self.events.push(item),
                 _ => {}
             }
@@ -137,22 +165,57 @@ impl Snapshot {
         if section.optional() && missing {
             return;
         }
-        let what = match section {
-            Section::Nodes => "nodes",
-            Section::Workloads => "pods and workloads",
-            Section::Events => "events",
-            Section::NodeMetrics => "node metrics",
-            Section::PodMetrics => "pod metrics",
-        };
-        let short: String = why.lines().next().unwrap_or("").chars().take(300).collect();
-        let note = format!("Could not read {what}: {short}");
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
+        let failure = (section, why.to_owned());
+        if !self.failures.contains(&failure) {
+            self.failures.push(failure);
         }
+    }
+
+    /// Fails when nothing at all could be read, so the client shows one clear error instead of a
+    /// dashboard full of zeros.
+    pub fn check(&self) -> crate::Result<()> {
+        match self.failures.iter().find(|(s, _)| !s.optional()) {
+            Some((_, why)) if !self.any_read => Err(crate::Error::Invalid(explain::with_hint(why))),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn section_failed(&self, section: Section) -> bool {
+        self.failures.iter().any(|(s, _)| *s == section)
+    }
+
+    /// One line per cause, not per list: an expired token fails them all the same way.
+    fn warnings(&self) -> Vec<String> {
+        let mut causes: Vec<(String, Vec<&str>, &str)> = Vec::new();
+        for (section, why) in &self.failures {
+            let cause = match explain::hint(why) {
+                Some(h) => h.to_owned(),
+                None => explain::short(why),
+            };
+            let what = section.what();
+            match causes.iter_mut().find(|(c, _, _)| *c == cause) {
+                Some((_, sections, _)) => {
+                    if !sections.contains(&what) {
+                        sections.push(what);
+                    }
+                }
+                None => causes.push((cause, vec![what], why)),
+            }
+        }
+        causes
+            .into_iter()
+            .map(|(_, sections, why)| {
+                format!(
+                    "Could not read {}: {}",
+                    sections.join(", "),
+                    explain::with_hint(why)
+                )
+            })
+            .collect()
     }
 }
 
-fn s<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+pub(crate) fn s<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     let mut cur = v;
     for p in path {
         cur = cur.get(p)?;
@@ -160,7 +223,7 @@ fn s<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     cur.as_str()
 }
 
-fn n(v: &Value, path: &[&str]) -> Option<i64> {
+pub(crate) fn n(v: &Value, path: &[&str]) -> Option<i64> {
     let mut cur = v;
     for p in path {
         cur = cur.get(p)?;
@@ -168,15 +231,15 @@ fn n(v: &Value, path: &[&str]) -> Option<i64> {
     cur.as_i64()
 }
 
-fn name(v: &Value) -> String {
+pub(crate) fn name(v: &Value) -> String {
     s(v, &["metadata", "name"]).unwrap_or("").to_owned()
 }
 
-fn namespace(v: &Value) -> String {
+pub(crate) fn namespace(v: &Value) -> String {
     s(v, &["metadata", "namespace"]).unwrap_or("").to_owned()
 }
 
-fn key(v: &Value) -> String {
+pub(crate) fn key(v: &Value) -> String {
     let ns = namespace(v);
     if ns.is_empty() {
         name(v)
@@ -185,14 +248,14 @@ fn key(v: &Value) -> String {
     }
 }
 
-fn age_cell(v: &Value, now: i64) -> Cell {
+pub(crate) fn age_cell(v: &Value, now: i64) -> Cell {
     match s(v, &["metadata", "creationTimestamp"]).and_then(parse_rfc3339) {
         Some(t) => Cell::num(fmt_age(now - t), (now - t) as f64),
         None => Cell::empty(),
     }
 }
 
-fn condition<'a>(v: &'a Value, kind: &str) -> Option<&'a Value> {
+pub(crate) fn condition<'a>(v: &'a Value, kind: &str) -> Option<&'a Value> {
     v.get("status")?
         .get("conditions")?
         .as_array()?
@@ -201,7 +264,7 @@ fn condition<'a>(v: &'a Value, kind: &str) -> Option<&'a Value> {
 }
 
 /// Waiting or terminated reasons that mean a container is broken, not starting.
-const BAD_REASONS: &[&str] = &[
+pub(crate) const BAD_REASONS: &[&str] = &[
     "CrashLoopBackOff",
     "ImagePullBackOff",
     "ErrImagePull",
@@ -216,66 +279,104 @@ const BAD_REASONS: &[&str] = &[
     "DeadlineExceeded",
 ];
 
-struct PodView {
-    state: State,
-    status: String,
-    ready: (usize, usize),
-    restarts: i64,
-    completed: bool,
+/// The container that explains a pod's state.
+pub(crate) struct Culprit {
+    pub container: String,
+    pub init: bool,
+    /// `CrashLoopBackOff`, `OOMKilled`, ...
+    pub reason: String,
+    pub message: String,
 }
 
-fn pod_view(p: &Value) -> PodView {
+pub(crate) struct PodView {
+    pub state: State,
+    pub status: String,
+    pub ready: (usize, usize),
+    pub restarts: i64,
+    pub completed: bool,
+    pub culprit: Option<Culprit>,
+}
+
+pub(crate) fn array<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
+    let mut cur = v;
+    for p in path {
+        match cur.get(p) {
+            Some(x) => cur = x,
+            None => return &[],
+        }
+    }
+    cur.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn culprit(c: &Value, init: bool) -> Option<Culprit> {
+    let state = c.get("state")?;
+    let st = state.get("waiting").or_else(|| state.get("terminated"))?;
+    let reason = s(st, &["reason"])?;
+    if init {
+        // Init containers wait for their turn and end with exit code 0: both are normal.
+        let ended_well =
+            state.get("terminated").is_some() && n(st, &["exitCode"]).unwrap_or(0) == 0;
+        if ended_well || reason == "PodInitializing" {
+            return None;
+        }
+    }
+    Some(Culprit {
+        container: s(c, &["name"]).unwrap_or("").to_owned(),
+        init,
+        reason: reason.to_owned(),
+        message: s(st, &["message"]).unwrap_or("").trim().to_owned(),
+    })
+}
+
+pub(crate) fn pod_view(p: &Value) -> PodView {
     let phase = s(p, &["status", "phase"]).unwrap_or("Unknown");
-    let statuses: Vec<&Value> = p
-        .get("status")
-        .and_then(|st| st.get("containerStatuses"))
-        .and_then(Value::as_array)
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    let total = p
-        .get("spec")
-        .and_then(|sp| sp.get("containers"))
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(statuses.len());
+    let statuses = array(p, &["status", "containerStatuses"]);
+    let total = match array(p, &["spec", "containers"]).len() {
+        0 => statuses.len(),
+        len => len,
+    };
     let ready = statuses
         .iter()
         .filter(|c| c.get("ready").and_then(Value::as_bool) == Some(true))
         .count();
     let restarts = statuses
         .iter()
-        .filter_map(|c| c.get("restartCount").and_then(Value::as_i64))
+        .filter_map(|c| n(c, &["restartCount"]))
         .sum();
-    let mut reason: Option<String> = None;
-    for c in &statuses {
-        if let Some(r) = s(c, &["state", "waiting", "reason"]) {
-            reason = Some(r.to_owned());
-            if BAD_REASONS.contains(&r) {
-                break;
-            }
-        } else if let Some(r) = s(c, &["state", "terminated", "reason"])
-            && reason.is_none()
-        {
-            reason = Some(r.to_owned());
-        }
-    }
-    let deleting = p
-        .get("metadata")
-        .and_then(|m| m.get("deletionTimestamp"))
-        .is_some();
+    // A broken container explains the pod better than one that is only waiting, and a failing
+    // init container explains why the others wait.
+    let found: Vec<Culprit> = array(p, &["status", "initContainerStatuses"])
+        .iter()
+        .filter_map(|c| culprit(c, true))
+        .chain(statuses.iter().filter_map(|c| culprit(c, false)))
+        .collect();
+    let pick = found
+        .iter()
+        .position(|c| BAD_REASONS.contains(&c.reason.as_str()))
+        .unwrap_or(0);
+    let culprit = found.into_iter().nth(pick);
+    let broken = culprit
+        .as_ref()
+        .is_some_and(|c| BAD_REASONS.contains(&c.reason.as_str()));
+    let deleting = s(p, &["metadata", "deletionTimestamp"]).is_some();
     let status = if deleting {
         "Terminating".to_owned()
     } else if let Some(r) = s(p, &["status", "reason"]) {
         r.to_owned()
-    } else if let Some(r) = &reason {
-        r.clone()
+    } else if let Some(c) = &culprit {
+        // As kubectl shows it.
+        if c.init {
+            format!("Init:{}", c.reason)
+        } else {
+            c.reason.clone()
+        }
     } else {
         phase.to_owned()
     };
     let completed = phase == "Succeeded";
     let state = if completed {
         State::Ok
-    } else if phase == "Failed" || BAD_REASONS.contains(&status.as_str()) || status == "Evicted" {
+    } else if phase == "Failed" || status == "Evicted" || (broken && !deleting) {
         State::Failing
     } else if phase == "Pending" || deleting || (phase == "Running" && ready < total) {
         State::Warning
@@ -290,15 +391,16 @@ fn pod_view(p: &Value) -> PodView {
         ready: (ready, total),
         restarts,
         completed,
+        culprit,
     }
 }
 
-struct Usage {
-    cpu: f64,
-    mem: f64,
+pub(crate) struct Usage {
+    pub cpu: f64,
+    pub mem: f64,
 }
 
-fn usage_of(items: &Option<Vec<Value>>, containers: bool) -> HashMap<String, Usage> {
+pub(crate) fn usage_of(items: &Option<Vec<Value>>, containers: bool) -> HashMap<String, Usage> {
     let mut out = HashMap::new();
     for m in items.iter().flatten() {
         let (c, b) = if containers {
@@ -325,8 +427,74 @@ fn usage_of(items: &Option<Vec<Value>>, containers: bool) -> HashMap<String, Usa
     out
 }
 
+/// When an event was last seen. Newer clients only fill `series` or `eventTime`.
+pub(crate) fn event_time(e: &Value) -> Option<i64> {
+    [
+        &["lastTimestamp"][..],
+        &["series", "lastObservedTime"],
+        &["eventTime"],
+        &["metadata", "creationTimestamp"],
+    ]
+    .into_iter()
+    .filter_map(|p| s(e, p).and_then(parse_rfc3339))
+    .next()
+}
+
+pub(crate) fn event_count(e: &Value) -> i64 {
+    n(e, &["count"])
+        .or_else(|| n(e, &["series", "count"]))
+        .unwrap_or(1)
+}
+
+/// Kind, namespace and name of the object an event is about.
+pub(crate) fn event_object(e: &Value) -> (&str, &str, &str) {
+    let get = |f: &str| s(e, &["involvedObject", f]).unwrap_or("");
+    let ns = match get("namespace") {
+        // Events about nodes live in `default` but name no namespace.
+        "" if matches!(get("kind"), "Node" | "PersistentVolume" | "Namespace") => "",
+        "" => s(e, &["metadata", "namespace"]).unwrap_or(""),
+        ns => ns,
+    };
+    (get("kind"), ns, get("name"))
+}
+
+/// Strategy, selector and the conditions that are not as they should be.
+fn workload_details(w: &Value) -> Vec<Detail> {
+    let mut out = Vec::new();
+    if let Some(t) =
+        s(w, &["spec", "strategy", "type"]).or_else(|| s(w, &["spec", "updateStrategy", "type"]))
+    {
+        out.push(Detail::new("Update strategy", t));
+    }
+    if let Some(l) = w
+        .get("spec")
+        .and_then(|x| x.get("selector"))
+        .and_then(|x| x.get("matchLabels"))
+        .and_then(Value::as_object)
+    {
+        let l: Vec<String> = l
+            .iter()
+            .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+            .collect();
+        out.push(Detail::new("Selector", l.join(", ")));
+    }
+    for c in array(w, &["status", "conditions"]) {
+        out.push(Detail::new(
+            s(c, &["type"]).unwrap_or("Condition"),
+            format!(
+                "{}: {}",
+                s(c, &["status"]).unwrap_or(""),
+                s(c, &["message"]).unwrap_or("")
+            ),
+        ));
+    }
+    out
+}
+
 /// Draw the snapshot. `now` is Unix seconds (the caller's clock), for ages.
 pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
+    let rel = Relations::new(snap);
+    let problems = problems::find(snap, &rel, now);
     let node_use = usage_of(&snap.node_metrics, false);
     let pod_use = usage_of(&snap.pod_metrics, true);
     let mut cards = Vec::new();
@@ -447,6 +615,8 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         }
         node_rows.push(Row {
             id: nm.clone(),
+            object: Some(object_ref("Node", "", &nm)),
+            related: Vec::new(),
             state,
             cells: vec![
                 Cell::text(nm),
@@ -468,8 +638,13 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
     let total_nodes = snap.nodes.len();
     cards.push(Card {
         id: "nodes".into(),
+        table: Some("nodes".into()),
         label: "Nodes ready".into(),
-        value: format!("{ready_nodes}/{total_nodes}"),
+        value: if total_nodes == 0 && snap.section_failed(Section::Nodes) {
+            "?".into()
+        } else {
+            format!("{ready_nodes}/{total_nodes}")
+        },
         detail: None,
         state: if total_nodes == 0 {
             State::Unknown
@@ -486,7 +661,11 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
     let mut pod_rows = Vec::new();
     let (mut running, mut pending, mut failing, mut counted) = (0, 0, 0, 0);
     for p in &snap.pods {
-        let v = pod_view(p);
+        let mut v = pod_view(p);
+        // Failed pods Kubernetes keeps around after their workload recovered.
+        if problems.leftover.contains(&key(p)) {
+            v.state = State::Warning;
+        }
         if !v.completed {
             counted += 1;
             match v.state {
@@ -508,20 +687,16 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
             Detail::new("IP", s(p, &["status", "podIP"]).unwrap_or("")),
             Detail::new("QoS", s(p, &["status", "qosClass"]).unwrap_or("")),
         ];
-        if let Some(owner) = p
-            .get("metadata")
-            .and_then(|m| m.get("ownerReferences"))
-            .and_then(Value::as_array)
-            .and_then(|a| a.first())
-        {
-            details.push(Detail::new(
-                "Owner",
-                format!(
-                    "{}/{}",
-                    s(owner, &["kind"]).unwrap_or(""),
-                    s(owner, &["name"]).unwrap_or("")
-                ),
-            ));
+        for (label, text) in [
+            ("Message", s(p, &["status", "message"])),
+            (
+                "Scheduling",
+                condition(p, "PodScheduled")
+                    .filter(|c| s(c, &["status"]) == Some("False"))
+                    .and_then(|c| s(c, &["message"])),
+            ),
+        ] {
+            details.push(Detail::new(label, text.unwrap_or("")));
         }
         for c in p
             .get("status")
@@ -562,7 +737,8 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
             details.push(Detail::new(format!("Container {cname}"), line));
         }
         pod_rows.push(Row {
-            id: k,
+            object: Some(object_ref("Pod", &namespace(p), &name(p))),
+            related: rel.of_pod(p),
             state: v.state,
             cells: vec![
                 Cell::text(namespace(p)),
@@ -570,17 +746,24 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
                 Cell::state(v.status, v.state),
                 Cell::num(format!("{}/{}", v.ready.0, v.ready.1), v.ready.0 as f64),
                 Cell::num(v.restarts.to_string(), v.restarts as f64),
+                Cell::text(
+                    rel.workload(&k)
+                        .map(|w| w.rsplit('/').next().unwrap_or(w))
+                        .unwrap_or(""),
+                ),
                 Cell::text(s(p, &["spec", "nodeName"]).unwrap_or("")),
                 cpu_cell,
                 mem_cell,
                 age_cell(p, now),
             ],
             details,
+            id: k,
         });
     }
     pod_rows.sort_by(|a, b| b.state.cmp(&a.state).then_with(|| a.id.cmp(&b.id)));
     cards.push(Card {
         id: "pods".into(),
+        table: Some("pods".into()),
         label: "Pods running".into(),
         value: format!("{running}/{counted}"),
         detail: (pending + failing > 0).then(|| format!("{pending} pending, {failing} failing")),
@@ -637,6 +820,8 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
             .unwrap_or_default();
         wl_rows.push(Row {
             id: format!("{kind}/{}", key(w)),
+            object: Some(object_ref(kind, &namespace(w), &name(w))),
+            related: rel.parents(kind, &namespace(w), &name(w)),
             state,
             cells: vec![
                 Cell::text(namespace(w)),
@@ -647,12 +832,13 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
                 Cell::text(images.join(", ")),
                 age_cell(w, now),
             ],
-            details: Vec::new(),
+            details: workload_details(w),
         });
     }
     wl_rows.sort_by(|a, b| b.state.cmp(&a.state).then_with(|| a.id.cmp(&b.id)));
     cards.push(Card {
         id: "workloads".into(),
+        table: Some("workloads".into()),
         label: "Workloads ready".into(),
         value: format!("{wl_ok}/{wl_total}"),
         detail: None,
@@ -672,36 +858,48 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         if s(e, &["type"]).is_some_and(|t| t != "Warning") {
             continue;
         }
-        let last = s(e, &["lastTimestamp"])
-            .or_else(|| s(e, &["eventTime"]))
-            .or_else(|| s(e, &["metadata", "creationTimestamp"]))
-            .and_then(parse_rfc3339);
+        let last = event_time(e);
         let ago = last.map(|t| now - t);
         if ago.is_some_and(|a| a <= 3600) {
             recent += 1;
         }
-        let count = n(e, &["count"]).unwrap_or(1);
+        let count = event_count(e);
+        let (kind, obj_ns, obj_name) = event_object(e);
+        let mut related = vec![object_ref(kind, obj_ns, obj_name)];
+        related.extend(rel.parents(kind, obj_ns, obj_name));
+        let message = s(e, &["message"]).unwrap_or("").trim();
+        let first = s(e, &["firstTimestamp"]).and_then(parse_rfc3339);
         ev_rows.push((
             last.unwrap_or(0),
             Row {
                 id: key(e),
                 state: State::Warning,
+                object: related.first().cloned(),
+                related,
                 cells: vec![
                     match ago {
                         Some(a) => Cell::num(fmt_age(a), a as f64),
                         None => Cell::empty(),
                     },
                     Cell::text(namespace(e)),
-                    Cell::text(format!(
-                        "{}/{}",
-                        s(e, &["involvedObject", "kind"]).unwrap_or(""),
-                        s(e, &["involvedObject", "name"]).unwrap_or("")
-                    )),
+                    Cell::text(format!("{kind}/{obj_name}")),
                     Cell::text(s(e, &["reason"]).unwrap_or("")),
-                    Cell::text(s(e, &["message"]).unwrap_or("").trim()),
+                    Cell::text(message),
                     Cell::num(count.to_string(), count as f64),
                 ],
-                details: Vec::new(),
+                details: vec![
+                    Detail::new("Message", message),
+                    Detail::new(
+                        "First seen",
+                        first.map(|t| fmt_age(now - t)).unwrap_or_default(),
+                    ),
+                    Detail::new(
+                        "Reported by",
+                        s(e, &["source", "component"])
+                            .or_else(|| s(e, &["reportingComponent"]))
+                            .unwrap_or(""),
+                    ),
+                ],
             },
         ));
     }
@@ -709,10 +907,17 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
     ev_rows.truncate(500);
     cards.push(Card {
         id: "events".into(),
+        table: Some("events".into()),
         label: "Warnings, last hour".into(),
-        value: recent.to_string(),
+        value: if snap.events.is_empty() && snap.section_failed(Section::Events) {
+            "?".into()
+        } else {
+            recent.to_string()
+        },
         detail: None,
-        state: if recent > 0 {
+        state: if snap.events.is_empty() && snap.section_failed(Section::Events) {
+            State::Unknown
+        } else if recent > 0 {
             State::Warning
         } else {
             State::Ok
@@ -733,6 +938,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         };
         cards.push(Card {
             id: "cpu".into(),
+            table: Some("nodes".into()),
             label: "CPU in use".into(),
             value: fmt_percent(pc),
             detail: Some(format!(
@@ -744,6 +950,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         });
         cards.push(Card {
             id: "memory".into(),
+            table: Some("nodes".into()),
             label: "Memory in use".into(),
             value: fmt_percent(pm),
             detail: Some(format!(
@@ -755,6 +962,8 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         });
     }
 
+    cards.insert(0, problems.card(snap));
+    tables.push(problems.table());
     tables.push(Table {
         id: "nodes".into(),
         title: "Nodes".into(),
@@ -770,6 +979,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         ],
         rows: node_rows,
         filter: None,
+        groups: ["roles", "version", "status"].map(str::to_owned).to_vec(),
     });
     tables.push(Table {
         id: "workloads".into(),
@@ -785,6 +995,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         ],
         rows: wl_rows,
         filter: Some("namespace".into()),
+        groups: ["namespace", "kind"].map(str::to_owned).to_vec(),
     });
     tables.push(Table {
         id: "pods".into(),
@@ -795,6 +1006,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
             col("status", "Status"),
             num_col("ready", "Ready"),
             num_col("restarts", "Restarts"),
+            col("workload", "Workload"),
             col("node", "Node"),
             num_col("cpu", "CPU"),
             num_col("memory", "Memory"),
@@ -802,7 +1014,14 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         ],
         rows: pod_rows,
         filter: Some("namespace".into()),
+        groups: ["namespace", "workload", "node", "status"]
+            .map(str::to_owned)
+            .to_vec(),
     });
+    tables.push(views::namespaces(snap, &rel, &problems, &pod_use));
+    tables.push(views::containers(snap, &rel));
+    tables.extend(views::jobs(snap, &rel, now));
+    tables.extend(views::volumes(snap, &rel, now));
     tables.push(Table {
         id: "events".into(),
         title: "Warning events".into(),
@@ -816,6 +1035,9 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         ],
         rows: ev_rows.into_iter().map(|(_, r)| r).collect(),
         filter: Some("namespace".into()),
+        groups: ["reason", "namespace", "object"]
+            .map(str::to_owned)
+            .to_vec(),
     });
 
     let state = cards
@@ -826,8 +1048,11 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
     for row in tables.iter_mut().flat_map(|t| t.rows.iter_mut()) {
         row.details.retain(|d| !d.value.trim().is_empty());
     }
-    let mut notes = snap.notes.clone();
-    if snap.node_metrics.is_none() && snap.pod_metrics.is_none() {
+    let mut notes = Vec::new();
+    if snap.node_metrics.is_none()
+        && snap.pod_metrics.is_none()
+        && !snap.section_failed(Section::NodeMetrics)
+    {
         notes.push("CPU and memory need metrics-server in the cluster.".into());
     }
     Dashboard {
@@ -835,6 +1060,7 @@ pub fn render(snap: &Snapshot, source: &str, now: i64) -> Dashboard {
         state,
         cards,
         tables,
+        warnings: snap.warnings(),
         notes,
     }
 }
@@ -924,12 +1150,13 @@ mod tests {
     #[test]
     fn tables_show_what_kubectl_shows() {
         let d = render(&sample(), "test", NOW);
-        let nodes = &d.tables[0];
+        let table = |id: &str| d.tables.iter().find(|t| t.id == id).unwrap();
+        let nodes = table("nodes");
         assert_eq!(nodes.rows[0].cells[2].text, "control-plane");
         assert_eq!(nodes.rows[0].cells[4].text, "2.0 (50%)");
         assert_eq!(nodes.rows[1].cells[1].text, "NotReady, SchedulingDisabled");
         assert_eq!(nodes.rows[1].state, State::Failing);
-        let pods = &d.tables[2];
+        let pods = table("pods");
         // Broken pods first.
         assert_eq!(pods.rows[0].id, "app/api-1");
         assert_eq!(pods.rows[0].cells[2].text, "CrashLoopBackOff");
@@ -941,8 +1168,8 @@ mod tests {
                 .any(|d| d.value.contains("last exit: Error (code 1)"))
         );
         let web = pods.rows.iter().find(|r| r.id == "app/web-1").unwrap();
-        assert_eq!(web.cells[8].text, "43m");
-        let wl = &d.tables[1];
+        assert_eq!(web.cells[9].text, "43m");
+        let wl = table("workloads");
         assert_eq!(wl.rows[0].cells[3].text, "1/2");
         assert_eq!(wl.rows[0].cells[5].text, "nginx:1.29");
     }
@@ -954,14 +1181,64 @@ mod tests {
             Section::NodeMetrics,
             "Error from server (NotFound): the server could not find the requested resource",
         );
-        snap.failed(
-            Section::Nodes,
-            "Error from server (Forbidden): nodes is forbidden",
-        );
+        let forbidden = "Error from server (Forbidden): it is forbidden";
+        snap.failed(Section::Nodes, forbidden);
+        snap.failed(Section::Events, forbidden);
+        assert!(snap.check().is_err());
         let d = render(&snap, "test", NOW);
-        assert_eq!(d.notes.len(), 2);
-        assert!(d.notes[0].starts_with("Could not read nodes: Error from server (Forbidden)"));
-        assert!(d.notes[1].contains("metrics-server"));
+        assert_eq!(
+            d.notes,
+            ["CPU and memory need metrics-server in the cluster."]
+        );
+        // One line for one cause.
+        assert_eq!(d.warnings.len(), 1);
+        assert!(d.warnings[0].starts_with("Could not read nodes, events: it is forbidden. "));
         assert_eq!(d.state, State::Unknown);
+        // Unread is not "all fine".
+        for id in ["problems", "nodes", "events"] {
+            let c = d.cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!((c.value.as_str(), c.state), ("?", State::Unknown), "{id}");
+        }
+    }
+
+    #[test]
+    fn rows_link_to_what_they_belong_to() {
+        let d = render(&sample(), "test", NOW);
+        let of = |object: &str| -> Vec<String> {
+            d.tables
+                .iter()
+                .flat_map(|t| t.rows.iter().map(move |r| (t, r)))
+                .filter(|(_, r)| r.related.iter().any(|x| x == object))
+                .map(|(t, r)| format!("{}:{}", t.id, r.id))
+                .collect()
+        };
+        assert_eq!(
+            of("Pod/app/api-1"),
+            [
+                "problems:Pod/app/api-1|Keeps crashing",
+                "containers:app/api-1/api",
+                "events:app/api-1.1"
+            ]
+        );
+        assert!(of("Node/cp-1").contains(&"pods:app/web-1".to_owned()));
+        assert!(of("Namespace/app").contains(&"workloads:Deployment/app/web".to_owned()));
+        // Every column a client may group by exists, and every row fills every column.
+        for t in &d.tables {
+            for g in t.groups.iter().chain(&t.filter) {
+                assert!(t.columns.iter().any(|c| c.id == *g), "{}: {g}", t.id);
+            }
+            assert!(
+                t.rows.iter().all(|r| r.cells.len() == t.columns.len()),
+                "{}",
+                t.id
+            );
+        }
+        for c in &d.cards {
+            assert!(
+                d.tables.iter().any(|t| Some(&t.id) == c.table.as_ref()),
+                "{}",
+                c.id
+            );
+        }
     }
 }

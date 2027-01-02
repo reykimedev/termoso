@@ -442,6 +442,7 @@ pub fn alerts(body: &[u8], source: &str, now: i64) -> Result<Dashboard> {
                 Cell::text(summary),
             ],
             details,
+            ..Default::default()
         });
     }
     // Worst first, then the oldest.
@@ -488,6 +489,7 @@ pub fn alerts(body: &[u8], source: &str, now: i64) -> Result<Dashboard> {
             value: firing.to_string(),
             detail: (!parts.is_empty()).then(|| parts.join(" · ")),
             state,
+            ..Default::default()
         }],
         tables: vec![Table {
             id: "alerts".into(),
@@ -506,8 +508,10 @@ pub fn alerts(body: &[u8], source: &str, now: i64) -> Result<Dashboard> {
             ],
             rows,
             filter: Some("namespace".into()),
+            ..Default::default()
         }],
         notes,
+        ..Default::default()
     })
 }
 
@@ -631,6 +635,7 @@ pub fn logs(body: &[u8], source: &str) -> Result<Dashboard> {
                 ),
             ],
             details,
+            ..Default::default()
         });
     }
     let mut notes = Vec::new();
@@ -661,8 +666,10 @@ pub fn logs(body: &[u8], source: &str) -> Result<Dashboard> {
             ],
             rows,
             filter: Some("namespace".into()),
+            ..Default::default()
         }],
         notes,
+        ..Default::default()
     })
 }
 

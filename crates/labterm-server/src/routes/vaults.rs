@@ -860,11 +860,40 @@ pub async fn rotate_key(
     Body(req): Body<RotateVaultKeyRequest>,
 ) -> ApiResult<Json<RotateVaultKeyResponse>> {
     let a = require_manage(&state, id, auth.user_id()).await?;
+    if crate::routes::vault_log::has_log(&state.db, id).await? {
+        return Err(Error::conflict(
+            "This vault has a signed membership log: rotate it through POST /vaults/{id}/member-log/rotate",
+        ));
+    }
+    let mut tx = state.db.begin().await?;
+    let done = rotate_in(&mut tx, &a, &auth, &req).await?;
+    tx.commit().await?;
+    after_rotation(&state, &auth, &a, &req, &done).await?;
+    Ok(Json(RotateVaultKeyResponse {
+        key_version: done.key_version,
+    }))
+}
+
+/// What [`rotate_in`] did, for [`after_rotation`].
+pub(crate) struct Rotated {
+    pub key_version: i32,
+    current: Vec<Uuid>,
+}
+
+/// The rotation itself, inside the caller's transaction: checks, new version,
+/// anonymous sealed keys for everyone in `req.members`, everyone else loses
+/// the key. The caller has checked the manager role.
+pub(crate) async fn rotate_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    a: &Access,
+    auth: &Auth,
+    req: &RotateVaultKeyRequest,
+) -> ApiResult<Rotated> {
+    let id = a.vault_id;
     if a.key_version != req.base_key_version {
         return Err(Error::conflict("Vault key was rotated by someone else"));
     }
-    let current = member_ids(&state.db, id).await?;
-    let provided: std::collections::HashSet<Uuid> = req.members.iter().map(|m| m.user_id).collect();
+    let current = member_ids(&mut **tx, id).await?;
     // A rotation may move the vault to suite 2 (never back): the new key is
     // sealed to every member's ML-KEM-1024 key.
     let suite = common_suite(req.members.iter().map(|m| m.sealed_key.as_str()))?;
@@ -878,6 +907,7 @@ pub async fn rotate_key(
             return Err(Error::bad_request("Unknown member in rotation set"));
         }
     }
+    let provided: std::collections::HashSet<Uuid> = req.members.iter().map(|m| m.user_id).collect();
     if !provided.contains(&auth.user_id()) && a.kind == VaultKind::Team {
         let is_member = current.contains(&auth.user_id());
         if is_member {
@@ -885,7 +915,6 @@ pub async fn rotate_key(
         }
     }
     let new_version = a.key_version + 1;
-    let mut tx = state.db.begin().await?;
     let updated = sqlx::query(
         "UPDATE vaults SET key_version = $2, suite = $4, updated_at = now() WHERE id = $1 AND key_version = $3",
     )
@@ -893,7 +922,7 @@ pub async fn rotate_key(
     .bind(new_version)
     .bind(req.base_key_version)
     .bind(suite as i16)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     if updated.rows_affected() == 0 {
         return Err(Error::conflict("Vault key was rotated by someone else"));
@@ -903,13 +932,13 @@ pub async fn rotate_key(
     sqlx::query("UPDATE vault_members SET sealed_key = NULL, key_version = $2 WHERE vault_id = $1")
         .bind(id)
         .bind(new_version)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     // Same for API bridges: their owner re-seals the new key from the cabinet.
     sqlx::query("UPDATE bridge_vaults SET sealed_key = NULL, key_version = $2 WHERE vault_id = $1")
         .bind(id)
         .bind(new_version)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     for m in &req.members {
         sqlx::query("UPDATE vault_members SET sealed_key = $3, key_version = $4 WHERE vault_id = $1 AND user_id = $2")
@@ -917,19 +946,36 @@ pub async fn rotate_key(
             .bind(m.user_id)
             .bind(&m.sealed_key)
             .bind(new_version)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
-    tx.commit().await?;
+    Ok(Rotated {
+        key_version: new_version,
+        current,
+    })
+}
+
+/// Audit, live events and the security event after a committed rotation.
+pub(crate) async fn after_rotation(
+    state: &AppState,
+    auth: &Auth,
+    a: &Access,
+    req: &RotateVaultKeyRequest,
+    done: &Rotated,
+) -> ApiResult<()> {
+    let id = a.vault_id;
+    let new_version = done.key_version;
+    let provided: std::collections::HashSet<Uuid> = req.members.iter().map(|m| m.user_id).collect();
     if let Some(team_id) = a.team_id {
-        let dropped: Vec<Uuid> = current
+        let dropped: Vec<Uuid> = done
+            .current
             .iter()
             .copied()
             .filter(|u| !provided.contains(u))
             .collect();
         audit::record(
             &state.db,
-            audit::Entry::new(team_id, &auth, "vault.key_rotated")
+            audit::Entry::new(team_id, auth, "vault.key_rotated")
                 .vault(id)
                 .details(serde_json::json!({
                     "key_version": new_version,
@@ -939,9 +985,15 @@ pub async fn rotate_key(
         )
         .await;
     }
-    events::publish(&state, Event::VaultsUpdated { user_ids: current }).await?;
+    events::publish(
+        state,
+        Event::VaultsUpdated {
+            user_ids: done.current.clone(),
+        },
+    )
+    .await?;
     users::security_event(
-        &state,
+        state,
         auth.user_id(),
         "vault_key_rotated",
         Some(auth.device_id()),
@@ -950,7 +1002,5 @@ pub async fn rotate_key(
         Some(serde_json::json!({ "vault_id": id, "key_version": new_version })),
     )
     .await?;
-    Ok(Json(RotateVaultKeyResponse {
-        key_version: new_version,
-    }))
+    Ok(())
 }
