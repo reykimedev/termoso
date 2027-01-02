@@ -1,9 +1,11 @@
 # Cluster dashboards
 
 A **cluster** is a vault item for a Kubernetes cluster. Opening it shows a
-dashboard tab: cards for nodes, pods, workloads, warning events and (when
-metrics-server runs) CPU and memory, then tables for nodes, workloads, pods
-and events with a namespace filter, sorting and row details.
+dashboard tab: cards for [problems](#problems), nodes, pods, workloads,
+warning events and (when metrics-server runs) CPU and memory, then tables for
+problems, nodes, workloads, pods, namespaces, containers, jobs and cron jobs,
+volume claims and warning events. A click on a card opens its table, and a
+click on an object opens [its page](#object-pages).
 
 Status: step 1 of the plan in the design doc. The dashboard only reads. It
 works on desktop, Android and iOS (both sources) and in Labterm Web (kubectl
@@ -29,6 +31,48 @@ A cluster is read one of two ways:
 Exec plugins in a kubeconfig (`kubelogin`, `aws eks get-token`, ...) are
 never run. Import marks those contexts as unsupported; desktop support with
 a per-device approval comes in a later step.
+
+## Problems
+
+The first table says what is wrong, one row per cause, in plain words with
+what usually helps:
+
+- **Pods** that keep crashing (with the exit code explained and the
+  container's last message), ran out of memory, can't pull their image, miss a
+  ConfigMap or Secret, can't be scheduled, were evicted, hang while starting or
+  stopping, are not ready, or restarted in the last hour. Init containers
+  count too. Pods of one workload with the same problem are one row.
+- **Workloads** that can't create pods (a quota, a policy), whose rollout is
+  stuck, or that have too few pods ready for no reason a pod shows.
+- **Jobs** that failed, unless their cron job succeeded since.
+- **Nodes** that are not ready, low on memory, disk or process ids, without
+  network, or cordoned.
+- **Volume claims** that are lost, or that a pod waits for.
+
+Opening a row shows the affected pods and the latest warning events about them.
+Anything younger than two minutes counts as settling, not as a problem. Failed
+pods that Kubernetes keeps after their workload recovered are a warning
+("Old failed pods").
+
+When a list can't be read, the dashboard says which one, why, and what to do
+about it, once per cause. Its card then shows `?` instead of a zero that looks
+like good news. When nothing can be read (the sign-in expired, the API server is
+down), there is one error instead of an empty dashboard, and the last successful
+read stays below it.
+
+## Object pages
+
+Opening a workload, pod, node, namespace, job, cron job or volume claim shows
+its page: its facts, its problems, links to what it belongs to, and every table
+with only the rows that belong to it (a Deployment's pods, containers, volumes
+and events; everything on a node). **YAML** reads the object as the resources
+browser does. From there every other object opens the same way, and the path at
+the top leads back; the overview keeps its filters.
+
+The page uses the dashboard's last read, so it opens at once, updates with the
+dashboard and adds no load on the API server. ReplicaSets are not read: a pod's
+Deployment is found from its ReplicaSet's name. Reading jobs, cron jobs and
+volume claims needs the right to list them, which the `view` ClusterRole has.
 
 ## Resources
 
@@ -163,7 +207,15 @@ works the same on every client:
 
 - **Filter rows** with words that must all match: `web` (any cell),
   `ns:default` (one column, by its name or the start of it; `ns` is
-  namespace), `-completed` (leave these out), `"two words"`.
+  namespace), `-completed` (leave these out), `"two words"`, `ns:app|web`
+  (one of several), `restarts:>5`, `age:<2h`, `memory:>500Mi` (number columns
+  compared: `>`, `>=`, `<`, `<=`) and `state:failing` (or `ok`, `unknown`,
+  `warning`). A plain word also finds rows by their details, like an image or an
+  exit code. In the overview one filter applies to every table, and the tabs
+  show how many rows match.
+- **Group by** puts the rows under headers that fold (pods by namespace,
+  workload, node or status; events by reason), groups with problems first. The
+  desktop and Labterm Web remember the choice per table.
 - **Problems only** keeps rows in warning or failing state. The table's own
   filter column (namespace, stack) takes several values at once.
 - Long tables show **50 rows per page** (desktop and Labterm Web: 25 to 250,
@@ -278,6 +330,13 @@ tab or locking the vault closes the connection.
 
 - `crates/labterm-dash`: sans-IO model and parsers (kubectl output, API
   answers, a small HTTP/1.1 reader, kubeconfig). Builds for wasm32.
+- `labterm_dash::problems` (what is wrong, with the hints),
+  `labterm_dash::relations` (what belongs to what), `labterm_dash::views`
+  (namespaces, containers, jobs, volumes) and `labterm_dash::explain` (hints for
+  kubectl and API errors). In the model, `Row.object` names the object a row
+  opens and `Row.related` the objects it belongs to; the clients build object
+  pages from those two alone (desktop `ObjectPage.tsx`, Android
+  `DashboardBody.kt`, iOS `DashboardContent.swift`).
 - `labterm-proto` `Cluster` entity (kind `cluster`), synced and in backups.
 - `labterm_client::clusters`: list/save/delete/import; with feature
   `dashboards` the kubectl and API readers (TLS through tokio-rustls with a
