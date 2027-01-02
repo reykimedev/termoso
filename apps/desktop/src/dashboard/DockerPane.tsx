@@ -8,7 +8,8 @@ import { errorMessage, type Dashboard, type Uuid } from "@/ipc/types";
 import { SearchField } from "@/components/ui";
 import { tr } from "@/i18n";
 import { patchClusterPane, setActivePane, useTerminal } from "@/terminal/store";
-import { DashboardView, stateColor, stateLabel } from "./DashboardView";
+import { DashboardView } from "./DashboardView";
+import { stateColor, stateLabel } from "./TableView";
 import { CopyErrorButton } from "@/components/CopyErrorButton";
 
 /** Seconds between reads while the tab is on screen (container stats take a moment). */

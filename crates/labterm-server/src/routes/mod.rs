@@ -31,6 +31,7 @@ pub mod start_over;
 pub mod sync;
 pub mod teams;
 pub mod trust;
+pub mod vault_log;
 pub mod vaults;
 pub mod web;
 
@@ -364,6 +365,14 @@ pub fn router(state: AppState) -> Router {
             put(vaults::upsert_member).delete(vaults::remove_member),
         )
         .route("/vaults/{id}/rotate-key", post(vaults::rotate_key))
+        .route(
+            "/vaults/{id}/member-log",
+            get(vault_log::get_log).post(vault_log::append_log),
+        )
+        .route("/vaults/{id}/member-log/rotate", post(vault_log::rotate))
+        .route("/vaults/{id}/member-log/keys", get(vault_log::my_keys))
+        .route("/vaults/{id}/adopt", post(vault_log::adopt))
+        .route("/vault-member-logs", get(vault_log::heads))
         .route("/vaults/{id}/my-key", put(vaults::reseal_my_key))
         // sync
         .route("/sync/push", post(sync::push))

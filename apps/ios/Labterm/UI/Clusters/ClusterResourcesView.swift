@@ -48,6 +48,8 @@ struct ClusterResourcesView: View {
     @State private var picking = false
     @State private var openObject: OpenObject?
     @State private var retry = 0
+    @State private var query = ""
+    @State private var filter = DashTableFilter()
 
     private var kind: KubeKindItem? { kinds?.first { $0.key == kindKey } }
 
@@ -82,8 +84,7 @@ struct ClusterResourcesView: View {
             }
             if let t = list?.table, let k = kind {
                 // A new kind starts unfiltered and on page 1.
-                DashTableSection(table: t) { r in openObject = object(k, r.id) }
-                    .id(k.key)
+                DashTableSection(table: t, query: $query, filter: $filter, onOpen: { r in openObject = object(k, r.id) })
             }
         }
         .task(id: retry) { await loadKinds() }
@@ -91,6 +92,8 @@ struct ClusterResourcesView: View {
         .sheet(isPresented: $picking) {
             KindPickerSheet(kinds: kinds ?? []) { k in
                 kindKey = k.key
+                query = ""
+                filter = DashTableFilter()
                 list = nil
                 picking = false
             }
@@ -185,7 +188,7 @@ private struct KindPickerSheet: View {
 }
 
 /// YAML of one object. A Secret's values stay "(hidden)" until "Show values".
-private struct ObjectYamlSheet: View {
+struct ObjectYamlSheet: View {
     let view: ClusterView
     let object: OpenObject
     @State private var reveal = false

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -26,9 +24,6 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Badge
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,12 +62,12 @@ import dev.labdex.labterm.core.ClusterItem
 import dev.labdex.labterm.core.ClusterToolItem
 import dev.labdex.labterm.core.ClusterView
 import dev.labdex.labterm.core.ClusterViewListener
-import dev.labdex.labterm.core.DashCardItem
 import dev.labdex.labterm.core.DashRowItem
 import dev.labdex.labterm.core.DashState
 import dev.labdex.labterm.core.DashTableItem
 import dev.labdex.labterm.core.DashboardItem
 import dev.labdex.labterm.core.PromptRequest
+import dev.labdex.labterm.core.kubeBuiltinKind
 import dev.labdex.labterm.data.PendingPrompt
 import dev.labdex.labterm.data.userMessage
 import dev.labdex.labterm.ui.keychain.copyText
@@ -153,6 +148,7 @@ fun ClusterScreen(
     var mode by rememberSaveable { mutableStateOf("overview") }
     val resources = mode != "overview"
     var tools by remember(clusterId) { mutableStateOf<List<ClusterToolItem>>(emptyList()) }
+    var yaml by remember { mutableStateOf<OpenObject?>(null) }
     var browsing by remember { mutableStateOf(false) }
     val connecting by bridge.connecting.collectAsStateWithLifecycle()
     val prompt by bridge.prompt.collectAsStateWithLifecycle()
@@ -221,6 +217,8 @@ fun ClusterScreen(
         }
     }
 
+    yaml?.let { o -> ObjectDialog(view, o) { yaml = null } }
+
     Scaffold(
         topBar = {
             Column {
@@ -287,7 +285,12 @@ fun ClusterScreen(
                     AlertsBody(v, am, refresh, paused) { browsing = it }
                 mode == "logs" && v != null && vl != null ->
                     LogsBody(v, vl, refresh) { browsing = it }
-                d != null -> DashboardBody(d, error, onRetry = { refresh++ })
+                d != null -> DashboardBody(
+                    d,
+                    error,
+                    onRetry = { refresh++ },
+                    onYaml = { o -> kubeBuiltinKind(o.kind)?.let { yaml = OpenObject(it, o.namespace, o.name) } },
+                )
                 error != null -> Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
@@ -308,86 +311,6 @@ fun ClusterScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun DashboardBody(d: DashboardItem, error: String?, onRetry: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf(setOf<String>()) }
-    val table = d.tables.getOrNull(tab.coerceIn(0, (d.tables.size - 1).coerceAtLeast(0)))
-    val tableState = rememberDashTableState(table?.id)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (error != null) {
-            item(key = "error") {
-                Text(
-                    error,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onRetry),
-                )
-            }
-        }
-        item(key = "cards") {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                d.cards.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { c -> DashCard(c, Modifier.weight(1f)) }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                d.notes.forEach { n ->
-                    Text(n, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        if (d.tables.size > 1) {
-            item(key = "tabs") {
-                PrimaryScrollableTabRow(selectedTabIndex = tab.coerceIn(0, (d.tables.size - 1).coerceAtLeast(0)), edgePadding = 16.dp) {
-                    d.tables.forEachIndexed { i, t ->
-                        val bad = t.rows.count { it.isProblem() }
-                        Tab(
-                            selected = i == tab,
-                            onClick = { tab = i },
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${t.title} ${t.rows.size}")
-                                    if (bad > 0 && t.id != "events") {
-                                        Spacer(Modifier.width(6.dp))
-                                        Badge(containerColor = StatusWarn) { Text("$bad") }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-        if (table != null) {
-            dashTable(table, tableState, open, onToggle = { id -> open = if (id in open) open - id else open + id })
-        }
-    }
-}
-
-@Composable
-private fun DashCard(c: DashCardItem, modifier: Modifier) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(stateColor(c.state), CircleShape))
-                Spacer(Modifier.width(6.dp))
-                Text(c.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(c.value, style = MaterialTheme.typography.titleLarge)
-            c.detail?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-            }
-        }
-    }
-}
-
 /**
  * One row as a list item: the name as title, the first state cell as a chip,
  * the other cells as "Label value" under it; a tap shows the details.
@@ -400,9 +323,12 @@ internal fun DashRow(
     expanded: Boolean,
     onToggle: () -> Unit = {},
     onClick: (() -> Unit)? = null,
+    /** Opens the object the row is about, from its details. */
+    onOpenObject: (() -> Unit)? = null,
 ) {
     val cols = table.columns
-    val nameCol = cols.indexOfFirst { it.id == "name" || it.id == "object" }.takeIf { it >= 0 } ?: 0
+    val nameCol = cols.indexOfFirst { it.id == "problem" || it.id == "name" }.takeIf { it >= 0 }
+        ?: cols.indexOfFirst { it.id == "object" }.takeIf { it >= 0 } ?: 0
     val stateCol = r.cells.indexOfFirst { it.state != null }.takeIf { it >= 0 && it != nameCol }
     Column(
         Modifier
@@ -463,6 +389,12 @@ internal fun DashRow(
                             Text(det.value, style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                }
+            }
+            val target = r.`object`
+            if (onOpenObject != null && target != null) {
+                TextButton(onClick = onOpenObject, modifier = Modifier.padding(start = 8.dp)) {
+                    Text(stringResource(R.string.dash_open_object, parseObject(target).label))
                 }
             }
             TextButton(onClick = { copyText(context, copyLabel, rowAsText(table.columns, r)) }, modifier = Modifier.padding(start = 8.dp)) {

@@ -486,6 +486,7 @@ fn outside_rows(sources: &[usize], mine: &[Vec<&NetPol>], ingress: bool) -> Vec<
                     Cell::text(by.into_iter().collect::<Vec<_>>().join(", ")),
                 ],
                 details: Vec::new(),
+                ..Default::default()
             }
         })
         .collect();
@@ -505,6 +506,7 @@ fn outside_rows(sources: &[usize], mine: &[Vec<&NetPol>], ingress: bool) -> Vec<
                     }),
                 ],
                 details: Vec::new(),
+                ..Default::default()
             },
         );
     }
@@ -661,6 +663,7 @@ pub fn explore(
                     Cell::text(by_text(&g.in_by, g.in_open)),
                 ],
                 details,
+                ..Default::default()
             });
         } else {
             blocked_pods += g.pods.len();
@@ -689,6 +692,7 @@ pub fn explore(
                     Cell::text(sides.into_iter().collect::<Vec<_>>().join(", ")),
                 ],
                 details,
+                ..Default::default()
             });
         }
     }
@@ -726,6 +730,7 @@ pub fn explore(
         ],
         rows: reach_rows,
         filter: Some("namespace".into()),
+        ..Default::default()
     };
     let blocked_table = Table {
         id: "blocked".into(),
@@ -738,6 +743,7 @@ pub fn explore(
         ],
         rows: blocked_rows,
         filter: Some("namespace".into()),
+        ..Default::default()
     };
     let outside_table = Table {
         id: "outside".into(),
@@ -749,6 +755,7 @@ pub fn explore(
         ],
         rows: outside_rows(&sources, &mine, !outgoing),
         filter: None,
+        ..Default::default()
     };
 
     let reach_groups = reach_table.rows.len();
@@ -772,6 +779,7 @@ pub fn explore(
             value: n_src.to_string(),
             detail: Some(what.clone()),
             state: State::Ok,
+            ..Default::default()
         },
         Card {
             id: "reach".into(),
@@ -784,6 +792,7 @@ pub fn explore(
             value: reach_groups.to_string(),
             detail: Some(format!("workloads, {reach_pods} pods")),
             state: State::Ok,
+            ..Default::default()
         },
         Card {
             id: "blocked".into(),
@@ -791,6 +800,7 @@ pub fn explore(
             value: blocked_table.rows.len().to_string(),
             detail: Some(format!("workloads, {blocked_pods} pods")),
             state: State::Unknown,
+            ..Default::default()
         },
         Card {
             id: "outside".into(),
@@ -798,6 +808,7 @@ pub fn explore(
             value: outside_text,
             detail: None,
             state: State::Unknown,
+            ..Default::default()
         },
     ];
     if named {
@@ -819,6 +830,7 @@ pub fn explore(
         cards,
         tables: vec![reach_table, blocked_table, outside_table],
         notes,
+        ..Default::default()
     })
 }
 

@@ -11,7 +11,10 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindow, Window};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, Runtime, State, WebviewUrl, WebviewWindow,
+    Window,
+};
 use uuid::Uuid;
 
 use crate::error::{DesktopError, Result};
@@ -143,24 +146,108 @@ fn build_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<WebviewWi
 }
 
 /// Open a new window for the given tab. `panes` are the sessions it carries;
-/// their output is held until the new window attaches them.
+/// their output is held until the new window attaches them. `at_cursor` puts the
+/// window under the mouse (a tab dragged out of the strip).
+///
+/// Async on purpose: a synchronous command runs on the main thread, and building
+/// a webview window there deadlocks on Windows (WebView2), so the window never
+/// showed up there.
 #[tauri::command]
-pub fn window_open<R: Runtime>(
+pub async fn window_open<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     windows: State<'_, Windows>,
     panes: Vec<Uuid>,
     handoff: Value,
+    at_cursor: Option<bool>,
 ) -> Result<String> {
     let label = new_label();
     windows.post(&label, handoff)?;
     hold_all(&state, &panes);
     windows.own(&label, panes.iter().copied());
-    if let Err(e) = build_window(&app, &label) {
-        windows.forget_window(&label);
-        return Err(e);
+    let window = match build_window(&app, &label) {
+        Ok(w) => w,
+        Err(e) => {
+            windows.forget_window(&label);
+            return Err(e);
+        }
+    };
+    // Grab point a little inside the new title bar, like a browser tab torn off.
+    if let (Some(true), Ok(p)) = (at_cursor, app.cursor_position()) {
+        let _ = window.set_position(PhysicalPosition::new(p.x as i32 - 120, p.y as i32 - 16));
     }
+    let _ = window.set_focus();
     Ok(label)
+}
+
+/// Where a tab dragged out of a window's tab strip was let go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DropSpot {
+    /// Over the window it came from: the drag was cancelled there.
+    Inside,
+    /// Over another Labterm window.
+    Window { label: String },
+    /// Over no Labterm window.
+    Outside,
+    /// The cursor position is not available (some Wayland sessions).
+    Unknown,
+}
+
+/// A window's frame on screen, in physical pixels.
+#[derive(Debug, Clone)]
+struct Frame {
+    label: String,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+fn spot_at(caller: &str, frames: &[Frame], x: f64, y: f64) -> DropSpot {
+    let hit = |f: &&Frame| {
+        x >= f64::from(f.x)
+            && y >= f64::from(f.y)
+            && x < f64::from(f.x) + f64::from(f.w)
+            && y < f64::from(f.y) + f64::from(f.h)
+    };
+    let hits: Vec<&Frame> = frames.iter().filter(hit).collect();
+    // Without the stacking order, the window the drag started in wins an overlap.
+    if hits.iter().any(|f| f.label == caller) {
+        return DropSpot::Inside;
+    }
+    match hits.first() {
+        Some(f) => DropSpot::Window {
+            label: f.label.clone(),
+        },
+        None => DropSpot::Outside,
+    }
+}
+
+/// Which Labterm window, if any, is under the mouse right now.
+#[tauri::command]
+pub fn window_drop_spot<R: Runtime>(app: AppHandle<R>, window: Window<R>) -> DropSpot {
+    let Ok(p) = app.cursor_position() else {
+        return DropSpot::Unknown;
+    };
+    let frames: Vec<Frame> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(l, _)| l == MAIN || l.starts_with(LABEL_PREFIX))
+        .filter(|(_, w)| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
+        .filter_map(|(label, w)| {
+            let pos = w.outer_position().ok()?;
+            let size = w.outer_size().ok()?;
+            Some(Frame {
+                label,
+                x: pos.x,
+                y: pos.y,
+                w: size.width,
+                h: size.height,
+            })
+        })
+        .collect();
+    spot_at(window.label(), &frames, p.x, p.y)
 }
 
 /// Move tabs to another open window (back to `main`, or onto another window).
@@ -184,6 +271,7 @@ pub fn window_send<R: Runtime>(
         let _ = target.unminimize();
         let _ = target.show();
     }
+    let _ = target.set_focus();
     Ok(())
 }
 
@@ -309,6 +397,28 @@ mod tests {
         w.own("main", [b]);
         let ids: Vec<Uuid> = w.orphans("tabs-x").into_iter().map(|p| p.id).collect();
         assert_eq!(ids, vec![a]);
+    }
+
+    #[test]
+    fn drop_spot_prefers_the_source_window() {
+        let f = |label: &str, x, y| Frame {
+            label: label.into(),
+            x,
+            y,
+            w: 800,
+            h: 600,
+        };
+        let frames = [f("main", 0, 0), f("tabs-a", 400, 300)];
+        assert_eq!(spot_at("main", &frames, 500.0, 400.0), DropSpot::Inside);
+        assert_eq!(
+            spot_at("tabs-a", &frames, 100.0, 100.0),
+            DropSpot::Window {
+                label: "main".into()
+            }
+        );
+        assert_eq!(spot_at("main", &frames, 1300.0, 100.0), DropSpot::Outside);
+        // Right and bottom edges are outside.
+        assert_eq!(spot_at("tabs-a", &frames, 800.0, 10.0), DropSpot::Outside);
     }
 
     #[test]

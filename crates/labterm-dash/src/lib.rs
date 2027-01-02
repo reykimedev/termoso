@@ -12,17 +12,21 @@
 
 pub mod api;
 pub mod docker;
+pub mod explain;
 pub mod http;
 pub mod kube;
 pub mod kubeconfig;
 pub mod kubectl;
 pub mod model;
 pub mod policies;
+mod problems;
 pub mod quantity;
 pub mod reach;
+pub mod relations;
 pub mod resources;
 pub mod time;
 pub mod tools;
+mod views;
 
 pub use model::{Card, Cell, Column, Dashboard, Detail, Row, State, Table};
 
