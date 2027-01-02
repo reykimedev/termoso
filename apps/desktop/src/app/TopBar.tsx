@@ -269,6 +269,10 @@ export function TopBar() {
             label={tr("Serial")}
           />
         )}
+        {/* Shell profile menu (▾); `order` draws it after the + button that follows. */}
+        <Box sx={{ alignSelf: "center", mr: 0.5, order: 1 }}>
+          <LocalProfileMenuButton />
+        </Box>
         <Box
           ref={mountNewWorkspaceDrop}
           sx={{
@@ -290,9 +294,6 @@ export function TopBar() {
               <AddRoundedIcon fontSize="small" />
             </IconButton>
           </Tooltip>
-        </Box>
-        <Box sx={{ alignSelf: "center", mr: 0.5 }}>
-          <LocalProfileMenuButton />
         </Box>
       </Box>
       <WindowGrip />
