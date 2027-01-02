@@ -134,6 +134,8 @@ export interface Settings {
   copyOnSelect: boolean;
   pasteOnRightClick: boolean;
   confirmCloseTab: boolean;
+  /** Terminal tabs start without the vault rail and sidebar. */
+  sessionsFullWidth: boolean;
   confirmPasteMultiline: boolean;
   autocomplete: boolean;
   suggestStyle: SuggestStyle;
@@ -472,6 +474,8 @@ export interface HostCard {
   docker?: boolean;
   /** Port of the host's RDP section, when it has one (menus offer "Open RDP"). */
   rdpPort?: number | null;
+  /** The host has a MAC address: its menus offer "Wake". */
+  wake?: boolean;
   id: Uuid;
   vaultId: Uuid;
   label: string;
@@ -667,6 +671,8 @@ export interface HostForm {
   gatewayId: Uuid | null;
   /** MAC address for Wake-on-LAN; null = unknown. */
   macAddress: string | null;
+  /** Wake-on-LAN settings besides the MAC; null = defaults. */
+  wol?: WolForm | null;
   /** Telnet section, when the host is also (or only) reachable over Telnet. */
   telnet: TelnetForm | null;
   /** WebDAV section: a file share browsed from Files, next to or instead of SSH. */
@@ -1037,6 +1043,7 @@ export function emptyHostForm(vaultId: Uuid, groupId: Uuid | null): HostForm {
     proxyId: null,
     gatewayId: null,
     macAddress: null,
+    wol: null,
     telnet: null,
     webdav: null,
     s3: null,
@@ -3622,6 +3629,18 @@ export interface VpnPeer {
 /** A host that connects through a network. */
 /** Whether a host whose VPN network connects directly on the host's LAN
  *  answers right now, and which way (`host_reach`). */
+/** How a host's Wake-on-LAN packet is sent, and whether connecting wakes it first. */
+export interface WolForm {
+  /** Broadcast address; null = 255.255.255.255. */
+  broadcast: string | null;
+  /** UDP port; null = 9 and 7. */
+  port: number | null;
+  /** SSH host to send the packet from (another subnet, or Labterm Web); null = this device. */
+  viaHostId: Uuid | null;
+  /** Send it before connecting, then retry until the host answers (up to 2 minutes). */
+  beforeConnect: boolean;
+}
+
 export interface HostReach {
   hostId: Uuid;
   /** `lan`: on this LAN with its trusted key, connects directly. `vpn`:
@@ -4153,6 +4172,8 @@ export interface DashCard {
   value: string;
   detail?: string;
   state: DashState;
+  /** Table the card counts; a click opens it. */
+  table?: string;
 }
 
 export interface DashColumn {
@@ -4172,6 +4193,13 @@ export interface DashRow {
   state: DashState;
   cells: DashCell[];
   details?: { label: string; value: string }[];
+  /**
+   * Object this row leads to (`Pod/app/web-1`). When `related` names it too, the row is only
+   * about it (a problem, an event).
+   */
+  object?: string;
+  /** Objects this row belongs to. */
+  related?: string[];
 }
 
 export interface DashTable {
@@ -4180,6 +4208,8 @@ export interface DashTable {
   columns: DashColumn[];
   rows: DashRow[];
   filter?: string;
+  /** Columns worth grouping by; none = only `filter`. */
+  groups?: string[];
 }
 
 /** Where the network policy explorer starts (labterm_dash::reach::Source). */
@@ -4203,6 +4233,8 @@ export interface Dashboard {
   state: DashState;
   cards: DashCard[];
   tables: DashTable[];
+  /** Parts that could not be read and why: what is shown is incomplete. */
+  warnings?: string[];
   notes: string[];
 }
 

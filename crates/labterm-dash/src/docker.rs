@@ -618,6 +618,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
                 Cell::text(if s.dir.is_empty() { s.files } else { s.dir }),
             ],
             details,
+            ..Default::default()
         });
     }
 
@@ -677,6 +678,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
                 age,
             ],
             details,
+            ..Default::default()
         });
     }
     rows.sort_by(|a, b| b.state.cmp(&a.state).then_with(|| a.id.cmp(&b.id)));
@@ -702,6 +704,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             } else {
                 State::Ok
             },
+            ..Default::default()
         },
         Card {
             id: "unhealthy".into(),
@@ -713,6 +716,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             } else {
                 State::Ok
             },
+            ..Default::default()
         },
     ];
     if !stacks.is_empty() {
@@ -726,6 +730,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             } else {
                 State::Warning
             },
+            ..Default::default()
         });
     }
     if inputs.images.is_some() || inputs.disk.is_some() {
@@ -735,6 +740,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             value: inputs.images.map(|n| n.to_string()).unwrap_or_default(),
             detail: inputs.disk.map(|b| format!("{} on disk", fmt_bytes(b))),
             state: State::Ok,
+            ..Default::default()
         });
     }
     if info.is_some() {
@@ -745,6 +751,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             value: istr("ServerVersion"),
             detail: (!os.is_empty()).then_some(os),
             state: State::Ok,
+            ..Default::default()
         });
     }
     if let Some(i) = info
@@ -780,6 +787,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
         ],
         rows,
         filter: Some("stack".into()),
+        ..Default::default()
     }];
     if !stack_rows.is_empty() {
         tables.push(Table {
@@ -794,6 +802,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
             ],
             rows: stack_rows,
             filter: None,
+            ..Default::default()
         });
     }
     let state = cards.iter().fold(State::Ok, |s, c| s.worst(c.state));
@@ -803,6 +812,7 @@ pub fn render(inputs: &Inputs, source: &str, now: i64) -> Dashboard {
         cards,
         tables,
         notes,
+        ..Default::default()
     }
 }
 

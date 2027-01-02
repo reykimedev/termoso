@@ -181,7 +181,8 @@ async fn reads_lists_over_pinned_tls() {
         .unwrap();
     let nodes = d.cards.iter().find(|c| c.id == "nodes").unwrap();
     assert_eq!(nodes.value, "1/1");
-    assert_eq!(d.tables[0].rows[0].id, "cp-1");
+    let nodes = d.tables.iter().find(|t| t.id == "nodes").unwrap();
+    assert_eq!(nodes.rows[0].id, "cp-1");
     // Missing metrics-server is a hint, not an error.
     assert!(d.notes.iter().any(|n| n.contains("metrics-server")));
     let seen = seen.lock().unwrap();

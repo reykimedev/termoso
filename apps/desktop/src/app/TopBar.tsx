@@ -1,4 +1,15 @@
-import { Box, Divider, IconButton, Tooltip, Typography, alpha, keyframes } from "@mui/material";
+import {
+  Box,
+  Divider,
+  IconButton,
+  Tooltip,
+  Typography,
+  alpha,
+  keyframes,
+  useMediaQuery,
+} from "@mui/material";
+import OpenInFullRoundedIcon from "@mui/icons-material/OpenInFullRounded";
+import CloseFullscreenRoundedIcon from "@mui/icons-material/CloseFullscreenRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import AddBoxRoundedIcon from "@mui/icons-material/AddBoxRounded";
@@ -86,7 +97,16 @@ import { openSftpForSession } from "@/sftp/store";
 import { useHosts } from "@/ipc/hooks";
 import { HostAvatar, hasHostLook } from "@/hosts/HostAvatar";
 import { sizes } from "@/theme/theme";
-import { NEW_TAB, SERIAL_TAB, goHome, goToNewTab, goToSerial, goToSftp } from "./navigation";
+import {
+  NEW_TAB,
+  SERIAL_TAB,
+  goHome,
+  goToNewTab,
+  goToSerial,
+  goToSftp,
+  toggleSessionsFullWidth,
+  useSessionsFullWidth,
+} from "./navigation";
 import { AppMenuButton } from "./AppMenu";
 import { TeamBlock } from "./TeamBlock";
 import { WindowControls } from "./WindowControls";
@@ -271,6 +291,7 @@ export function TopBar() {
           </Tooltip>
         </Box>
       </Box>
+      <WindowGrip />
       {active && <PaneTools tab={active} />}
       <Box sx={{ display: "flex", alignItems: "center", pl: 0.5, pr: 1 }}>
         {active && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mr: 1 }} />}
@@ -281,10 +302,65 @@ export function TopBar() {
   );
 }
 
+/**
+ * Empty title bar that always stays, however many tabs are open, so a small window
+ * can still be grabbed and moved. Double-click maximizes, like the rest of the bar.
+ */
+export function WindowGrip() {
+  // Labterm Web runs in a browser tab: there is no window to move.
+  if (import.meta.env.VITE_LABTERM_WEB === "1") return null;
+  return <Box data-tauri-drag-region aria-hidden sx={{ width: 56, flexShrink: 0 }} />;
+}
+
 export function PaneTools({ tab }: { tab: TerminalTab }) {
   const sidePanel = useTerminal((s) => s.sidePanel);
+  const fullWidth = useSessionsFullWidth();
+  // Narrow windows: zoom stays on Ctrl+wheel and Ctrl+/-, the buttons give the room back.
+  const narrow = useMediaQuery("(max-width: 960px)");
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, px: 1, flexShrink: 0 }}>
+      {!narrow && <ZoomTools tab={tab} />}
+      <GroupsButton />
+      <TileButton tab={tab} />
+      <CommandWindowButton />
+      {!IS_TAB_WINDOW && (
+        <Tooltip
+          title={withHint(
+            fullWidth ? tr("Show the sidebar") : tr("Full width: hide the sidebar"),
+            "nav.sessionsFullWidth",
+          )}
+        >
+          <IconButton
+            onClick={() => toggleSessionsFullWidth()}
+            aria-pressed={fullWidth}
+            aria-label={tr("Full width")}
+            sx={fullWidth ? { color: "text.primary", bgcolor: "action.selected" } : undefined}
+          >
+            {fullWidth ? (
+              <CloseFullscreenRoundedIcon fontSize="small" />
+            ) : (
+              <OpenInFullRoundedIcon fontSize="small" />
+            )}
+          </IconButton>
+        </Tooltip>
+      )}
+      <Tooltip
+        title={withHint(tr("Side panel: files, snippets, history, themes, info"), "term.sidePanel")}
+      >
+        <IconButton
+          onClick={() => toggleSidePanel()}
+          sx={sidePanel ? { color: "text.primary", bgcolor: "action.selected" } : undefined}
+        >
+          <ViewSidebarRoundedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+    </Box>
+  );
+}
+
+function ZoomTools({ tab }: { tab: TerminalTab }) {
+  return (
+    <>
       <Tooltip title={withHint(tr("Zoom out"), "term.zoomOut")}>
         <span>
           <IconButton
@@ -331,20 +407,7 @@ export function PaneTools({ tab }: { tab: TerminalTab }) {
           </IconButton>
         </span>
       </Tooltip>
-      <GroupsButton />
-      <TileButton tab={tab} />
-      <CommandWindowButton />
-      <Tooltip
-        title={withHint(tr("Side panel: files, snippets, history, themes, info"), "term.sidePanel")}
-      >
-        <IconButton
-          onClick={() => toggleSidePanel()}
-          sx={sidePanel ? { color: "text.primary", bgcolor: "action.selected" } : undefined}
-        >
-          <ViewSidebarRoundedIcon fontSize="small" />
-        </IconButton>
-      </Tooltip>
-    </Box>
+    </>
   );
 }
 
